@@ -1,6 +1,6 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -8,6 +8,10 @@ const clientState = vi.hoisted(() => ({
   working: null as null | { value: boolean },
   visibleWorkspace: null as null | { value: { hostId?: string } | null },
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
+  planModeAvailable: null as null | { value: boolean },
+  swarmModeAvailable: null as null | { value: boolean },
+  towerModeAvailable: null as null | { value: boolean },
+  goalModeAvailable: null as null | { value: boolean },
   experimentalFlags: null as null | { value: Record<string, boolean> },
   notify: null as null | ReturnType<typeof vi.fn>,
 }));
@@ -19,6 +23,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   clientState.activity = vue.ref('idle');
   clientState.working = vue.ref(false);
   clientState.visibleWorkspace = vue.ref<{ hostId?: string } | null>(null);
+  clientState.planModeAvailable = vue.ref(true);
+  clientState.swarmModeAvailable = vue.ref(true);
+  clientState.towerModeAvailable = vue.ref(true);
+  clientState.goalModeAvailable = vue.ref(true);
   clientState.experimentalFlags = vue.ref<Record<string, boolean>>({});
   clientState.notify = vi.fn();
   return {
@@ -41,6 +49,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
+      planModeAvailable: clientState.planModeAvailable!,
+      swarmModeAvailable: clientState.swarmModeAvailable!,
+      towerModeAvailable: clientState.towerModeAvailable!,
+      goalModeAvailable: clientState.goalModeAvailable!,
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
@@ -66,8 +78,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -76,22 +88,35 @@ let warmed = false;
 
 beforeEach(async () => {
   await import('@moonshot-ai/app-client/client');
+  clientState.planModeAvailable!.value = true;
+  clientState.swarmModeAvailable!.value = true;
+  clientState.towerModeAvailable!.value = true;
+  clientState.goalModeAvailable!.value = true;
   clientState.experimentalFlags!.value = {};
   clientState.notify!.mockReset();
   storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, String(value)); },
-    removeItem: (key: string) => { storage.delete(key); },
+    setItem: (key: string, value: string) => {
+      storage.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      storage.delete(key);
+    },
     clear: () => storage.clear(),
     key: (index: number) => [...storage.keys()][index] ?? null,
-    get length() { return storage.size; },
+    get length() {
+      return storage.size;
+    },
   });
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -136,12 +161,15 @@ async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
     setup() {
       dialogs = useAppDialogs();
       runningMode = useRunningSendMode();
-      return () => h(Composer, {
-        ref: (value) => { composerRef = value as InstanceType<typeof Composer>; },
-        onSubmit: (payload: Record<string, unknown>) => submits.push(payload),
-        onSteer: (payload: Record<string, unknown>) => steers.push(payload),
-        onCommand: (payload: Record<string, unknown>) => commands.push(payload),
-      });
+      return () =>
+        h(Composer, {
+          ref: (value) => {
+            composerRef = value as InstanceType<typeof Composer>;
+          },
+          onSubmit: (payload: Record<string, unknown>) => submits.push(payload),
+          onSteer: (payload: Record<string, unknown>) => steers.push(payload),
+          onCommand: (payload: Record<string, unknown>) => commands.push(payload),
+        });
     },
   });
   app.use(createKimiI18n({ locale }));
@@ -366,7 +394,9 @@ describe('Composer running send mode and first-time steer tip', () => {
     const { hostsStore } = await import('@moonshot-ai/app-client/stores');
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
     hostsStore().loaded = true;
-    hostsStore().byId = { devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' } };
+    hostsStore().byId = {
+      devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' },
+    };
     hostsStore().accounts = { devbox: { status: 'signedOut', modelsReady: false } };
     clientState.visibleWorkspace!.value = { hostId: 'devbox' };
     await nextTick();
@@ -430,3 +460,48 @@ describe('Composer mention menu while file results are pending', () => {
   });
 });
 
+describe('Composer mode availability in the shared Web/Desktop composer', () => {
+  it('warns on disabled mode commands without sending them, while keeping exit commands dispatchable', async () => {
+    clientState.planModeAvailable!.value = false;
+    clientState.swarmModeAvailable!.value = false;
+    clientState.towerModeAvailable!.value = false;
+    clientState.experimentalFlags!.value = { tower: true };
+    const { setDraft, submits, commands } = await mountFreshComposer('en');
+    const input = host.querySelector('[aria-label="Message input"]')!;
+
+    setDraft('/plan');
+    await nextTick();
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(clientState.notify).toHaveBeenCalledWith({
+      severity: 'warning',
+      title: '/plan is disabled in tool settings',
+    });
+    expect(submits).toHaveLength(0);
+    expect(commands).toHaveLength(0);
+
+    setDraft('/tower on');
+    await nextTick();
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(clientState.notify).toHaveBeenCalledWith({
+      severity: 'warning',
+      title: '/tower is disabled in tool settings',
+    });
+    expect(submits).toHaveLength(0);
+    expect(commands).toHaveLength(0);
+
+    setDraft('/swarm off');
+    await nextTick();
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(commands.at(-1)).toMatchObject({ cmd: '/swarm off' });
+
+    setDraft('/tower off');
+    await nextTick();
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(commands.at(-1)).toMatchObject({ cmd: '/tower off' });
+    expect(submits).toHaveLength(0);
+  });
+});

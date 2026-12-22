@@ -1,13 +1,16 @@
-// @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppGoal } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppGoal } from '@moonshot-ai/app-core/api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import { createApp, h, nextTick, ref, type App } from 'vue';
 
 const goal = ref<AppGoal | null>(null);
+const goalModeAvailable = ref(true);
 const controlGoal = vi.fn();
-const confirm = vi.fn(async (_options: { message: string; confirmLabel: string; cancelLabel: string }) => false);
+const confirm = vi.fn(
+  async (_options: { message: string; confirmLabel: string; cancelLabel: string }) => false,
+);
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
@@ -15,6 +18,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       goal,
+      goalModeAvailable,
       goalJudge: ref(null),
       planMode: ref(false),
       planArmed: ref(false),
@@ -50,6 +54,7 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
 
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
+
 import DesktopChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 let app: App | null = null;
@@ -90,7 +95,9 @@ async function mountGoalPanel(): Promise<void> {
       }),
   });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.provide(IconResolverKey, (name: string) => ({
+    render: () => h('svg', { 'data-icon': name }),
+  }));
   app.provide(panelApiKey, undefined);
   app.mount(host);
   await nextTick();
@@ -106,10 +113,23 @@ async function pressCancel(): Promise<void> {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   controlGoal.mockClear();
   confirm.mockClear();
+  confirm.mockResolvedValue(false);
+  goalModeAvailable.value = true;
   goal.value = activeGoal();
   host = document.createElement('div');
   document.body.append(host);
@@ -145,5 +165,54 @@ describe('desktop ChatDock goal cancel', () => {
 
     expect(controlGoal).toHaveBeenCalledTimes(1);
     expect(controlGoal).toHaveBeenCalledWith('cancel');
+  });
+});
+
+function actionButton(label: string): HTMLButtonElement {
+  const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (!found) throw new Error(`Missing button: ${label}`);
+  return found;
+}
+
+describe('desktop ChatDock goal mode availability', () => {
+  it.each(['paused', 'blocked'] as const)(
+    'disables Resume for a %s goal when UpdateGoal is unavailable while keeping Cancel enabled',
+    async (status) => {
+      goal.value = { ...activeGoal(), status };
+      confirm.mockResolvedValue(true);
+      await mountGoalPanel();
+      const resume = actionButton('Resume');
+      expect(resume.disabled).toBe(false);
+
+      goalModeAvailable.value = false;
+      await nextTick();
+      expect(resume.disabled).toBe(true);
+      resume.click();
+      expect(controlGoal).not.toHaveBeenCalled();
+
+      const cancel = actionButton('Cancel');
+      expect(cancel.disabled).toBe(false);
+      cancel.click();
+      await nextTick();
+      await Promise.resolve();
+      await nextTick();
+      expect(controlGoal).toHaveBeenCalledWith('cancel');
+    },
+  );
+
+  it('resumes a paused goal when UpdateGoal is available and keeps Pause enabled for an active goal when disabled', async () => {
+    goal.value = { ...activeGoal(), status: 'paused' };
+    await mountGoalPanel();
+    actionButton('Resume').click();
+    expect(controlGoal).toHaveBeenCalledWith('resume');
+
+    controlGoal.mockReset();
+    goalModeAvailable.value = false;
+    goal.value = activeGoal();
+    await nextTick();
+    const pause = actionButton('Pause');
+    expect(pause.disabled).toBe(false);
+    pause.click();
+    expect(controlGoal).toHaveBeenCalledWith('pause');
   });
 });

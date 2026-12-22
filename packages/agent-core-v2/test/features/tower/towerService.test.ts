@@ -14,8 +14,8 @@ import { ILogService } from '#/_base/log/log';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService } from '#/agent/loop/loop';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -34,7 +34,6 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AnyAgentTool } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -67,6 +66,7 @@ import {
   TOWER_AUTO_WAKE_LIMIT,
   TOWER_INBOX_WAKE_VARIANT,
 } from '#/features/tower/towerService';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -302,7 +302,9 @@ describe('AgentTowerService', () => {
     registerTestEventDispatcher(ix);
     ix.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));
   });
-  afterEach(() =>{  disposables.dispose(); });
+  afterEach(() => {
+    disposables.dispose();
+  });
 
   async function fire(
     ctx: ResolvedToolExecutionHookContext,
@@ -314,6 +316,33 @@ describe('AgentTowerService', () => {
     );
     return executorEvents.fireBeforeExecute(ctx);
   }
+
+  it('enter() reports tools-disabled when any required Tower tool is unavailable', async () => {
+    policyInactiveTools = ['TowerExec'];
+    const tower = ix.get(IAgentTowerService);
+
+    await expect(tower.enter()).resolves.toEqual({ entered: false, reason: 'tools-disabled' });
+    expect(tower.isActive).toBe(false);
+    expect(towerEnterFailureMessage({ entered: false, reason: 'tools-disabled' })).toContain(
+      'complete Tower tool set',
+    );
+  });
+
+  it('reports toolsAvailable as false while the experiment is off or the feature is not assembled', () => {
+    const tower = ix.get(IAgentTowerService);
+    expect(tower.toolsAvailable).toBe(true);
+
+    towerFlagOn = false;
+    expect(tower.toolsAvailable).toBe(false);
+    towerFlagOn = true;
+
+    _setTowerFeatureAssembledForTests(false);
+    try {
+      expect(tower.toolsAvailable).toBe(false);
+    } finally {
+      _setTowerFeatureAssembledForTests(true);
+    }
+  });
 
   it('enter / exit toggle isActive and emit agent.status.updated via wire', async () => {
     const tower = ix.get(IAgentTowerService);
@@ -846,7 +875,9 @@ describe('AgentTowerService', () => {
           }),
         );
 
-        await waitForAssertion(() =>{  expect(markSpy).toHaveBeenCalledTimes(1); });
+        await waitForAssertion(() => {
+          expect(markSpy).toHaveBeenCalledTimes(1);
+        });
         expect(markSpy).toHaveBeenCalledWith('agent-stranger', 'failed', undefined, 'session-main');
         await deathSettled;
         const state = await store.load();
@@ -1773,7 +1804,9 @@ describe('AgentTowerService', () => {
         const tower = ix.get(IAgentTowerService);
         const entered = tower.enter();
 
-        await waitForAssertion(() =>{  expect(ownerExit).toHaveBeenCalled(); });
+        await waitForAssertion(() => {
+          expect(ownerExit).toHaveBeenCalled();
+        });
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(adoptSpy).not.toHaveBeenCalled();
 
@@ -1967,7 +2000,9 @@ describe('AgentTowerService', () => {
       try {
         await tower.exit();
 
-        await waitForAssertion(() =>{  expect(releaseSpy).toHaveBeenCalledWith('session-fork'); });
+        await waitForAssertion(() => {
+          expect(releaseSpy).toHaveBeenCalledWith('session-fork');
+        });
         await releaseSettled;
         expect(tower.isActive).toBe(false);
         expect((await store.load()).sessionId).toBe('session-third');
@@ -2342,7 +2377,9 @@ describe('AgentTowerService', () => {
 
         expect(restored.isActive).toBe(false);
         expect(events).toContainEqual({ type: 'agent.status.updated', towerMode: false });
-        await waitForAssertion(() =>{  expect(releaseSpy).toHaveBeenCalledWith('session-fork'); });
+        await waitForAssertion(() => {
+          expect(releaseSpy).toHaveBeenCalledWith('session-fork');
+        });
         await releaseSettled;
         expect((await new TowerStore(repo).load()).sessionId).toBe('session-original');
       } finally {
@@ -3319,11 +3356,23 @@ describe('AgentTowerService', () => {
         const turn = loop.startTurn();
         publishAsMain(
           ix,
-          new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: turn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: (wakeOrigin) as never } } } }),
+          new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started',
+              turnId: turn.id,
+              trigger: 'normal',
+              promptOnly: true,
+              message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } },
+            },
+          }),
         );
         publishAsMain(
           ix,
-          new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } } }),
+          new CoreLoopEvent({
+            agentId: 'main',
+            event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } },
+          }),
         );
       }
       expect(tower.autoWakeState()).toEqual({
@@ -3332,7 +3381,12 @@ describe('AgentTowerService', () => {
         paused: false,
       });
 
-      publishInbox({ from: 'w1', to: 'tower', subject: 'held while paused', messageId: 'msg-paused' });
+      publishInbox({
+        from: 'w1',
+        to: 'tower',
+        subject: 'held while paused',
+        messageId: 'msg-paused',
+      });
       await waitForAssertion(() => {
         expect(tower.autoWakeState().paused).toBe(true);
       });
@@ -3388,14 +3442,24 @@ describe('AgentTowerService', () => {
           sessionId: 'session-main',
           spawnedAt: new Date().toISOString(),
         });
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, {
+          handleOf: () => {},
+        } as unknown as IAgentLifecycleService);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
 
         const wakeOrigin = { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as const;
         for (let index = 0; index < TOWER_AUTO_WAKE_LIMIT + 3; index += 1) {
-          publishInbox({ from: 'w1', to: 'tower', subject: `report-${String(index)}`, messageId: `m-${String(index)}` });
+          publishInbox({
+            from: 'w1',
+            to: 'tower',
+            subject: `report-${String(index)}`,
+            messageId: `m-${String(index)}`,
+          });
           await flushWake();
           const drained = drainWakeMessages();
           expect(drained).toHaveLength(1);
@@ -3403,18 +3467,35 @@ describe('AgentTowerService', () => {
           const turnId = 100 + index;
           publishAsMain(
             ix,
-            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: (wakeOrigin) as never } } } }),
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'turn.started',
+                turnId,
+                trigger: 'normal',
+                promptOnly: true,
+                message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } },
+              },
+            }),
           );
           tower.noteProgress();
           publishAsMain(
             ix,
-            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }),
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+            }),
           );
         }
 
         expect(tower.autoWakeState()).toMatchObject({ paused: false, consecutive: 0 });
         await store.send('w1', { to: 'tower', subject: 'clean review', body: 'ready' });
-        publishInbox({ from: 'w1', to: 'tower', subject: 'clean review', messageId: 'after-limit' });
+        publishInbox({
+          from: 'w1',
+          to: 'tower',
+          subject: 'clean review',
+          messageId: 'after-limit',
+        });
         await flushWake();
         const messages = drainWakeMessages();
         expect(messages).toHaveLength(1);
@@ -3440,8 +3521,13 @@ describe('AgentTowerService', () => {
           sessionId: 'session-main',
           spawnedAt: new Date().toISOString(),
         });
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, {
+          handleOf: () => {},
+        } as unknown as IAgentLifecycleService);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
 
@@ -3450,11 +3536,23 @@ describe('AgentTowerService', () => {
           const turnId = 200 + index;
           publishAsMain(
             ix,
-            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: (wakeOrigin) as never } } } }),
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: {
+                type: 'turn.started',
+                turnId,
+                trigger: 'normal',
+                promptOnly: true,
+                message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } },
+              },
+            }),
           );
           publishAsMain(
             ix,
-            new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }),
+            new CoreLoopEvent({
+              agentId: 'main',
+              event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+            }),
           );
         }
 
@@ -3470,7 +3568,9 @@ describe('AgentTowerService', () => {
         await internals.reconcileTick();
         expect(loop.snapshot().hasPendingRequests).toBe(false);
 
-        const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + TOWER_AUTO_WAKE_COOLDOWN_MS + 1_000);
+        const nowSpy = jest
+          .spyOn(Date, 'now')
+          .mockReturnValue(Date.now() + TOWER_AUTO_WAKE_COOLDOWN_MS + 1_000);
         try {
           await internals.reconcileTick();
         } finally {
@@ -3504,8 +3604,13 @@ describe('AgentTowerService', () => {
           sessionId: 'session-main',
           spawnedAt: new Date().toISOString(),
         });
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
-        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, {
+          handleOf: () => {},
+        } as unknown as IAgentLifecycleService);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
         await store.send('w1', { to: 'tower', subject: 'persisted unread review', body: 'clean' });
@@ -3557,7 +3662,12 @@ describe('AgentTowerService', () => {
             worktree: mission.worktree,
             spawnedAt: new Date().toISOString(),
           });
-          await store.updateMission('tower', mission.id, { status: 'active', owner }, { silent: true });
+          await store.updateMission(
+            'tower',
+            mission.id,
+            { status: 'active', owner },
+            { silent: true },
+          );
         }
         await store.updateMission('tower', mPaused!.id, { status: 'paused' }, { silent: true });
         for (const mission of [mReview!, mReviewed!]) {
@@ -3606,7 +3716,10 @@ describe('AgentTowerService', () => {
         await store.send('tower', { to: 'all', subject: 'focus', body: 'stay in scope' });
 
         let idleRevision = 7;
-        const childLoops = new Map<string, { state: 'idle' | 'running'; historyLength: number; revision: number }>([
+        const childLoops = new Map<
+          string,
+          { state: 'idle' | 'running'; historyLength: number; revision: number }
+        >([
           ['agent-w-long', { state: 'running', historyLength: 3, revision: 3 }],
           ['agent-w-idle', { state: 'idle', historyLength: 4, revision: idleRevision }],
           ['agent-w-paused', { state: 'idle', historyLength: 2, revision: 2 }],
@@ -3621,7 +3734,11 @@ describe('AgentTowerService', () => {
                 get: (token: unknown) =>
                   token === IAgentLoopService
                     ? {
-                        snapshot: () => ({ state: record.state, queue: [], hasPendingRequests: false }),
+                        snapshot: () => ({
+                          state: record.state,
+                          queue: [],
+                          hasPendingRequests: false,
+                        }),
                         history: () => Array.from({ length: record.historyLength }),
                         historyRevision: () => record.revision,
                       }
@@ -3630,7 +3747,10 @@ describe('AgentTowerService', () => {
             };
           },
         } as unknown as IAgentLifecycleService);
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
         const internals = tower as unknown as { reconcileTick(): Promise<void> };
@@ -3666,14 +3786,19 @@ describe('AgentTowerService', () => {
         await internals.reconcileTick();
         await settleWake();
         expect(loop.snapshot().hasPendingRequests).toBe(false);
-        await store.ackInbox('tower', (await store.readUnreadInbox('tower', 5)).map((item) => item.messageId));
+        await store.ackInbox(
+          'tower',
+          (await store.readUnreadInbox('tower', 5)).map((item) => item.messageId),
+        );
 
         await internals.reconcileTick();
         await internals.reconcileTick();
         await flushWake();
         const advanced = drainWakeMessages();
         expect(advanced).toHaveLength(1);
-        expect(wakeText(advanced[0]!)).toContain('tower.worker.transcript({agent_id:"agent-w-idle"})');
+        expect(wakeText(advanced[0]!)).toContain(
+          'tower.worker.transcript({agent_id:"agent-w-idle"})',
+        );
         await tower.exit();
       } finally {
         await rm(repo, { recursive: true, force: true });
@@ -3731,20 +3856,30 @@ describe('AgentTowerService', () => {
             worktree: mission.worktree,
             spawnedAt: new Date().toISOString(),
           });
-          await store.updateMission('tower', mission.id, { status: 'active', owner: name }, { silent: true });
+          await store.updateMission(
+            'tower',
+            mission.id,
+            { status: 'active', owner: name },
+            { silent: true },
+          );
         }
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
         const recorded: string[] = [];
         const originalMarkDied = TowerStore.prototype.markAgentDied;
         const markSpy = jest
           .spyOn(TowerStore.prototype, 'markAgentDied')
-          .mockImplementation(async function (this: TowerStore, agentId, status, reason, sessionId) {
-            const entry = await originalMarkDied.call(this, agentId, status, reason, sessionId);
-            recorded.push(agentId);
-            return entry;
-          });
+          .mockImplementation(
+            async function (this: TowerStore, agentId, status, reason, sessionId) {
+              const entry = await originalMarkDied.call(this, agentId, status, reason, sessionId);
+              recorded.push(agentId);
+              return entry;
+            },
+          );
         const deathTask = (name: string, status: 'timed_out' | 'killed', stopReason: string) => ({
           taskId: `task-${name}`,
           kind: 'agent' as const,
@@ -3764,7 +3899,9 @@ describe('AgentTowerService', () => {
               info: deathTask('w-stopped', 'killed', userCancellationReason().message),
             }),
           );
-          await waitForAssertion(() =>{  expect(recorded).toContain('agent-w-stopped'); });
+          await waitForAssertion(() => {
+            expect(recorded).toContain('agent-w-stopped');
+          });
           await settleWake();
           expect(drainWakeMessages()).toHaveLength(0);
 
@@ -3820,7 +3957,12 @@ describe('AgentTowerService', () => {
             worktree: mission.worktree,
             spawnedAt: new Date().toISOString(),
           });
-          await store.updateMission('tower', mission.id, { status: 'active', owner: name }, { silent: true });
+          await store.updateMission(
+            'tower',
+            mission.id,
+            { status: 'active', owner: name },
+            { silent: true },
+          );
         }
         await store.addWorktree(mReview!.worktree, mReview!.branch, 'main');
         const wt = store.abs(join('.tower/worktrees', mReview!.worktree));
@@ -3838,11 +3980,21 @@ describe('AgentTowerService', () => {
           spawnedAt: new Date().toISOString(),
         });
         await store.markAgentDied('agent-w-dead', 'timed_out', 'Timed out', 'session-main');
-        await store.markAgentDied('agent-w-user', 'killed', userCancellationReason().message, 'session-main');
+        await store.markAgentDied(
+          'agent-w-user',
+          'killed',
+          userCancellationReason().message,
+          'session-main',
+        );
         await store.markAgentDied('agent-r-dead', 'failed', 'provider blew up', 'session-main');
 
-        ix.stub(IAgentLifecycleService, { handleOf: () => {} } as unknown as IAgentLifecycleService);
-        ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+        ix.stub(IAgentLifecycleService, {
+          handleOf: () => {},
+        } as unknown as IAgentLifecycleService);
+        ix.stub(ISessionContext, {
+          cwd: repo,
+          sessionId: 'session-main',
+        } as unknown as ISessionContext);
         const tower = ix.get(IAgentTowerService);
         await tower.enter();
         const internals = tower as unknown as { reconcileTick(): Promise<void> };
@@ -4304,7 +4456,22 @@ describe('AgentTowerService', () => {
         wakeTurnIds.push(wakeTurn.id);
         publishAsMain(
           ix,
-          new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
+          new CoreLoopEvent({
+            agentId: 'main',
+            event: {
+              type: 'turn.started',
+              turnId: wakeTurn.id,
+              trigger: 'normal',
+              promptOnly: true,
+              message: {
+                role: 'user',
+                content: [],
+                attributes: {
+                  origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
+                },
+              },
+            },
+          }),
         );
         publishPrompt(`p${String(index + 1)}`, origin);
         await flushEvents();
@@ -4321,7 +4488,20 @@ describe('AgentTowerService', () => {
       const cronTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: cronTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: 'cron' } as never } } } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.started',
+            turnId: cronTurn.id,
+            trigger: 'normal',
+            promptOnly: true,
+            message: {
+              role: 'user',
+              content: [],
+              attributes: { origin: { kind: 'injection', variant: 'cron' } as never },
+            },
+          },
+        }),
       );
       publishPrompt('p1', { kind: 'user' });
       await flushEvents();
@@ -4329,7 +4509,22 @@ describe('AgentTowerService', () => {
       const wakeTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.started',
+            turnId: wakeTurn.id,
+            trigger: 'normal',
+            promptOnly: true,
+            message: {
+              role: 'user',
+              content: [],
+              attributes: {
+                origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
+              },
+            },
+          },
+        }),
       );
       publishPrompt('p2', {
         kind: 'task',
@@ -4356,11 +4551,29 @@ describe('AgentTowerService', () => {
       const wakeTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.started',
+            turnId: wakeTurn.id,
+            trigger: 'normal',
+            promptOnly: true,
+            message: {
+              role: 'user',
+              content: [],
+              attributes: {
+                origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
+              },
+            },
+          },
+        }),
       );
       publishAsMain(
         ix,
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
+        }),
       );
       publishPrompt('p1', { kind: 'user' });
       await settleWake();
@@ -4385,7 +4598,22 @@ describe('AgentTowerService', () => {
       const wakeTurn = loop.startTurn();
       publishAsMain(
         ix,
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: wakeTurn.id, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never } } } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.started',
+            turnId: wakeTurn.id,
+            trigger: 'normal',
+            promptOnly: true,
+            message: {
+              role: 'user',
+              content: [],
+              attributes: {
+                origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
+              },
+            },
+          },
+        }),
       );
       publishPrompt('p1', { kind: 'user' });
       await settleWake();
@@ -4393,9 +4621,22 @@ describe('AgentTowerService', () => {
 
       publishAsMain(
         ix,
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'aborted', reason: 'cancelled' } } }),
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: {
+            type: 'turn.ended',
+            turnId: wakeTurn.id,
+            outcome: { type: 'aborted', reason: 'cancelled' },
+          },
+        }),
       );
-      publishAsMain(ix, new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 99, outcome: { type: 'done' } } }));
+      publishAsMain(
+        ix,
+        new CoreLoopEvent({
+          agentId: 'main',
+          event: { type: 'turn.ended', turnId: 99, outcome: { type: 'done' } },
+        }),
+      );
       await flushWake();
 
       const rearmed = drainWakeMessages();

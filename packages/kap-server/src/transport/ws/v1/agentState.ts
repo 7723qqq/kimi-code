@@ -31,7 +31,10 @@ interface ProfileSnapshot {
 const profileSnapshots = new WeakMap<IAgentScopeHandle, ProfileSnapshot>();
 let lastProfileRevision = 0;
 
-export function readAgentState(handle: IAgentScopeHandle | undefined, running: boolean): AgentState {
+export function readAgentState(
+  handle: IAgentScopeHandle | undefined,
+  running: boolean,
+): AgentState {
   if (handle === undefined) {
     return {
       status: running ? 'running' : 'idle',
@@ -39,6 +42,10 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
       plan_mode: false,
       swarm_mode: false,
       tower_mode: false,
+      plan_mode_available: false,
+      swarm_mode_available: false,
+      tower_mode_available: false,
+      goal_mode_available: false,
     };
   }
   const profile = optionalService(handle, IAgentProfileService);
@@ -68,9 +75,16 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
   return {
     status: running ? 'running' : 'idle',
     compacting: compacting !== null,
-    ...(compacting === null ? {} : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
+    ...(compacting === null
+      ? {}
+      : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
     ...settings,
     profile_revision: profileRevision(handle, JSON.stringify(settings)),
+    plan_mode_available: isMain && toolPolicy?.isToolActive('ExitPlanMode') === true,
+    swarm_mode_available: toolPolicy?.isToolActive('AgentSwarm') === true,
+    tower_mode_available:
+      isMain && optionalService(handle, IAgentTowerService)?.toolsAvailable === true,
+    goal_mode_available: isMain && toolPolicy?.isToolActive('UpdateGoal') === true,
   };
 }
 

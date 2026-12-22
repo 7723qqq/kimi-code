@@ -1,4 +1,3 @@
-
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -93,17 +92,19 @@ describe('toAppEvent session', () => {
   });
 
   it('maps the new session work event envelope', () => {
-    expect(toAppEvent({
-      type: 'event.session.work_changed',
-      event_created_at: '2026-01-01T00:00:00.000Z',
-      session_id: 'sess_1',
-      payload: {
-        busy: true,
-        main_turn_active: true,
-        pending_interaction: 'none',
-        last_turn_reason: 'completed',
-      },
-    } as never)).toEqual({
+    expect(
+      toAppEvent({
+        type: 'event.session.work_changed',
+        event_created_at: '2026-01-01T00:00:00.000Z',
+        session_id: 'sess_1',
+        payload: {
+          busy: true,
+          main_turn_active: true,
+          pending_interaction: 'none',
+          last_turn_reason: 'completed',
+        },
+      } as never),
+    ).toEqual({
       type: 'sessionWorkChanged',
       sessionId: 'sess_1',
       busy: true,
@@ -151,11 +152,16 @@ describe('toAppEvent session', () => {
   });
 
   it('keeps the session host and maps host status events', () => {
-    expect(toAppEvent({ ...frame('updated'), session: { ...frame('updated').session, host_id: 'dev' } }))
-      .toMatchObject({ session: { hostId: 'dev' } });
-    expect(toAppEvent(envelope('event.host.changed', {
-      hosts: [{ id: 'dev', host: 'dev@example.test', status: 'ready' }],
-    }))).toEqual({
+    expect(
+      toAppEvent({ ...frame('updated'), session: { ...frame('updated').session, host_id: 'dev' } }),
+    ).toMatchObject({ session: { hostId: 'dev' } });
+    expect(
+      toAppEvent(
+        envelope('event.host.changed', {
+          hosts: [{ id: 'dev', host: 'dev@example.test', status: 'ready' }],
+        }),
+      ),
+    ).toEqual({
       type: 'hostsChanged',
       hosts: [{ id: 'dev', host: 'dev@example.test', status: 'ready' }],
     });
@@ -169,13 +175,17 @@ describe('toAppEvent envelope frames', () => {
   };
 
   it('maps a host snapshot carried in the payload', () => {
-    expect(toAppEvent(envelope('event.host.changed', {
-      ...base,
-      hosts: [
-        { id: 'dev', host: 'dev@example.test', status: 'ready', remote_version: '2.8.0' },
-        { id: 'off', host: 'off@example.test', status: 'disconnected', connect_error: 'reset' },
-      ],
-    }))).toEqual({
+    expect(
+      toAppEvent(
+        envelope('event.host.changed', {
+          ...base,
+          hosts: [
+            { id: 'dev', host: 'dev@example.test', status: 'ready', remote_version: '2.8.0' },
+            { id: 'off', host: 'off@example.test', status: 'disconnected', connect_error: 'reset' },
+          ],
+        }),
+      ),
+    ).toEqual({
       type: 'hostsChanged',
       hosts: [
         {
@@ -207,16 +217,22 @@ describe('toAppEvent envelope frames', () => {
   });
 
   it('never turns a malformed host frame into an empty snapshot', () => {
-    expect(toAppEvent(envelope('event.host.changed', { ...base }))).toMatchObject({ type: 'unknown' });
+    expect(toAppEvent(envelope('event.host.changed', { ...base }))).toMatchObject({
+      type: 'unknown',
+    });
   });
 
   it('maps a ui preferences change carried in the payload', () => {
-    expect(toAppEvent(envelope('ui_preferences', {
-      ...base,
-      revision: 3,
-      changed: { 'sidebar.pinned_sessions': ['s1'] },
-      client_id: 'web-a',
-    }))).toEqual({
+    expect(
+      toAppEvent(
+        envelope('ui_preferences', {
+          ...base,
+          revision: 3,
+          changed: { 'sidebar.pinned_sessions': ['s1'] },
+          client_id: 'web-a',
+        }),
+      ),
+    ).toEqual({
       type: 'uiPreferencesChanged',
       revision: 3,
       changed: { 'sidebar.pinned_sessions': ['s1'] },
@@ -228,11 +244,20 @@ describe('toAppEvent envelope frames', () => {
   });
 
   it('maps a capability install progress carried in the payload', () => {
-    expect(toAppEvent(envelope('event.capability.changed', {
-      ...base,
-      capability_id: 'notify',
-      install: { running: true, step: 'download', percent: 40, confirmationRequired: 'stop-processes' },
-    }))).toEqual({
+    expect(
+      toAppEvent(
+        envelope('event.capability.changed', {
+          ...base,
+          capability_id: 'notify',
+          install: {
+            running: true,
+            step: 'download',
+            percent: 40,
+            confirmationRequired: 'stop-processes',
+          },
+        }),
+      ),
+    ).toEqual({
       type: 'capabilityChanged',
       capabilityId: 'notify',
       install: {
@@ -247,30 +272,42 @@ describe('toAppEvent envelope frames', () => {
   });
 
   it('maps session lifecycle events that name their session inside the payload', () => {
-    expect(toAppEvent(envelope('event.session.archived', { ...base, sessionId: 'sess_9', workspace_id: 'wd_9' })))
-      .toEqual({ type: 'sessionArchived', sessionId: 'sess_9', workspaceId: 'wd_9' });
-    expect(toAppEvent(envelope('event.session.restored', { ...base, sessionId: 'sess_9' })))
-      .toEqual({ type: 'sessionRestored', sessionId: 'sess_9' });
-    expect(toAppEvent(envelope('event.session.deleted', { ...base, sessionId: 'sess_9', workspace_id: 'wd_9' })))
-      .toEqual({ type: 'sessionDeleted', sessionId: 'sess_9' });
+    expect(
+      toAppEvent(
+        envelope('event.session.archived', { ...base, sessionId: 'sess_9', workspace_id: 'wd_9' }),
+      ),
+    ).toEqual({ type: 'sessionArchived', sessionId: 'sess_9', workspaceId: 'wd_9' });
+    expect(
+      toAppEvent(envelope('event.session.restored', { ...base, sessionId: 'sess_9' })),
+    ).toEqual({ type: 'sessionRestored', sessionId: 'sess_9' });
+    expect(
+      toAppEvent(
+        envelope('event.session.deleted', { ...base, sessionId: 'sess_9', workspace_id: 'wd_9' }),
+      ),
+    ).toEqual({ type: 'sessionDeleted', sessionId: 'sess_9' });
   });
 
   it('maps a created session and keeps it idle when the wire carries no activity', () => {
-    const event = toAppEvent(envelope('event.session.created', {
-      ...base,
-      sessionId: 'sess_9',
-      session: {
-        id: 'sess_9',
-        workspace_id: 'wd_9',
-        cwd: '/work/app',
-        title: 'New',
-        created_at: '2026-01-01T00:00:00.000Z',
-        updated_at: '2026-01-01T00:00:00.000Z',
-        busy: false,
-        archived: false,
-      },
-    }));
-    expect(event).toMatchObject({ type: 'sessionCreated', session: { id: 'sess_9', busy: false, workspaceId: 'wd_9' } });
+    const event = toAppEvent(
+      envelope('event.session.created', {
+        ...base,
+        sessionId: 'sess_9',
+        session: {
+          id: 'sess_9',
+          workspace_id: 'wd_9',
+          cwd: '/work/app',
+          title: 'New',
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+          busy: false,
+          archived: false,
+        },
+      }),
+    );
+    expect(event).toMatchObject({
+      type: 'sessionCreated',
+      session: { id: 'sess_9', busy: false, workspaceId: 'wd_9' },
+    });
   });
 
   it('maps workspace lifecycle events carried in the payload', () => {
@@ -282,32 +319,47 @@ describe('toAppEvent envelope frames', () => {
       additional_dirs: [],
       session_count: 2,
     };
-    expect(toAppEvent(envelope('event.workspace.created', { ...base, workspace })))
-      .toMatchObject({ type: 'workspaceCreated', workspace: { id: 'wm_1', sessionCount: 2 } });
-    expect(toAppEvent(envelope('event.workspace.updated', { ...base, workspace })))
-      .toMatchObject({ type: 'workspaceUpdated', workspace: { id: 'wm_1' } });
-    expect(toAppEvent(envelope('event.workspace.deleted', { ...base, workspace_id: 'wm_1', root: '/srv/app' })))
-      .toEqual({ type: 'workspaceDeleted', workspaceId: 'wm_1', root: '/srv/app' });
+    expect(toAppEvent(envelope('event.workspace.created', { ...base, workspace }))).toMatchObject({
+      type: 'workspaceCreated',
+      workspace: { id: 'wm_1', sessionCount: 2 },
+    });
+    expect(toAppEvent(envelope('event.workspace.updated', { ...base, workspace }))).toMatchObject({
+      type: 'workspaceUpdated',
+      workspace: { id: 'wm_1' },
+    });
+    expect(
+      toAppEvent(
+        envelope('event.workspace.deleted', { ...base, workspace_id: 'wm_1', root: '/srv/app' }),
+      ),
+    ).toEqual({ type: 'workspaceDeleted', workspaceId: 'wm_1', root: '/srv/app' });
   });
 
   it('maps config and model catalog events carried in the payload', () => {
-    expect(toAppEvent(envelope('event.config.changed', {
-      ...base,
-      changedFields: ['providers'],
-      changed_fields: ['providers'],
-      config: { providers: {}, default_provider: 'kimi', default_model: 'k2' },
-    }))).toMatchObject({
+    expect(
+      toAppEvent(
+        envelope('event.config.changed', {
+          ...base,
+          changedFields: ['providers'],
+          changed_fields: ['providers'],
+          config: { providers: {}, default_provider: 'kimi', default_model: 'k2' },
+        }),
+      ),
+    ).toMatchObject({
       type: 'configChanged',
       changedFields: ['providers'],
       config: { defaultProvider: 'kimi', defaultModel: 'k2' },
     });
 
-    expect(toAppEvent(envelope('event.model_catalog.changed', {
-      ...base,
-      changed: [{ provider_id: 'p1', provider_name: 'P1', added: 2, removed: 1 }],
-      unchanged: ['p2'],
-      failed: [{ provider: 'p3', reason: 'boom' }],
-    }))).toEqual({
+    expect(
+      toAppEvent(
+        envelope('event.model_catalog.changed', {
+          ...base,
+          changed: [{ provider_id: 'p1', provider_name: 'P1', added: 2, removed: 1 }],
+          unchanged: ['p2'],
+          failed: [{ provider: 'p3', reason: 'boom' }],
+        }),
+      ),
+    ).toEqual({
       type: 'modelCatalogChanged',
       changed: [{ providerId: 'p1', providerName: 'P1', added: 2, removed: 1 }],
       unchanged: ['p2'],
@@ -316,13 +368,23 @@ describe('toAppEvent envelope frames', () => {
   });
 
   it('maps plugin changes and session meta updates', () => {
-    expect(toAppEvent(envelope('event.plugin.changed', { ...base }))).toEqual({ type: 'pluginsChanged' });
-    expect(toAppEvent(envelope('session.meta.updated', {
-      ...base,
-      sessionId: 'sess_9',
-      title: 'Generated',
-      patch: { title: 'Generated', lastPrompt: 'hello' },
-    }, 'sess_9'))).toEqual({
+    expect(toAppEvent(envelope('event.plugin.changed', { ...base }))).toEqual({
+      type: 'pluginsChanged',
+    });
+    expect(
+      toAppEvent(
+        envelope(
+          'session.meta.updated',
+          {
+            ...base,
+            sessionId: 'sess_9',
+            title: 'Generated',
+            patch: { title: 'Generated', lastPrompt: 'hello' },
+          },
+          'sess_9',
+        ),
+      ),
+    ).toEqual({
       type: 'sessionMetaUpdated',
       sessionId: 'sess_9',
       title: 'Generated',
@@ -331,8 +393,9 @@ describe('toAppEvent envelope frames', () => {
   });
 
   it('leaves an unrecognized event frame unknown', () => {
-    expect(toAppEvent(envelope('event.config.warning', { ...base, warnings: [{ message: 'x' }] })))
-      .toMatchObject({ type: 'unknown' });
+    expect(
+      toAppEvent(envelope('event.config.warning', { ...base, warnings: [{ message: 'x' }] })),
+    ).toMatchObject({ type: 'unknown' });
   });
 });
 
@@ -376,34 +439,36 @@ describe('toAppInteractionEvent', () => {
   });
 
   it('maps a pending question', () => {
-    const event = toAppInteractionEvent(
-      ({
-        type: 'interaction',
-        session_id: 's1',
-        agent_id: 'main',
-        event_created_at: '2026-01-01T00:00:00.000Z',
-        interaction_id: 'q1',
-        kind: 'question',
-        status: 'pending',
-        request: { questions: [{ id: 'q_0', question: 'Pick', options: [{ id: 'o1', label: 'A' }] }] },
-      } satisfies WireInteraction),
-    );
+    const event = toAppInteractionEvent({
+      type: 'interaction',
+      session_id: 's1',
+      agent_id: 'main',
+      event_created_at: '2026-01-01T00:00:00.000Z',
+      interaction_id: 'q1',
+      kind: 'question',
+      status: 'pending',
+      request: {
+        questions: [{ id: 'q_0', question: 'Pick', options: [{ id: 'o1', label: 'A' }] }],
+      },
+    } satisfies WireInteraction);
     expect(event).toMatchObject({
       type: 'questionRequested',
-      question: { questionId: 'q1', agentId: 'main', questions: [{ id: 'q_0', options: [{ id: 'o1', label: 'A' }] }] },
+      question: {
+        questionId: 'q1',
+        agentId: 'main',
+        questions: [{ id: 'q_0', options: [{ id: 'o1', label: 'A' }] }],
+      },
     });
   });
 
   it('maps an ended approval with its outcome and response', () => {
     expect(
-      toAppInteractionEvent(
-        {
-          ...approval,
-          status: 'ended',
-          outcome: 'rejected',
-          response: { decision: 'rejected', feedback: 'no', selected_label: 'Revise' },
-        },
-      ),
+      toAppInteractionEvent({
+        ...approval,
+        status: 'ended',
+        outcome: 'rejected',
+        response: { decision: 'rejected', feedback: 'no', selected_label: 'Revise' },
+      }),
     ).toEqual({
       type: 'interactionEnded',
       sessionId: 's1',
@@ -418,14 +483,16 @@ describe('toAppInteractionEvent', () => {
 
 describe('toAppWorkspace', () => {
   it('preserves the registered kind and additional directories from the wire contract', () => {
-    expect(toAppWorkspace({
-      id: 'wm_1',
-      root: '/a',
-      name: 'A',
-      kind: 'implicit',
-      additional_dirs: ['/b', '/c'],
-      session_count: 2,
-    })).toEqual({
+    expect(
+      toAppWorkspace({
+        id: 'wm_1',
+        root: '/a',
+        name: 'A',
+        kind: 'implicit',
+        additional_dirs: ['/b', '/c'],
+        session_count: 2,
+      }),
+    ).toEqual({
       id: 'wm_1',
       root: '/a',
       name: 'A',
@@ -451,6 +518,10 @@ describe('agent feed frames', () => {
         plan_mode: true,
         swarm_mode: false,
         tower_mode: false,
+        plan_mode_available: false,
+        swarm_mode_available: true,
+        tower_mode_available: false,
+        goal_mode_available: false,
       }),
     ).toEqual({
       status: 'running',
@@ -460,6 +531,10 @@ describe('agent feed frames', () => {
       planMode: true,
       swarmMode: false,
       towerMode: false,
+      planModeAvailable: false,
+      swarmModeAvailable: true,
+      towerModeAvailable: false,
+      goalModeAvailable: false,
     });
   });
 
@@ -475,6 +550,10 @@ describe('agent feed frames', () => {
         plan_mode: false,
         swarm_mode: false,
         tower_mode: false,
+        plan_mode_available: true,
+        swarm_mode_available: true,
+        tower_mode_available: true,
+        goal_mode_available: true,
       }),
     ).toMatchObject({ status: 'running', compacting: true });
   });
@@ -497,7 +576,10 @@ describe('agent feed frames', () => {
         tower_mode_available: true,
         goal_mode_available: true,
       }),
-    ).toMatchObject({ compacting: true, compactingStartedAt: Date.parse('2026-01-01T00:00:00.000Z') });
+    ).toMatchObject({
+      compacting: true,
+      compactingStartedAt: Date.parse('2026-01-01T00:00:00.000Z'),
+    });
   });
 
   it('treats a goal frame without a goal as no goal', () => {
@@ -541,7 +623,13 @@ describe('goal prompt and queue criterion mapping', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
-      { id: 'g2', objective: 'later', completionCriterion: undefined, createdAt: 'x', updatedAt: 'y' },
+      {
+        id: 'g2',
+        objective: 'later',
+        completionCriterion: undefined,
+        createdAt: 'x',
+        updatedAt: 'y',
+      },
     ]);
   });
 });

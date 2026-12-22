@@ -1,10 +1,11 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppSession,
   KimiEventConnection,
   KimiEventHandlers,
   KimiWebApi,
 } from '@moonshot-ai/app-core/api';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 
 beforeAll(async () => {
@@ -159,7 +160,9 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    await vi.waitFor(() =>{  expect(client.planMode.value).toBe(true); });
+    await vi.waitFor(() => {
+      expect(client.planMode.value).toBe(true);
+    });
     expect(client.status.value.permission).toBe('yolo');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
@@ -171,10 +174,117 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    await vi.waitFor(() =>{  expect(client.planMode.value).toBe(false); });
+    await vi.waitFor(() => {
+      expect(client.planMode.value).toBe(false);
+    });
     expect(client.status.value.permission).toBe('manual');
   });
 
+  it('reads mode availability from each session frame and uses global config only for drafts', async () => {
+    vi.stubGlobal('WebSocket', vi.fn());
+    vi.resetModules();
+
+    const connection = makeConnection();
+    const handlersRef: { handlers?: KimiEventHandlers } = {};
+    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
+    Object.assign(
+      clientApiMock,
+      baseApi([session('s_1'), session('s_2')], connection, handlersRef),
+    );
+
+    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { configStore } = await import('../src/stores/config');
+    const { sessionsStore } = await import('../src/stores/sessions');
+    const client = useKimiWebClient();
+    await client.load();
+    await client.selectSession('s_1');
+    await flush();
+
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', {
+      status: 'idle',
+      compacting: false,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+      planModeAvailable: true,
+      swarmModeAvailable: true,
+      towerModeAvailable: true,
+      goalModeAvailable: true,
+    });
+    await vi.waitFor(() => expect(client.planModeAvailable.value).toBe(true));
+
+    configStore().config = {
+      ...configStore().config!,
+      tools: { disabled: ['ExitPlanMode', 'AgentSwarm', 'TowerExec', 'UpdateGoal'] },
+    };
+    expect(client.planModeAvailable.value).toBe(true);
+    expect(client.swarmModeAvailable.value).toBe(true);
+    expect(client.towerModeAvailable.value).toBe(true);
+    expect(client.goalModeAvailable.value).toBe(true);
+
+    await client.selectSession('s_2');
+    handlersRef.handlers?.onAgentState?.('s_2', 'main', {
+      status: 'idle',
+      compacting: false,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+      planModeAvailable: false,
+      swarmModeAvailable: false,
+      towerModeAvailable: false,
+      goalModeAvailable: false,
+    });
+    await vi.waitFor(() => expect(client.planModeAvailable.value).toBe(false));
+    expect(client.swarmModeAvailable.value).toBe(false);
+    expect(client.towerModeAvailable.value).toBe(false);
+    expect(client.goalModeAvailable.value).toBe(false);
+
+    sessionsStore().setActiveSessionId(undefined);
+    expect(client.planModeAvailable.value).toBe(false);
+    expect(client.swarmModeAvailable.value).toBe(false);
+    expect(client.towerModeAvailable.value).toBe(false);
+    expect(client.goalModeAvailable.value).toBe(false);
+  });
+
+  it('falls back to global config when an older server omits mode availability fields', async () => {
+    vi.stubGlobal('WebSocket', vi.fn());
+    vi.resetModules();
+
+    const connection = makeConnection();
+    const handlersRef: { handlers?: KimiEventHandlers } = {};
+    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
+    Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
+
+    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { configStore } = await import('../src/stores/config');
+    const client = useKimiWebClient();
+    await client.load();
+    await client.selectSession('s_1');
+    await flush();
+
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', {
+      status: 'idle',
+      compacting: false,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+    });
+    await flush();
+
+    expect(client.planModeAvailable.value).toBe(true);
+    expect(client.swarmModeAvailable.value).toBe(true);
+    expect(client.towerModeAvailable.value).toBe(true);
+    expect(client.goalModeAvailable.value).toBe(true);
+
+    configStore().config = {
+      ...configStore().config!,
+      tools: { disabled: ['ExitPlanMode', 'TowerExec'] },
+    };
+    expect(client.planModeAvailable.value).toBe(false);
+    expect(client.swarmModeAvailable.value).toBe(true);
+    expect(client.towerModeAvailable.value).toBe(false);
+    expect(client.goalModeAvailable.value).toBe(true);
+  });
 
   it('applies agent and usage frames that arrived before the session row', async () => {
     vi.stubGlobal('WebSocket', class {});
@@ -199,7 +309,10 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    handlersRef.handlers?.onAgentUsage?.('s_2', 'main', { contextTokens: 5000, contextLimit: 200000 });
+    handlersRef.handlers?.onAgentUsage?.('s_2', 'main', {
+      contextTokens: 5000,
+      contextLimit: 200000,
+    });
     sessionsStore().upsertSessionSorted(session('s_2'));
     await flush();
 
@@ -219,7 +332,12 @@ describe('agent state frames', () => {
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
     let releaseWrite!: () => void;
     clientApiMock.updateSession = vi.fn(
-      () => new Promise((resolve) => { releaseWrite = () =>{  resolve(session('s_1')); }; }),
+      () =>
+        new Promise((resolve) => {
+          releaseWrite = () => {
+            resolve(session('s_1'));
+          };
+        }),
     );
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
@@ -270,7 +388,10 @@ describe('agent state frames', () => {
       towerMode: false,
       profileRevision,
     });
-    clientApiMock.updateSession = vi.fn(async () => ({ session: session('s_1'), agent: state('model-2', 2) }));
+    clientApiMock.updateSession = vi.fn(async () => ({
+      session: session('s_1'),
+      agent: state('model-2', 2),
+    }));
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore } = await import('../src/stores/sessions');
@@ -308,7 +429,12 @@ describe('agent state frames', () => {
     await client.selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
-    const state = (status: 'idle' | 'running', model: string, planMode: boolean, profileRevision: number) => ({
+    const state = (
+      status: 'idle' | 'running',
+      model: string,
+      planMode: boolean,
+      profileRevision: number,
+    ) => ({
       status,
       compacting: false,
       model,
@@ -319,7 +445,9 @@ describe('agent state frames', () => {
     });
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('idle', 'model-3', true, 3));
-    await vi.waitFor(() =>{  expect(client.planMode.value).toBe(true); });
+    await vi.waitFor(() => {
+      expect(client.planMode.value).toBe(true);
+    });
     expect(modelOf()).toBe('model-3');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('running', 'model-2', false, 2));
@@ -329,7 +457,9 @@ describe('agent state frames', () => {
     expect(agentStatesStore().running('s_1', 'main')).toBe(true);
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('idle', 'model-4', false, 4));
-    await vi.waitFor(() =>{  expect(client.planMode.value).toBe(false); });
+    await vi.waitFor(() => {
+      expect(client.planMode.value).toBe(false);
+    });
     expect(modelOf()).toBe('model-4');
     expect(agentStatesStore().running('s_1', 'main')).toBe(false);
   });
@@ -382,7 +512,10 @@ describe('agent state frames', () => {
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
-    Object.assign(clientApiMock, baseApi([{ ...session('s_1'), hostId: 'host-1' }], connection, handlersRef));
+    Object.assign(
+      clientApiMock,
+      baseApi([{ ...session('s_1'), hostId: 'host-1' }], connection, handlersRef),
+    );
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore } = await import('../src/stores/sessions');
@@ -436,7 +569,9 @@ describe('agent state frames', () => {
     clientApiMock.updateSession = vi.fn(
       () =>
         new Promise((resolve) => {
-          answerWrite = () =>{  resolve({ session: session('s_1'), agent: state('model-2', 2) }); };
+          answerWrite = () => {
+            resolve({ session: session('s_1'), agent: state('model-2', 2) });
+          };
         }),
     );
 
@@ -476,7 +611,12 @@ describe('agent state frames', () => {
     );
     let releaseWrite!: () => void;
     clientApiMock.updateSession = vi.fn<() => Promise<AppSession>>(
-      () => new Promise((resolve) => { releaseWrite = () => { resolve(created); }; }),
+      () =>
+        new Promise((resolve) => {
+          releaseWrite = () => {
+            resolve(created);
+          };
+        }),
     );
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
@@ -524,7 +664,12 @@ describe('agent state frames', () => {
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
     let failWrite!: () => void;
     clientApiMock.updateSession = vi.fn(
-      () => new Promise((_resolve, reject) => { failWrite = () =>{  reject(new Error('write failed')); }; }),
+      () =>
+        new Promise((_resolve, reject) => {
+          failWrite = () => {
+            reject(new Error('write failed'));
+          };
+        }),
     );
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
@@ -572,7 +717,11 @@ describe('agent state frames', () => {
     await client.selectSession('s_1');
     await flush();
     const frame = { status: 'idle' as const, planMode: false, swarmMode: false, towerMode: false };
-    handlersRef.handlers?.onAgentState?.('s_1', 'main', { ...frame, model: 'model-1', thinking: 'high' });
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', {
+      ...frame,
+      model: 'model-1',
+      thinking: 'high',
+    });
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame);
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
@@ -591,7 +740,8 @@ describe('agent state frames', () => {
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
-    clientApiMock.updateSession = vi.fn()
+    clientApiMock.updateSession = vi
+      .fn()
       .mockRejectedValueOnce(new Error('write failed'))
       .mockResolvedValue(session('s_1'));
 
@@ -622,20 +772,24 @@ describe('agent state frames', () => {
     await client.selectSession('s_1');
     await flush();
 
-    handlersRef.handlers?.onAgentTodos?.('s_1', 'agent-1', [{ title: 'side work', status: 'pending' }]);
+    handlersRef.handlers?.onAgentTodos?.('s_1', 'agent-1', [
+      { title: 'side work', status: 'pending' },
+    ]);
     handlersRef.handlers?.onAgentTodos?.('s_1', 'main', [
       { title: 'write tests', status: 'in_progress' },
       { title: 'ship', status: 'pending' },
     ]);
-    await vi.waitFor(() =>{ 
+    await vi.waitFor(() => {
       expect(client.todos.value).toEqual([
         { title: 'write tests', status: 'in_progress' },
         { title: 'ship', status: 'pending' },
-      ]); },
-    );
+      ]);
+    });
 
     handlersRef.handlers?.onAgentTodos?.('s_1', 'main', []);
-    await vi.waitFor(() =>{  expect(client.todos.value).toEqual([]); });
+    await vi.waitFor(() => {
+      expect(client.todos.value).toEqual([]);
+    });
   });
 
   it('folds context usage into the status bar, including post-compaction drops', async () => {
@@ -655,16 +809,28 @@ describe('agent state frames', () => {
 
     expect(client.status.value.ctxUsed).toBe(0);
 
-    handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 784000, contextLimit: 1000000 });
-    await vi.waitFor(() =>{  expect(client.status.value.ctxUsed).toBe(784000); });
+    handlersRef.handlers?.onAgentUsage?.('s_1', 'main', {
+      contextTokens: 784000,
+      contextLimit: 1000000,
+    });
+    await vi.waitFor(() => {
+      expect(client.status.value.ctxUsed).toBe(784000);
+    });
     expect(client.status.value.ctxMax).toBe(1000000);
 
-    handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 48800, contextLimit: 1000000 });
-    await vi.waitFor(() =>{  expect(client.status.value.ctxUsed).toBe(48800); });
+    handlersRef.handlers?.onAgentUsage?.('s_1', 'main', {
+      contextTokens: 48800,
+      contextLimit: 1000000,
+    });
+    await vi.waitFor(() => {
+      expect(client.status.value.ctxUsed).toBe(48800);
+    });
     expect(client.status.value.ctxMax).toBe(1000000);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 1200 });
-    await vi.waitFor(() =>{  expect(client.status.value.ctxUsed).toBe(1200); });
+    await vi.waitFor(() => {
+      expect(client.status.value.ctxUsed).toBe(1200);
+    });
     expect(client.status.value.ctxMax).toBe(0);
   });
 
@@ -683,8 +849,13 @@ describe('agent state frames', () => {
     await client.selectSession('s_1');
     await flush();
 
-    handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 48000, contextLimit: 1000000 });
-    await vi.waitFor(() =>{  expect(client.status.value.ctxUsed).toBe(48000); });
+    handlersRef.handlers?.onAgentUsage?.('s_1', 'main', {
+      contextTokens: 48000,
+      contextLimit: 1000000,
+    });
+    await vi.waitFor(() => {
+      expect(client.status.value.ctxUsed).toBe(48000);
+    });
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',

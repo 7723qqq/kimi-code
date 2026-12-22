@@ -18,7 +18,6 @@ import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import {
   IAgentEnvironmentBindingSeed,
@@ -26,7 +25,6 @@ import {
 } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
@@ -43,7 +41,6 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentTaskService } from '#/agent/task/task';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import '#/agent/environmentBinding/environmentBindingService';

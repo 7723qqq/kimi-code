@@ -1,6 +1,6 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -27,6 +27,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
+      planModeAvailable: vue.ref(true),
+      swarmModeAvailable: vue.ref(true),
+      towerModeAvailable: vue.ref(true),
+      goalModeAvailable: vue.ref(true),
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
@@ -52,9 +56,15 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { composerSchema, createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import {
+  composerSchema,
+  createComposerSnapshot,
+  textToDoc,
+  type ComposerDocumentSnapshot,
+} from '@moonshot-ai/app-composer/model';
 import { createComposerEditor } from '@moonshot-ai/app-composer/runtime';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+
 import Composer from '../src/composer/Composer.vue';
 
 const LONG_TEXT = '撤回后必须保留的大段输入\n'.repeat(200);
@@ -64,10 +74,13 @@ let composer: InstanceType<typeof Composer>;
 
 function mountComposer(deferSubmitReset = false): void {
   app = createApp({
-    render: () => h(Composer, {
-      ref: (value) => { composer = value as InstanceType<typeof Composer>; },
-      deferSubmitReset,
-    }),
+    render: () =>
+      h(Composer, {
+        ref: (value) => {
+          composer = value as InstanceType<typeof Composer>;
+        },
+        deferSubmitReset,
+      }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
@@ -81,17 +94,26 @@ beforeEach(() => {
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, String(value)); },
-    removeItem: (key: string) => { storage.delete(key); },
+    setItem: (key: string, value: string) => {
+      storage.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      storage.delete(key);
+    },
     clear: () => storage.clear(),
     key: (index: number) => [...storage.keys()][index] ?? null,
-    get length() { return storage.size; },
+    get length() {
+      return storage.size;
+    },
   });
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -139,7 +161,9 @@ describe('undo draft across session switches', () => {
     const submitted = createComposerSnapshot(textToDoc('第一条'), [], []);
     composer.loadForEdit('第一条', submitted);
     await nextTick();
-    host.querySelector('[aria-label="消息输入框"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    host
+      .querySelector('[aria-label="消息输入框"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await nextTick();
 
     composer.loadForEdit('下一条', createComposerSnapshot(textToDoc('下一条'), [], []));
@@ -153,9 +177,25 @@ describe('undo draft across session switches', () => {
   it('keeps browser reference edits made while a deferred dispatch finishes', async () => {
     app?.unmount();
     mountComposer(true);
-    const doc = composerSchema.nodes.doc.create(null, composerSchema.nodes.paragraph.create(null, composerSchema.nodes.browser_reference.create({ refId: 'ref-1', label: 'Page' })));
-    const current = createComposerSnapshot(doc, [], [], { references: [{ id: 'ref-1', captureId: 'cap-1', comment: 'new comment', includeScreenshot: false }], captures: [] });
-    const submitted = { ...current, browserReferences: [{ id: 'ref-1', captureId: 'cap-1', comment: 'old comment', includeScreenshot: true }] };
+    const doc = composerSchema.nodes.doc.create(
+      null,
+      composerSchema.nodes.paragraph.create(
+        null,
+        composerSchema.nodes.browser_reference.create({ refId: 'ref-1', label: 'Page' }),
+      ),
+    );
+    const current = createComposerSnapshot(doc, [], [], {
+      references: [
+        { id: 'ref-1', captureId: 'cap-1', comment: 'new comment', includeScreenshot: false },
+      ],
+      captures: [],
+    });
+    const submitted = {
+      ...current,
+      browserReferences: [
+        { id: 'ref-1', captureId: 'cap-1', comment: 'old comment', includeScreenshot: true },
+      ],
+    };
     composer.loadForEdit('', current);
     await nextTick();
 
@@ -165,30 +205,41 @@ describe('undo draft across session switches', () => {
     expect(inputText()).toContain('Page');
   });
 
-  it.each([null, 'created-session'])('keeps the recalled snapshot when the first session scope is %s', async (firstScope) => {
-    clientState.activeSessionId!.value = firstScope;
-    await nextTick();
-    const snapshot = createComposerSnapshot(textToDoc(LONG_TEXT), [], []);
-    composer.loadForEdit(LONG_TEXT, snapshot);
-    await nextTick();
-    expect(inputText()).toContain('撤回后必须保留的大段输入');
+  it.each([null, 'created-session'])(
+    'keeps the recalled snapshot when the first session scope is %s',
+    async (firstScope) => {
+      clientState.activeSessionId!.value = firstScope;
+      await nextTick();
+      const snapshot = createComposerSnapshot(textToDoc(LONG_TEXT), [], []);
+      composer.loadForEdit(LONG_TEXT, snapshot);
+      await nextTick();
+      expect(inputText()).toContain('撤回后必须保留的大段输入');
 
-    clientState.activeSessionId!.value = 'other-session';
-    await vi.waitFor(() => expect(inputText()).not.toContain('撤回后必须保留的大段输入'));
+      clientState.activeSessionId!.value = 'other-session';
+      await vi.waitFor(() => expect(inputText()).not.toContain('撤回后必须保留的大段输入'));
 
-    clientState.activeSessionId!.value = firstScope;
-    await vi.waitFor(() => expect(inputText()).toContain('撤回后必须保留的大段输入'));
-  });
+      clientState.activeSessionId!.value = firstScope;
+      await vi.waitFor(() => expect(inputText()).toContain('撤回后必须保留的大段输入'));
+    },
+  );
 
   it('keeps the recalled text when undo swaps the docked composer for the empty-session composer', async () => {
     app?.unmount();
     const hasTurns = ref(true);
-    let current: { loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => void } | null = null;
+    let current: {
+      loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => void;
+    } | null = null;
     app = createApp({
-      render: () => h(Composer, {
-        key: hasTurns.value ? 'docked' : 'empty',
-        ref: (value) => { if (value) current = value as { loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => void }; },
-      }),
+      render: () =>
+        h(Composer, {
+          key: hasTurns.value ? 'docked' : 'empty',
+          ref: (value) => {
+            if (value)
+              current = value as {
+                loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => void;
+              };
+          },
+        }),
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     clientState.activeSessionId!.value = 'created-session';
@@ -213,35 +264,40 @@ describe('undo draft across session switches', () => {
     expect(inputText()).toContain('撤回后必须保留的大段输入');
   });
 
-  it.each([null, 'created-session'])('does not restore an older empty editor stash after a programmatic recall in scope %s', async (firstScope) => {
-    const scope = firstScope ?? '__new__';
-    clientState.activeSessionId!.value = firstScope;
-    await nextTick();
-    const staleHost = document.createElement('div');
-    host.append(staleHost);
-    const stale = createComposerEditor(staleHost, {
-      initialText: '',
-      onChange: () => {},
-      handleKeyDown: () => false,
-    });
-    stale.stashState(scope);
-    stale.destroy();
-    staleHost.remove();
+  it.each([null, 'created-session'])(
+    'does not restore an older empty editor stash after a programmatic recall in scope %s',
+    async (firstScope) => {
+      const scope = firstScope ?? '__new__';
+      clientState.activeSessionId!.value = firstScope;
+      await nextTick();
+      const staleHost = document.createElement('div');
+      host.append(staleHost);
+      const stale = createComposerEditor(staleHost, {
+        initialText: '',
+        onChange: () => {},
+        handleKeyDown: () => false,
+      });
+      stale.stashState(scope);
+      stale.destroy();
+      staleHost.remove();
 
-    composer.loadForEdit(LONG_TEXT, createComposerSnapshot(textToDoc(LONG_TEXT), [], []));
-    await nextTick();
+      composer.loadForEdit(LONG_TEXT, createComposerSnapshot(textToDoc(LONG_TEXT), [], []));
+      await nextTick();
 
-    const probeHost = document.createElement('div');
-    host.append(probeHost);
-    const probe = createComposerEditor(probeHost, {
-      initialText: '',
-      onChange: () => {},
-      handleKeyDown: () => false,
-    });
-    expect(probe.restoreState(scope)).toBe(false);
-    expect(probe.getText()).toBe('');
-    expect(localStorage.getItem(`kimi-web.draft-snapshot.${scope}`)).toContain('撤回后必须保留的大段输入');
-    probe.destroy();
-    probeHost.remove();
-  });
+      const probeHost = document.createElement('div');
+      host.append(probeHost);
+      const probe = createComposerEditor(probeHost, {
+        initialText: '',
+        onChange: () => {},
+        handleKeyDown: () => false,
+      });
+      expect(probe.restoreState(scope)).toBe(false);
+      expect(probe.getText()).toBe('');
+      expect(localStorage.getItem(`kimi-web.draft-snapshot.${scope}`)).toContain(
+        '撤回后必须保留的大段输入',
+      );
+      probe.destroy();
+      probeHost.remove();
+    },
+  );
 });

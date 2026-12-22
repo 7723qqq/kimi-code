@@ -1,12 +1,12 @@
+import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import type { ExternalSessionOwner } from '@moonshot-ai/app-core/api';
+import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import type { ExternalSessionOwner } from '@moonshot-ai/app-core/api';
-import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 
 const mockWorkspacesView = ref<WorkspaceView[]>([]);
 const mockActiveWorkspaceId = ref<string | null>(null);
@@ -43,12 +43,18 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
     visibleWorkspace: mockVisibleWorkspace,
-    status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
+    status: ref({
+      cwd: '/work/local',
+      modelId: 'k2',
+      contextUsage: 0,
+      tokenUsage: { input: 0, output: 0 },
+    }),
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
     activeTurnEnd: ref(null),
     planMode: ref(false),
     planArmed: ref(false),
+    goalModeAvailable: ref(false),
     activeExternalOwner: mockExternalOwner,
     externalSessionSyncEnabled: mockExternalSyncEnabled,
     setExternalSessionSyncEnabled: mockSetExternalSyncEnabled,
@@ -95,7 +101,12 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
     Composer: stub,
     ConversationToc: stub,
     KimiCodeWordmark: stub,
-    KimiMascotPeek: { setup: (_: unknown, { expose }: { expose: (api: unknown) => void }) => { expose({ playEntrance: vi.fn() }); return () => null; } },
+    KimiMascotPeek: {
+      setup: (_: unknown, { expose }: { expose: (api: unknown) => void }) => {
+        expose({ playEntrance: vi.fn() });
+        return () => null;
+      },
+    },
     OpenInMenu: stub,
     WorkspaceRecentSessions: stub,
     WorkspaceTrustDialog: stub,
@@ -131,7 +142,10 @@ function trackDocumentListeners() {
   }) as typeof document.addEventListener;
   document.removeEventListener = ((type: string, listener: unknown, options?: unknown) => {
     const index = live.findIndex(
-      (entry) => entry.type === type && entry.listener === listener && entry.capture === captureFlag(options),
+      (entry) =>
+        entry.type === type &&
+        entry.listener === listener &&
+        entry.capture === captureFlag(options),
     );
     if (index !== -1) live.splice(index, 1);
     (originalRemove as (...args: unknown[]) => void)(type, listener, options);
@@ -150,7 +164,14 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   mockWorkspacesView.value = [];
   mockActiveWorkspaceId.value = null;
   mockVisibleWorkspace.value = null;
@@ -177,11 +198,18 @@ function mountPane(component: unknown): void {
   app = createApp({
     render: () =>
       h(component as never, {
-        status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
+        status: {
+          cwd: '/work/local',
+          modelId: 'k2',
+          contextUsage: 0,
+          tokenUsage: { input: 0, output: 0 },
+        },
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
-  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.provide(IconResolverKey, (name: string) => ({
+    render: () => h('svg', { 'data-icon': name }),
+  }));
   app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
   app.provide(SubagentEffortKey, () => undefined);
   app.mount(host);
@@ -223,7 +251,11 @@ describe('ConversationPane document listeners', () => {
   });
 
   it('shows the external session notice in the empty session state and pauses sync from it', async () => {
-    mockExternalOwner.value = { clientIdentity: 'kimi_code_cli', clientDisplayName: 'Kimi Code CLI', pid: 7 };
+    mockExternalOwner.value = {
+      clientIdentity: 'kimi_code_cli',
+      clientDisplayName: 'Kimi Code CLI',
+      pid: 7,
+    };
     mountPane(DesktopConversationPane);
     await nextTick();
 
@@ -236,8 +268,10 @@ describe('ConversationPane document listeners', () => {
     notice?.querySelector<HTMLButtonElement>('.external-sync-notice__action')?.click();
     await nextTick();
     expect(mockSetExternalSyncEnabled).toHaveBeenCalledExactlyOnceWith(false);
-    expect(notice?.querySelector<HTMLButtonElement>('.external-sync-notice__action')?.textContent?.trim()).toBe(
-      '开启同步',
-    );
+    expect(
+      notice
+        ?.querySelector<HTMLButtonElement>('.external-sync-notice__action')
+        ?.textContent?.trim(),
+    ).toBe('开启同步');
   });
 });

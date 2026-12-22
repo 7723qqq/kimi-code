@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, formatSkillSourceLabel, matchRanges, matchSlashItem, normalizeSlashAlias, SKILL_COMMAND_PREFIX, SLASH_COMMAND_ALIASES, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
+
+import {
+  analyzeLeadingSlashCommand,
+  buildSlashItems,
+  filterCommandMatches,
+  formatSkillSourceLabel,
+  matchRanges,
+  matchSlashItem,
+  normalizeSlashAlias,
+  SKILL_COMMAND_PREFIX,
+  SLASH_COMMAND_ALIASES,
+  skillCommandArgs,
+  skillDirectoryName,
+  skillIdentity,
+  skillRefMatches,
+  skillSourceKind,
+  stripSkillPrefix,
+  type SlashCommand,
+} from '../src/lib/slashCommands';
 import { replaceWithSourceMap } from '../src/lib/sourceMappedText';
 
 const passThrough = (item: SlashCommand): string => item.desc;
@@ -83,7 +101,9 @@ describe('analyzeLeadingSlashCommand', () => {
 
   it('rejects a command that a dropped span leaves behind a space, as the submit path does', () => {
     const source = '<<pill>> /new';
-    expect(analyzeLeadingSlashCommand(replaceWithSourceMap(source, [{ start: 0, end: 8 }]))).toBeNull();
+    expect(
+      analyzeLeadingSlashCommand(replaceWithSourceMap(source, [{ start: 0, end: 8 }])),
+    ).toBeNull();
   });
 
   it('maps the command range past a dropped span that abuts it', () => {
@@ -101,7 +121,7 @@ describe('analyzeLeadingSlashCommand', () => {
     expect(analyzeLeadingSlashCommand(mapped)).toBeNull();
   });
 
-  it('reads a bare mode command through the submit path\'s dedicated second trim', () => {
+  it("reads a bare mode command through the submit path's dedicated second trim", () => {
     for (const cmd of ['/plan', '/goal', '/swarm']) {
       const source = `<<pill>> ${cmd}`;
       const mapped = replaceWithSourceMap(source, [{ start: 0, end: 8 }]);
@@ -114,16 +134,22 @@ describe('analyzeLeadingSlashCommand', () => {
 
   it('keeps the mode reading to the bare form only', () => {
     const withArg = '<<pill>> /swarm on';
-    expect(analyzeLeadingSlashCommand(replaceWithSourceMap(withArg, [{ start: 0, end: 8 }]))).toBeNull();
+    expect(
+      analyzeLeadingSlashCommand(replaceWithSourceMap(withArg, [{ start: 0, end: 8 }])),
+    ).toBeNull();
     const notMode = '<<pill>> /compact';
-    expect(analyzeLeadingSlashCommand(replaceWithSourceMap(notMode, [{ start: 0, end: 8 }]))).toBeNull();
+    expect(
+      analyzeLeadingSlashCommand(replaceWithSourceMap(notMode, [{ start: 0, end: 8 }])),
+    ).toBeNull();
   });
 
   it('leaves a flag-gated command undecorated while a plain command still matches', () => {
     expect(analyzeLeadingSlashCommand('/tower')).toBeNull();
     expect(analyzeLeadingSlashCommand('/tower main')).toBeNull();
     expect(analyzeLeadingSlashCommand('/clear')?.item.name).toBe('/clear');
-    expect(analyzeLeadingSlashCommand('/tower', buildSlashItems([], { towerEnabled: true }))?.item.name).toBe('/tower');
+    expect(
+      analyzeLeadingSlashCommand('/tower', buildSlashItems([], { towerEnabled: true }))?.item.name,
+    ).toBe('/tower');
   });
 });
 
@@ -187,15 +213,12 @@ describe('skill grouping', () => {
       { name: '/skill:lark-approval', desc: 'Approval', isSkill: true },
       { name: '/skill:lark-vc', desc: 'Video calls', isSkill: true },
     ];
-    const expected = [
-      '/plan',
-      '/skill:lark-calendar',
-      '/skill:lark-approval',
-      '/skill:lark-vc',
-    ];
+    const expected = ['/plan', '/skill:lark-calendar', '/skill:lark-approval', '/skill:lark-vc'];
 
     expect(filterCommandMatches('/', items, passThrough).map((m) => m.item.name)).toEqual(expected);
-    expect(filterCommandMatches('la', items, passThrough).map((m) => m.item.name)).toEqual(expected);
+    expect(filterCommandMatches('la', items, passThrough).map((m) => m.item.name)).toEqual(
+      expected,
+    );
   });
 });
 
@@ -326,8 +349,18 @@ describe('matchSlashItem', () => {
 
 describe('same-name skill variants', () => {
   const variants = [
-    { name: 'review', description: 'Primary', path: '/work/A/review/SKILL.md', workspaceDir: '/work/A' },
-    { name: 'review', description: 'Secondary', path: '/work/B/review/SKILL.md', workspaceDir: '/work/B' },
+    {
+      name: 'review',
+      description: 'Primary',
+      path: '/work/A/review/SKILL.md',
+      workspaceDir: '/work/A',
+    },
+    {
+      name: 'review',
+      description: 'Secondary',
+      path: '/work/B/review/SKILL.md',
+      workspaceDir: '/work/B',
+    },
   ];
 
   it('keeps duplicate menu entries with distinct selectors and basename labels', () => {
@@ -359,7 +392,12 @@ describe('same-name skill variants', () => {
     const ordered = [
       { ...variants[0], description: 'primary' },
       { ...variants[1], description: 'review' },
-      { name: 'reviewer', description: 'review', path: '/work/C/reviewer/SKILL.md', workspaceDir: '/work/C' },
+      {
+        name: 'reviewer',
+        description: 'review',
+        path: '/work/C/reviewer/SKILL.md',
+        workspaceDir: '/work/C',
+      },
     ];
 
     const matches = filterCommandMatches('revi', buildSlashItems(ordered)).filter(
@@ -375,8 +413,20 @@ describe('same-name skill variants', () => {
 
   it('labels project skills with their folder basename even from a single workspace', () => {
     const items = buildSlashItems([
-      { name: 'review', description: 'Primary', source: 'project', path: '/work/workspace/review/SKILL.md', workspaceDir: '/work/workspace/' },
-      { name: 'deploy', description: 'Deploy', source: 'project', path: '/work/workspace/deploy/SKILL.md', workspaceDir: '/work/workspace' },
+      {
+        name: 'review',
+        description: 'Primary',
+        source: 'project',
+        path: '/work/workspace/review/SKILL.md',
+        workspaceDir: '/work/workspace/',
+      },
+      {
+        name: 'deploy',
+        description: 'Deploy',
+        source: 'project',
+        path: '/work/workspace/deploy/SKILL.md',
+        workspaceDir: '/work/workspace',
+      },
     ]).filter((item) => item.isSkill);
     expect(items.map((item) => item.sourceKind)).toEqual(['project', 'project']);
     expect(items.map((item) => item.workspaceLabel)).toEqual(['workspace', 'workspace']);
@@ -405,7 +455,12 @@ describe('skill source labels', () => {
       { name: 'plugin-skill', description: 'Plugin', source: 'plugin' },
       { name: 'project-skill', description: 'Project', source: 'project' },
     ]).filter((item) => item.isSkill);
-    expect(items.map((item) => item.sourceKind)).toEqual(['global', 'builtin', 'plugin', 'project']);
+    expect(items.map((item) => item.sourceKind)).toEqual([
+      'global',
+      'builtin',
+      'plugin',
+      'project',
+    ]);
   });
 
   it('shows only the folder name for project skills and the localized source for the rest', () => {
@@ -435,16 +490,32 @@ describe('buildSlashItems /tower listing gate', () => {
   });
 
   it('a typed /tower resolves from the decision list (always opted in)', () => {
-    expect(matchSlashItem(buildSlashItems([], { towerEnabled: true }), '/tower')?.name).toBe('/tower');
+    expect(matchSlashItem(buildSlashItems([], { towerEnabled: true }), '/tower')?.name).toBe(
+      '/tower',
+    );
     expect(matchSlashItem(buildSlashItems(), '/tower')).toBeUndefined();
   });
 
+  it.each([
+    { command: '/plan', option: { planEnabled: false } },
+    { command: '/swarm', option: { swarmEnabled: false } },
+    { command: '/goal', option: { goalEnabled: false } },
+  ])(
+    'hides $command from listing and typed-command resolution when disabled',
+    ({ command, option }) => {
+      expect(buildSlashItems([], option).some((item) => item.name === command)).toBe(false);
+      expect(matchSlashItem(buildSlashItems([], option), command)).toBeUndefined();
+      expect(buildSlashItems().some((item) => item.name === command)).toBe(true);
+    },
+  );
 });
 
 describe('skillCommandArgs', () => {
   it('a bare skill command (no args) activates with NO args — not the command itself', () => {
     expect(skillCommandArgs('/update-config', 'update-config', '/update-config')).toBeUndefined();
-    expect(skillCommandArgs('/skill:update-config', 'update-config', '/skill:update-config')).toBeUndefined();
+    expect(
+      skillCommandArgs('/skill:update-config', 'update-config', '/skill:update-config'),
+    ).toBeUndefined();
   });
 
   it('slices the args after a recognized head', () => {
@@ -510,8 +581,12 @@ describe('buildSlashItems — plugin commands and TUI parity commands', () => {
       argHint: 'commands.provider.argHint',
     });
     expect(analyzeLeadingSlashCommand('/model acme/a', items)?.item.name).toBe('/model');
-    expect(analyzeLeadingSlashCommand('/secondary-model acme/a', items)?.item.name).toBe('/secondary-model');
-    expect(analyzeLeadingSlashCommand('/provider refresh acme', items)?.item.name).toBe('/provider');
+    expect(analyzeLeadingSlashCommand('/secondary-model acme/a', items)?.item.name).toBe(
+      '/secondary-model',
+    );
+    expect(analyzeLeadingSlashCommand('/provider refresh acme', items)?.item.name).toBe(
+      '/provider',
+    );
     expect(items.find((i) => i.name === '/undo')).toMatchObject({
       acceptsInput: true,
       argHint: 'commands.undo.argHint',

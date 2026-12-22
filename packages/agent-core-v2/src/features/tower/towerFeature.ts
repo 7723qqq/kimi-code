@@ -1,16 +1,16 @@
 import { ScopeActivation } from '#/_base/di/instantiation';
 import type { ServicesAccessor } from '#/_base/di/instantiation';
-import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
 import { registerFeature } from '#/features/featureRegistry';
 
-import { TOWER_FLAG_ID, TOWER_WORKER_PROFILE } from './tower';
 import { ITowerExecTool } from './sandbox/exec';
 import { TowerExecTool } from './sandbox/execTool';
+import { TOWER_FLAG_ID, TOWER_WORKER_PROFILE } from './tower';
 import { ITowerRateLimitService } from './towerRateLimit';
 import { TowerRateLimitService } from './towerRateLimitService';
 import { TOWER_WORKER_PROFILE_DEF } from './workerProfile';
@@ -18,6 +18,11 @@ import { TOWER_WORKER_PROFILE_DEF } from './workerProfile';
 export const TOWER_TOOL_CONTRIBUTIONS = [
   { id: ITowerExecTool, ctor: TowerExecTool, name: 'TowerExec' },
 ] as const;
+
+export const USER_CONFIGURABLE_TOWER_MODE_TOOLS = TOWER_TOOL_CONTRIBUTIONS.map((tool) => ({
+  name: tool.name,
+  source: 'builtin' as const,
+}));
 
 function isTowerHostAgent(accessor: ServicesAccessor): boolean {
   return (

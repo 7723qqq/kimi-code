@@ -1,17 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { contractDigest, expectContractGolden } from '@moonshot-ai/testkit/contract';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '8d31f8cf15b4cfb52717e02255b18667537b4315e07281bad2b0919921a79c3a' };
+const HOST_CONTRACT = {
+  apiLevel: 1,
+  digest: 'e164bc19312f402fbcb1810f04485b5585333614e828a1458d7acb28be6fcf75',
+};
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',
@@ -30,7 +33,8 @@ const DEBUG_ROUTES = [
 const DEBUG_PATH_PREFIX = '/api/v1/debug/';
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
 
-const schemaFile = (name: string): string => fileURLToPath(new URL(`../schema/${name}`, import.meta.url));
+const schemaFile = (name: string): string =>
+  fileURLToPath(new URL(`../schema/${name}`, import.meta.url));
 
 type ApiDocument = Readonly<Record<string, unknown>>;
 
@@ -74,9 +78,11 @@ describe('KAP API contract', () => {
   });
 
   afterAll(async () => {
-    if (previousRefreshOnStart === undefined) delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'];
+    if (previousRefreshOnStart === undefined)
+      delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'];
     else process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'] = previousRefreshOnStart;
-    if (previousRefreshInterval === undefined) delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'];
+    if (previousRefreshInterval === undefined)
+      delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'];
     else process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'] = previousRefreshInterval;
     try {
       await server?.close();
@@ -108,11 +114,16 @@ describe('KAP API contract', () => {
 
   it('pins the host API level to the reviewed contract', () => {
     const { openapi, asyncapi } = started();
-    expect({ apiLevel: HOST_API_LEVEL, digest: contractDigest(withoutDebugRoutes(openapi), asyncapi) }).toEqual(HOST_CONTRACT);
+    expect({
+      apiLevel: HOST_API_LEVEL,
+      digest: contractDigest(withoutDebugRoutes(openapi), asyncapi),
+    }).toEqual(HOST_CONTRACT);
   });
 
   it('lists the internal debug routes outside the reviewed contract', () => {
-    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual(DEBUG_ROUTES);
+    expect(
+      routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`)),
+    ).toEqual(DEBUG_ROUTES);
   });
 
   it('serves no page at the root', async () => {
@@ -121,13 +132,19 @@ describe('KAP API contract', () => {
   });
 });
 
-async function documentAt(origin: string, headers: Record<string, string>, path: string): Promise<ApiDocument> {
+async function documentAt(
+  origin: string,
+  headers: Record<string, string>,
+  path: string,
+): Promise<ApiDocument> {
   const response = await fetch(`${origin}${path}`, { headers });
   expect(response.status).toBe(200);
   return (await response.json()) as ApiDocument;
 }
 
-function pathsOf(openapi: ApiDocument): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+function pathsOf(
+  openapi: ApiDocument,
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
   return (openapi['paths'] ?? {}) as Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 
@@ -149,4 +166,3 @@ function routesOf(openapi: ApiDocument): string[] {
     )
     .toSorted();
 }
-

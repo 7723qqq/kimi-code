@@ -1,52 +1,127 @@
 <script setup lang="ts">
-import { browserCommandTakesControl, createBrowserCommandGate, prepareBrowserExecution } from './lib/browserExecutionReadiness';
-import { createBrowserUiCommandQueue, createBrowserUiRequestTracker } from './lib/browserUiCommandQueue';
-import { observeBrowserPermissions } from './lib/browserPermissions';
-import { browserApprovalBrowserIds, observeBrowserPageDialogs } from './lib/browserPageDialogs';
-import { watchBrowserControlPresentation } from './lib/browserControlPresentation';
-import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
-import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
-import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
-import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
-import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata, helloWorldRunSubcommand, resolveWorkflowCommand, undoChoicesOf } from '@moonshot-ai/app-client/lib';
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
-import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
-import { armSideChatFocus } from './lib/sideChatFocus';
-import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
-import type { BrowserAnnotationContextRequest } from '../shared/browser-annotation';
-import { useMenuDragRegions } from './composables/useMenuDragRegions';
-import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, watchEffect } from 'vue';
-import { useTerminalActivity } from './composables/useTerminalActivity';
-import { storeToRefs } from 'pinia';
-import { useI18n } from 'vue-i18n';
-import Sidebar from './components/Sidebar.vue';
+import {
+  toast,
+  useKimiWebClient,
+  promptAttachmentToTurnAttachment,
+  turnFileContentFetcher,
+} from '@moonshot-ai/app-client/client';
+import type {
+  ColorScheme,
+  FontScale,
+  PromptAttachment,
+  ChatGateVerdict,
+} from '@moonshot-ai/app-client/client';
+import {
+  useConfirmDialog,
+  usePlugins,
+  useSelectionQuoteBubble,
+  useUpdateStatus,
+  CUSTOM_INSTALL_ROW_ID,
+} from '@moonshot-ai/app-client/composables';
+import { usePageTitle } from '@moonshot-ai/app-client/composables';
+import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
+import { useFilePreview } from '@moonshot-ai/app-client/composables';
+import { usePanelTabs } from '@moonshot-ai/app-client/composables';
+import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import {
+  useAppDialogs,
+  useCliSessionImportNotice,
+  useWorkspaceFolderPicker,
+} from '@moonshot-ai/app-client/composables';
+import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useWorkspaceLoader } from '@moonshot-ai/app-client/composables';
+import {
+  FetchTurnFileContentKey,
+  InsertPathMentionKey,
+  ModelDisplayKey,
+  OpenWithDefaultAppKey,
+  PickPluginPathKey,
+  ResolveSwarmMembersKey,
+  RevealInFolderKey,
+  SelectionContextMenuKey,
+  SessionRatingKey,
+  SubagentEffortKey,
+  registerWorktreeOpener,
+} from '@moonshot-ai/app-client/contracts';
+import { OpenInServiceKey, type OpenInService } from '@moonshot-ai/app-client/contracts';
+import {
+  commandArgumentText,
+  commandPromptContent,
+  composerSnapshotFromMetadata,
+  helloWorldRunSubcommand,
+  resolveWorkflowCommand,
+  undoChoicesOf,
+} from '@moonshot-ai/app-client/lib';
+import {
+  sweepPendingQuotes,
+  captureQuoteSource,
+  PANEL_QUOTE_CONTAINER,
+  type SelectionActionPayload,
+} from '@moonshot-ai/app-client/lib';
+import {
+  createAppViewportVarsWriter,
+  openFileAttachment,
+  restoreSendDraftAtOrigin,
+} from '@moonshot-ai/app-client/lib';
+import {
+  panelApiKey,
+  type PanelApi,
+  type BrowserTabPayload,
+  type BtwTabPayload,
+  type CompactionTabPayload,
+  type FileTabPayload,
+  type PanelLauncherType,
+  type TermTabPayload,
+  type TurnDiffTabPayload,
+  DRAFT_CONTEXT_KEY_PREFIX,
+} from '@moonshot-ai/app-client/panel';
+import {
+  configStore,
+  sessionViewsStore,
+  workspacesStore,
+  modelsStore,
+  notificationsStore,
+  authStore,
+  sessionsStore,
+  warningsStore,
+  filesStore,
+  permissionsStore,
+  enableSessionRating,
+  modelSwitchConfirmStore,
+  effortSwitchStore,
+  hostsStore,
+  uiPreferencesStore,
+} from '@moonshot-ai/app-client/stores';
+import {
+  BrowserFaviconSourceKey,
+  BrowserLiveViewKey,
+  BrowserReceiptReaderKey,
+  ComposerBrowserReferenceHostKey,
+  ComposerNativeMenuHostKey,
+} from '@moonshot-ai/app-components';
 import { ResizeHandle } from '@moonshot-ai/app-components';
-import ConversationPane from './components/chat/ConversationPane.vue';
-import GoalQueueManagerDialog from './components/chat/GoalQueueManagerDialog.vue';
-import StartPermissionDialog from './components/dialogs/StartPermissionDialog.vue';
-import PanelTabs from './components/panel/PanelTabs.vue';
-import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
 import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
-import { HelloWorldStatusDialog, ModelSwitchConfirmDialog, SpecStatusDialog } from '@moonshot-ai/app-components';
-import LoginDialog from './components/dialogs/LoginDialog.vue';
-import UndoSelectorDialog from './components/dialogs/UndoSelectorDialog.vue';
-import WorktreeDialog from './components/dialogs/WorktreeDialog.vue';
-import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
-import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
-import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevokedDialog.vue';
+import {
+  HelloWorldStatusDialog,
+  ModelSwitchConfirmDialog,
+  SpecStatusDialog,
+} from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
-import SettingsDialog from './components/settings/SettingsDialog.vue';
-import UpdateDialog from './components/UpdateDialog.vue';
-import PrPreviewModal from './components/PrPreviewModal.vue';
-import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { CliSessionImportDialog, ConfirmDialogHost, LinkCardHost, PastedTextDialog, WorktreeManageDialogHost, mountLinkCard, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
-import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
-import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
+import {
+  CliSessionImportDialog,
+  ConfirmDialogHost,
+  LinkCardHost,
+  PastedTextDialog,
+  WorktreeManageDialogHost,
+  mountLinkCard,
+  openPastedTextDialog,
+  usePastedTextStats,
+  type CliSessionImportDialogTrack,
+} from '@moonshot-ai/app-components';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import {
   CronDialog,
@@ -58,101 +133,187 @@ import {
   UsageDialog,
 } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
-import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
-import Msys2PromptDialog from './components/dialogs/Msys2PromptDialog.vue';
-import { useMsys2Prompt } from './composables/useMsys2Prompt';
-import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
-import { useSessionBusyLongtasks } from './composables/useSessionBusyLongtasks';
-import type { AppHelloWorldRunItemId, AppHelloWorldStage, SuperAgentSocketConnection } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, logWarn, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
-import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
-import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
-import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
-import { toast, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { configStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, PickPluginPathKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey, registerWorktreeOpener } from '@moonshot-ai/app-client/contracts';
-import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { getKimiWebApi } from './api';
-import { useConfirmDialog, usePlugins, useSelectionQuoteBubble, useUpdateStatus, CUSTOM_INSTALL_ROW_ID } from '@moonshot-ai/app-client/composables';
+import { resolveOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
+import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from '@moonshot-ai/app-client/client';
-import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
-import { usePageTitle } from '@moonshot-ai/app-client/composables';
-import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
-import { useFilePreview } from '@moonshot-ai/app-client/composables';
-import { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
-import { panelLauncherItems } from './lib/panelLauncher';
-import { useIsMobile } from '@moonshot-ai/app-client/composables';
-import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
+import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core';
+import type {
+  AppHelloWorldRunItemId,
+  AppHelloWorldStage,
+  SuperAgentSocketConnection,
+} from '@moonshot-ai/app-core/api';
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
-import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
-import { canPickWorkspaceDirectory, pickNativeDirectory, pickNativeFile, pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
-import type { AppConfig, AppConfigPatch, OAuthRegion, ThinkingLevel } from './api/types';
+import {
+  OpenFileLinkKey,
+  OpenHtmlFileInPanelKey,
+  OpenLocalHtmlFileKey,
+  OpenMarkdownImageKey,
+  OpenSessionLinkKey,
+  OpenSidebarBrowserUrlKey,
+  ResolveImageKey,
+} from '@moonshot-ai/app-core/contracts';
+import {
+  copyTextToClipboard,
+  logWarn,
+  normalizeSlashAlias,
+  SLASH_COMMANDS,
+} from '@moonshot-ai/app-core/lib';
+import {
+  getCredential,
+  initServerAuth,
+  isAbsoluteLocalPath,
+  onAuthRequired,
+  pathRelativeTo,
+  resolveLocalPath,
+} from '@moonshot-ai/app-core/lib';
 import { commitLevel, effectiveThinkingLevel, segmentsFor } from '@moonshot-ai/app-core/lib';
-import { buildSecondaryModelPatch, isPurePreviewFile, modelDisplayName, providerDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
+import {
+  buildSecondaryModelPatch,
+  isPurePreviewFile,
+  modelDisplayName,
+  providerDisplayName,
+  subagentEffortSuffix,
+} from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import {
+  hasCustomTitleBar,
+  hasDesktopBridge,
+  isMacosDesktop,
+  isWindowsDesktop,
+} from '@moonshot-ai/app-core/lib';
+import { selectContentsOf } from '@moonshot-ai/app-core/lib';
+import {
+  openUpgrade,
+  resolveUpgradeRegion,
+  setUpgradeRegionProbe,
+} from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
-import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
-import CustomTitleBar from './components/window/CustomTitleBar.vue';
-import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
+import { storeToRefs } from 'pinia';
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, watchEffect } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+import type { ShortcutActionId } from '../shared/action-ids';
+import { isAppActionId, type AppActionId } from '../shared/action-ids';
+import { createBrowserId } from '../shared/browser';
+import type { BrowserAnnotationContextRequest } from '../shared/browser-annotation';
+import type { BrowserUiCommandRequest, BrowserUiState } from '../shared/browser-automation';
+import type { BrowserSettingsSection } from '../shared/browser-data';
+import type { SessionCreatedSource } from '../shared/track-events';
+import { getKimiWebApi } from './api';
+import type { AppConfig, AppConfigPatch, OAuthRegion, ThinkingLevel } from './api/types';
+import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
+import BrowserOverlayHostConfirm from './components/browser-overlay/BrowserOverlayHostConfirm.vue';
+import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevokedDialog.vue';
+import ConversationPane from './components/chat/ConversationPane.vue';
+import GoalQueueManagerDialog from './components/chat/GoalQueueManagerDialog.vue';
+import LoginDialog from './components/dialogs/LoginDialog.vue';
+import Msys2PromptDialog from './components/dialogs/Msys2PromptDialog.vue';
+import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
+import StartPermissionDialog from './components/dialogs/StartPermissionDialog.vue';
+import UndoSelectorDialog from './components/dialogs/UndoSelectorDialog.vue';
+import WorktreeDialog from './components/dialogs/WorktreeDialog.vue';
+import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
+import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
+import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
+import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
+import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
+import PanelTabs from './components/panel/PanelTabs.vue';
+import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
+import PrPreviewModal from './components/PrPreviewModal.vue';
+import ServerAuthDialog from './components/ServerAuthDialog.vue';
+import SettingsDialog from './components/settings/SettingsDialog.vue';
+import Sidebar from './components/Sidebar.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
 import TerminalPanel from './components/terminal/TerminalPanel.vue';
 import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue';
-import { selectContentsOf } from '@moonshot-ai/app-core/lib';
-import { useFullscreen } from './composables/useFullscreen';
-import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
-import { useLayoutMotion } from './composables/useLayoutMotion';
-import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
+import UpdateDialog from './components/UpdateDialog.vue';
+import CustomTitleBar from './components/window/CustomTitleBar.vue';
+import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
 import { selectAllTerminalIn } from './composables/terminalInstances';
-import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
+import {
+  DesktopFeedbackKey,
+  useDesktopFeedback,
+  type GlobalFeedbackTarget,
+} from './composables/useDesktopFeedback';
+import { useFullscreen } from './composables/useFullscreen';
 import { useJumpList } from './composables/useJumpList';
-import { useVibrancy } from './composables/useVibrancy';
+import { useLayoutMotion } from './composables/useLayoutMotion';
+import { useMenuDragRegions } from './composables/useMenuDragRegions';
+import { useMsys2Prompt } from './composables/useMsys2Prompt';
+import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
+import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
+import { usePrPreview } from './composables/usePrPreview';
 import { useQuitConfirm } from './composables/useQuitConfirm';
+import { useSessionBusyLongtasks } from './composables/useSessionBusyLongtasks';
+import {
+  matchShortcutAction,
+  shortcutTooltip,
+  terminalPassesChordToPty,
+} from './composables/useShortcuts';
+import { useTerminalActivity } from './composables/useTerminalActivity';
+import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
+import { useVibrancy } from './composables/useVibrancy';
+import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
+import { watchBrowserControlPresentation } from './lib/browserControlPresentation';
+import {
+  browserCommandTakesControl,
+  createBrowserCommandGate,
+  prepareBrowserExecution,
+} from './lib/browserExecutionReadiness';
+import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
+import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
+import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
+import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
+import { browserApprovalBrowserIds, observeBrowserPageDialogs } from './lib/browserPageDialogs';
+import { observeBrowserPermissions } from './lib/browserPermissions';
+import { getBrowserReceiptBridge } from './lib/browserReceipts';
+import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
+import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
+import {
+  createBrowserUiCommandQueue,
+  createBrowserUiRequestTracker,
+} from './lib/browserUiCommandQueue';
+import { observeDesktopFailureToasts } from './lib/desktopFailureToasts';
+import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
+import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
+import {
+  createLocalHtmlOpener,
+  createLocalPagesCapability,
+  localHtmlLinkHandler,
+  openFileOrLocalHtml,
+  reportLocalHtmlOpenFailure,
+} from './lib/localHtmlFiles';
 import {
   canUseNativeBrowser,
   getLocalFileBrowserBridge,
   getNativeBrowserAutomationBridge,
   getNativeBrowserBridge,
 } from './lib/nativeBrowser';
-import { createLocalHtmlOpener, createLocalPagesCapability, localHtmlLinkHandler, openFileOrLocalHtml, reportLocalHtmlOpenFailure } from './lib/localHtmlFiles';
-import { observeDesktopFailureToasts } from './lib/desktopFailureToasts';
-import { getBrowserReceiptBridge } from './lib/browserReceipts';
-import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
-import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
-import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
-import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useCliSessionImportNotice, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
-import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useDeviceFs, useWorkspaceLoader } from '@moonshot-ai/app-client/composables';
-import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
   listNativeOpenInApps,
   openInAppIcon,
   openInNativeApp,
 } from './lib/nativeOpenIn';
-import { OpenInServiceKey, type OpenInService } from '@moonshot-ai/app-client/contracts';
-import { resolveOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
-import { track } from './lib/track';
-import { watchStartupMilestones } from './lib/startupMilestones';
-import { openUpgrade, resolveUpgradeRegion, setUpgradeRegionProbe } from '@moonshot-ai/app-core/lib';
+import {
+  canPickWorkspaceDirectory,
+  pickNativeDirectory,
+  pickNativeFile,
+  pickWorkspaceDirectoryWithFallback,
+} from './lib/nativeWorkspacePicker';
+import { panelLauncherItems } from './lib/panelLauncher';
 import { setSessionIntent } from './lib/session-intent';
-import type { SessionCreatedSource } from '../shared/track-events';
-import { isAppActionId, type AppActionId } from '../shared/action-ids';
-import { createBrowserId } from '../shared/browser';
-import type { BrowserUiCommandRequest, BrowserUiState } from '../shared/browser-automation';
-import type { BrowserSettingsSection } from '../shared/browser-data';
+import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
+import { armSideChatFocus } from './lib/sideChatFocus';
+import { watchStartupMilestones } from './lib/startupMilestones';
+import { track } from './lib/track';
+import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
 
 clearEmbeddedServerCredential(window.location.search);
 initServerAuth();
@@ -180,7 +341,9 @@ const browserAnnotationHost = createBrowserAnnotationHost({
   t: (key, values) => t(key, values ?? {}),
   notify: (message) => client.notify({ severity: 'warning', title: message }),
   revealBrowser: (browserId) => {
-    const target = panel.panelTabs.value.find((tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === browserId);
+    const target = panel.panelTabs.value.find(
+      (tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === browserId,
+    );
     if (target === undefined) return false;
     panel.activateTab(target.id);
     return true;
@@ -188,26 +351,72 @@ const browserAnnotationHost = createBrowserAnnotationHost({
 });
 if (browserAnnotationHost !== null) provide(ComposerBrowserReferenceHostKey, browserAnnotationHost);
 const browserReceiptBridge = getBrowserReceiptBridge();
-if (browserReceiptBridge !== null) provide(BrowserReceiptReaderKey, (sessionId, receiptId) => browserReceiptBridge.browserReadReceipt(sessionId, receiptId));
+if (browserReceiptBridge !== null)
+  provide(BrowserReceiptReaderKey, (sessionId, receiptId) =>
+    browserReceiptBridge.browserReadReceipt(sessionId, receiptId),
+  );
 const browserFaviconBridge = getNativeBrowserBridge();
-const browserFavicons = browserFaviconBridge === null ? null : createBrowserFaviconSource(() => browserFaviconBridge.browserGetData());
+const browserFavicons =
+  browserFaviconBridge === null
+    ? null
+    : createBrowserFaviconSource(() => browserFaviconBridge.browserGetData());
 if (browserFavicons !== null) provide(BrowserFaviconSourceKey, browserFavicons);
-const releaseBrowserAnnotationRequest = (window as { kimiDesktop?: { onBrowserAnnotationRequested?: (cb: (request: BrowserAnnotationContextRequest) => void) => () => void } }).kimiDesktop?.onBrowserAnnotationRequested?.((request) => {
-  if (!panel.panelTabs.value.some((tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === request.browserId)) return;
+const releaseBrowserAnnotationRequest = (
+  window as {
+    kimiDesktop?: {
+      onBrowserAnnotationRequested?: (
+        cb: (request: BrowserAnnotationContextRequest) => void,
+      ) => () => void;
+    };
+  }
+).kimiDesktop?.onBrowserAnnotationRequested?.((request) => {
+  if (
+    !panel.panelTabs.value.some(
+      (tab) =>
+        tab.type === 'browser' &&
+        (tab.payload as BrowserTabPayload).browserId === request.browserId,
+    )
+  )
+    return;
   void browserAnnotationHost?.beginPick(request.browserId, request.targetId);
 });
-const releaseBrowserOpenLinkRequest = (window as { kimiDesktop?: { onBrowserOpenLinkRequested?: (cb: (request: { browserId: string; url: string; background?: boolean }) => void) => () => void } }).kimiDesktop?.onBrowserOpenLinkRequested?.((request) => {
+const releaseBrowserOpenLinkRequest = (
+  window as {
+    kimiDesktop?: {
+      onBrowserOpenLinkRequested?: (
+        cb: (request: { browserId: string; url: string; background?: boolean }) => void,
+      ) => () => void;
+    };
+  }
+).kimiDesktop?.onBrowserOpenLinkRequested?.((request) => {
   const bridge = getNativeBrowserBridge();
-  if (bridge) void openBrowserLinkTab(panel, request.browserId, request.url, (id, url) => bridge.browserNavigate(id, url), request.background === true).catch(error => console.error('Could not open browser link', error));
+  if (bridge)
+    void openBrowserLinkTab(
+      panel,
+      request.browserId,
+      request.url,
+      (id, url) => bridge.browserNavigate(id, url),
+      request.background === true,
+    ).catch((error) => console.error('Could not open browser link', error));
 });
 onUnmounted(() => releaseBrowserOpenLinkRequest?.());
-const releaseBrowserCloseRequest = (window as { kimiDesktop?: { onBrowserCloseRequested?: (cb: (browserId: string) => void) => () => void } }).kimiDesktop?.onBrowserCloseRequested?.((browserId) => {
+const releaseBrowserCloseRequest = (
+  window as {
+    kimiDesktop?: { onBrowserCloseRequested?: (cb: (browserId: string) => void) => () => void };
+  }
+).kimiDesktop?.onBrowserCloseRequested?.((browserId) => {
   const owner = panel.browserTabOwner(browserId);
   if (owner) panel.closeSessionBrowserTab(owner.sessionId, owner.tabId);
 });
 onUnmounted(() => releaseBrowserCloseRequest?.());
-watch(() => [client.activeSessionId.value, client.activeWorkspaceId.value], () => browserAnnotationHost?.cancelAll());
-onUnmounted(() => { releaseBrowserAnnotationRequest?.(); browserAnnotationHost?.dispose(); });
+watch(
+  () => [client.activeSessionId.value, client.activeWorkspaceId.value],
+  () => browserAnnotationHost?.cancelAll(),
+);
+onUnmounted(() => {
+  releaseBrowserAnnotationRequest?.();
+  browserAnnotationHost?.dispose();
+});
 provide(ResolveImageKey, client.resolveImageUrl);
 provide(RevealInFolderKey, (path: string) => {
   if (canOpenInNative() && (isMacosDesktop || isWindowsDesktop)) {
@@ -219,7 +428,10 @@ provide(RevealInFolderKey, (path: string) => {
   const absolute = path.startsWith('/') || path.startsWith('\\\\') || /^[a-zA-Z]:[\\/]/.test(path);
   return absolute ? Promise.resolve(false) : client.revealWorkspaceFile(path);
 });
-provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
+provide(
+  OpenWithDefaultAppKey,
+  canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined,
+);
 provide(
   PickPluginPathKey,
   canPickWorkspaceDirectory()
@@ -234,7 +446,8 @@ provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
 });
 provide(
   ResolveSwarmMembersKey,
-  (toolCallId: string): SwarmMember[] => client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
+  (toolCallId: string): SwarmMember[] =>
+    client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
 );
 provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
   modelDisplayName(alias, client.models.value),
@@ -291,11 +504,20 @@ watch(locale, () => {
   void pushEngineLocale();
 });
 onUnmounted(observeDesktopFailureToasts(client.notify, t));
-provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
+provide(
+  FetchTurnFileContentKey,
+  turnFileContentFetcher(() => client.activeSessionId.value || undefined),
+);
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
   subagentEffortSuffix(effort),
 );
-const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
+const {
+  confirm,
+  confirmWithCheckbox,
+  isConfirmOpen,
+  settle: settleConfirm,
+  busy: confirmBusy,
+} = useConfirmDialog();
 
 type StartPermissionKind = 'swarm' | 'hello-world' | 'goal';
 type StartPermissionChoice = 'auto' | 'yolo' | 'manual';
@@ -469,7 +691,7 @@ function togglePinFromHeader(id: string): void {
   client.togglePinSession(id);
 }
 
-  const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
+const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
   const id = client.activeSessionId.value;
   const session = client.sessions.value.find((s) => s.id === id);
   return sessionDisplayStatus({
@@ -545,14 +767,12 @@ async function notifyPluginUpdatesOnce(): Promise<void> {
       notified = {};
     }
     const unseen = candidates.filter((row) => {
-      const targetVersion =
-        row.updateStatus?.displayVersion ?? row.catalogEntry?.version ?? '';
+      const targetVersion = row.updateStatus?.displayVersion ?? row.catalogEntry?.version ?? '';
       return notified[row.id] !== targetVersion;
     });
     if (unseen.length === 0) return;
     for (const row of unseen) {
-      notified[row.id] =
-        row.updateStatus?.displayVersion ?? row.catalogEntry?.version ?? '';
+      notified[row.id] = row.updateStatus?.displayVersion ?? row.catalogEntry?.version ?? '';
     }
     try {
       localStorage.setItem(NOTIFIED_PLUGIN_UPDATES_KEY, JSON.stringify(notified));
@@ -597,8 +817,9 @@ onMounted(() => {
   window.addEventListener('keydown', onShortcutKeydown);
   window.addEventListener('mouseup', onHistoryMouseButton);
   offMenuAction =
-    (window as { kimiDesktop?: { onMenuAction?: (cb: (id: string) => void) => () => void } })
-      .kimiDesktop?.onMenuAction?.((menuId) => {
+    (
+      window as { kimiDesktop?: { onMenuAction?: (cb: (id: string) => void) => () => void } }
+    ).kimiDesktop?.onMenuAction?.((menuId) => {
       if (menuId === 'open-update-dialog') {
         updateTracker.openDialog();
         return;
@@ -606,19 +827,33 @@ onMounted(() => {
       if (menuId === 'close-panel-tab') {
         if (anyOverlayOpen.value) return;
         if (panel.panelVisible.value && panel.activeTabId.value) {
-          if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
+          if (panelTabsRef.value?.requestClose)
+            void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
           else panel.closeTab(panel.activeTabId.value);
-        }
-        else window.close();
+        } else window.close();
         return;
       }
-      if (menuId === 'browser-reload' || menuId === 'browser-new-tab' || menuId === 'browser-focus-address') {
+      if (
+        menuId === 'browser-reload' ||
+        menuId === 'browser-new-tab' ||
+        menuId === 'browser-focus-address'
+      ) {
         if (anyOverlayOpen.value) return;
-        const action = menuId === 'browser-reload' ? 'reload' : menuId === 'browser-new-tab' ? 'new-tab' : 'focus-address';
+        const action =
+          menuId === 'browser-reload'
+            ? 'reload'
+            : menuId === 'browser-new-tab'
+              ? 'new-tab'
+              : 'focus-address';
         void (async () => {
           const handled = await panelTabsRef.value?.browserShortcut(action);
           if (!handled && action === 'reload') window.location.reload();
-        })().catch((error: unknown) => client.notify({ severity: 'warning', title: error instanceof Error ? error.message : String(error) }));
+        })().catch((error: unknown) =>
+          client.notify({
+            severity: 'warning',
+            title: error instanceof Error ? error.message : String(error),
+          }),
+        );
         return;
       }
       if (menuId === 'select-all') {
@@ -669,20 +904,26 @@ onMounted(() => {
       }
       browserUiRequests.accept(request.requestId);
       const receivedAt = Date.now();
-      void enqueueBrowserUiCommand(request.sessionId ?? '', () => handleBrowserAutomationUiRequest(request, receivedAt));
+      void enqueueBrowserUiCommand(request.sessionId ?? '', () =>
+        handleBrowserAutomationUiRequest(request, receivedAt),
+      );
     }) ?? null;
   offScreenshotHotkey =
-    (window as { kimiDesktop?: { onScreenshotHotkey?: (cb: () => void) => () => void } })
-      .kimiDesktop?.onScreenshotHotkey?.(() => {
+    (
+      window as { kimiDesktop?: { onScreenshotHotkey?: (cb: () => void) => () => void } }
+    ).kimiDesktop?.onScreenshotHotkey?.(() => {
       armHotkeyScreenshot();
     }) ?? null;
   offScreenshotHotkeyResult =
-    (window as {
-      kimiDesktop?: {
-        onScreenshotHotkeyResult?: (cb: (result: ScreenshotCaptureBridgeResult) => void) => () => void;
-      };
-    })
-      .kimiDesktop?.onScreenshotHotkeyResult?.((result) => {
+    (
+      window as {
+        kimiDesktop?: {
+          onScreenshotHotkeyResult?: (
+            cb: (result: ScreenshotCaptureBridgeResult) => void,
+          ) => () => void;
+        };
+      }
+    ).kimiDesktop?.onScreenshotHotkeyResult?.((result) => {
       consumeHotkeyScreenshotResult(result);
     }) ?? null;
 });
@@ -777,7 +1018,10 @@ async function openWorkspaceInDefaultApp(): Promise<void> {
   await openInService.open(target, { path: root });
 }
 
-const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', SessionCreatedSource> = {
+const SESSION_INTENT_BY_ACTION_SOURCE: Record<
+  'shortcut' | 'menu' | 'button',
+  SessionCreatedSource
+> = {
   shortcut: 'shortcut',
   menu: 'menu',
   button: 'sidebar',
@@ -816,7 +1060,8 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       break;
     case 'closeSessionView':
       if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
-        if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
+        if (panelTabsRef.value?.requestClose)
+          void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
         else panel.closeTab(panel.activeTabId.value);
         break;
       }
@@ -854,11 +1099,18 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
     case 'nextPanelTab':
     case 'previousPanelTab': {
       const direction = id === 'nextPanelTab' ? 1 : -1;
-      if (document.activeElement instanceof HTMLElement && terminalStore.open.value && document.activeElement.closest('.terminal-panel') && terminalStore.tabs.value.length > 1) {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        terminalStore.open.value &&
+        document.activeElement.closest('.terminal-panel') &&
+        terminalStore.tabs.value.length > 1
+      ) {
         const tabs = terminalStore.tabs.value;
-        const index = tabs.findIndex(tab => tab.id === terminalStore.activeTabId.value);
+        const index = tabs.findIndex((tab) => tab.id === terminalStore.activeTabId.value);
         terminalStore.activateTab(tabs[(index + direction + tabs.length) % tabs.length]!.id);
-        void nextTick(() => document.querySelector<HTMLElement>('.tp-tab.active .tp-tab-main')?.focus());
+        void nextTick(() =>
+          document.querySelector<HTMLElement>('.tp-tab.active .tp-tab-main')?.focus(),
+        );
       } else if (panel.cycleTab(direction)) {
         focusAfterTabClose();
       }
@@ -907,7 +1159,11 @@ function hideWindowFromShortcut(): void {
 
 function selectAllFromMenu(): void {
   const active = document.activeElement;
-  if (active instanceof Element && active.closest('.terminal-host') !== null && selectAllTerminalIn(active)) {
+  if (
+    active instanceof Element &&
+    active.closest('.terminal-host') !== null &&
+    selectAllTerminalIn(active)
+  ) {
     return;
   }
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
@@ -929,7 +1185,11 @@ function undoRedoFromMenu(command: 'undo' | 'redo'): void {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return;
   if (runComposerMenuEdit(active, command)) return;
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active.isContentEditable) {
+  if (
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement ||
+    active.isContentEditable
+  ) {
     document.execCommand(command);
   }
 }
@@ -1001,14 +1261,20 @@ const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
   client,
   sideWidth: sidebarOccupiedWidth,
-  browserPersistence: browserPersistenceBridge === null ? undefined : {
-    load: () => browserPersistenceBridge.browserGetSessions(),
-    save: (sessions) => browserPersistenceBridge.browserSaveSessions(sessions),
-    onError: (error) => console.error('Failed to persist browser tabs', error),
-  },
-  onBrowserSuspended: browserPersistenceBridge === null ? undefined : (tab) => {
-    browserPersistenceBridge.browserSuspend((tab.payload as BrowserTabPayload).browserId);
-  },
+  browserPersistence:
+    browserPersistenceBridge === null
+      ? undefined
+      : {
+          load: () => browserPersistenceBridge.browserGetSessions(),
+          save: (sessions) => browserPersistenceBridge.browserSaveSessions(sessions),
+          onError: (error) => console.error('Failed to persist browser tabs', error),
+        },
+  onBrowserSuspended:
+    browserPersistenceBridge === null
+      ? undefined
+      : (tab) => {
+          browserPersistenceBridge.browserSuspend((tab.payload as BrowserTabPayload).browserId);
+        },
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
   locale,
   onTabRemoved: (tab) => {
@@ -1023,14 +1289,25 @@ const panel = usePanelTabs({
 });
 
 let stopBrowserPermissions: (() => void) | undefined;
-onMounted(() => { stopBrowserPermissions = observeBrowserPermissions(); });
-onUnmounted(() => { stopBrowserPermissions?.(); sessionViews.localApprovalCounts = {}; });
+onMounted(() => {
+  stopBrowserPermissions = observeBrowserPermissions();
+});
+onUnmounted(() => {
+  stopBrowserPermissions?.();
+  sessionViews.localApprovalCounts = {};
+});
 let stopBrowserPageDialogs: (() => void) | undefined;
-onMounted(() => { stopBrowserPageDialogs = observeBrowserPageDialogs(); });
-onUnmounted(() => { stopBrowserPageDialogs?.(); });
+onMounted(() => {
+  stopBrowserPageDialogs = observeBrowserPageDialogs();
+});
+onUnmounted(() => {
+  stopBrowserPageDialogs?.();
+});
 
 const superAgentActive = computed(() =>
-  configStore().experimentalFeatures.some((feature) => feature.id === 'superagent' && feature.active),
+  configStore().experimentalFeatures.some(
+    (feature) => feature.id === 'superagent' && feature.active,
+  ),
 );
 let superAgentWatchSocket: SuperAgentSocketConnection | null = null;
 const notifiedSuperAgentAttentionIds = new Set<string>();
@@ -1080,15 +1357,23 @@ watchEffect(() => {
 watch([activeSessionId, mainView], async ([sessionId, view]) => {
   if (!sessionId || view !== 'chat') return;
   await nextTick();
-  const owner = browserApprovalBrowserIds.value.map(browserId => panel.browserTabOwner(browserId)).find(owner => owner?.sessionId === sessionId);
-  if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
+  const owner = browserApprovalBrowserIds.value
+    .map((browserId) => panel.browserTabOwner(browserId))
+    .find((owner) => owner?.sessionId === sessionId);
+  if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value))
+    panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
 });
 
 function browserAutomationUiState(sessionId: string): BrowserUiState {
   panel.syncBrowserControls(client.getSessionExecutionState);
   const tabs = panel.sessionBrowserTabs(sessionId);
-  const controlled = tabs.find(tab => (tab.payload as BrowserTabPayload).controlled?.status === 'running');
-  const controller = controlled === undefined ? undefined : (controlled.payload as BrowserTabPayload).controlled?.controller;
+  const controlled = tabs.find(
+    (tab) => (tab.payload as BrowserTabPayload).controlled?.status === 'running',
+  );
+  const controller =
+    controlled === undefined
+      ? undefined
+      : (controlled.payload as BrowserTabPayload).controlled?.controller;
   const viewing = sessionId === client.activeSessionId.value;
   const active = panel.activeTab.value;
   return {
@@ -1096,23 +1381,40 @@ function browserAutomationUiState(sessionId: string): BrowserUiState {
     activeTabId: viewing && active?.type === 'browser' ? active.id : null,
     ...(controlled === undefined
       ? { controlledTabId: null, controlledLeaseId: null }
-      : { controlledTabId: controlled.id, controlledLeaseId: (controlled.payload as BrowserTabPayload).controlled!.leaseId }),
+      : {
+          controlledTabId: controlled.id,
+          controlledLeaseId: (controlled.payload as BrowserTabPayload).controlled!.leaseId,
+        }),
     ...(controller === undefined ? {} : { controlledController: controller }),
     turnId: client.getSessionExecutionState(sessionId).turnId,
-    tabs: tabs.map(tab => ({ tabId: tab.id, browserId: (tab.payload as BrowserTabPayload).browserId })),
-    workspaceRoot: client.sessions.value.find(session => session.id === sessionId)?.cwd ?? null,
+    tabs: tabs.map((tab) => ({
+      tabId: tab.id,
+      browserId: (tab.payload as BrowserTabPayload).browserId,
+    })),
+    workspaceRoot: client.sessions.value.find((session) => session.id === sessionId)?.cwd ?? null,
     permissionMode: permissionsStore().forSession(sessionId) ?? 'manual',
   };
 }
 
 const enqueueBrowserUiCommand = createBrowserUiCommandQueue();
 const browserUiRequests = createBrowserUiRequestTracker();
-const sessionResolving = (sessionId: string): boolean => client.getSessionExecutionState(sessionId).resolving === true;
+const sessionResolving = (sessionId: string): boolean =>
+  client.getSessionExecutionState(sessionId).resolving === true;
 const browserCommandGate = createBrowserCommandGate({
-  watchResolving: (sessionId, ended) => watch(() => sessionResolving(sessionId), resolving => { if (!resolving) ended(); }, { flush: 'sync' }),
+  watchResolving: (sessionId, ended) =>
+    watch(
+      () => sessionResolving(sessionId),
+      (resolving) => {
+        if (!resolving) ended();
+      },
+      { flush: 'sync' },
+    ),
 });
 
-async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest, receivedAt: number): Promise<void> {
+async function handleBrowserAutomationUiRequest(
+  request: BrowserUiCommandRequest,
+  receivedAt: number,
+): Promise<void> {
   const bridge = getNativeBrowserAutomationBridge();
   if (bridge === null || !browserUiRequests.isLive(request.requestId)) return;
   let releaseExecution: (() => void) | undefined;
@@ -1120,25 +1422,37 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
     await panel.browserPersistenceReady;
     const { command, sessionId, controller } = request;
     if (sessionId === undefined) throw new Error('Browser request has no session identity.');
-    releaseExecution = await browserCommandGate.enter(command.action, sessionId, {
-      receivedAt,
-      controlled: panel.isBrowserSessionControlled(sessionId),
-      resolving: () => sessionResolving(sessionId),
-      prepare: timeoutMs => prepareBrowserExecution(
-        () => client.retainSessionExecution(sessionId),
-        timeoutMs,
-        remainingMs => client.awaitSessionExecutionState(sessionId, remainingMs),
-      ),
-    }, controller !== undefined);
+    releaseExecution = await browserCommandGate.enter(
+      command.action,
+      sessionId,
+      {
+        receivedAt,
+        controlled: panel.isBrowserSessionControlled(sessionId),
+        resolving: () => sessionResolving(sessionId),
+        prepare: (timeoutMs) =>
+          prepareBrowserExecution(
+            () => client.retainSessionExecution(sessionId),
+            timeoutMs,
+            (remainingMs) => client.awaitSessionExecutionState(sessionId, remainingMs),
+          ),
+      },
+      controller !== undefined,
+    );
     if (!browserUiRequests.isLive(request.requestId)) return;
     panel.syncBrowserControls(client.getSessionExecutionState);
     const execution = client.getSessionExecutionState(sessionId);
     if (controller === undefined && browserCommandTakesControl(command.action)) {
-      if (execution.status !== 'running' || execution.turnId === null) throw new Error('Browser control requires a running turn.');
+      if (execution.status !== 'running' || execution.turnId === null)
+        throw new Error('Browser control requires a running turn.');
     }
     const turnId = controller === undefined ? execution.turnId! : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
-      showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
+      showBrowserTab(
+        panel,
+        sessionId,
+        client.activeSessionId.value,
+        command.action === 'switch_tab' ? command.tabId : undefined,
+      );
       await nextTick();
       await layoutMotion.whenLayoutSettled();
       panelTabsRef.value?.syncActiveBrowserBounds();
@@ -1146,23 +1460,36 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
       const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
       panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
     } else if (command.action !== 'get_state') {
-      const target = panel.sessionBrowserTabs(sessionId).find(tab => tab.id === command.tabId);
+      const target = panel.sessionBrowserTabs(sessionId).find((tab) => tab.id === command.tabId);
       if (target === undefined) throw new Error(`Browser tab "${command.tabId}" does not exist.`);
       if (command.action === 'activate_tab') {
         panel.controlBrowserTab(sessionId, target.id, turnId, controller);
-        await getNativeBrowserBridge()?.getBrowserState((target.payload as BrowserTabPayload).browserId);
-      }
-      else if (command.action === 'release_tab' || command.action === 'close_tab') {
-        const completed = command.action === 'release_tab'
-          ? panel.releaseBrowserTab(sessionId, target.id, command.expectedLeaseId)
-          : panel.closeSessionBrowserTab(sessionId, target.id, command.expectedLeaseId);
-        if (!completed) throw new Error('Browser control changed; request a new operation under the current control.');
+        await getNativeBrowserBridge()?.getBrowserState(
+          (target.payload as BrowserTabPayload).browserId,
+        );
+      } else if (command.action === 'release_tab' || command.action === 'close_tab') {
+        const completed =
+          command.action === 'release_tab'
+            ? panel.releaseBrowserTab(sessionId, target.id, command.expectedLeaseId)
+            : panel.closeSessionBrowserTab(sessionId, target.id, command.expectedLeaseId);
+        if (!completed)
+          throw new Error(
+            'Browser control changed; request a new operation under the current control.',
+          );
       }
     }
     await nextTick();
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: true, state: browserAutomationUiState(sessionId) });
+    bridge.browserAutomationUiRespond({
+      requestId: request.requestId,
+      ok: true,
+      state: browserAutomationUiState(sessionId),
+    });
   } catch (error) {
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
+    bridge.browserAutomationUiRespond({
+      requestId: request.requestId,
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    });
   } finally {
     browserUiRequests.cancel(request.requestId);
     releaseExecution?.();
@@ -1172,43 +1499,74 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
 useTerminalActivity(terminalStore, {
   intervalMs: isWindowsDesktop ? 10_000 : 1500,
   visibleIds: () => [
-    ...(terminalStore.open.value ? terminalStore.tabs.value.map(tab => tab.id) : []),
-    ...(panel.panelVisible.value ? panel.panelTabs.value.flatMap(tab => {
-      if (tab.type !== 'term') return [];
-      const id = (tab.payload as TermTabPayload | undefined)?.ptyId;
-      return id === undefined ? [] : [id];
-    }) : []),
+    ...(terminalStore.open.value ? terminalStore.tabs.value.map((tab) => tab.id) : []),
+    ...(panel.panelVisible.value
+      ? panel.panelTabs.value.flatMap((tab) => {
+          if (tab.type !== 'term') return [];
+          const id = (tab.payload as TermTabPayload | undefined)?.ptyId;
+          return id === undefined ? [] : [id];
+        })
+      : []),
   ],
 });
 
-const btwToggleInFlight = new Map<string, Promise<{ sessionId: string | null; agentId: string | null }>>();
+const btwToggleInFlight = new Map<
+  string,
+  Promise<{ sessionId: string | null; agentId: string | null }>
+>();
 
 watchEffect(() => panel.syncBrowserControls(client.getSessionExecutionState));
-if (getNativeBrowserBridge() !== null) provide(BrowserLiveViewKey, createBrowserLiveView(panel, () => client.activeSessionId.value));
+if (getNativeBrowserBridge() !== null)
+  provide(
+    BrowserLiveViewKey,
+    createBrowserLiveView(panel, () => client.activeSessionId.value),
+  );
 if (browserFavicons !== null) {
   watch(
-    () => browserFaviconSignature(panel.panelTabs.value.flatMap((tab) => tab.type === 'browser'
-      ? [{ id: tab.id, favicon: (tab.payload as BrowserTabPayload).favicon }]
-      : [])),
+    () =>
+      browserFaviconSignature(
+        panel.panelTabs.value.flatMap((tab) =>
+          tab.type === 'browser'
+            ? [{ id: tab.id, favicon: (tab.payload as BrowserTabPayload).favicon }]
+            : [],
+        ),
+      ),
     () => browserFavicons.reload(),
   );
 }
-const browserOutOfView = computed(() => browserControlOutOfView(panel, client.activeSessionId.value));
-const stopBrowserControlPresentation = watchBrowserControlPresentation(() => {
-  const sessions = new Set(panel.controlledBrowserSessions());
-  if (client.activeSessionId.value) sessions.add(client.activeSessionId.value);
-  return [...sessions].flatMap(sessionId => panel.sessionBrowserTabs(sessionId).map(tab => {
-    const payload = tab.payload as BrowserTabPayload;
-    const execution = client.getSessionExecutionState(sessionId);
-    const controller = payload.controlled?.controller;
-    return Object.assign({browserId:payload.browserId,sessionId,turnId:controller===undefined?execution.turnId:String(controller.run.turnId),status:payload.controlled?.status??`idle` as const}, controller===undefined?{}:{controller});
-  }));
-}, t, state => {
-  for (const sessionId of state.sessionIds) {
-    if (panel.controlledBrowserSessions().includes(sessionId)) panel.releaseBrowserMainControl(sessionId);
-  }
-  for (const { sessionId, run } of state.runs) panel.releaseBrowserRun(sessionId, run);
-});
+const browserOutOfView = computed(() =>
+  browserControlOutOfView(panel, client.activeSessionId.value),
+);
+const stopBrowserControlPresentation = watchBrowserControlPresentation(
+  () => {
+    const sessions = new Set(panel.controlledBrowserSessions());
+    if (client.activeSessionId.value) sessions.add(client.activeSessionId.value);
+    return [...sessions].flatMap((sessionId) =>
+      panel.sessionBrowserTabs(sessionId).map((tab) => {
+        const payload = tab.payload as BrowserTabPayload;
+        const execution = client.getSessionExecutionState(sessionId);
+        const controller = payload.controlled?.controller;
+        return Object.assign(
+          {
+            browserId: payload.browserId,
+            sessionId,
+            turnId: controller === undefined ? execution.turnId : String(controller.run.turnId),
+            status: payload.controlled?.status ?? (`idle` as const),
+          },
+          controller === undefined ? {} : { controller },
+        );
+      }),
+    );
+  },
+  t,
+  (state) => {
+    for (const sessionId of state.sessionIds) {
+      if (panel.controlledBrowserSessions().includes(sessionId))
+        panel.releaseBrowserMainControl(sessionId);
+    }
+    for (const { sessionId, run } of state.runs) panel.releaseBrowserRun(sessionId, run);
+  },
+);
 onUnmounted(stopBrowserControlPresentation);
 const browserExecutionLeases = new Map<string, () => void>();
 watchEffect(() => {
@@ -1219,7 +1577,8 @@ watchEffect(() => {
     browserExecutionLeases.delete(sessionId);
   }
   for (const sessionId of sessions) {
-    if (!browserExecutionLeases.has(sessionId)) browserExecutionLeases.set(sessionId, client.retainSessionExecution(sessionId));
+    if (!browserExecutionLeases.has(sessionId))
+      browserExecutionLeases.set(sessionId, client.retainSessionExecution(sessionId));
   }
 });
 onUnmounted(() => {
@@ -1258,26 +1617,28 @@ function toggleBtwPanel(): void {
     btwToggleInFlight.get(contextKey) ??
     (aliasKey !== null ? btwToggleInFlight.get(aliasKey) : undefined);
   if (pending !== undefined) {
-    void pending.then((result) => {
-      const belongsToCurrent =
-        result.agentId !== null &&
-        (result.sessionId === null || result.sessionId === client.activeSessionId.value);
-      if (!belongsToCurrent) {
+    void pending
+      .then((result) => {
+        const belongsToCurrent =
+          result.agentId !== null &&
+          (result.sessionId === null || result.sessionId === client.activeSessionId.value);
+        if (!belongsToCurrent) {
+          sideChatFocus.disarm();
+          return;
+        }
+        if (!sideChatFocus.acted()) {
+          const landed = panel.panelTabs.value.find(
+            (tab) =>
+              tab.type === 'btw' &&
+              (tab.payload as BtwTabPayload | undefined)?.agentId === result.agentId,
+          );
+          if (landed) panel.activateTab(landed.id);
+        }
+        sideChatFocus.focusWhenReady();
+      })
+      .catch(() => {
         sideChatFocus.disarm();
-        return;
-      }
-      if (!sideChatFocus.acted()) {
-        const landed = panel.panelTabs.value.find(
-          (tab) =>
-            tab.type === 'btw' &&
-            (tab.payload as BtwTabPayload | undefined)?.agentId === result.agentId,
-        );
-        if (landed) panel.activateTab(landed.id);
-      }
-      sideChatFocus.focusWhenReady();
-    }).catch(() => {
-      sideChatFocus.disarm();
-    });
+      });
     return;
   }
   const open = panel.openSideChatTab();
@@ -1309,9 +1670,7 @@ function openBtwFromPanel(): Promise<{ sessionId: string | null; agentId: string
   return panel.openSideChatTab();
 }
 
-const panelHasTermTabs = computed(() =>
-  panel.panelTabs.value.some((tab) => tab.type === 'term'),
-);
+const panelHasTermTabs = computed(() => panel.panelTabs.value.some((tab) => tab.type === 'term'));
 
 function focusHandoffAfterReap(reapedActive: boolean, focusWasInside: boolean): void {
   if (!focusWasInside) return;
@@ -1323,7 +1682,10 @@ function focusHandoffAfterReap(reapedActive: boolean, focusWasInside: boolean): 
     if (document.activeElement === document.body) focusAfterTabClose();
   });
 }
-function reapFocusSnapshot(reapedIds: readonly string[]): { reapedActive: boolean; focusWasInside: boolean } {
+function reapFocusSnapshot(reapedIds: readonly string[]): {
+  reapedActive: boolean;
+  focusWasInside: boolean;
+} {
   const panelRoot = panelTabsRef.value?.rootEl ?? null;
   return {
     reapedActive: reapedIds.some((id) => id === panel.activeTabId.value),
@@ -1336,9 +1698,9 @@ const deadBtwTabIds = computed(() =>
     .filter((tab) => tab.type === 'btw' && tab.payload !== undefined)
     .filter((tab) => {
       const payload = tab.payload as BtwTabPayload;
-      return !client.sideChatTargetsOfSession(payload.parentId).some(
-        (target) => target.agentId === payload.agentId,
-      );
+      return !client
+        .sideChatTargetsOfSession(payload.parentId)
+        .some((target) => target.agentId === payload.agentId);
     })
     .map((tab) => tab.id),
 );
@@ -1356,21 +1718,30 @@ function reapPanelTabs(ids: readonly string[]): void {
   focusHandoffAfterReap(snapshot.reapedActive, snapshot.focusWasInside);
 }
 
-
 const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value);
 const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value);
-const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
-  diff: Boolean(client.activeSessionId.value),
-  files: Boolean(client.activeWorkspaceId.value),
-  browser: canOpenBrowserTab.value,
-  term: canOpenTermTab.value,
-  btw: Boolean(client.activeSessionId.value),
-}, t));
-const localPagesCapability = createLocalPagesCapability(() => getLocalFileBrowserBridge()?.browserLocalPagesAllowed() ?? Promise.resolve(false));
+const sessionInfoAvailableTabs = computed(() =>
+  panelLauncherItems(
+    {
+      diff: Boolean(client.activeSessionId.value),
+      files: Boolean(client.activeWorkspaceId.value),
+      browser: canOpenBrowserTab.value,
+      term: canOpenTermTab.value,
+      btw: Boolean(client.activeSessionId.value),
+    },
+    t,
+  ),
+);
+const localPagesCapability = createLocalPagesCapability(
+  () => getLocalFileBrowserBridge()?.browserLocalPagesAllowed() ?? Promise.resolve(false),
+);
 const localHtmlOpener = createLocalHtmlOpener({
   bridge: getLocalFileBrowserBridge(),
   enabled: () => canOpenBrowserTab.value && workspaces.isLocalWorkspace,
-  context: () => ({ sessionId: client.activeSessionId.value, workspaceId: client.activeWorkspaceId.value }),
+  context: () => ({
+    sessionId: client.activeSessionId.value,
+    workspaceId: client.activeWorkspaceId.value,
+  }),
   draftPromotion: () => client.getDraftPromotion(),
   interactionVersion: () => panel.panelInteractionVersion.value,
   openTab: (browserId) => {
@@ -1378,12 +1749,16 @@ const localHtmlOpener = createLocalHtmlOpener({
     panel.openTab('browser', { browserId } satisfies BrowserTabPayload);
   },
   sessionDestroyed: (sessionId) => panel.isSessionDestroyed(sessionId),
-  addToSession: (sessionId, browserId) => { panel.addSessionBrowserTab(sessionId, { browserId }); },
+  addToSession: (sessionId, browserId) => {
+    panel.addSessionBrowserTab(sessionId, { browserId });
+  },
   discard: (browserId) => getNativeBrowserBridge()?.browserClose(browserId),
 });
 
 function openFileTarget(request: FilePreviewRequest): void {
-  openFileOrLocalHtml(request, localHtmlOpener, client.status.value.cwd, (target) => panel.openFilePreview(target));
+  openFileOrLocalHtml(request, localHtmlOpener, client.status.value.cwd, (target) =>
+    panel.openFilePreview(target),
+  );
 }
 
 function openTermTab(): Promise<void> | void {
@@ -1431,37 +1806,57 @@ function openTermTab(): Promise<void> | void {
 
 const restoringTermTab = ref<string | null>(null);
 watch(
-  [panel.panelTabs, terminalStore.bucketsWithTabs, () => client.sessionLoading.value, restoringTermTab],
+  [
+    panel.panelTabs,
+    terminalStore.bucketsWithTabs,
+    () => client.sessionLoading.value,
+    restoringTermTab,
+  ],
   () => {
-    if (!terminalStore.available || client.sessionLoading.value || restoringTermTab.value !== null) return;
+    if (!terminalStore.available || client.sessionLoading.value || restoringTermTab.value !== null)
+      return;
     for (const tab of panel.panelTabs.value) {
       if (tab.type !== 'term') continue;
       const payload = (tab.payload ?? {}) as TermTabPayload;
       if (payload.error || (payload.ptyId && terminalStore.panelTabOf(payload.ptyId))) continue;
       const sessionId = client.activeSessionId.value;
       const workspaceId = client.activeWorkspaceId.value;
-      const stillValid = (): boolean => client.activeSessionId.value === sessionId &&
-        client.activeWorkspaceId.value === workspaceId && panel.panelTabs.value.some(item => item.id === tab.id);
+      const stillValid = (): boolean =>
+        client.activeSessionId.value === sessionId &&
+        client.activeWorkspaceId.value === workspaceId &&
+        panel.panelTabs.value.some((item) => item.id === tab.id);
       restoringTermTab.value = tab.id;
-      void terminalStore.newPanelTab(payload.cwd ?? terminalCwd.value ?? undefined, undefined, { stillValid })
+      void terminalStore
+        .newPanelTab(payload.cwd ?? terminalCwd.value ?? undefined, undefined, { stillValid })
         .then(({ tab: terminal, error }) => {
           if (!stillValid()) {
             if (terminal) terminalStore.closePanelTab(terminal.id);
             return;
           }
-          panel.updateTabPayload(tab.id, terminal
-            ? { ptyId: terminal.id, title: terminal.shell, cwd: terminal.cwd }
-            : { ...payload, ptyId: undefined, error: error ?? t('panel.terminalRestoreFailed') });
-        }).finally(() => { restoringTermTab.value = null; });
+          panel.updateTabPayload(
+            tab.id,
+            terminal
+              ? { ptyId: terminal.id, title: terminal.shell, cwd: terminal.cwd }
+              : { ...payload, ptyId: undefined, error: error ?? t('panel.terminalRestoreFailed') },
+          );
+        })
+        .finally(() => {
+          restoringTermTab.value = null;
+        });
       break;
     }
-  }, { immediate: true },
+  },
+  { immediate: true },
 );
 
 function moveTerminalToPanel(id: string, index: number): void {
   const terminal = terminalStore.moveTabToPanel(id);
   if (terminal === null) return;
-  const tab = panel.openTab('term', { ptyId: terminal.id, title: terminal.shell, cwd: terminal.cwd } satisfies TermTabPayload);
+  const tab = panel.openTab('term', {
+    ptyId: terminal.id,
+    title: terminal.shell,
+    cwd: terminal.cwd,
+  } satisfies TermTabPayload);
   panel.moveTab(tab.id, index);
 }
 
@@ -1474,11 +1869,24 @@ function toggleRightPanel(): void {
   else panel.showPanel();
 }
 
-const rightPanelToggleLabel = computed(() => (panel.panelVisible.value ? t('panel.hide') : t('panel.openPanel')));
-const rightPanelTooltip = computed(() => shortcutTooltip(browserOutOfView.value ? `${t('browser.controlOutOfView')} · ${rightPanelToggleLabel.value}` : rightPanelToggleLabel.value, 'toggleRightPanel'));
+const rightPanelToggleLabel = computed(() =>
+  panel.panelVisible.value ? t('panel.hide') : t('panel.openPanel'),
+);
+const rightPanelTooltip = computed(() =>
+  shortcutTooltip(
+    browserOutOfView.value
+      ? `${t('browser.controlOutOfView')} · ${rightPanelToggleLabel.value}`
+      : rightPanelToggleLabel.value,
+    'toggleRightPanel',
+  ),
+);
 
-const sidebarToggleLabel = computed(() => (sidebarCollapsed.value ? t('sidebar.expandSidebar') : t('sidebar.collapseSidebar')));
-const sidebarToggleTooltip = computed(() => shortcutTooltip(sidebarToggleLabel.value, 'toggleSidebar'));
+const sidebarToggleLabel = computed(() =>
+  sidebarCollapsed.value ? t('sidebar.expandSidebar') : t('sidebar.collapseSidebar'),
+);
+const sidebarToggleTooltip = computed(() =>
+  shortcutTooltip(sidebarToggleLabel.value, 'toggleSidebar'),
+);
 const newChatTooltip = computed(() => shortcutTooltip(t('sidebar.newChat'), 'newSession'));
 
 provide(panelApiKey, {
@@ -1547,7 +1955,9 @@ const pastedTextStats = usePastedTextStats();
 
 onMounted(() => {
   const stop = startMentionTooltip({
-    resolveSkill: (name, path) => client.skills.value.find((s) => s.name === name && (path === undefined || s.path === path)) ?? null,
+    resolveSkill: (name, path) =>
+      client.skills.value.find((s) => s.name === name && (path === undefined || s.path === path)) ??
+      null,
     openPath: (target) => void panel.openFilePreview(target),
     openAttachment: (target) => onAttachmentOpen(target),
     openSkillLabel: () => t('mention.openSkill'),
@@ -1569,7 +1979,10 @@ onMounted(() => {
     resolveAttachmentPreviewUrl: async (target) => {
       const api = getKimiWebApi();
       try {
-        const blob = target.sessionId !== undefined ? await api.getSessionMediaBlob(target.sessionId, target.fileId) : await api.getFileBlob(target.fileId);
+        const blob =
+          target.sessionId !== undefined
+            ? await api.getSessionMediaBlob(target.sessionId, target.fileId)
+            : await api.getFileBlob(target.fileId);
         return URL.createObjectURL(blob);
       } catch {
         return null;
@@ -1611,7 +2024,12 @@ provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
   const cwd = client.status.value.cwd;
   const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
   onOpenMedia({
-    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
+    media: {
+      kind: 'image',
+      url: src,
+      name: alt,
+      path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined,
+    },
     originImg,
   });
 });
@@ -1763,7 +2181,10 @@ function cliImportCountBucket(n: number): '0' | '1-3' | '4-10' | '11-30' | '31+'
   return '31+';
 }
 
-function onCliSessionImportTrack(event: 'opened' | 'completed', payload: CliSessionImportDialogTrack): void {
+function onCliSessionImportTrack(
+  event: 'opened' | 'completed',
+  payload: CliSessionImportDialogTrack,
+): void {
   if (event === 'opened') {
     track('cli_session_import_dialog_opened', {
       source: 'sidebar_menu',
@@ -1808,7 +2229,8 @@ type SubmitPayload = {
   attachments: PromptAttachment[];
   restoreText?: string;
   editText?: string;
-  restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot;
+  restoreEntries?: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
   skills?: { name: string; path?: string }[];
   forceQueue?: boolean;
 };
@@ -1842,7 +2264,13 @@ const desktopFeedback = useDesktopFeedback({
   openHostLogin: (hostId) => hostsStore().openLogin(hostId),
 });
 provide(DesktopFeedbackKey, desktopFeedback);
-watch(desktopFeedback.accountEpoch, () => { feedbackTarget.value = null; }, { flush: 'sync' });
+watch(
+  desktopFeedback.accountEpoch,
+  () => {
+    feedbackTarget.value = null;
+  },
+  { flush: 'sync' },
+);
 
 function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   if (feedbackTarget.value !== null) return;
@@ -1851,10 +2279,11 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
     return;
   }
   desktopFeedback.closePopover(undefined, 'opened_dialog');
-  const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
+  const hasConversation =
+    mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
   feedbackTarget.value = {
     source,
-    sessionId: hasConversation ? activeSessionId.value ?? undefined : undefined,
+    sessionId: hasConversation ? (activeSessionId.value ?? undefined) : undefined,
   };
 }
 const anyOverlayOpen = computed<boolean>(
@@ -1879,13 +2308,25 @@ usePanelExpandedEscape({
   anyOverlayOpen,
   composerPopupOpen: () => conversationPaneRef.value?.composerPopupOpen() === true,
   panel,
-});watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
-  if (!signedIn.value) return;
-  desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
 });
-const selectionContextMenuBridge = (window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }).kimiDesktop;
+watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
+  if (!signedIn.value) return;
+  desktopFeedback.closePopover(
+    undefined,
+    anyOverlayOpen.value
+      ? 'opened_dialog'
+      : mainView.value !== 'chat'
+        ? 'left_chat'
+        : 'switched_session',
+  );
+});
+const selectionContextMenuBridge = (
+  window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }
+).kimiDesktop;
 if (selectionContextMenuBridge?.showSelectionContextMenu !== undefined) {
-  provide(SelectionContextMenuKey, (selectionText) => selectionContextMenuBridge.showSelectionContextMenu?.(selectionText));
+  provide(SelectionContextMenuKey, (selectionText) =>
+    selectionContextMenuBridge.showSelectionContextMenu?.(selectionText),
+  );
 }
 provide(
   SessionRatingKey,
@@ -1901,14 +2342,12 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-watch(
-  initialized,
-  ready => setBrowserSeeThroughCovered(!ready),
-  { immediate: true, flush: 'sync' },
-);
+watch(initialized, (ready) => setBrowserSeeThroughCovered(!ready), {
+  immediate: true,
+  flush: 'sync',
+});
 onUnmounted(() => setBrowserSeeThroughCovered(false));
 const browserOccluded = computed(() => !initialized.value || interruptiveOverlayOpen.value);
-
 
 async function confirmLogout(): Promise<void> {
   await confirm({
@@ -1937,20 +2376,28 @@ async function openBrowserUrlFromSettings(url: string): Promise<void> {
   await panelTabsRef.value?.openBrowserUrl(url);
 }
 
-provide(OpenFileLinkKey, (target, open) => openFileOrLocalHtml(target, localHtmlOpener, client.status.value.cwd, open));
+provide(OpenFileLinkKey, (target, open) =>
+  openFileOrLocalHtml(target, localHtmlOpener, client.status.value.cwd, open),
+);
 const openSessionFromMention = (sessionId: string): void => {
   void client.openSessionLink(sessionId, 'mention');
 };
 provide(OpenSessionLinkKey, () => (sessionMentions.value ? openSessionFromMention : undefined));
-provide(OpenLocalHtmlFileKey, localHtmlLinkHandler(localHtmlOpener, (target) => panel.openFilePreview(target), closeDockWorkPanel));
+provide(
+  OpenLocalHtmlFileKey,
+  localHtmlLinkHandler(
+    localHtmlOpener,
+    (target) => panel.openFilePreview(target),
+    closeDockWorkPanel,
+  ),
+);
 provide(OpenHtmlFileInPanelKey, () => {
   if (!canOpenBrowserTab.value) return;
   localPagesCapability.probe();
   if (!localPagesCapability.allowed.value) return;
   return (target) => {
-    reportLocalHtmlOpenFailure(
-      localHtmlOpener.open(target.path, target.urlSuffix),
-      () => warningsStore().pushWarning({ severity: 'error', title: t('filePreview.openFailed') }),
+    reportLocalHtmlOpenFailure(localHtmlOpener.open(target.path, target.urlSuffix), () =>
+      warningsStore().pushWarning({ severity: 'error', title: t('filePreview.openFailed') }),
     );
   };
 });
@@ -1962,9 +2409,22 @@ provide(OpenSidebarBrowserUrlKey, () => {
   };
 });
 
-function onAttachmentOpen(target: { url: string; fileId?: string; name: string; mediaType?: string; kind?: string; sessionId?: string }): void {
+function onAttachmentOpen(target: {
+  url: string;
+  fileId?: string;
+  name: string;
+  mediaType?: string;
+  kind?: string;
+  sessionId?: string;
+}): void {
   if (target.kind === 'image' || target.kind === 'video') {
-    const media = { kind: target.kind, url: target.url, name: target.name, fileId: target.fileId, sessionId: target.sessionId } as ToolMedia;
+    const media = {
+      kind: target.kind,
+      url: target.url,
+      name: target.name,
+      fileId: target.fileId,
+      sessionId: target.sessionId,
+    } as ToolMedia;
     const gallery = collectTurnAttachmentImages(client.turns.value, (turn) => {
       const snapshot = composerSnapshotFromMetadata(turn.clientMetadata);
       return new Set(
@@ -1975,7 +2435,9 @@ function onAttachmentOpen(target: { url: string; fileId?: string; name: string; 
     });
     const inGallery = gallery.some(
       (item) =>
-        (media.fileId !== undefined && item.fileId === media.fileId && item.sessionId === media.sessionId) ||
+        (media.fileId !== undefined &&
+          item.fileId === media.fileId &&
+          item.sessionId === media.sessionId) ||
         (media.url !== '' && item.url === media.url),
     );
     onOpenMedia({ media, images: inGallery ? gallery : undefined });
@@ -2043,7 +2505,9 @@ async function handleGetOAuthRegion() {
 const hostLoginId = computed(() => hostsStore().loginHostId);
 const hostLoginTitle = computed(() => {
   const hostId = hostLoginId.value;
-  return hostId === null ? undefined : t('login.hostTitle', { name: hostsStore().hostLabel(hostId, t) });
+  return hostId === null
+    ? undefined
+    : t('login.hostTitle', { name: hostsStore().hostLabel(hostId, t) });
 });
 
 async function handleWizardLoginSuccess(): Promise<void> {
@@ -2062,7 +2526,12 @@ async function handleEditMessage(payload: {
   const result = await client.undo(payload.turnId);
   if (result === null) return;
   await nextTick();
-  conversationPaneRef.value?.loadComposerForEdit(payload.text, payload.attachments, undefined, payload.snapshot);
+  conversationPaneRef.value?.loadComposerForEdit(
+    payload.text,
+    payload.attachments,
+    undefined,
+    payload.snapshot,
+  );
   conversationPaneRef.value?.notifyUndone();
 }
 
@@ -2104,24 +2573,40 @@ async function handleInterrupt(): Promise<void> {
   await client.abortCurrentPrompt();
 }
 
-const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
+const pendingQuoteInserts = ref<
+  Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>
+>([]);
 watch(
-  () => [client.activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false] as const,
+  () =>
+    [
+      client.activeSessionId.value,
+      conversationPaneRef.value?.hasInsertableComposer() ?? false,
+    ] as const,
   ([sid, ready]) => {
     if (pendingQuoteInserts.value.length === 0) return;
     pendingQuoteInserts.value = sweepPendingQuotes(pendingQuoteInserts.value, sid, (item) => {
       if (!ready) return false;
-      return conversationPaneRef.value?.insertComposerQuote(item.quote, item.comment, item.source) === true;
+      return (
+        conversationPaneRef.value?.insertComposerQuote(item.quote, item.comment, item.source) ===
+        true
+      );
     });
   },
 );
 
 function handleQuoteAction(payload: SelectionActionPayload, quoteSource?: string): void {
   const comment = payload.action === 'comment' ? payload.comment : undefined;
-  if (conversationPaneRef.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true) {
+  if (
+    conversationPaneRef.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true
+  ) {
     pendingQuoteInserts.value = [
       ...pendingQuoteInserts.value,
-      { quote: payload.quote, comment, source: quoteSource, sessionId: client.activeSessionId.value },
+      {
+        quote: payload.quote,
+        comment,
+        source: quoteSource,
+        sessionId: client.activeSessionId.value,
+      },
     ];
   }
 }
@@ -2137,10 +2622,17 @@ let screenshotInFlight = false;
 let awaitingHotkeyScreenshotResult = false;
 let hotkeyScreenshotTargetSessionId: string | undefined;
 let lastConsumedScreenshotCaptureId: string | undefined;
-const pendingScreenshotInserts = ref<Array<{ file: File; comment: string; sessionId: string | undefined }>>([]);
+const pendingScreenshotInserts = ref<
+  Array<{ file: File; comment: string; sessionId: string | undefined }>
+>([]);
 
 watch(
-  () => [client.activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false, client.sessions.value.map((session) => session.id).join('\n')] as const,
+  () =>
+    [
+      client.activeSessionId.value,
+      conversationPaneRef.value?.hasInsertableComposer() ?? false,
+      client.sessions.value.map((session) => session.id).join('\n'),
+    ] as const,
   ([sid, ready, sessionIds]) => {
     if (pendingScreenshotInserts.value.length === 0) return;
     const known = new Set(sessionIds.split('\n').filter(Boolean));
@@ -2154,24 +2646,38 @@ watch(
         remaining.push(item);
         continue;
       }
-      if (conversationPaneRef.value?.insertScreenshotAnnotation(item.file, item.comment) !== true) remaining.push(item);
+      if (conversationPaneRef.value?.insertScreenshotAnnotation(item.file, item.comment) !== true)
+        remaining.push(item);
     }
     pendingScreenshotInserts.value = remaining;
   },
 );
 
-function consumeScreenshotResult(result: ScreenshotCaptureBridgeResult, targetSessionId: string | undefined): void {
-  const captureId = result.status === 'ok' ? result.captureId : result.status === 'error' ? result.captureId : undefined;
-  if (captureId !== undefined && captureId !== '' && captureId === lastConsumedScreenshotCaptureId) return;
+function consumeScreenshotResult(
+  result: ScreenshotCaptureBridgeResult,
+  targetSessionId: string | undefined,
+): void {
+  const captureId =
+    result.status === 'ok'
+      ? result.captureId
+      : result.status === 'error'
+        ? result.captureId
+        : undefined;
+  if (captureId !== undefined && captureId !== '' && captureId === lastConsumedScreenshotCaptureId)
+    return;
   if (captureId !== undefined && captureId !== '') lastConsumedScreenshotCaptureId = captureId;
   if (result.status === 'ok') {
     const bytes = new Uint8Array(result.pngBytes.byteLength);
     bytes.set(result.pngBytes);
     const file = new File([bytes.buffer], `screenshot-${Date.now()}.png`, { type: 'image/png' });
     const comment = result.comment.trim();
-    const canInsertNow = targetSessionId === client.activeSessionId.value
-      && conversationPaneRef.value?.hasInsertableComposer() === true;
-    if (!canInsertNow || conversationPaneRef.value?.insertScreenshotAnnotation(file, comment) !== true) {
+    const canInsertNow =
+      targetSessionId === client.activeSessionId.value &&
+      conversationPaneRef.value?.hasInsertableComposer() === true;
+    if (
+      !canInsertNow ||
+      conversationPaneRef.value?.insertScreenshotAnnotation(file, comment) !== true
+    ) {
       pendingScreenshotInserts.value = [
         ...pendingScreenshotInserts.value,
         { file, comment, sessionId: targetSessionId },
@@ -2251,18 +2757,36 @@ function toEditableAttachments(atts: PromptAttachment[]): TurnAttachment[] {
   return atts.map((a) => promptAttachmentToTurnAttachment(api, a));
 }
 
-async function actOnGateVerdict(verdict: ChatGateVerdict, restore?: () => void, targetSid?: string): Promise<void> {
+async function actOnGateVerdict(
+  verdict: ChatGateVerdict,
+  restore?: () => void,
+  targetSid?: string,
+): Promise<void> {
   if (verdict === 'ok') return;
   const copy =
     verdict === 'login'
-      ? { title: t('login.requiredTitle'), message: t('login.requiredMessage'), confirmLabel: t('login.goToLogin') }
+      ? {
+          title: t('login.requiredTitle'),
+          message: t('login.requiredMessage'),
+          confirmLabel: t('login.goToLogin'),
+        }
       : verdict === 'upgrade'
-        ? { title: t('login.upgradeRequiredTitle'), message: t('login.upgradeRequiredMessage'), confirmLabel: t('login.upgradeNow') }
+        ? {
+            title: t('login.upgradeRequiredTitle'),
+            message: t('login.upgradeRequiredMessage'),
+            confirmLabel: t('login.upgradeNow'),
+          }
         : verdict === 'pick-model'
-          ? { title: t('login.pickModelTitle'), message: t('login.pickModelMessage'), confirmLabel: t('login.pickModelAction') }
+          ? {
+              title: t('login.pickModelTitle'),
+              message: t('login.pickModelMessage'),
+              confirmLabel: t('login.pickModelAction'),
+            }
           : {
               title: t('login.configureModelsTitle'),
-              message: signedIn.value ? t('login.configureModelsMessage') : t('login.configureModelsGenericMessage'),
+              message: signedIn.value
+                ? t('login.configureModelsMessage')
+                : t('login.configureModelsGenericMessage'),
               confirmLabel: t('login.configureModelsAction'),
             };
   const confirmed = await confirm({ ...copy, variant: 'primary' });
@@ -2281,21 +2805,40 @@ watch([client.sendFailureVerdict, isConfirmOpen], ([payload, confirmOpen]) => {
   void actOnGateVerdict(payload.verdict, undefined, payload.sessionId);
 });
 
-async function passAuthGate(text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
+async function passAuthGate(
+  text: string,
+  attachments: PromptAttachment[],
+  restoreText?: string,
+  restoreEntries?: AttachmentEntry[],
+  snapshot?: ComposerDocumentSnapshot,
+  preserveDraft = false,
+): Promise<boolean> {
   const originSid = client.activeSessionId.value ?? undefined;
   const verdict = await client.ensureChatReady();
   if (verdict === 'ok') return true;
   if (verdict === 'server-auth-required') {
-    if (!preserveDraft) restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
+    if (!preserveDraft)
+      restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
     return false;
   }
-  await actOnGateVerdict(verdict, preserveDraft ? undefined : () =>
-    restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot),
+  await actOnGateVerdict(
+    verdict,
+    preserveDraft
+      ? undefined
+      : () =>
+          restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot),
   );
   return false;
 }
 
-async function passWorkspaceGateForCommand(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
+async function passWorkspaceGateForCommand(
+  text: string,
+  attachments: PromptAttachment[] = [],
+  restoreText?: string,
+  restoreEntries?: AttachmentEntry[],
+  snapshot?: ComposerDocumentSnapshot,
+  preserveDraft = false,
+): Promise<boolean> {
   if (client.activeSessionId.value || client.activeWorkspaceId.value) return true;
   const pick = await confirm({
     title: t('workspace.requiredTitle'),
@@ -2304,23 +2847,64 @@ async function passWorkspaceGateForCommand(text: string, attachments: PromptAtta
     variant: 'primary',
   });
   if (!preserveDraft) {
-    conversationPaneRef.value?.loadComposerForEdit(restoreText ?? text, toEditableAttachments(attachments), restoreEntries, snapshot);
+    conversationPaneRef.value?.loadComposerForEdit(
+      restoreText ?? text,
+      toEditableAttachments(attachments),
+      restoreEntries,
+      snapshot,
+    );
   }
   if (pick) requestWorkspaceDialog();
   return false;
 }
 
-async function passCommandGates(text: string, attachments: PromptAttachment[] = [], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
+async function passCommandGates(
+  text: string,
+  attachments: PromptAttachment[] = [],
+  restoreText?: string,
+  restoreEntries?: AttachmentEntry[],
+  snapshot?: ComposerDocumentSnapshot,
+  preserveDraft = false,
+): Promise<boolean> {
   const originSid = client.activeSessionId.value;
   const originWsId = client.activeWorkspaceId.value;
-  if (!(await passAuthGate(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))) return false;
-  if (!(await passWorkspaceGateForCommand(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))) return false;
+  if (
+    !(await passAuthGate(text, attachments, restoreText, restoreEntries, snapshot, preserveDraft))
+  )
+    return false;
+  if (
+    !(await passWorkspaceGateForCommand(
+      text,
+      attachments,
+      restoreText,
+      restoreEntries,
+      snapshot,
+      preserveDraft,
+    ))
+  )
+    return false;
   if (client.activeSessionId.value !== originSid || client.activeWorkspaceId.value !== originWsId) {
-    if (!preserveDraft) restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
+    if (!preserveDraft)
+      restoreDraftAtOrigin(
+        originSid ?? undefined,
+        text,
+        attachments,
+        restoreText,
+        restoreEntries,
+        snapshot,
+      );
     return false;
   }
   if (!useWorkspaceTrust().gateSubmitForTrust()) {
-    if (!preserveDraft) restoreDraftAtOrigin(originSid ?? undefined, text, attachments, restoreText, restoreEntries, snapshot);
+    if (!preserveDraft)
+      restoreDraftAtOrigin(
+        originSid ?? undefined,
+        text,
+        attachments,
+        restoreText,
+        restoreEntries,
+        snapshot,
+      );
     return false;
   }
   return true;
@@ -2334,6 +2918,10 @@ let sendGeneration = 0;
 // command, stale row) fails the enable write server-side and toasts the
 // daemon's own error.
 const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
+const towerEntryEnabled = computed(() => towerEnabled.value && client.towerModeAvailable.value);
+const planEntryEnabled = computed(() => client.planModeAvailable.value);
+const swarmEntryEnabled = computed(() => client.swarmModeAvailable.value);
+const goalEntryEnabled = computed(() => client.goalModeAvailable.value);
 
 // Mobile settings sheet's tower toggle: the sheet hides the row while the
 // flag is off, so this only forwards.
@@ -2383,23 +2971,37 @@ function handleSelectSkillCommand(cmd: string): void {
   focusComposerAfterDraft();
 }
 
-type CommandPayload = { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean };
+type CommandPayload = {
+  cmd: string;
+  attachments: PromptAttachment[];
+  restoreText?: string;
+  skillName?: string;
+  skillPath?: string;
+  restoreEntries?: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+  editText?: string;
+  delivery?: 'steer' | 'queue';
+  preserveDraft?: boolean;
+};
 
 type HelloWorldRunSubcommand = NonNullable<ReturnType<typeof helloWorldRunSubcommand>>;
 
-function runHelloWorldSubcommand(
-  sessionId: string,
-  subcommand: HelloWorldRunSubcommand,
-) {
+function runHelloWorldSubcommand(sessionId: string, subcommand: HelloWorldRunSubcommand) {
   if (subcommand.kind === 'status') return getKimiWebApi().getSessionHelloWorld(sessionId);
   if (subcommand.kind === 'stage') {
-    return getKimiWebApi().advanceSessionHelloWorld(sessionId, (subcommand.arg || 'next') as AppHelloWorldStage | 'next');
+    return getKimiWebApi().advanceSessionHelloWorld(
+      sessionId,
+      (subcommand.arg || 'next') as AppHelloWorldStage | 'next',
+    );
   }
   if (subcommand.arg.length === 0) {
     client.notify({ severity: 'warning', title: t('commands.helloWorld.usage') });
     return null;
   }
-  return getKimiWebApi().waiveSessionHelloWorld(sessionId, subcommand.arg as AppHelloWorldRunItemId);
+  return getKimiWebApi().waiveSessionHelloWorld(
+    sessionId,
+    subcommand.arg as AppHelloWorldRunItemId,
+  );
 }
 
 // `/hello-world <task>` starts the staged run: enter the mode when it is off,
@@ -2412,7 +3014,12 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
   if (previousPermission === 'manual') {
     const choice = await askStartPermission({ kind: 'hello-world', current: 'manual' });
     if (choice === null) {
-      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      conversationPaneRef.value?.loadComposerForEdit(
+        restoreText ?? cmd,
+        toEditableAttachments(attachments),
+        restoreEntries,
+        snapshot,
+      );
       client.notify({ severity: 'info', title: t('commands.helloWorld.taskNotStarted') });
       return;
     }
@@ -2432,7 +3039,15 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
     const generation = ++sendGeneration;
     const outcome = await client.steerPromptDirect(prompt, originSid ?? undefined);
     if (outcome === 'rejected') {
-      restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      restoreDraftAfterFailedSend(
+        generation,
+        originSid ?? undefined,
+        cmd,
+        attachments,
+        restoreText,
+        restoreEntries,
+        snapshot,
+      );
       if (switched) setPermission(previousPermission);
     }
     return;
@@ -2449,7 +3064,15 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
     forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
   );
   if (outcome === 'rejected') {
-    restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+    restoreDraftAfterFailedSend(
+      generation,
+      sid ?? undefined,
+      cmd,
+      attachments,
+      restoreText,
+      restoreEntries,
+      snapshot,
+    );
     if (switched) setPermission(previousPermission);
     return;
   }
@@ -2457,11 +3080,19 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
 }
 
 async function handleCommand(payload: CommandPayload): Promise<void> {
-  const { cmd: rawCmd, attachments, restoreText, restoreEntries, snapshot, preserveDraft } = payload;
+  const {
+    cmd: rawCmd,
+    attachments,
+    restoreText,
+    restoreEntries,
+    snapshot,
+    preserveDraft,
+  } = payload;
   const cmdSep = rawCmd.indexOf(' ');
   const rawToken = cmdSep === -1 ? rawCmd : rawCmd.slice(0, cmdSep);
   const canonicalToken = normalizeSlashAlias(rawToken);
-  const cmd = canonicalToken === rawToken ? rawCmd : `${canonicalToken}${rawCmd.slice(rawToken.length)}`;
+  const cmd =
+    canonicalToken === rawToken ? rawCmd : `${canonicalToken}${rawCmd.slice(rawToken.length)}`;
   if (cmd === '/model' || cmd.startsWith('/model ')) {
     const arg = cmd.slice('/model'.length).trim();
     if (!arg) {
@@ -2470,7 +3101,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     const target = resolveAppModel(arg);
     if (target === undefined) {
-      client.notify({ severity: 'warning', title: t('commands.model.unknownModel', { model: arg }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.model.unknownModel', { model: arg }),
+      });
       return;
     }
     void client.selectModel(target.id);
@@ -2484,7 +3118,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     const target = resolveAppModel(arg);
     if (target === undefined) {
-      client.notify({ severity: 'warning', title: t('commands.secondaryModel.unknownModel', { model: arg }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.secondaryModel.unknownModel', { model: arg }),
+      });
       return;
     }
     const current = configStore().config?.secondaryModel;
@@ -2494,13 +3131,19 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     if (saved) {
       client.notify({
         severity: 'info',
-        title: t('commands.secondaryModel.updated', { model: target.displayName ?? target.model ?? target.id }),
+        title: t('commands.secondaryModel.updated', {
+          model: target.displayName ?? target.model ?? target.id,
+        }),
       });
     }
     return;
   }
   if (cmd === '/provider' || cmd.startsWith('/provider ')) {
-    const args = cmd.slice('/provider'.length).trim().split(/\s+/).filter((part) => part.length > 0);
+    const args = cmd
+      .slice('/provider'.length)
+      .trim()
+      .split(/\s+/)
+      .filter((part) => part.length > 0);
     if (args.length === 0) {
       openProviderSettings();
       return;
@@ -2513,14 +3156,18 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     try {
       if (providerId !== undefined) {
         const label = providerDisplayName(providerId, t, client.providers.value);
-        client.notify({ severity: 'info', title: t('commands.provider.refreshingOne', { provider: label }) });
+        client.notify({
+          severity: 'info',
+          title: t('commands.provider.refreshingOne', { provider: label }),
+        });
         const result = await client.refreshProvider(providerId);
         if (result === null || (result.changed.length === 0 && result.failed.length > 0)) return;
         client.notify({
           severity: 'info',
-          title: result.changed.length > 0
-            ? t('commands.provider.refreshedProvider', { provider: label })
-            : t('commands.provider.refreshNoChanges'),
+          title:
+            result.changed.length > 0
+              ? t('commands.provider.refreshedProvider', { provider: label })
+              : t('commands.provider.refreshNoChanges'),
         });
         return;
       }
@@ -2529,12 +3176,16 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       if (result === null || (result.changed.length === 0 && result.failed.length > 0)) return;
       client.notify({
         severity: 'info',
-        title: result.changed.length > 0
-          ? t('commands.provider.refreshed')
-          : t('commands.provider.refreshNoChanges'),
+        title:
+          result.changed.length > 0
+            ? t('commands.provider.refreshed')
+            : t('commands.provider.refreshNoChanges'),
       });
     } catch (error) {
-      client.notify({ severity: 'warning', title: t('commands.provider.refreshFailed', { message: errorMessageOf(error) }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.provider.refreshFailed', { message: errorMessageOf(error) }),
+      });
     }
     return;
   }
@@ -2545,7 +3196,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     const arg = cmd.slice('/undo'.length).trim();
     if (!/^[1-9]\d*$/.test(arg)) {
-      client.notify({ severity: 'warning', title: t('commands.undo.invalidCount', { value: arg }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.undo.invalidCount', { value: arg }),
+      });
       return;
     }
     const count = Number(arg);
@@ -2565,22 +3219,37 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     return;
   }
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
-    if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft))) return;
+    if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft)))
+      return;
     const result = client.compact(commandArgumentText(cmd, snapshot) || undefined);
     if (result === undefined) {
       if (!preserveDraft) {
-        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+        conversationPaneRef.value?.loadComposerForEdit(
+          restoreText ?? cmd,
+          toEditableAttachments(attachments),
+          restoreEntries,
+          snapshot,
+        );
       }
       client.notify({ severity: 'warning', title: t('commands.compact.requiresSession') });
       return;
     }
     if (result === 'duplicate' || result === 'compacting') {
       if (!preserveDraft) {
-        conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+        conversationPaneRef.value?.loadComposerForEdit(
+          restoreText ?? cmd,
+          toEditableAttachments(attachments),
+          restoreEntries,
+          snapshot,
+        );
       }
       client.notify({
         severity: 'warning',
-        title: t(result === 'duplicate' ? 'commands.compactQueue.alreadyQueued' : 'commands.compactQueue.compacting'),
+        title: t(
+          result === 'duplicate'
+            ? 'commands.compactQueue.alreadyQueued'
+            : 'commands.compactQueue.compacting',
+        ),
       });
     }
     return;
@@ -2592,9 +3261,12 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     else if (arg === 'clear') {
       const cleared = await client.clearPlan();
       if (cleared) client.notify({ severity: 'info', title: t('commands.plan.cleared') });
-    }
-    else if (arg === '') client.togglePlanMode();
-    else client.notify({ severity: 'warning', title: t('commands.plan.unknownSubcommand', { subcmd: arg }) });
+    } else if (arg === '') client.togglePlanMode();
+    else
+      client.notify({
+        severity: 'warning',
+        title: t('commands.plan.unknownSubcommand', { subcmd: arg }),
+      });
     return;
   }
   if (cmd === '/spec' || cmd.startsWith('/spec ')) {
@@ -2625,9 +3297,15 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     } else if (arg === '') {
       const next = !client.specMode.value;
       client.setSpecMode(next);
-      client.notify({ severity: 'info', title: t(next ? 'commands.spec.enabled' : 'commands.spec.disabled') });
+      client.notify({
+        severity: 'info',
+        title: t(next ? 'commands.spec.enabled' : 'commands.spec.disabled'),
+      });
     } else {
-      client.notify({ severity: 'warning', title: t('commands.spec.unknownSubcommand', { subcmd: arg }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.spec.unknownSubcommand', { subcmd: arg }),
+      });
     }
     return;
   }
@@ -2700,13 +3378,19 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     } else if (arg === 'off') client.setSwarmMode(false);
     else if (arg) {
       const originSid = client.activeSessionId.value;
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot)))
+        return;
       const previousPermission = client.permission.value ?? 'manual';
       let switched = false;
       if (previousPermission === 'manual') {
         const choice = await askStartPermission({ kind: 'swarm', current: 'manual' });
         if (choice === null) {
-          conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+          conversationPaneRef.value?.loadComposerForEdit(
+            restoreText ?? cmd,
+            toEditableAttachments(attachments),
+            restoreEntries,
+            snapshot,
+          );
           client.notify({ severity: 'info', title: t('commands.swarm.permissionNotStarted') });
           return;
         }
@@ -2721,7 +3405,15 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         const generation = ++sendGeneration;
         const outcome = await client.steerPromptDirect(prompt, originSid ?? undefined);
         if (outcome === 'rejected') {
-          restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          restoreDraftAfterFailedSend(
+            generation,
+            originSid ?? undefined,
+            cmd,
+            attachments,
+            restoreText,
+            restoreEntries,
+            snapshot,
+          );
           if (switched) setPermission(previousPermission);
         }
         return;
@@ -2738,7 +3430,15 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
       );
       if (outcome === 'rejected') {
-        restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        restoreDraftAfterFailedSend(
+          generation,
+          sid ?? undefined,
+          cmd,
+          attachments,
+          restoreText,
+          restoreEntries,
+          snapshot,
+        );
         if (switched) setPermission(previousPermission);
       }
     }
@@ -2787,7 +3487,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       doneAt >= 0 ? arg.slice(doneAt + ' --done '.length).trim() || undefined : undefined;
     const objectiveArg = doneAt >= 0 ? arg.slice(0, doneAt).trim() : arg;
     const lowerArg = arg.toLowerCase();
-    if (lowerArg === 'pause' || lowerArg === 'resume' || lowerArg === 'cancel') client.controlGoal(lowerArg);
+    if (lowerArg === 'pause' || lowerArg === 'resume' || lowerArg === 'cancel')
+      client.controlGoal(lowerArg);
     else if (lowerArg === 'status') {
       const current = client.goal.value;
       if (!current) {
@@ -2795,7 +3496,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       } else {
         client.notify({
           severity: 'info',
-          title: t('commands.goal.statusSummary', { status: current.status, objective: current.objective }),
+          title: t('commands.goal.statusSummary', {
+            status: current.status,
+            objective: current.objective,
+          }),
         });
       }
     } else if (lowerArg === 'replace' || lowerArg.startsWith('replace ')) {
@@ -2827,7 +3531,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         }
       }
     } else if (objectiveArg) {
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot)))
+        return;
       const previousPermission = client.permission.value ?? 'manual';
       let switched = false;
       if (previousPermission === 'manual' || previousPermission === 'yolo') {
@@ -2837,7 +3542,12 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           allowManual: previousPermission !== 'yolo',
         });
         if (choice === null) {
-          conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+          conversationPaneRef.value?.loadComposerForEdit(
+            restoreText ?? cmd,
+            toEditableAttachments(attachments),
+            restoreEntries,
+            snapshot,
+          );
           client.notify({ severity: 'info', title: t('commands.goal.permissionNotStarted') });
           return;
         }
@@ -2848,7 +3558,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       }
       const forceQueue = payload.delivery === 'queue';
       const generation =
-        forceQueue || (payload.delivery !== 'steer' && client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
+        forceQueue ||
+        (payload.delivery !== 'steer' && client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
           ? sendGeneration
           : ++sendGeneration;
       const started = await client.createGoal(
@@ -2864,16 +3575,28 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           : undefined,
       );
       if (started.promptRejected || started.sessionId === null) {
-        restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        restoreDraftAfterFailedSend(
+          generation,
+          started.sessionId ?? undefined,
+          cmd,
+          attachments,
+          restoreText,
+          restoreEntries,
+          snapshot,
+        );
         if (switched) setPermission(previousPermission);
       }
-    }
-    else client.toggleGoalMode();
+    } else client.toggleGoalMode();
     return;
   }
   if (cmd === '/btw' || cmd.startsWith('/btw ')) {
     if (!client.activeSessionId.value) {
-      conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+      conversationPaneRef.value?.loadComposerForEdit(
+        restoreText ?? cmd,
+        toEditableAttachments(attachments),
+        restoreEntries,
+        snapshot,
+      );
       client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
       return;
     }
@@ -2888,13 +3611,31 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       }
       const generation = ++sendGeneration;
       try {
-        const result = await panel.openSideChatTab(commandPromptContent(cmd, attachments, snapshot));
-        if (!result.sent) restoreDraftAfterFailedSend(generation, result.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-      } finally { sideChatFocus.focusWhenReady(); }
+        const result = await panel.openSideChatTab(
+          commandPromptContent(cmd, attachments, snapshot),
+        );
+        if (!result.sent)
+          restoreDraftAfterFailedSend(
+            generation,
+            result.sessionId ?? undefined,
+            cmd,
+            attachments,
+            restoreText,
+            restoreEntries,
+            snapshot,
+          );
+      } finally {
+        sideChatFocus.focusWhenReady();
+      }
     }
     return;
   }
-  if (cmd === '/operation' || cmd.startsWith('/operation ') || cmd === '/op' || cmd.startsWith('/op ')) {
+  if (
+    cmd === '/operation' ||
+    cmd.startsWith('/operation ') ||
+    cmd === '/op' ||
+    cmd.startsWith('/op ')
+  ) {
     const prefix = cmd.startsWith('/operation') ? '/operation' : '/op';
     const arg = cmd.slice(prefix.length).trim();
     const lowerArg = arg.toLowerCase();
@@ -2905,10 +3646,18 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     try {
       if (lowerArg === 'undo') {
         const op = await client.undoSessionOperation();
-        if (op) client.notify({ severity: 'info', title: t('commands.operation.done', { description: op.description, id: op.id }) });
+        if (op)
+          client.notify({
+            severity: 'info',
+            title: t('commands.operation.done', { description: op.description, id: op.id }),
+          });
       } else if (lowerArg === 'redo') {
         const op = await client.redoSessionOperation();
-        if (op) client.notify({ severity: 'info', title: t('commands.operation.done', { description: op.description, id: op.id }) });
+        if (op)
+          client.notify({
+            severity: 'info',
+            title: t('commands.operation.done', { description: op.description, id: op.id }),
+          });
       } else if (lowerArg.startsWith('restore ')) {
         const targetId = arg.slice('restore'.length).trim();
         if (!targetId) {
@@ -2916,12 +3665,19 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           return;
         }
         const op = await client.restoreSessionOperation(targetId);
-        if (op) client.notify({ severity: 'info', title: t('commands.operation.done', { description: op.description, id: op.id }) });
+        if (op)
+          client.notify({
+            severity: 'info',
+            title: t('commands.operation.done', { description: op.description, id: op.id }),
+          });
       } else {
         showOperationLogDialog.value = true;
       }
     } catch (error) {
-      client.notify({ severity: 'warning', title: t('commands.operation.failed', { message: errorMessageOf(error) }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.operation.failed', { message: errorMessageOf(error) }),
+      });
     }
     return;
   }
@@ -2930,7 +3686,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     const sid = client.activeSessionId.value;
     if (!sid) return;
     if (!nextTitle) {
-      client.notify({ severity: 'info', title: t('commands.title.current', { title: sessionViews.activeSessionTitle }) });
+      client.notify({
+        severity: 'info',
+        title: t('commands.title.current', { title: sessionViews.activeSessionTitle }),
+      });
     } else {
       await client.renameSession(sid, nextTitle);
       client.notify({ severity: 'info', title: t('commands.title.updated', { title: nextTitle }) });
@@ -2953,7 +3712,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         await configStore().setAdvisorConfig({ enabled: false });
         client.notify({ severity: 'info', title: t('commands.advisor.disabled') });
       } catch (error) {
-        client.notify({ severity: 'warning', title: t('commands.advisor.failed', { message: errorMessageOf(error) }) });
+        client.notify({
+          severity: 'warning',
+          title: t('commands.advisor.failed', { message: errorMessageOf(error) }),
+        });
       }
       return;
     }
@@ -2964,7 +3726,9 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         title:
           advisor?.enabled === true
             ? t('commands.advisor.statusOn', {
-                model: model ? resolveModel(model)?.displayName ?? model : t('commands.advisor.none'),
+                model: model
+                  ? (resolveModel(model)?.displayName ?? model)
+                  : t('commands.advisor.none'),
                 effort: advisor.effort ?? 'off',
               })
             : t('commands.advisor.statusOff'),
@@ -2985,7 +3749,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
             }),
           });
         } catch (error) {
-          client.notify({ severity: 'warning', title: t('commands.advisor.failed', { message: errorMessageOf(error) }) });
+          client.notify({
+            severity: 'warning',
+            title: t('commands.advisor.failed', { message: errorMessageOf(error) }),
+          });
         }
         return;
       }
@@ -2999,7 +3766,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
             }),
           });
         } catch (error) {
-          client.notify({ severity: 'warning', title: t('commands.advisor.failed', { message: errorMessageOf(error) }) });
+          client.notify({
+            severity: 'warning',
+            title: t('commands.advisor.failed', { message: errorMessageOf(error) }),
+          });
         }
         return;
       }
@@ -3008,7 +3778,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       return;
     }
     if (resolveModel(arg) === undefined) {
-      client.notify({ severity: 'warning', title: t('commands.advisor.unknownModel', { model: arg }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.advisor.unknownModel', { model: arg }),
+      });
       return;
     }
     openSettingsTab('agent');
@@ -3021,7 +3794,11 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       if (dirs.length === 0) {
         client.notify({ severity: 'info', title: t('commands.addDir.listEmpty') });
       } else {
-        client.notify({ severity: 'info', title: t('commands.addDir.listTitle'), message: dirs.join('\n') });
+        client.notify({
+          severity: 'info',
+          title: t('commands.addDir.listTitle'),
+          message: dirs.join('\n'),
+        });
       }
       return;
     }
@@ -3038,9 +3815,15 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     try {
       const res = await getKimiWebApi().addWorkspaceDir(wsId, { path: dirPath, persist: true });
       await loadWorkspaceList();
-      client.notify({ severity: 'info', title: t('commands.addDir.done', { path: res.additionalDirs.at(-1) ?? dirPath }) });
+      client.notify({
+        severity: 'info',
+        title: t('commands.addDir.done', { path: res.additionalDirs.at(-1) ?? dirPath }),
+      });
     } catch (error) {
-      client.notify({ severity: 'warning', title: t('commands.addDir.failed', { message: errorMessageOf(error) }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.addDir.failed', { message: errorMessageOf(error) }),
+      });
     }
     return;
   }
@@ -3051,7 +3834,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       return;
     }
     if (conversationPaneRef.value?.optimizeComposerDraft(draft) === false) {
-      client.notify({ severity: 'warning', title: t('commands.optimize.failed', { message: t('commands.optimize.noComposer') }) });
+      client.notify({
+        severity: 'warning',
+        title: t('commands.optimize.failed', { message: t('commands.optimize.noComposer') }),
+      });
     }
     return;
   }
@@ -3089,7 +3875,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         ? arg
         : (modes[(modes.indexOf(curMode) + 1) % modes.length] ?? 'manual');
     setPermission(nextMode);
-    client.notify({ severity: 'info', title: t('commands.permission.updated', { mode: nextMode }) });
+    client.notify({
+      severity: 'info',
+      title: t('commands.permission.updated', { mode: nextMode }),
+    });
     return;
   }
   if (cmd === '/theme' || cmd.startsWith('/theme ')) {
@@ -3120,7 +3909,16 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     if (payload.delivery === 'steer') {
       const generation = ++sendGeneration;
       const outcome = await client.steerPromptDirect(prompt, originSid ?? undefined);
-      if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (outcome === 'rejected')
+        restoreDraftAfterFailedSend(
+          generation,
+          originSid ?? undefined,
+          cmd,
+          attachments,
+          restoreText,
+          restoreEntries,
+          snapshot,
+        );
       return;
     }
     const forceQueue = payload.delivery === 'queue';
@@ -3134,7 +3932,16 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       payload.editText,
       forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
     );
-    if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+    if (outcome === 'rejected')
+      restoreDraftAfterFailedSend(
+        generation,
+        sid ?? undefined,
+        cmd,
+        attachments,
+        restoreText,
+        restoreEntries,
+        snapshot,
+      );
     return;
   }
   if (cmd === '/worktree' || cmd.startsWith('/worktree ')) {
@@ -3241,9 +4048,12 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         }
         client.notify({
           severity: 'info',
-          title: t(enable ? 'commands.plugins.enabledUpdated' : 'commands.plugins.disabledUpdated', {
-            id: rest,
-          }),
+          title: t(
+            enable ? 'commands.plugins.enabledUpdated' : 'commands.plugins.disabledUpdated',
+            {
+              id: rest,
+            },
+          ),
         });
       });
       return;
@@ -3281,10 +4091,16 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         const res = await client.exportSessionMarkdown();
         if (res) {
           downloadMarkdownFile(res.filename, res.markdown);
-          client.notify({ severity: 'info', title: t('commands.exportMd.done', { filename: res.filename }) });
+          client.notify({
+            severity: 'info',
+            title: t('commands.exportMd.done', { filename: res.filename }),
+          });
         }
       } catch (error) {
-        client.notify({ severity: 'warning', title: t('commands.exportMd.failed', { message: errorMessageOf(error) }) });
+        client.notify({
+          severity: 'warning',
+          title: t('commands.exportMd.failed', { message: errorMessageOf(error) }),
+        });
       }
       break;
     case '/init':
@@ -3294,7 +4110,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           client.notify({ severity: 'info', title: t('commands.init.done') });
         }
       } catch (error) {
-        client.notify({ severity: 'warning', title: t('commands.init.failed', { message: errorMessageOf(error) }) });
+        client.notify({
+          severity: 'warning',
+          title: t('commands.init.failed', { message: errorMessageOf(error) }),
+        });
       }
       break;
     case '/stop':
@@ -3392,7 +4211,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       break;
     default: {
       const space = cmd.indexOf(' ');
-      const name = payload.skillName ?? stripSkillPrefix((space === -1 ? cmd : cmd.slice(0, space)).slice(1));
+      const name =
+        payload.skillName ?? stripSkillPrefix((space === -1 ? cmd : cmd.slice(0, space)).slice(1));
       const args = payload.skillName
         ? skillCommandArgs(cmd, payload.skillName, restoreText)
         : space === -1
@@ -3400,7 +4220,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           : cmd.slice(space + 1).trim() || undefined;
       if (!name) break;
       const generation = ++sendGeneration;
-      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+      if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot)))
+        return;
       if (!client.activeSessionId.value && client.activeWorkspaceId.value) {
         const workspaceId = client.activeWorkspaceId.value;
         const { sessionId: createdId, activated } = await client.startSessionAndActivateSkill(
@@ -3412,14 +4233,35 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
           payload.skillPath,
         );
         if (!activated && (createdId !== null || client.activeWorkspaceId.value === workspaceId)) {
-          restoreDraftAfterFailedSend(generation, createdId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          restoreDraftAfterFailedSend(
+            generation,
+            createdId ?? undefined,
+            cmd,
+            attachments,
+            restoreText,
+            restoreEntries,
+            snapshot,
+          );
         }
       } else {
         const sid = client.activeSessionId.value;
-        void client.activateSkill(name, args, attachments, undefined, { snapshot, skillPath: payload.skillPath }).then((ok) => {
-          if (ok) return;
-          restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
-        });
+        void client
+          .activateSkill(name, args, attachments, undefined, {
+            snapshot,
+            skillPath: payload.skillPath,
+          })
+          .then((ok) => {
+            if (ok) return;
+            restoreDraftAfterFailedSend(
+              generation,
+              sid ?? undefined,
+              cmd,
+              attachments,
+              restoreText,
+              restoreEntries,
+              snapshot,
+            );
+          });
       }
       break;
     }
@@ -3438,7 +4280,14 @@ function releasePromptDispatch(owner: number): void {
   if (promptDispatchInFlight === owner) promptDispatchInFlight = 0;
 }
 
-async function handleSteer(payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }): Promise<void> {
+async function handleSteer(payload: {
+  text: string;
+  attachments: PromptAttachment[];
+  restoreText?: string;
+  restoreEntries?: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+  skills?: { name: string; path?: string }[];
+}): Promise<void> {
   if (promptDispatchInFlight !== 0) return;
   const owner = beginPromptDispatch();
   try {
@@ -3448,11 +4297,29 @@ async function handleSteer(payload: { text: string; attachments: PromptAttachmen
   }
 }
 
-async function handleSteerDispatch(payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }, owner: number): Promise<void> {
+async function handleSteerDispatch(
+  payload: {
+    text: string;
+    attachments: PromptAttachment[];
+    restoreText?: string;
+    restoreEntries?: AttachmentEntry[];
+    snapshot?: ComposerDocumentSnapshot;
+    skills?: { name: string; path?: string }[];
+  },
+  owner: number,
+): Promise<void> {
   const generation = ++sendGeneration;
   const gateSid = client.activeSessionId.value;
   const restore = () => {
-    if (generation === sendGeneration) restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+    if (generation === sendGeneration)
+      restoreDraftAtOrigin(
+        gateSid ?? undefined,
+        payload.text,
+        payload.attachments,
+        payload.restoreText,
+        payload.restoreEntries,
+        payload.snapshot,
+      );
   };
   const verdict = await client.ensureChatReady();
   if (verdict !== 'ok') {
@@ -3460,12 +4327,29 @@ async function handleSteerDispatch(payload: { text: string; attachments: PromptA
     restore();
     return;
   }
-  if ((client.activeSessionId.value ?? undefined) !== gateSid) { restore(); return; }
-  const prompt = client.createPromptEnvelope({ text: payload.text, attachments: payload.attachments, skills: payload.skills, snapshot: payload.snapshot });
+  if ((client.activeSessionId.value ?? undefined) !== gateSid) {
+    restore();
+    return;
+  }
+  const prompt = client.createPromptEnvelope({
+    text: payload.text,
+    attachments: payload.attachments,
+    skills: payload.skills,
+    snapshot: payload.snapshot,
+  });
   releasePromptDispatch(owner);
   conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
   const outcome = await client.steerPromptDirect(prompt);
-  if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+  if (outcome === 'rejected')
+    restoreDraftAfterFailedSend(
+      generation,
+      gateSid ?? undefined,
+      payload.text,
+      payload.attachments,
+      payload.restoreText,
+      payload.restoreEntries,
+      payload.snapshot,
+    );
 }
 
 async function handleSteerQueued(index: number): Promise<void> {
@@ -3480,21 +4364,46 @@ async function handleSteerQueued(index: number): Promise<void> {
   void client.steerQueued(index);
 }
 
-function restoreDraftAtOrigin(originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
-  restoreSendDraftAtOrigin(originSid, { text: restoreText ?? text, attachments, restoreEntries, snapshot }, {
-    activeSessionId: () => client.activeSessionId.value ?? undefined,
-    composer: () => {
-      const pane = conversationPaneRef.value;
-      if (!pane) return null;
-      return {
-        isComposerEmpty: () => pane.isComposerEmpty(),
-        loadRecoveredDraft: (draft) => pane.loadComposerForEdit(draft.text, toEditableAttachments(draft.attachments ?? []), draft.restoreEntries, draft.snapshot),
-      };
+function restoreDraftAtOrigin(
+  originSid: string | undefined,
+  text: string,
+  attachments: PromptAttachment[],
+  restoreText?: string,
+  restoreEntries?: AttachmentEntry[],
+  snapshot?: ComposerDocumentSnapshot,
+): void {
+  restoreSendDraftAtOrigin(
+    originSid,
+    { text: restoreText ?? text, attachments, restoreEntries, snapshot },
+    {
+      activeSessionId: () => client.activeSessionId.value ?? undefined,
+      composer: () => {
+        const pane = conversationPaneRef.value;
+        if (!pane) return null;
+        return {
+          isComposerEmpty: () => pane.isComposerEmpty(),
+          loadRecoveredDraft: (draft) =>
+            pane.loadComposerForEdit(
+              draft.text,
+              toEditableAttachments(draft.attachments ?? []),
+              draft.restoreEntries,
+              draft.snapshot,
+            ),
+        };
+      },
     },
-  });
+  );
 }
 
-function restoreDraftAfterFailedSend(generation: number, originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
+function restoreDraftAfterFailedSend(
+  generation: number,
+  originSid: string | undefined,
+  text: string,
+  attachments: PromptAttachment[],
+  restoreText?: string,
+  restoreEntries?: AttachmentEntry[],
+  snapshot?: ComposerDocumentSnapshot,
+): void {
   if (generation !== sendGeneration) return;
   restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
 }
@@ -3512,9 +4421,25 @@ async function handleSubmit(payload: SubmitPayload): Promise<void> {
 async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Promise<void> {
   const gateSid = client.activeSessionId.value;
   const gateWsId = client.activeWorkspaceId.value;
-  if (!(await passAuthGate(payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot))) return;
+  if (
+    !(await passAuthGate(
+      payload.text,
+      payload.attachments,
+      payload.restoreText,
+      payload.restoreEntries,
+      payload.snapshot,
+    ))
+  )
+    return;
   if (client.activeSessionId.value !== gateSid || client.activeWorkspaceId.value !== gateWsId) {
-    restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+    restoreDraftAtOrigin(
+      gateSid ?? undefined,
+      payload.text,
+      payload.attachments,
+      payload.restoreText,
+      payload.restoreEntries,
+      payload.snapshot,
+    );
     return;
   }
   const prompt = client.createPromptEnvelope({
@@ -3533,7 +4458,15 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
     const started = await client.startSessionAndSendPrompt(wsId, prompt);
     if (started.promptRejected || (started.sessionId === null && started.concurrent !== true)) {
-      restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+      restoreDraftAfterFailedSend(
+        generation,
+        started.sessionId ?? undefined,
+        payload.text,
+        payload.attachments,
+        payload.restoreText,
+        payload.restoreEntries,
+        payload.snapshot,
+      );
     }
     return;
   }
@@ -3560,17 +4493,32 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
   const sid = client.activeSessionId.value;
   releasePromptDispatch(owner);
   conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-  const outcome = await client.sendPrompt(
-    prompt,
-    payload.editText ?? payload.restoreText,
-    { recoverConflicts: true, forceQueue: payload.forceQueue },
-  );
-  if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+  const outcome = await client.sendPrompt(prompt, payload.editText ?? payload.restoreText, {
+    recoverConflicts: true,
+    forceQueue: payload.forceQueue,
+  });
+  if (outcome === 'rejected')
+    restoreDraftAfterFailedSend(
+      generation,
+      sid ?? undefined,
+      payload.text,
+      payload.attachments,
+      payload.restoreText,
+      payload.restoreEntries,
+      payload.snapshot,
+    );
 }
 
 type WorkspaceDialogState =
   | { mode: 'create'; dirs: string[]; hostId?: string }
-  | { mode: 'edit'; id: string; name: string; dirs: string[]; hostId?: string; primaryImmutable: boolean };
+  | {
+      mode: 'edit';
+      id: string;
+      name: string;
+      dirs: string[];
+      hostId?: string;
+      primaryImmutable: boolean;
+    };
 
 const workspaceDialog = ref<WorkspaceDialogState | null>(null);
 const workspaceDialogBusy = ref(false);
@@ -3584,7 +4532,11 @@ const {
 } = useWorkspaceFolderPicker();
 
 function requestWorkspaceDialog(hostId?: string): void {
-  workspaceDialog.value = { mode: 'create', dirs: [], hostId: hostId ?? workspaces.defaultCreateHostId() };
+  workspaceDialog.value = {
+    mode: 'create',
+    dirs: [],
+    hostId: hostId ?? workspaces.defaultCreateHostId(),
+  };
 }
 
 function openWorkspaceEditor(ws: WorkspaceView): void {
@@ -3599,7 +4551,10 @@ function openWorkspaceEditor(ws: WorkspaceView): void {
   };
 }
 
-async function importProjectConfigDirs(primary: string, hostId?: string): Promise<string[] | undefined> {
+async function importProjectConfigDirs(
+  primary: string,
+  hostId?: string,
+): Promise<string[] | undefined> {
   return fetchWorkspaceProjectConfigDirs(primary, hostId);
 }
 
@@ -3619,13 +4574,22 @@ function closeWorkspaceDialog(): void {
   }
 }
 
-async function onWorkspaceDialogSubmit(payload: { name: string; dirs: string[]; hostId?: string; projectConfigDirs: string[] }): Promise<void> {
+async function onWorkspaceDialogSubmit(payload: {
+  name: string;
+  dirs: string[];
+  hostId?: string;
+  projectConfigDirs: string[];
+}): Promise<void> {
   const dialog = workspaceDialog.value;
   if (dialog === null) return;
   workspaceDialogBusy.value = true;
   try {
     if (dialog.mode === 'create') {
-      const created = await createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
+      const created = await createWorkspace({
+        paths: payload.dirs,
+        name: payload.name,
+        hostId: payload.hostId,
+      });
       if (created === undefined) return;
       await completeWorkspaceCreation();
       track('native_feature_used', { feature: 'workspace_picker' });
@@ -3725,15 +4689,17 @@ function handleDraftWorkspaceSelect(workspaceId: string): void {
   if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
 }
 
-function handleSelectSession(selection: {
-  sessionId: string;
-  source: SessionCreatedSource;
-}): void {
+function handleSelectSession(selection: { sessionId: string; source: SessionCreatedSource }): void {
   void client.selectSession(selection.sessionId, { source: selection.source }).then(async () => {
     await nextTick();
     if (activeSessionId.value !== selection.sessionId || mainView.value !== 'chat') return;
-    const owner = browserApprovalBrowserIds.value.map(browserId => panel.browserTabOwner(browserId)).find(owner => owner?.sessionId === selection.sessionId);
-    if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, owner.sessionId, owner.sessionId, owner.tabId));
+    const owner = browserApprovalBrowserIds.value
+      .map((browserId) => panel.browserTabOwner(browserId))
+      .find((owner) => owner?.sessionId === selection.sessionId);
+    if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value))
+      panel.withoutMotion(() =>
+        showBrowserTab(panel, owner.sessionId, owner.sessionId, owner.tabId),
+      );
   });
 }
 
@@ -3764,414 +4730,475 @@ function openPr(url: string): void {
       :inert="showOnboarding"
       @transitionend="layoutMotion.onTransitionEnd"
     >
-    <CustomTitleBar
-      v-if="hasCustomTitleBar"
-      :fullscreen="isFullscreen"
-      :sidebar-collapsed="sidebarCollapsed"
-      @toggle-sidebar="runShortcutAction('toggleSidebar', 'button')"
-      @navigate="navigateHistory"
-    />
-    <template v-if="!isMobile">
-      <Sidebar
-        ref="sidebarRef"
-        :collapsed="sidebarCollapsed"
-        :dragging="sidebarDragging"
-        :moving="layoutMotion.layoutMoving.value"
-        :col-width="sideWidth"
+      <CustomTitleBar
+        v-if="hasCustomTitleBar"
+        :fullscreen="isFullscreen"
+        :sidebar-collapsed="sidebarCollapsed"
+        @toggle-sidebar="runShortcutAction('toggleSidebar', 'button')"
+        @navigate="navigateHistory"
+      />
+      <template v-if="!isMobile">
+        <Sidebar
+          ref="sidebarRef"
+          :collapsed="sidebarCollapsed"
+          :dragging="sidebarDragging"
+          :moving="layoutMotion.layoutMoving.value"
+          :col-width="sideWidth"
+          @select="handleSelectSession($event)"
+          @create="runShortcutAction('newSession', 'button')"
+          @create-in-workspace="handleCreateSessionInWorkspace($event)"
+          @add-workspace="requestWorkspaceDialog()"
+          @edit-workspace="openWorkspaceEditor($event)"
+          @add-workspace-paths="void handleDropWorkspacePaths($event)"
+          @generate-title="
+            (id: string, done: () => void) => void regenerateSessionTitle(id).then(done)
+          "
+          @delete-workspace="confirmDeleteWorkspace($event)"
+          @open-settings="openSettingsFromButton"
+          @open-feedback="openGlobalFeedback('user_menu')"
+          @login="openLogin"
+          @collapse="runShortcutAction('toggleSidebar', 'button')"
+          @navigate="navigateHistory"
+        />
+        <ResizeHandle
+          v-show="!sidebarCollapsed"
+          class="side-handle"
+          :storage-key="SIDEBAR_WIDTH_KEY"
+          :default-width="SIDEBAR_DEFAULT"
+          :min="SIDEBAR_MIN"
+          :max="sidebarMax"
+          @update:width="sessionColWidth = $event"
+          @update:dragging="sidebarDragging = $event"
+        />
+      </template>
+
+      <!-- Mobile navigation: slim top bar (switcher + settings sheets). -->
+      <MobileTopBar
+        v-else
+        :workspace="visibleWorkspace"
+        :session-title="sessionViews.activeSessionTitle"
+        :status="activeDisplayStatus"
+        @open-switcher="showMobileSwitcher = true"
+        @open-settings="runShortcutAction('openSettings', 'button')"
+      />
+
+      <ConversationPane
+        ref="conversationPaneRef"
+        v-show="mainView === 'chat'"
+        :mobile="isMobile"
+        :right-panel-open="panel.panelVisible.value"
+        :conversation-width="panel.conversationWidth.value"
+        :layout-moving="layoutMotion.layoutMoving.value"
+        :main-view="mainView"
+        :session-id="activeSessionId"
+        :supports-reply-feedback="signedIn"
+        :status="status"
+        :plan-mode="planMode"
+        :pending-question-actions="pendingQuestionActions"
+        :pending-approval-actions="pendingApprovalActions"
+        :queued="queued"
+        :working="working"
+        :loading-more-error="loadMoreMessagesError"
+        :panel-tabs="panel.panelTabs.value"
+        :available-tabs="sessionInfoAvailableTabs"
+        @select-workspace="handleDraftWorkspaceSelect($event)"
+        @add-workspace="requestWorkspaceDialog()"
+        @open-pr="openPr"
+        @open-diff="panel.openDiffDetail"
+        @activate-tab="panel.activateTab"
+        @open-tab="openSessionInfoTab"
+        @show-tabs="panel.showPanel"
+        @submit="handleSubmit($event)"
+        @steer="handleSteer($event)"
+        @login="openLogin()"
+        @command="handleCommand"
+        @interrupt="handleInterrupt"
+        @steer-queued="handleSteerQueued"
+        @toggle-pin="togglePinFromHeader"
+        @configure-model="openProviderSettings()"
+        @open-media="onOpenMedia"
+        @edit-message="handleEditMessage"
+        @quote-action="handleQuoteAction"
+        @screenshot="handleScreenshot"
+      />
+
+      <!-- Session admin page (/admin/sessions): a full-pane main view switched
+         with ConversationPane via v-show so the chat keeps its state. -->
+      <SessionAdminView
+        v-show="mainView === 'sessionAdmin'"
+        :batch-running="sessionAdminBatchRunning"
+        @archive-sessions="(ids) => void runSessionAdminBatch('archive', ids)"
+        @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
+      />
+
+      <PanelTabs
+        v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
+        ref="panelTabsRef"
+        :panel="panel"
+        :layout-moving="layoutMotion.layoutMoving.value"
+        :file-preview="filePreview"
+        :open-file="openFileTarget"
+        :on-open-media="onOpenMedia"
+        :on-open-btw="openBtwFromPanel"
+        :on-open-term="openTermTab"
+        :can-open-term="canOpenTermTab"
+        :can-open-browser="canOpenBrowserTab"
+        :browser-occluded="browserOccluded"
+        @open-browser-settings="openBrowserSettings"
+        :on-quote-action="handleQuoteAction"
+        @mouseup="onPreviewQuoteMouseup"
+        @pointerdown="onPreviewQuotePointerdown"
+      />
+
+      <IconButton
+        v-if="!isMobile"
+        class="right-panel-toggle"
+        size="sm"
+        :label="rightPanelToggleLabel"
+        :tooltip="rightPanelTooltip.text"
+        :keys="rightPanelTooltip.keys"
+        :aria-expanded="panel.panelVisible.value"
+        @click="toggleRightPanel"
+      >
+        <Icon
+          :name="panel.panelVisible.value ? 'panel-collapse-right' : 'panel-expand-right'"
+          size="sm"
+        />
+        <span v-if="browserOutOfView" class="right-panel-live" aria-hidden="true"
+          ><StatusDot status="running"
+        /></span>
+      </IconButton>
+
+      <IconButton
+        v-if="!isMobile && (isMacosDesktop || (sidebarCollapsed && !hasCustomTitleBar))"
+        class="sidebar-toggle-btn"
+        size="sm"
+        :label="sidebarToggleLabel"
+        :tooltip="sidebarToggleTooltip.text"
+        :keys="sidebarToggleTooltip.keys"
+        @click="runShortcutAction('toggleSidebar', 'button')"
+      >
+        <Icon :name="sidebarCollapsed ? 'panel-expand' : 'panel-collapse'" />
+      </IconButton>
+
+      <HistoryNavButtons
+        v-if="
+          desktopBridge &&
+          sessionMentions &&
+          !isMobile &&
+          (isMacosDesktop || (sidebarCollapsed && !hasCustomTitleBar))
+        "
+        class="history-nav-btns"
+        @navigate="navigateHistory"
+      />
+
+      <!-- New-chat shortcut — web-only while the sidebar is COLLAPSED (the
+         expanded sidebar already owns the primary "New chat" button).
+         The custom titlebar deliberately keeps this action out. -->
+      <IconButton
+        v-if="!isMobile && sidebarCollapsed && !hasCustomTitleBar"
+        class="new-chat-btn"
+        size="sm"
+        :label="t('sidebar.newChat')"
+        :tooltip="newChatTooltip.text"
+        :keys="newChatTooltip.keys"
+        @click="runShortcutAction('newSession', 'button')"
+      >
+        <Icon name="chat-new" />
+      </IconButton>
+
+      <!-- Selection quote bubble for the file preview (划词) — teleports to
+         body, anchored to a selection inside `.file-preview .fp-body`. The
+         transcript's own bubble lives in ChatPane; the two never pop for the
+         same selection (each is ownership-gated to its own surface). -->
+      <SelectionActionBubble
+        :visible="previewSelectionBubble !== null"
+        :x="previewSelectionBubble?.x ?? 0"
+        :y="previewSelectionBubble?.y ?? 0"
+        :bottom="previewSelectionBubble?.bottom ?? 0"
+        :px="previewSelectionBubble?.px"
+        :py="previewSelectionBubble?.py"
+        :quote="previewSelectionBubble?.quote ?? ''"
+        :focus-on-open="previewSelectionKeyboard"
+        :focus-return-el="previewPanelRootEl"
+        :boundary-el="previewPanelRootEl"
+        @action="onPreviewQuoteBubbleAction"
+        @close="onPreviewQuoteBubbleClose"
+      />
+
+      <!-- Desktop-only native terminal: permanent bottom grid row. Kept mounted after
+         first open — unmounting would lose xterm scrollback. -->
+      <section
+        v-if="terminalEverOpened"
+        ref="terminalPanelEl"
+        class="terminal-panel"
+        :class="{
+          open: terminalOpen,
+          moving: layoutMotion.terminalMoving.value && !terminalDragging,
+        }"
+        role="region"
+        :aria-label="t('terminal.panelAria')"
+        :aria-hidden="!terminalOpen"
+        :inert="!terminalOpen"
+      >
+        <TerminalResizeHandle
+          v-if="terminalOpen"
+          :storage-key="TERMINAL_HEIGHT_KEY"
+          :default-height="TERMINAL_DEFAULT_HEIGHT"
+          :min="TERMINAL_MIN"
+          :max="terminalMax"
+          :aria-label="t('terminal.resizeAria')"
+          :apply-live="applyTerminalHeightLive"
+          @update:height="terminalHeight = $event"
+          @update:dragging="terminalDragging = $event"
+        />
+        <TerminalPanel
+          :cwd="terminalCwd"
+          @quote-action="handleQuoteAction"
+          @move-to-panel="moveTerminalToPanel"
+        />
+      </section>
+
+      <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+
+      <ModelSwitchConfirmDialog
+        v-if="modelSwitchConfirmPending !== null"
+        :open="true"
+        :session-type="modelSwitchConfirmPending.sessionType"
+        :to-model="modelSwitchConfirmPending.toModel"
+        :hint="modelSwitchConfirmPending.hint"
+        :warning="modelSwitchConfirmPending.warning"
+        @select="modelSwitchConfirmStore().settle($event)"
+      />
+      <ModelSwitchConfirmDialog
+        v-if="effortSwitchConfirmPending !== null"
+        :open="true"
+        kind="effort"
+        :session-type="effortSwitchConfirmPending.sessionType"
+        :from-effort="effortSwitchConfirmPending.fromEffort"
+        :to-effort="effortSwitchConfirmPending.toEffort"
+        :hint="effortSwitchConfirmPending.hint"
+        :warning="effortSwitchConfirmPending.warning"
+        @select="
+          (action) => {
+            if (action !== 'compact') effortSwitchStore().settle(action);
+          }
+        "
+      />
+
+      <!-- Settings page (modal) -->
+      <ErrorBoundary closable @close="showSettings = false">
+        <SettingsDialog
+          v-if="showSettings"
+          ref="settingsDialogRef"
+          :color-scheme="colorScheme"
+          :font-scale="fontScale"
+          :managed-provider-status="managedProviderStatus"
+          :managed-user-info="managedUserInfo"
+          :on-fetch-usage="getUsage"
+          :notify="notifyEnabled"
+          :notify-permission="notifyPermission"
+          :notify-sound="notifySound"
+          :config="config"
+          :models="models"
+          :config-saving="configSaving"
+          :server-version="serverVersion"
+          :initial-tab="
+            browserSettingsRequested
+              ? 'browser'
+              : settingsShortcutAction
+                ? 'shortcuts'
+                : settingsInitialTab
+          "
+          :highlight-key="
+            browserSettingsRequested || settingsShortcutAction ? undefined : settingsHighlightKey
+          "
+          :initial-browser-section="settingsBrowserSection"
+          :initial-shortcut-action="settingsShortcutAction"
+          @set-color-scheme="setColorSchemeFromSettings($event)"
+          @set-font-scale="setFontScaleFromSettings($event)"
+          @set-notify="setNotifyEnabled($event)"
+          @set-notify-sound="setNotifySound($event)"
+          @update-config="handleUpdateConfig($event)"
+          @open-browser-url="openBrowserUrlFromSettings"
+          @create-project="
+            showSettings = false;
+            settingsInitialTab = undefined;
+            requestWorkspaceDialog($event);
+          "
+          @login="
+            () => {
+              showSettings = false;
+              openLogin();
+            }
+          "
+          @logout="confirmLogout"
+          @close="
+            showSettings = false;
+            settingsInitialTab = undefined;
+            settingsBrowserSection = 'settings';
+          "
+        />
+      </ErrorBoundary>
+
+      <!-- Status panel overlay (/status) — renders current client state -->
+      <StatusPanel
+        v-if="showStatusPanel"
+        :status="status"
+        :session-id="client.activeSessionId.value"
+        :thinking="statusPanelThinking"
+        :model="statusPanelModel"
+        :plan-mode="planMode"
+        :swarm-mode="swarmMode"
+        :tower-mode="client.towerMode.value"
+        :tower-enabled="towerEnabled"
+        :cost-usd="sessionCost"
+        @close="showStatusPanel = false"
+        @set-thinking="setThinking($event)"
+      />
+
+      <WorkspaceEditDialog
+        v-if="workspaceDialog"
+        :mode="workspaceDialog.mode"
+        :initial-name="workspaceDialog.mode === 'edit' ? workspaceDialog.name : ''"
+        :initial-dirs="workspaceDialog.dirs"
+        :initial-host-id="workspaceDialog.hostId"
+        :pick="pickMoreWorkspaceDirs"
+        :pick-remote="pickRemoteWorkspaceDirs"
+        :hosts="remoteHosts"
+        :manage-hosts="() => openHostSettings(undefined, { addIfEmpty: true })"
+        :import-project-config="importProjectConfigDirs"
+        :enclosing-repo-root="(dir) => getKimiWebApi().enclosingRepoRoot(dir)"
+        :busy="workspaceDialogBusy"
+        :primary-immutable="workspaceDialog.mode === 'edit' && workspaceDialog.primaryImmutable"
+        @submit="onWorkspaceDialogSubmit"
+        @cancel="closeWorkspaceDialog"
+      />
+
+      <AddWorkspaceDialog
+        v-if="folderPickerRequest !== null"
+        :multiple="folderPickerRequest.multiple"
+        :browse-fs="(path, signal) => browseFs(path, signal, folderPickerRequest?.hostId)"
+        :search-fs="
+          (root, query, signal) => searchFs(root, query, signal, folderPickerRequest?.hostId)
+        "
+        :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
+        :default-path="folderPickerRequest.defaultPath"
+        :host-id="folderPickerRequest.hostId"
+        :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
+        @add="completeWorkspaceFolderPicker([$event])"
+        @add-many="completeWorkspaceFolderPicker"
+        @close="cancelWorkspaceFolderPicker"
+      />
+
+      <AddWorkspaceDialog
+        v-if="showAddWorkspace"
+        :browse-fs="(path, signal) => browseFs(path, signal)"
+        :search-fs="(root, query, signal) => searchFs(root, query, signal)"
+        :get-fs-home="getFsHome"
+        :mkdir-fs="mkdirFs"
+        :default-path="visibleWorkspace?.root ?? status.cwd"
+        :error="addWorkspaceError"
+        @add="handleAddWorkspace($event)"
+        @close="handleCloseAddWorkspace"
+      />
+
+      <!-- Global connecting splash on first load (until the daemon round-trips) -->
+      <Transition name="gload-fade">
+        <GlobalLoading
+          v-if="!initialized"
+          :issue="connectIssue"
+          :stage="bootStage"
+          :retries="bootRetries"
+        />
+      </Transition>
+
+      <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
+      <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
+      <BrowserOverlayHostConfirm />
+      <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
+      <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
+      <WorktreeManageDialogHost />
+      <PastedTextDialog />
+      <LinkCardHost />
+
+      <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
+         desktop sidebar) -->
+      <MobileSwitcherSheet
+        v-if="isMobile"
+        v-model="showMobileSwitcher"
+        :groups="mobileWorkspaceGroups"
+        :flat-sessions="flatSessions"
+        :pinned-sessions="pinnedSessions"
+        :flat-has-more="flatSessionsHasMore"
+        :flat-loading-more="flatSessionsLoadingMore"
+        :active-workspace-id="activeWorkspaceId"
+        :active-id="activeSessionId"
+        :attention-by-session="attentionBySession"
+        :attention-by-workspace="attentionByWorkspace"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
-        @edit-workspace="openWorkspaceEditor($event)"
-        @add-workspace-paths="void handleDropWorkspacePaths($event)"
-        @generate-title="(id: string, done: () => void) => void regenerateSessionTitle(id).then(done)"
+        @rename="(id, title) => renameSession(id, title)"
+        @archive="void archiveSessionWithToast($event)"
+        @delete="void deleteSessionWithToast($event)"
         @delete-workspace="confirmDeleteWorkspace($event)"
-        @open-settings="openSettingsFromButton"
-        @open-feedback="openGlobalFeedback('user_menu')"        @login="openLogin"
-        @collapse="runShortcutAction('toggleSidebar', 'button')"
-        @navigate="navigateHistory"
+        @load-more="(id) => void loadMoreSessions(id)"
+        @ensure-flat-sessions="void ensureFlatSessions()"
+        @load-more-flat-sessions="void loadMoreFlatSessions()"
       />
-      <ResizeHandle
-        v-show="!sidebarCollapsed"
-        class="side-handle"
-        :storage-key="SIDEBAR_WIDTH_KEY"
-        :default-width="SIDEBAR_DEFAULT"
-        :min="SIDEBAR_MIN"
-        :max="sidebarMax"
-        @update:width="sessionColWidth = $event"
-        @update:dragging="sidebarDragging = $event"
+
+      <!-- Mobile settings bottom-sheet: session controls + app prefs + auth -->
+      <MobileSettingsSheet
+        v-if="isMobile"
+        v-model="showMobileSettings"
+        :initial-tab="mobileSettingsInitialTab"
+        :highlight-key="settingsHighlightKey"
+        :status="status"
+        :thinking="thinking"
+        :models="activeModels"
+        :plan-mode="planArmed || planMode"
+        :goal-mode="goalMode"
+        :goal-active="mobileGoalActive"
+        :swarm-mode="swarmMode"
+        :tower-mode="client.towerMode.value"
+        :tower-enabled="towerEntryEnabled"
+        :plan-enabled="planEntryEnabled"
+        :swarm-enabled="swarmEntryEnabled"
+        :goal-enabled="goalEntryEnabled"
+        :color-scheme="colorScheme"
+        :font-scale="fontScale"
+        :managed-provider-status="managedProviderStatus"
+        :managed-user-info="managedUserInfo"
+        :server-version="serverVersion"
+        @pick-model="
+          showMobileSettings = false;
+          void nextTick(() => conversationPaneRef?.openModelMenu());
+        "
+        @set-thinking="setThinking($event)"
+        @toggle-plan="togglePlanMode()"
+        @toggle-goal="toggleGoalMode()"
+        @focus-goal="onMobileFocusGoal"
+        @toggle-swarm="toggleSwarmMode()"
+        @toggle-tower="onToggleTower"
+        @set-permission="setPermission($event)"
+        @set-color-scheme="setColorSchemeFromSettings($event, 'mobile_settings')"
+        @set-font-scale="setFontScaleFromSettings($event, 'mobile_settings')"
+        @login="
+          () => {
+            showMobileSettings = false;
+            openLogin();
+          }
+        "
+        @logout="confirmLogout"
       />
-    </template>
-
-    <!-- Mobile navigation: slim top bar (switcher + settings sheets). -->
-    <MobileTopBar
-      v-else
-      :workspace="visibleWorkspace"
-      :session-title="sessionViews.activeSessionTitle"
-      :status="activeDisplayStatus"
-      @open-switcher="showMobileSwitcher = true"
-      @open-settings="runShortcutAction('openSettings', 'button')"
-    />
-
-    <ConversationPane
-      ref="conversationPaneRef"
-      v-show="mainView === 'chat'"
-      :mobile="isMobile"
-      :right-panel-open="panel.panelVisible.value"
-      :conversation-width="panel.conversationWidth.value"
-      :layout-moving="layoutMotion.layoutMoving.value"
-      :main-view="mainView"
-      :session-id="activeSessionId"
-      :supports-reply-feedback="signedIn"
-      :status="status"
-      :plan-mode="planMode"
-      :pending-question-actions="pendingQuestionActions"
-      :pending-approval-actions="pendingApprovalActions"
-      :queued="queued"
-      :working="working"
-      :loading-more-error="loadMoreMessagesError"
-      :panel-tabs="panel.panelTabs.value"
-      :available-tabs="sessionInfoAvailableTabs"
-      @select-workspace="handleDraftWorkspaceSelect($event)"
-      @add-workspace="requestWorkspaceDialog()"
-      @open-pr="openPr"
-      @open-diff="panel.openDiffDetail"
-      @activate-tab="panel.activateTab"
-      @open-tab="openSessionInfoTab"
-      @show-tabs="panel.showPanel"
-      @submit="handleSubmit($event)"
-      @steer="handleSteer($event)"
-      @login="openLogin()"
-      @command="handleCommand"
-      @interrupt="handleInterrupt"
-      @steer-queued="handleSteerQueued"
-      @toggle-pin="togglePinFromHeader"
-      @configure-model="openProviderSettings()"
-      @open-media="onOpenMedia"
-      @edit-message="handleEditMessage"
-      @quote-action="handleQuoteAction"
-      @screenshot="handleScreenshot"
-    />
-
-    <!-- Session admin page (/admin/sessions): a full-pane main view switched
-         with ConversationPane via v-show so the chat keeps its state. -->
-    <SessionAdminView
-      v-show="mainView === 'sessionAdmin'"
-      :batch-running="sessionAdminBatchRunning"
-      @archive-sessions="(ids) => void runSessionAdminBatch('archive', ids)"
-      @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
-    />
-
-    <PanelTabs
-      v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
-      ref="panelTabsRef"
-      :panel="panel"
-      :layout-moving="layoutMotion.layoutMoving.value"
-      :file-preview="filePreview"
-      :open-file="openFileTarget"
-      :on-open-media="onOpenMedia"
-      :on-open-btw="openBtwFromPanel"
-      :on-open-term="openTermTab"
-      :can-open-term="canOpenTermTab"
-      :can-open-browser="canOpenBrowserTab"
-      :browser-occluded="browserOccluded"
-      @open-browser-settings="openBrowserSettings"
-      :on-quote-action="handleQuoteAction"
-      @mouseup="onPreviewQuoteMouseup"
-      @pointerdown="onPreviewQuotePointerdown"
-    />
-
-    <IconButton
-      v-if="!isMobile"
-      class="right-panel-toggle"
-      size="sm"
-      :label="rightPanelToggleLabel"
-      :tooltip="rightPanelTooltip.text"
-      :keys="rightPanelTooltip.keys"
-      :aria-expanded="panel.panelVisible.value"
-      @click="toggleRightPanel"
-    >
-      <Icon :name="panel.panelVisible.value ? 'panel-collapse-right' : 'panel-expand-right'" size="sm" />
-      <span v-if="browserOutOfView" class="right-panel-live" aria-hidden="true"><StatusDot status="running" /></span>
-    </IconButton>
-
-    <IconButton
-      v-if="!isMobile && (isMacosDesktop || (sidebarCollapsed && !hasCustomTitleBar))"
-      class="sidebar-toggle-btn"
-      size="sm"
-      :label="sidebarToggleLabel"
-      :tooltip="sidebarToggleTooltip.text"
-      :keys="sidebarToggleTooltip.keys"
-      @click="runShortcutAction('toggleSidebar', 'button')"
-    >
-      <Icon :name="sidebarCollapsed ? 'panel-expand' : 'panel-collapse'" />
-    </IconButton>
-
-    <HistoryNavButtons
-      v-if="desktopBridge && sessionMentions && !isMobile && (isMacosDesktop || (sidebarCollapsed && !hasCustomTitleBar))"
-      class="history-nav-btns"
-      @navigate="navigateHistory"
-    />
-
-    <!-- New-chat shortcut — web-only while the sidebar is COLLAPSED (the
-         expanded sidebar already owns the primary "New chat" button).
-         The custom titlebar deliberately keeps this action out. -->
-    <IconButton
-      v-if="!isMobile && sidebarCollapsed && !hasCustomTitleBar"
-      class="new-chat-btn"
-      size="sm"
-      :label="t('sidebar.newChat')"
-      :tooltip="newChatTooltip.text"
-      :keys="newChatTooltip.keys"
-      @click="runShortcutAction('newSession', 'button')"
-    >
-      <Icon name="chat-new" />
-    </IconButton>
-
-    <!-- Selection quote bubble for the file preview (划词) — teleports to
-         body, anchored to a selection inside `.file-preview .fp-body`. The
-         transcript's own bubble lives in ChatPane; the two never pop for the
-         same selection (each is ownership-gated to its own surface). -->
-    <SelectionActionBubble
-      :visible="previewSelectionBubble !== null"
-      :x="previewSelectionBubble?.x ?? 0"
-      :y="previewSelectionBubble?.y ?? 0"
-      :bottom="previewSelectionBubble?.bottom ?? 0"
-      :px="previewSelectionBubble?.px"
-      :py="previewSelectionBubble?.py"
-      :quote="previewSelectionBubble?.quote ?? ''"
-      :focus-on-open="previewSelectionKeyboard"
-      :focus-return-el="previewPanelRootEl"
-      :boundary-el="previewPanelRootEl"
-      @action="onPreviewQuoteBubbleAction"
-      @close="onPreviewQuoteBubbleClose"
-    />
-
-    <!-- Desktop-only native terminal: permanent bottom grid row. Kept mounted after
-         first open — unmounting would lose xterm scrollback. -->
-    <section
-      v-if="terminalEverOpened"
-      ref="terminalPanelEl"
-      class="terminal-panel"
-      :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
-      role="region"
-      :aria-label="t('terminal.panelAria')"
-      :aria-hidden="!terminalOpen"
-      :inert="!terminalOpen"
-    >
-      <TerminalResizeHandle
-        v-if="terminalOpen"
-        :storage-key="TERMINAL_HEIGHT_KEY"
-        :default-height="TERMINAL_DEFAULT_HEIGHT"
-        :min="TERMINAL_MIN"
-        :max="terminalMax"
-        :aria-label="t('terminal.resizeAria')"
-        :apply-live="applyTerminalHeightLive"
-        @update:height="terminalHeight = $event"
-        @update:dragging="terminalDragging = $event"
-      />
-      <TerminalPanel :cwd="terminalCwd" @quote-action="handleQuoteAction" @move-to-panel="moveTerminalToPanel" />
-    </section>
-
-    <TerminalDropZone v-if="terminalStore.available && !isMobile" />
-
-    <ModelSwitchConfirmDialog
-      v-if="modelSwitchConfirmPending !== null"
-      :open="true"
-      :session-type="modelSwitchConfirmPending.sessionType"
-      :to-model="modelSwitchConfirmPending.toModel"
-      :hint="modelSwitchConfirmPending.hint"
-      :warning="modelSwitchConfirmPending.warning"
-      @select="modelSwitchConfirmStore().settle($event)"
-    />
-    <ModelSwitchConfirmDialog
-      v-if="effortSwitchConfirmPending !== null"
-      :open="true"
-      kind="effort"
-      :session-type="effortSwitchConfirmPending.sessionType"
-      :from-effort="effortSwitchConfirmPending.fromEffort"
-      :to-effort="effortSwitchConfirmPending.toEffort"
-      :hint="effortSwitchConfirmPending.hint"
-      :warning="effortSwitchConfirmPending.warning"
-      @select="action => { if (action === 'continue' || action === 'cancel') effortSwitchStore().settle(action) }"
-    />
-
-    <!-- Settings page (modal) -->
-    <ErrorBoundary closable @close="showSettings = false">
-    <SettingsDialog
-      v-if="showSettings"
-      ref="settingsDialogRef"
-      :color-scheme="colorScheme"
-      :font-scale="fontScale"
-      :managed-provider-status="managedProviderStatus"
-      :managed-user-info="managedUserInfo"
-      :on-fetch-usage="getUsage"
-      :notify="notifyEnabled"
-      :notify-permission="notifyPermission"
-      :notify-sound="notifySound"
-      :config="config"
-      :models="models"
-      :config-saving="configSaving"
-      :server-version="serverVersion"
-      :initial-tab="browserSettingsRequested ? 'browser' : settingsShortcutAction ? 'shortcuts' : settingsInitialTab"
-      :highlight-key="browserSettingsRequested || settingsShortcutAction ? undefined : settingsHighlightKey"
-      :initial-browser-section="settingsBrowserSection"
-      :initial-shortcut-action="settingsShortcutAction"
-      @set-color-scheme="setColorSchemeFromSettings($event)"
-      @set-font-scale="setFontScaleFromSettings($event)"
-      @set-notify="setNotifyEnabled($event)"
-      @set-notify-sound="setNotifySound($event)"
-      @update-config="handleUpdateConfig($event)"
-      @open-browser-url="openBrowserUrlFromSettings"
-      @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
-      @login="() => { showSettings = false; openLogin(); }"
-      @logout="confirmLogout"
-      @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"
-    />
-    </ErrorBoundary>
-
-    <!-- Status panel overlay (/status) — renders current client state -->
-    <StatusPanel
-      v-if="showStatusPanel"
-      :status="status"
-      :session-id="client.activeSessionId.value"
-      :thinking="statusPanelThinking"
-      :model="statusPanelModel"
-      :plan-mode="planMode"
-      :swarm-mode="swarmMode"
-      :tower-mode="client.towerMode.value"
-      :tower-enabled="towerEnabled"
-      :cost-usd="sessionCost"
-      @close="showStatusPanel = false"
-      @set-thinking="setThinking($event)"
-    />
-
-    <WorkspaceEditDialog
-      v-if="workspaceDialog"
-      :mode="workspaceDialog.mode"
-      :initial-name="workspaceDialog.mode === 'edit' ? workspaceDialog.name : ''"
-      :initial-dirs="workspaceDialog.dirs"
-      :initial-host-id="workspaceDialog.hostId"
-      :pick="pickMoreWorkspaceDirs"
-      :pick-remote="pickRemoteWorkspaceDirs"
-      :hosts="remoteHosts"
-      :manage-hosts="() => openHostSettings(undefined, { addIfEmpty: true })"
-      :import-project-config="importProjectConfigDirs"
-      :enclosing-repo-root="(dir) => getKimiWebApi().enclosingRepoRoot(dir)"
-      :busy="workspaceDialogBusy"
-      :primary-immutable="workspaceDialog.mode === 'edit' && workspaceDialog.primaryImmutable"
-      @submit="onWorkspaceDialogSubmit"
-      @cancel="closeWorkspaceDialog"
-    />
-
-    <AddWorkspaceDialog
-      v-if="folderPickerRequest !== null"
-      :multiple="folderPickerRequest.multiple"
-      :browse-fs="(path, signal) => browseFs(path, signal, folderPickerRequest?.hostId)"
-      :search-fs="(root, query, signal) => searchFs(root, query, signal, folderPickerRequest?.hostId)"
-      :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
-      :default-path="folderPickerRequest.defaultPath"
-      :host-id="folderPickerRequest.hostId"
-      :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
-      @add="completeWorkspaceFolderPicker([$event])"
-      @add-many="completeWorkspaceFolderPicker"
-      @close="cancelWorkspaceFolderPicker"
-    />
-
-    <AddWorkspaceDialog
-      v-if="showAddWorkspace"
-      :browse-fs="(path, signal) => browseFs(path, signal)"
-      :search-fs="(root, query, signal) => searchFs(root, query, signal)"
-      :get-fs-home="getFsHome"
-      :mkdir-fs="mkdirFs"
-      :default-path="visibleWorkspace?.root ?? status.cwd"
-      :error="addWorkspaceError"
-      @add="handleAddWorkspace($event)"
-      @close="handleCloseAddWorkspace"
-    />
-
-    <!-- Global connecting splash on first load (until the daemon round-trips) -->
-    <Transition name="gload-fade">
-      <GlobalLoading
-        v-if="!initialized"
-        :issue="connectIssue"
-        :stage="bootStage"
-        :retries="bootRetries"
-      />
-    </Transition>
-
-    <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
-    <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
-    <BrowserOverlayHostConfirm />
-    <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
-    <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
-    <WorktreeManageDialogHost />
-    <PastedTextDialog />
-    <LinkCardHost />
-
-    <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
-         desktop sidebar) -->
-    <MobileSwitcherSheet
-      v-if="isMobile"
-      v-model="showMobileSwitcher"
-      :groups="mobileWorkspaceGroups"
-      :flat-sessions="flatSessions"
-      :pinned-sessions="pinnedSessions"
-      :flat-has-more="flatSessionsHasMore"
-      :flat-loading-more="flatSessionsLoadingMore"
-      :active-workspace-id="activeWorkspaceId"
-      :active-id="activeSessionId"
-      :attention-by-session="attentionBySession"
-      :attention-by-workspace="attentionByWorkspace"
-      @select="handleSelectSession($event)"
-      @create="runShortcutAction('newSession', 'button')"
-      @create-in-workspace="handleCreateSessionInWorkspace($event)"
-      @add-workspace="requestWorkspaceDialog()"
-      @rename="(id, title) => renameSession(id, title)"
-      @archive="void archiveSessionWithToast($event)"
-      @delete="void deleteSessionWithToast($event)"
-      @delete-workspace="confirmDeleteWorkspace($event)"
-      @load-more="(id) => void loadMoreSessions(id)"
-      @ensure-flat-sessions="void ensureFlatSessions()"
-      @load-more-flat-sessions="void loadMoreFlatSessions()"
-    />
-
-    <!-- Mobile settings bottom-sheet: session controls + app prefs + auth -->
-    <MobileSettingsSheet
-      v-if="isMobile"
-      v-model="showMobileSettings"
-      :initial-tab="mobileSettingsInitialTab"
-      :highlight-key="settingsHighlightKey"
-      :status="status"
-      :thinking="thinking"
-      :models="activeModels"
-      :plan-mode="planArmed || planMode"
-      :goal-mode="goalMode"
-      :goal-active="mobileGoalActive"
-      :swarm-mode="swarmMode"
-      :tower-mode="client.towerMode.value"
-      :tower-enabled="towerEnabled"
-      :color-scheme="colorScheme"
-      :font-scale="fontScale"
-      :managed-provider-status="managedProviderStatus"
-      :managed-user-info="managedUserInfo"
-      :server-version="serverVersion"
-      @pick-model="showMobileSettings = false; void nextTick(() => conversationPaneRef?.openModelMenu())"
-      @set-thinking="setThinking($event)"
-      @toggle-plan="togglePlanMode()"
-      @toggle-goal="toggleGoalMode()"
-      @focus-goal="onMobileFocusGoal"
-      @toggle-swarm="toggleSwarmMode()"
-      @toggle-tower="onToggleTower"
-      @set-permission="setPermission($event)"
-      @set-color-scheme="setColorSchemeFromSettings($event, 'mobile_settings')"
-      @set-font-scale="setFontScaleFromSettings($event, 'mobile_settings')"
-      @login="() => { showMobileSettings = false; openLogin(); }"
-      @logout="confirmLogout"
-    />
     </div>
     <UpdateDialog v-if="updateTracker.dialogOpen.value" />
-    <PrPreviewModal v-if="prPreview.available.value || prPreview.modalOpen.value" v-model:open="prPreview.modalOpen.value" />
+    <PrPreviewModal
+      v-if="prPreview.available.value || prPreview.modalOpen.value"
+      v-model:open="prPreview.modalOpen.value"
+    />
     <!-- First-run onboarding wizard (language → appearance → notifications →
          Kimi login). Held back until the first load settled so it can't cover
          the connecting splash. Outside `.app` like LoginDialog — `.app` goes
@@ -4211,10 +5238,18 @@ function openPr(url: string): void {
       :key="hostLoginId ?? 'local'"
       :title="hostLoginTitle"
       :remote-host="hostLoginId !== null"
-      :on-start-o-auth-login="hostLoginId !== null ? (region) => hostsStore().startLogin(region) : handleStartOAuthLogin"
-      :on-poll-o-auth-login="hostLoginId !== null ? () => hostsStore().pollLogin() : handlePollOAuthLogin"
-      :on-cancel-o-auth-login="hostLoginId !== null ? () => hostsStore().cancelLogin() : handleCancelOAuthLogin"
-      :on-get-o-auth-region="hostLoginId !== null ? () => hostsStore().loginRegion() : handleGetOAuthRegion"
+      :on-start-o-auth-login="
+        hostLoginId !== null ? (region) => hostsStore().startLogin(region) : handleStartOAuthLogin
+      "
+      :on-poll-o-auth-login="
+        hostLoginId !== null ? () => hostsStore().pollLogin() : handlePollOAuthLogin
+      "
+      :on-cancel-o-auth-login="
+        hostLoginId !== null ? () => hostsStore().cancelLogin() : handleCancelOAuthLogin
+      "
+      :on-get-o-auth-region="
+        hostLoginId !== null ? () => hostsStore().loginRegion() : handleGetOAuthRegion
+      "
       @success="hostLoginId !== null ? hostsStore().finishLogin() : handleLoginSuccess()"
       @close="hostLoginId !== null ? hostsStore().closeLogin() : (showLogin = false)"
     />
@@ -4246,7 +5281,12 @@ function openPr(url: string): void {
     <ImportSessionsDialog
       :open="showImportSessionsDialog"
       @close="showImportSessionsDialog = false"
-      @imported="() => { void loadWorkspaceList(); void client.ensureFlatSessions(); }"
+      @imported="
+        () => {
+          void loadWorkspaceList();
+          void client.ensureFlatSessions();
+        }
+      "
     />
     <TasksBrowserDialog
       :open="showTasksDialog"
@@ -4314,8 +5354,12 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
-.gload-fade-leave-active { transition: opacity 0.28s ease; }
-.gload-fade-leave-to { opacity: 0; }
+.gload-fade-leave-active {
+  transition: opacity 0.28s ease;
+}
+.gload-fade-leave-to {
+  opacity: 0;
+}
 
 .app-shell {
   position: fixed;
@@ -4364,9 +5408,18 @@ function openPr(url: string): void {
   min-width: 0;
 }
 
-.app > .side { grid-column: 1; grid-row: 1 / -1; }
-.side-handle { grid-column: 2; grid-row: 1 / -1; }
-.app:not(.mobile) > .con { grid-column: 3; grid-row: 1; }
+.app > .side {
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+.side-handle {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
+.app:not(.mobile) > .con {
+  grid-column: 3;
+  grid-row: 1;
+}
 
 .right-panel-live {
   position: absolute;
@@ -4391,7 +5444,9 @@ function openPr(url: string): void {
 }
 .app.layout-moving:not(.mobile) :deep(.chat-header),
 .app.layout-moving:not(.mobile) :deep(.session-admin .sa-head) {
-  transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
+  transition:
+    padding-left var(--motion-layout),
+    padding-right var(--motion-layout);
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {
@@ -4454,7 +5509,9 @@ function openPr(url: string): void {
   left: 94px;
 }
 @keyframes sidebar-toggle-btn-in {
-  from { opacity: 0; }
+  from {
+    opacity: 0;
+  }
 }
 
 .app.mobile {
@@ -4541,12 +5598,21 @@ function openPr(url: string): void {
   -webkit-app-region: drag;
 }
 
-.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu) .chat-header,
-.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu) .side .ch,
-.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu) .global-preview .ui-panel-header,
-.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu) .global-preview .panel-tab-bar,
-.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu) .global-preview .panel-tab-bar .ptb-drag-fill {
+.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu)
+  .chat-header,
+.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu)
+  .side
+  .ch,
+.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu)
+  .global-preview
+  .ui-panel-header,
+.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu)
+  .global-preview
+  .panel-tab-bar,
+.app.macos-desktop:has(.ch-menu, .open-in-menu, .dock-work-panel, .copy-menu-open, .panel-add-menu)
+  .global-preview
+  .panel-tab-bar
+  .ptb-drag-fill {
   -webkit-app-region: no-drag;
 }
 </style>
-

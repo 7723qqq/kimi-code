@@ -1,32 +1,39 @@
 <script setup lang="ts">
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useI18n } from 'vue-i18n';
-import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
-import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
-import type { QuestionResponse, SessionPlan } from '../../api/types';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useAppearance } from '@moonshot-ai/app-core';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs } from '@moonshot-ai/app-client/composables';
+import {
+  createDockMetricsPublisher,
+  dockTasksPillPriority,
+  LIVE_PILL_PRIORITY,
+  planDockPillCollapse,
+  publishDockHeightPx,
+} from '@moonshot-ai/app-client/lib';
+import type { DockPillKey } from '@moonshot-ai/app-client/lib';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { Composer } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
 import { PlanPanel } from '@moonshot-ai/app-components';
 import { QuestionCard } from '@moonshot-ai/app-components';
 import { CreateDecisionCard, useCreateCardActions } from '@moonshot-ai/app-components';
-import ApprovalCard from './ApprovalCard.vue';
 import { TasksPane } from '@moonshot-ai/app-components';
 import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
-import type { DockPillKey } from '@moonshot-ai/app-client/lib';
 import { formatDuration } from '@moonshot-ai/app-components';
-import { useAppDialogs } from '@moonshot-ai/app-client/composables';
+import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { useAppearance } from '@moonshot-ai/app-core';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
+import type { QuestionResponse, SessionPlan } from '../../api/types';
+import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
+import ApprovalCard from './ApprovalCard.vue';
 
 const props = defineProps<{
   interruptArmed?: boolean;
@@ -57,16 +64,57 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  submit: [payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[]; forceQueue?: boolean }];
-  steer: [payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }];
+  submit: [
+    payload: {
+      text: string;
+      attachments: PromptAttachment[];
+      restoreText?: string;
+      editText?: string;
+      restoreEntries?: AttachmentEntry[];
+      snapshot?: ComposerDocumentSnapshot;
+      skills?: { name: string; path?: string }[];
+      forceQueue?: boolean;
+    },
+  ];
+  steer: [
+    payload: {
+      text: string;
+      attachments: PromptAttachment[];
+      restoreText?: string;
+      editText?: string;
+      restoreEntries?: AttachmentEntry[];
+      snapshot?: ComposerDocumentSnapshot;
+      skills?: { name: string; path?: string }[];
+    },
+  ];
   steerQueued: [index: number];
-  command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue' }];
+  command: [
+    payload: {
+      cmd: string;
+      attachments: PromptAttachment[];
+      restoreText?: string;
+      skillName?: string;
+      skillPath?: string;
+      restoreEntries?: AttachmentEntry[];
+      snapshot?: ComposerDocumentSnapshot;
+      editText?: string;
+      delivery?: 'steer' | 'queue';
+    },
+  ];
   interrupt: [];
   focusGoal: [];
   login: [];
   configureModel: [];
   answer: [questionId: string, response: QuestionResponse];
-  approval: [approvalId: string, response: { decision: 'approved' | 'rejected' | 'cancelled'; scope?: 'session'; feedback?: string; selectedLabel?: string }];
+  approval: [
+    approvalId: string,
+    response: {
+      decision: 'approved' | 'rejected' | 'cancelled';
+      scope?: 'session';
+      feedback?: string;
+      selectedLabel?: string;
+    },
+  ];
   'toggle-dock-panel': [panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan'];
   'close-dock-panel': [];
 }>();
@@ -79,9 +127,12 @@ const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
 const goal = client.goal;
 const goalEditing = ref(false);
-watch(() => props.dockPanel, (panel) => {
-  if (panel !== 'goal') goalEditing.value = false;
-});
+watch(
+  () => props.dockPanel,
+  (panel) => {
+    if (panel !== 'goal') goalEditing.value = false;
+  },
+);
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 
@@ -94,17 +145,28 @@ const focusComposer = computed(
 );
 const panelExpanded = computed(() => panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
-const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
-const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
+const hasPendingCard = computed(
+  () => props.pendingQuestion != null || props.pendingApproval != null,
+);
+const {
+  card: worktreeCard,
+  busyAction: worktreeBusyAction,
+  run: runWorktreeAction,
+} = useCreateCardActions();
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
 
 const goalStatusLabel = computed(() => {
   switch (goal.value?.status) {
-    case 'active': return t('status.goalStatusActive');
-    case 'paused': return t('status.goalStatusPaused');
-    case 'blocked': return t('status.goalStatusBlocked');
-    case 'complete': return t('status.goalStatusComplete');
-    default: return '';
+    case 'active':
+      return t('status.goalStatusActive');
+    case 'paused':
+      return t('status.goalStatusPaused');
+    case 'blocked':
+      return t('status.goalStatusBlocked');
+    case 'complete':
+      return t('status.goalStatusComplete');
+    default:
+      return '';
   }
 });
 
@@ -134,7 +196,9 @@ const todoAllDone = computed(
 );
 
 const hasToolTasks = computed(() => props.bashTasks.some((t) => t.kind === 'tool'));
-const bashPanelLabelKey = computed(() => (hasToolTasks.value ? 'tasks.dockTasks' : 'tasks.dockBash'));
+const bashPanelLabelKey = computed(() =>
+  hasToolTasks.value ? 'tasks.dockTasks' : 'tasks.dockBash',
+);
 
 const goalPillLabel = computed(() => `${t('status.goalLabel')} ${goalStatusLabel.value}`.trim());
 const bashPillLabel = computed(() =>
@@ -362,7 +426,9 @@ function measurePillCollapse(): void {
   }
   const style = getComputedStyle(bar);
   const available =
-    bar.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
+    bar.clientWidth -
+    (Number.parseFloat(style.paddingLeft) || 0) -
+    (Number.parseFloat(style.paddingRight) || 0);
   const plan = planDockPillCollapse({
     pills: visiblePillKeys.value.map((key) => ({
       key,
@@ -378,7 +444,10 @@ function measurePillCollapse(): void {
   });
   pillCollapsedAt = plan.collapsedAt;
   const next = plan.collapsed;
-  if (next.length !== collapsedPills.value.length || next.some((key, i) => collapsedPills.value[i] !== key)) {
+  if (
+    next.length !== collapsedPills.value.length ||
+    next.some((key, i) => collapsedPills.value[i] !== key)
+  ) {
     collapsedPills.value = next;
     void nextTick(measurePillCollapse);
   }
@@ -427,7 +496,21 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({
+  loadForEdit,
+  insertQuote,
+  insertScreenshotAnnotation,
+  insertPathMention,
+  addFiles,
+  hasInsertableComposer,
+  loadAttachmentsForEdit,
+  restoreDraftEntries,
+  focus,
+  openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid),
+  anyPopupOpen,
+  isEmpty,
+  clearAfterDispatch,
+});
 </script>
 
 <template>
@@ -436,7 +519,11 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     class="chat-dock"
     :class="[
       mobile ? 'align-mobile' : 'align-center',
-      { 'has-popup': raisedForPanel, 'has-approval': !!pendingApproval && !pendingQuestion, 'has-question': !!pendingQuestion },
+      {
+        'has-popup': raisedForPanel,
+        'has-approval': !!pendingApproval && !pendingQuestion,
+        'has-question': !!pendingQuestion,
+      },
     ]"
     @click.stop
   >
@@ -500,7 +587,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
                   size="sm"
                   :label="t('status.goalResume')"
                   :tooltip="t('status.goalResume')"
-                 
+                  :disabled="!client.goalModeAvailable.value"
                   @click.stop="client.controlGoal('resume')"
                 >
                   <Icon name="play" size="md" />
@@ -573,20 +660,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
             :cancelling-task-ids="client.pendingTaskCancellations"
             @cancel="client.cancelTask($event)"
           />
-          <TodoCard
-            v-else-if="dockPanel === 'todos'"
-            :todos="todos ?? []"
-          />
+          <TodoCard v-else-if="dockPanel === 'todos'" :todos="todos ?? []" />
           <GoalPanel
             v-else-if="dockPanel === 'goal' && goal"
             v-model:editing="goalEditing"
             :goal="goal"
           />
-          <PlanPanel
-            v-else-if="dockPanel === 'plan'"
-            :plan="latestPlan"
-            :plan-mode-on="planMode"
-          />
+          <PlanPanel v-else-if="dockPanel === 'plan'" :plan="latestPlan" :plan-mode-on="planMode" />
         </div>
       </div>
     </Transition>
@@ -603,7 +683,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       >
         {{ t('status.goalLabel') }}
         <template #meta>
-          <span class="dw-goal-status" :class="`dw-goal-status--${goal.status}`">{{ goalStatusLabel }}</span>
+          <span class="dw-goal-status" :class="`dw-goal-status--${goal.status}`">{{
+            goalStatusLabel
+          }}</span>
         </template>
       </WorkPill>
       <!-- The plan entry: shown once plan mode is live server-side or a
@@ -633,7 +715,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       >
         {{ t(bashPanelLabelKey) }}
         <template #meta>
-          <span v-if="bashRunning > 0" class="dw-running"><StatusDot status="running" />{{ bashRunning }}</span>
+          <span v-if="bashRunning > 0" class="dw-running"
+            ><StatusDot status="running" />{{ bashRunning }}</span
+          >
         </template>
       </WorkPill>
       <WorkPill
@@ -647,7 +731,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       >
         {{ t('tasks.dockSubagent') }}
         <template #meta>
-          <span v-if="subagentRunning > 0" class="dw-running"><StatusDot status="running" />{{ subagentRunning }}</span>
+          <span v-if="subagentRunning > 0" class="dw-running"
+            ><StatusDot status="running" />{{ subagentRunning }}</span
+          >
         </template>
       </WorkPill>
       <WorkPill
@@ -739,21 +825,30 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   background: transparent;
   z-index: var(--z-sticky);
 }
-.chat-dock.has-popup { z-index: var(--z-dropdown); }
+.chat-dock.has-popup {
+  z-index: var(--z-dropdown);
+}
 .chat-dock.align-center {
   --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
   --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
-  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
+  max-width: calc(
+    var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px)
+  );
   margin-left: auto;
   margin-right: auto;
 }
-.chat-dock.align-left { margin-left: 0; margin-right: auto; }
-.chat-dock.align-mobile { max-width: none; }
+.chat-dock.align-left {
+  margin-left: 0;
+  margin-right: auto;
+}
+.chat-dock.align-mobile {
+  max-width: none;
+}
 
 .chat-dock::before {
   --fade: 48px;
   --veil: 72px;
-  content: "";
+  content: '';
   position: absolute;
   top: calc(-1 * var(--fade));
   right: 0;
@@ -858,7 +953,9 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   flex-direction: column;
 }
 @media (max-width: 480px) {
-  .dock-work-head { flex-wrap: wrap; }
+  .dock-work-head {
+    flex-wrap: wrap;
+  }
 }
 .dock-work-panel.body-scrolled-up .dock-work-body {
   mask-image: linear-gradient(to bottom, transparent, black var(--menu-scroll-fade));
@@ -877,7 +974,8 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1);
-  padding: var(--space-1) calc(var(--dock-inline-right) + var(--space-4)) 0 calc(var(--dock-inline-left) + var(--space-4));
+  padding: var(--space-1) calc(var(--dock-inline-right) + var(--space-4)) 0
+    calc(var(--dock-inline-left) + var(--space-4));
 }
 .dock-workbar ~ :deep(.composer) {
   padding-top: var(--space-1);
@@ -906,7 +1004,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   color: inherit;
 }
 .dock-workbar :deep(.ui-pill)::after {
-  content: "";
+  content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -923,16 +1021,24 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   display: none;
 }
 
-.dock-workbar .dw-count { color: var(--color-text-muted); }
+.dock-workbar .dw-count {
+  color: var(--color-text-muted);
+}
 .dock-workbar .dw-running {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
   color: var(--color-text);
 }
-.dock-workbar .dw-goal-status--active { color: var(--color-success); }
-.dock-workbar .dw-goal-status--paused { color: var(--color-warning); }
-.dock-workbar .dw-goal-status--blocked { color: var(--color-danger); }
+.dock-workbar .dw-goal-status--active {
+  color: var(--color-success);
+}
+.dock-workbar .dw-goal-status--paused {
+  color: var(--color-warning);
+}
+.dock-workbar .dw-goal-status--blocked {
+  color: var(--color-danger);
+}
 
 .dock-approval {
   margin-top: 8px;
@@ -975,11 +1081,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 }
 
 .dock-panel-enter-active {
-  transition: opacity var(--duration-base) var(--ease-out),
+  transition:
+    opacity var(--duration-base) var(--ease-out),
     transform var(--duration-base) var(--ease-out);
 }
 .dock-panel-leave-active {
-  transition: opacity var(--duration-fast) var(--ease-out),
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
     transform var(--duration-fast) var(--ease-out);
 }
 .dock-panel-enter-from,

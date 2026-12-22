@@ -1,48 +1,46 @@
 import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as posixPath from 'node:path/posix';
 import * as win32Path from 'node:path/win32';
 
-import { randomUUID } from 'node:crypto';
-
+import { IInstantiationService } from '#/_base/di/instantiation';
 import { type IDisposable } from '#/_base/di/lifecycle';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Service } from '#/_base/di/service';
-import { Error2, ErrorCodes } from '#/errors';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { ContextUndone } from '#/agent/undo/undoService';
-import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import {
   legacyExecutionContext,
   legacyStartingDecision,
   type LegacyDecisionContext,
 } from '#/agent/toolExecutor/legacyHooks';
-import type { ToolStartingDecision } from '#/tool/executor';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { realpathExistingPrefix } from '#/environment/environment';
+import { Error2, ErrorCodes } from '#/errors';
+import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
+import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IBlobStore } from '#/persistence/interface/blobStore';
-import { realpathExistingPrefix } from '#/environment/environment';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { ToolStartingDecision } from '#/tool/executor';
 import type { ToolFileAccess } from '#/tool/toolContract';
-import {
-  IAgentPlanService,
-  type PlanData,
-  type PlanFileTarget,
-} from './plan';
+
 import { ExitPlanModeReview } from './exitPlanModeReview';
+import { IAgentPlanService, type PlanData, type PlanFileTarget } from './plan';
 import { PlanModeCancel, PlanModeEnter, PlanModeExit, planKey, PlanRevision } from './planOps';
 import { tryConvertPlanToTodos } from './planToTodoConverter';
 
@@ -72,6 +70,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @ISessionContext private readonly sessionCtx: ISessionContext,
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentTodoService private readonly todo: IAgentTodoService,
@@ -203,6 +202,16 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     if (this.isActive) {
       throw new Error2(ErrorCodes.SESSION_PLAN_MODE_INVALID, 'Already in plan mode');
     }
+    const exitPlanModeActive = this.instantiation.invokeFunction((accessor) =>
+      accessor.get(IAgentToolPolicyService).isToolActive('ExitPlanMode'),
+    );
+    if (!exitPlanModeActive) {
+      throw new Error2(
+        ErrorCodes.SESSION_PLAN_MODE_INVALID,
+        'Plan mode requires the ExitPlanMode tool; enable it before entering plan mode',
+      );
+    }
+
     const target = this.planFileTarget(id);
     let enterRecorded = false;
     try {
@@ -314,12 +323,16 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     };
   }
 
-  async resolveFile(path: string, operation: 'read' | 'write' = 'write'): Promise<PlanFileTarget | undefined> {
+  async resolveFile(
+    path: string,
+    operation: 'read' | 'write' = 'write',
+  ): Promise<PlanFileTarget | undefined> {
     if (path.includes('\0')) return undefined;
     const state = this.agentState.get(planKey);
     if (state.active && state.id !== undefined) {
       const target = this.planFileTarget(state.id);
-      if (target.environmentPath.isAbsolute(path) && await this.isPlanFilePath(target, path)) return target;
+      if (target.environmentPath.isAbsolute(path) && (await this.isPlanFilePath(target, path)))
+        return target;
     }
     if (operation !== 'read') return undefined;
     const target = this.planFileTarget('');
@@ -331,10 +344,19 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
   private planFileTarget(id: string): PlanFileTarget {
     const environmentPath = this.hostEnvironment.pathClass === 'win32' ? win32Path : posixPath;
-    const directory = environmentPath.join(this.sessionCtx.sessionDir, 'agents', this.agentCtx.agentId, 'plans');
+    const directory = environmentPath.join(
+      this.sessionCtx.sessionDir,
+      'agents',
+      this.agentCtx.agentId,
+      'plans',
+    );
     return {
       fs: this.hostFs,
-      environmentPath: { ...environmentPath, separator: environmentPath.sep, delimiter: environmentPath.delimiter },
+      environmentPath: {
+        ...environmentPath,
+        separator: environmentPath.sep,
+        delimiter: environmentPath.delimiter,
+      },
       pathClass: this.hostEnvironment.pathClass,
       path: environmentPath.join(directory, `${id}.md`),
     };

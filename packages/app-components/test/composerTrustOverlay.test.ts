@@ -1,8 +1,9 @@
+import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+
 import Composer from '../src/composer/Composer.vue';
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
@@ -25,6 +26,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
+      planModeAvailable: vue.ref(true),
+      swarmModeAvailable: vue.ref(true),
+      towerModeAvailable: vue.ref(true),
+      goalModeAvailable: vue.ref(true),
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
@@ -57,17 +62,28 @@ beforeEach(() => {
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, value); },
-    removeItem: (key: string) => { storage.delete(key); },
-    clear: () => { storage.clear(); },
+    setItem: (key: string, value: string) => {
+      storage.set(key, value);
+    },
+    removeItem: (key: string) => {
+      storage.delete(key);
+    },
+    clear: () => {
+      storage.clear();
+    },
     key: (index: number) => [...storage.keys()][index] ?? null,
-    get length() { return storage.size; },
+    get length() {
+      return storage.size;
+    },
   });
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -101,12 +117,15 @@ describe('Composer project trust overlay', () => {
     const submits: unknown[] = [];
     let composer!: InstanceType<typeof Composer>;
     app = createApp({
-      render: () => h(Composer, {
-        ref: (value) => { composer = value as InstanceType<typeof Composer>; },
-        sessionSubmitBlockedReason: reason.value,
-        sessionSubmitBlockedTooltip: tooltip.value,
-        onSubmit: (payload: unknown) => submits.push(payload),
-      }),
+      render: () =>
+        h(Composer, {
+          ref: (value) => {
+            composer = value as InstanceType<typeof Composer>;
+          },
+          sessionSubmitBlockedReason: reason.value,
+          sessionSubmitBlockedTooltip: tooltip.value,
+          onSubmit: (payload: unknown) => submits.push(payload),
+        }),
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
@@ -127,7 +146,10 @@ describe('Composer project trust overlay', () => {
     expect(editorWrap).not.toBeNull();
     expect(editorWrap!.hasAttribute('inert')).toBe(false);
 
-    composer.loadForEdit('等待期间继续写的草稿', createComposerSnapshot(textToDoc('等待期间继续写的草稿'), [], []));
+    composer.loadForEdit(
+      '等待期间继续写的草稿',
+      createComposerSnapshot(textToDoc('等待期间继续写的草稿'), [], []),
+    );
     await nextTick();
     const send = host.querySelector<HTMLButtonElement>('button.send')!;
     expect(send.disabled).toBe(true);
@@ -143,9 +165,12 @@ describe('Composer project trust overlay', () => {
     tooltip.value = undefined;
     await nextTick();
     expect(toolbar.hasAttribute('inert')).toBe(false);
-    await vi.waitFor(() => {
-      expect(host.querySelector('.trust-overlay')).toBeNull();
-    }, { timeout: 10_000 });
+    await vi.waitFor(
+      () => {
+        expect(host.querySelector('.trust-overlay')).toBeNull();
+      },
+      { timeout: 10_000 },
+    );
     expect(send.disabled).toBe(false);
     expect(input.textContent).toBe('等待期间继续写的草稿');
   }, 60_000);

@@ -311,6 +311,16 @@ describe('server-v2 /api/v1/config', () => {
     }
   });
 
+  it('POST { tools } merges enabled and disabled independently and GET echoes both', async () => {
+    await boot('[tools]\nenabled = ["Read"]\ndisabled = ["mcp__example__*"]\n');
+    const disabled = await patchConfig({ tools: { disabled: ['Bash'] } });
+    expect(disabled.tools).toEqual({ enabled: ['Read'], disabled: ['Bash'] });
+
+    const enabled = await patchConfig({ tools: { enabled: ['Read', 'Bash'] } });
+    expect(enabled.tools).toEqual({ enabled: ['Read', 'Bash'], disabled: ['Bash'] });
+    expect((await getConfig()).tools).toEqual({ enabled: ['Read', 'Bash'], disabled: ['Bash'] });
+  });
+
   it('POST { secondary_model } persists the subagent model pool and GET echoes it', async () => {
     await boot();
     const cfg = await patchConfig({
@@ -416,13 +426,15 @@ describe('server-v2 /api/v1/config', () => {
       '[models."provider/fast"]\nprovider = "acme"\nmodel = "fast"\n[models."provider/smart"]\nprovider = "acme"\nmodel = "smart"\n',
     );
     const records: Array<{ event: string; properties: Record<string, unknown> }> = [];
-    const registration = (server as RunningServer).core.accessor.get(ITelemetryService).addAppender({
-      track: (record) => {
-        if (record.event === 'secondary_model_config_saved') {
-          records.push({ event: record.event, properties: record.properties });
-        }
-      },
-    });
+    const registration = (server as RunningServer).core.accessor
+      .get(ITelemetryService)
+      .addAppender({
+        track: (record) => {
+          if (record.event === 'secondary_model_config_saved') {
+            records.push({ event: record.event, properties: record.properties });
+          }
+        },
+      });
     try {
       await patchConfig({
         secondary_model: {
@@ -574,7 +586,8 @@ describe('server-v2 config changed WS notifications', () => {
     const frames: ConfigChangedFrame[] = [];
     ws.on('message', (data) => {
       const frame = JSON.parse((data as Buffer).toString()) as { type?: string };
-      if (frame.type === 'event.config.changed' || frame.type === 'event.config.warning') frames.push(frame as ConfigChangedFrame);
+      if (frame.type === 'event.config.changed' || frame.type === 'event.config.warning')
+        frames.push(frame as ConfigChangedFrame);
     });
     await new Promise((resolve) => ws.on('open', resolve));
     return frames;
@@ -597,7 +610,9 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await waitForAssertion(() => { expect(frames.length).toBeGreaterThanOrEqual(1); });
+    await waitForAssertion(() => {
+      expect(frames.length).toBeGreaterThanOrEqual(1);
+    });
     const last = frames.at(-1) as ConfigChangedFrame;
     expect(last.payload.changedFields).toEqual(['defaultPermissionMode']);
     expect(last.payload.config['default_permission_mode']).toBe('yolo');
@@ -613,7 +628,9 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.replace('defaultModel', 'k2');
 
-    await waitForAssertion(() => { expect(frames.length).toBeGreaterThanOrEqual(1); });
+    await waitForAssertion(() => {
+      expect(frames.length).toBeGreaterThanOrEqual(1);
+    });
     const last = frames.at(-1) as ConfigChangedFrame;
     expect(last.payload.changedFields).toEqual(['defaultModel']);
     expect(last.payload.config['default_model']).toBe('k2');
@@ -676,7 +693,9 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await waitForAssertion(() => { expect(frames.length).toBeGreaterThanOrEqual(1); });
+    await waitForAssertion(() => {
+      expect(frames.length).toBeGreaterThanOrEqual(1);
+    });
     expect(frames.filter((frame) => frame.payload.warnings !== undefined)).toEqual([]);
   });
 

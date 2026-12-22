@@ -1,7 +1,20 @@
+import {
+  ATTACHMENT_LINK_BASE,
+  rewriteAttachmentLinksForSubmit,
+  serializeAttachment,
+  serializePastedText,
+  serializeQuote,
+} from '@moonshot-ai/app-composer/model';
 import { describe, expect, it } from 'vitest';
-import { ATTACHMENT_LINK_BASE, rewriteAttachmentLinksForSubmit, serializeAttachment, serializePastedText, serializeQuote } from '@moonshot-ai/app-composer/model';
-import { commandNeedsProjectTrust, decideComposerSubmit, decideSubmitKind, isSessionBoundSubmit, type SubmitDecisionInput } from '../src/lib/composerSubmit';
+
 import type { PromptAttachment } from '../src/client/types';
+import {
+  commandNeedsProjectTrust,
+  decideComposerSubmit,
+  decideSubmitKind,
+  isSessionBoundSubmit,
+  type SubmitDecisionInput,
+} from '../src/lib/composerSubmit';
 
 const FILE_ATT: PromptAttachment = { fileId: 'f_pdf', kind: 'file', name: 'a.pdf' };
 const IMG_ATT: PromptAttachment = { fileId: 'f_img', kind: 'image', name: 'x.png' };
@@ -78,20 +91,33 @@ describe('decideComposerSubmit — the gate', () => {
 
   it('is a noop for empty text without attachments, but submits an attachments-only send', () => {
     expect(decideComposerSubmit(input({ text: '', rewritten: '' })).kind).toBe('noop');
-    const plan = decideComposerSubmit(input({ text: '', rewritten: '', assembly: { promptAttachments: [IMG_ATT], fileAttIds: [], mediaAttIds: [] } }));
+    const plan = decideComposerSubmit(
+      input({
+        text: '',
+        rewritten: '',
+        assembly: { promptAttachments: [IMG_ATT], fileAttIds: [], mediaAttIds: [] },
+      }),
+    );
     expect(plan).toMatchObject({ kind: 'submit', text: '', attachments: [IMG_ATT] });
   });
 });
 
 describe('decideComposerSubmit — plain submit', () => {
   it('submits a screenshot annotation with its readable comment instead of treating it as a command', () => {
-    const text = serializeAttachment({ attId: 'shot1', name: '截图.png', kind: 'image', comment: '/plan' });
+    const text = serializeAttachment({
+      attId: 'shot1',
+      name: '截图.png',
+      kind: 'image',
+      comment: '/plan',
+    });
     const indexes = { fileAttIds: [], mediaAttIds: ['shot1'] };
-    const plan = decideComposerSubmit(input({
-      text,
-      rewritten: rewriteAttachmentLinksForSubmit(text, indexes),
-      assembly: { ...indexes, promptAttachments: [IMG_ATT] },
-    }));
+    const plan = decideComposerSubmit(
+      input({
+        text,
+        rewritten: rewriteAttachmentLinksForSubmit(text, indexes),
+        assembly: { ...indexes, promptAttachments: [IMG_ATT] },
+      }),
+    );
     expect(plan).toMatchObject({
       kind: 'submit',
       text: '> [截图.png](kimi-code-composer://attachments/m1)\n\n/plan',
@@ -128,7 +154,9 @@ describe('decideComposerSubmit — plain submit', () => {
       editText: text,
       historyText: text,
     });
-    const command = decideComposerSubmit(input({ text: `/btw ${text}`, rewritten: `/btw ${text}` }));
+    const command = decideComposerSubmit(
+      input({ text: `/btw ${text}`, rewritten: `/btw ${text}` }),
+    );
     expect(command).toMatchObject({ kind: 'prompt-command', cmd: `/btw look at ${body} now` });
   });
 
@@ -152,12 +180,28 @@ describe('decideComposerSubmit — plain submit', () => {
   });
 
   it('records non-consuming commands by what actually executes, not the pill-stripped draft', () => {
-    const mode = decideComposerSubmit(input({ text: `/plan ${fileLink('abc12345')}`, rewritten: `/plan ${fileLink('1')}` }));
+    const mode = decideComposerSubmit(
+      input({ text: `/plan ${fileLink('abc12345')}`, rewritten: `/plan ${fileLink('1')}` }),
+    );
     expect(mode).toMatchObject({ kind: 'mode', mode: 'plan', historyText: '/plan' });
-    const noArg = decideComposerSubmit(input({ text: `/new ${fileLink('xyz789ab', 'src')}`, rewritten: '/new [src](/home/user/src/)' }));
+    const noArg = decideComposerSubmit(
+      input({
+        text: `/new ${fileLink('xyz789ab', 'src')}`,
+        rewritten: '/new [src](/home/user/src/)',
+      }),
+    );
     expect(noArg).toMatchObject({ kind: 'builtin-command', cmd: '/new', historyText: '/new' });
-    const argTaking = decideComposerSubmit(input({ text: `/btw what is ${fileLink('abc12345')}`, rewritten: `/btw what is ${fileLink('1')}` }));
-    expect(argTaking).toMatchObject({ kind: 'prompt-command', cmd: `/btw what is ${fileLink('1')}`, historyText: '/btw what is a.pdf' });
+    const argTaking = decideComposerSubmit(
+      input({
+        text: `/btw what is ${fileLink('abc12345')}`,
+        rewritten: `/btw what is ${fileLink('1')}`,
+      }),
+    );
+    expect(argTaking).toMatchObject({
+      kind: 'prompt-command',
+      cmd: `/btw what is ${fileLink('1')}`,
+      historyText: '/btw what is a.pdf',
+    });
   });
 });
 
@@ -169,6 +213,113 @@ describe('decideComposerSubmit — bare work-mode commands', () => {
     });
   });
 
+  it.each([
+    { text: '/plan', planEnabled: false },
+    { text: '/swarm', swarmEnabled: false },
+    { text: '/swarm on', swarmEnabled: false, cmd: '/swarm' },
+    { text: '/swarm investigate', swarmEnabled: false, cmd: '/swarm' },
+    { text: '/goal', goalEnabled: false },
+    { text: '/goal resume', goalEnabled: false, cmd: '/goal' },
+    { text: '/tower', towerAvailable: false, cmd: '/tower' },
+    { text: '/tower on', towerAvailable: false, cmd: '/tower' },
+    { text: '/tower main', towerAvailable: false, cmd: '/tower' },
+  ])('does not consume $text locally when its required tool is disabled', (disabled) => {
+    expect(
+      decideComposerSubmit(input({ text: disabled.text, rewritten: disabled.text, ...disabled })),
+    ).toMatchObject({
+      kind: 'disabled-command',
+      cmd: 'cmd' in disabled ? disabled.cmd : disabled.text,
+    });
+  });
+
+  it.each(['/goal pause', '/goal cancel', '/goal status'])(
+    'keeps %s available when UpdateGoal is disabled',
+    (text) => {
+      expect(
+        decideComposerSubmit(input({ text, rewritten: text, goalEnabled: false })),
+      ).toMatchObject({ kind: 'builtin-command', cmd: text });
+    },
+  );
+
+  it.each(['/plan off', '/plan clear'])(
+    'keeps %s available when ExitPlanMode is disabled',
+    (text) => {
+      expect(
+        decideComposerSubmit(input({ text, rewritten: text, planEnabled: false })),
+      ).toMatchObject({ kind: 'builtin-command', cmd: text });
+    },
+  );
+
+  it('routes /plan on as builtin-command rather than falling through to skill activation', () => {
+    expect(decideComposerSubmit(input({ text: '/plan on', rewritten: '/plan on' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/plan on',
+    });
+  });
+
+  it('keeps /swarm off available when AgentSwarm is disabled', () => {
+    expect(
+      decideComposerSubmit(
+        input({ text: '/swarm off', rewritten: '/swarm off', swarmEnabled: false }),
+      ),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/swarm off' });
+  });
+
+  it('keeps /tower off available when Tower tools are disabled', () => {
+    expect(
+      decideComposerSubmit(
+        input({ text: '/tower off', rewritten: '/tower off', towerAvailable: false }),
+      ),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/tower off' });
+  });
+
+  it.each(['/tower status', '/tower teardown'])(
+    'keeps %s dispatchable when Tower is degraded',
+    (text) => {
+      expect(
+        decideComposerSubmit(
+          input({ text, rewritten: text, towerActive: true, towerAvailable: false }),
+        ),
+      ).toMatchObject({ kind: 'builtin-command', cmd: text });
+    },
+  );
+
+  it('keeps bare /tower as an exit toggle while active, but blocks it as entry when inactive', () => {
+    expect(
+      decideComposerSubmit(
+        input({ text: '/tower', rewritten: '/tower', towerActive: true, towerAvailable: false }),
+      ),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/tower' });
+    expect(
+      decideComposerSubmit(
+        input({ text: '/tower', rewritten: '/tower', towerActive: false, towerAvailable: false }),
+      ),
+    ).toMatchObject({ kind: 'disabled-command', cmd: '/tower' });
+  });
+
+  it('keeps /tower off recognizable when the Tower experiment is off so persisted Tower state can be released', () => {
+    expect(
+      decideComposerSubmit(
+        input({
+          text: '/tower off',
+          rewritten: '/tower off',
+          towerEnabled: false,
+          towerAvailable: false,
+        }),
+      ),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/tower off' });
+    expect(
+      decideComposerSubmit(
+        input({
+          text: '/tower on',
+          rewritten: '/tower on',
+          towerEnabled: false,
+          towerAvailable: false,
+        }),
+      ),
+    ).toMatchObject({ kind: 'submit', text: '/tower on' });
+  });
+
   it('still matches the bare command when attachment pills ride along (wholesale removal, no fake args)', () => {
     const text = `/plan ${fileLink('abc12345')}`;
     const plan = decideComposerSubmit(input({ text, rewritten: `/plan ${fileLink('1')}` }));
@@ -176,7 +327,9 @@ describe('decideComposerSubmit — bare work-mode commands', () => {
   });
 
   it('does NOT consume a mode command with real args — it travels as a slash command', () => {
-    const plan = decideComposerSubmit(input({ text: '/goal fix the flake', rewritten: '/goal fix the flake' }));
+    const plan = decideComposerSubmit(
+      input({ text: '/goal fix the flake', rewritten: '/goal fix the flake' }),
+    );
     expect(plan).toMatchObject({ kind: 'prompt-command', cmd: '/goal fix the flake' });
   });
 
@@ -187,7 +340,9 @@ describe('decideComposerSubmit — bare work-mode commands', () => {
   });
 
   it('leaves /tower commands as plain submits when the tower experiment is off', () => {
-    const plan = decideComposerSubmit(input({ text: '/tower on', rewritten: '/tower on', towerEnabled: false }));
+    const plan = decideComposerSubmit(
+      input({ text: '/tower on', rewritten: '/tower on', towerEnabled: false }),
+    );
     expect(plan).toMatchObject({ kind: 'submit', text: '/tower on' });
   });
 });
@@ -219,7 +374,11 @@ describe('decideComposerSubmit — single skill pill auto-activation', () => {
     const plan = decideComposerSubmit(
       activation({ skillMentions: [{ name: 'deploy', path: variant.path }], skills: [variant] }),
     );
-    expect(plan).toMatchObject({ kind: 'skill-activation', skillName: 'deploy', skillPath: variant.path });
+    expect(plan).toMatchObject({
+      kind: 'skill-activation',
+      skillName: 'deploy',
+      skillPath: variant.path,
+    });
   });
 
   it('restores the PRE-REWRITE text on a gate failure (a folder pill must not degrade to a path mention)', () => {
@@ -244,7 +403,9 @@ describe('decideComposerSubmit — single skill pill auto-activation', () => {
   });
 
   it('still activates on an unverifiable pill while the catalog is loading', () => {
-    expect(decideComposerSubmit(activation({ skills: [], skillsLoaded: false })).kind).toBe('skill-activation');
+    expect(decideComposerSubmit(activation({ skills: [], skillsLoaded: false })).kind).toBe(
+      'skill-activation',
+    );
   });
 
   it('an explicit known command wins over the pill', () => {
@@ -259,7 +420,8 @@ describe('decideComposerSubmit — multi skill pill bundled activation', () => {
   const activation = (partial: Partial<SubmitDecisionInput> = {}) =>
     input({
       text: 'check this [deploy](kimi-code://skill/deploy) then [review](kimi-code://skill/review)',
-      rewritten: 'check this [deploy](kimi-code://skill/deploy) then [review](kimi-code://skill/review)',
+      rewritten:
+        'check this [deploy](kimi-code://skill/deploy) then [review](kimi-code://skill/review)',
       skillMentions: [{ name: 'deploy' }, { name: 'review' }],
       skills: [DEPLOY, REVIEW],
       ...partial,
@@ -346,11 +508,12 @@ describe('decideComposerSubmit — multi skill pill bundled activation', () => {
     expect(decideComposerSubmit(activation({ blocked: true })).kind).toBe('noop');
   });
 
-  it.each([
-    ['one pill stale on a loaded catalog', { skills: [DEPLOY] }],
-  ])('degrades to a plain submit when vetoed by %s', (_label, veto) => {
-    expect(decideComposerSubmit(activation(veto)).kind).toBe('submit');
-  });
+  it.each([['one pill stale on a loaded catalog', { skills: [DEPLOY] }]])(
+    'degrades to a plain submit when vetoed by %s',
+    (_label, veto) => {
+      expect(decideComposerSubmit(activation(veto)).kind).toBe('submit');
+    },
+  );
 
   it('keeps the bundled activation while the catalog is still loading (daemon validates the names)', () => {
     const plan = decideComposerSubmit(activation({ skills: [], skillsLoaded: false }));
@@ -380,7 +543,8 @@ describe('decideComposerSubmit — multi skill pill bundled activation', () => {
   });
 
   it('an explicit UNRESOLVED `/skill:<name>` token owns the message (bundled activation must not hijack it)', () => {
-    const text = '/skill:missing [deploy](kimi-code://skill/deploy) [review](kimi-code://skill/review)';
+    const text =
+      '/skill:missing [deploy](kimi-code://skill/deploy) [review](kimi-code://skill/review)';
     const plan = decideComposerSubmit(activation({ text, rewritten: text }));
     expect(plan).toMatchObject({ kind: 'unresolved-skill-command', cmd: text });
   });
@@ -407,14 +571,28 @@ describe('decideComposerSubmit — slash commands', () => {
   });
 
   it('a hand-typed bare skill name resolves to its prefixed menu entry (TUI parity)', () => {
-    const plan = decideComposerSubmit(input({ text: '/deploy now', rewritten: '/deploy now', skills: [DEPLOY] }));
+    const plan = decideComposerSubmit(
+      input({ text: '/deploy now', rewritten: '/deploy now', skills: [DEPLOY] }),
+    );
     expect(plan).toMatchObject({ kind: 'skill-command', cmd: '/deploy now', skillName: 'deploy' });
   });
 
   it('built-in command: /new and /clear are marked leave, the rest are not', () => {
-    expect(decideComposerSubmit(input({ text: '/new', rewritten: '/new' }))).toMatchObject({ kind: 'builtin-command', cmd: '/new', leave: true });
-    expect(decideComposerSubmit(input({ text: '/clear', rewritten: '/clear' }))).toMatchObject({ kind: 'builtin-command', cmd: '/clear', leave: true });
-    expect(decideComposerSubmit(input({ text: '/status', rewritten: '/status' }))).toMatchObject({ kind: 'builtin-command', cmd: '/status', leave: false });
+    expect(decideComposerSubmit(input({ text: '/new', rewritten: '/new' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/new',
+      leave: true,
+    });
+    expect(decideComposerSubmit(input({ text: '/clear', rewritten: '/clear' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/clear',
+      leave: true,
+    });
+    expect(decideComposerSubmit(input({ text: '/status', rewritten: '/status' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/status',
+      leave: false,
+    });
   });
 
   it('a no-arg command with only pills riding along runs BARE (pills are not args — they stay pending)', () => {
@@ -425,17 +603,34 @@ describe('decideComposerSubmit — slash commands', () => {
   });
 
   it('a no-arg command with junk after it is an invalid command — rejected LOCALLY, not sent to the skill default', () => {
-    expect(decideComposerSubmit(input({ text: '/new foo', rewritten: '/new foo' }))).toEqual({ kind: 'invalid-command', cmd: '/new' });
+    expect(decideComposerSubmit(input({ text: '/new foo', rewritten: '/new foo' }))).toEqual({
+      kind: 'invalid-command',
+      cmd: '/new',
+    });
     const text = `/new ${fileLink('xyz789ab', 'src')} foo`;
-    expect(decideComposerSubmit(input({ text, rewritten: '/new [src](/x/) foo' }))).toEqual({ kind: 'invalid-command', cmd: '/new' });
-    expect(decideComposerSubmit(input({ text: '/status now', rewritten: '/status now' }))).toEqual({ kind: 'invalid-command', cmd: '/status' });
+    expect(decideComposerSubmit(input({ text, rewritten: '/new [src](/x/) foo' }))).toEqual({
+      kind: 'invalid-command',
+      cmd: '/new',
+    });
+    expect(decideComposerSubmit(input({ text: '/status now', rewritten: '/status now' }))).toEqual({
+      kind: 'invalid-command',
+      cmd: '/status',
+    });
   });
 
   it('a prompt command preserves rewritten attachment links', () => {
     const text = `/btw what is ${fileLink('abc12345')}`;
     const plan = decideComposerSubmit(input({ text, rewritten: `/btw what is ${fileLink('1')}` }));
-    expect(plan).toMatchObject({ kind: 'prompt-command', target: 'side', cmd: `/btw what is ${fileLink('1')}` });
-    expect(decideComposerSubmit(input({ text: '/goal fix the flake', rewritten: '/goal fix the flake' }))).toMatchObject({
+    expect(plan).toMatchObject({
+      kind: 'prompt-command',
+      target: 'side',
+      cmd: `/btw what is ${fileLink('1')}`,
+    });
+    expect(
+      decideComposerSubmit(
+        input({ text: '/goal fix the flake', rewritten: '/goal fix the flake' }),
+      ),
+    ).toMatchObject({
       kind: 'prompt-command',
       target: 'main',
       cmd: '/goal fix the flake',
@@ -450,15 +645,26 @@ describe('decideComposerSubmit — slash commands', () => {
     expect((plan as { historyText?: string }).historyText).toBe(text);
     expect((plan as { restoreText?: string }).restoreText).toBe(text);
     const multi = decideComposerSubmit(
-      input({ text: `/goal 看这里 ${quoteLink('a\nb')} 对吗`, rewritten: `/goal 看这里 ${quoteLink('a\nb')} 对吗` }),
+      input({
+        text: `/goal 看这里 ${quoteLink('a\nb')} 对吗`,
+        rewritten: `/goal 看这里 ${quoteLink('a\nb')} 对吗`,
+      }),
     );
-    expect(multi).toMatchObject({ kind: 'prompt-command', cmd: '/goal 看这里\n\n> a\n> b\n\n\n对吗' });
+    expect(multi).toMatchObject({
+      kind: 'prompt-command',
+      cmd: '/goal 看这里\n\n> a\n> b\n\n\n对吗',
+    });
   });
 
   it('an arg-taking built-in carries the arg-level editText for the busy-enqueue edit-reload', () => {
     const text = `/swarm 看 ${fileLink('abc12345')} 和 ${quoteLink('引用')}`;
-    const plan = decideComposerSubmit(input({ text, rewritten: `/swarm 看 ${fileLink('1')} 和 ${quoteLink('引用')}` }));
-    expect(plan).toMatchObject({ kind: 'prompt-command', cmd: `/swarm 看 ${fileLink('1')} 和\n\n> 引用` });
+    const plan = decideComposerSubmit(
+      input({ text, rewritten: `/swarm 看 ${fileLink('1')} 和 ${quoteLink('引用')}` }),
+    );
+    expect(plan).toMatchObject({
+      kind: 'prompt-command',
+      cmd: `/swarm 看 ${fileLink('1')} 和\n\n> 引用`,
+    });
     const editText = (plan as { editText?: string }).editText!;
     expect(editText).toBe(`看 ${fileLink('1')} 和 ${quoteLink('引用')}`);
     expect(editText).toContain('kimi-code-composer://quote/');
@@ -516,7 +722,9 @@ describe('decideComposerSubmit — slash commands', () => {
   });
 
   it('an unknown non-skill slash line falls through to a plain submit', () => {
-    expect(decideComposerSubmit(input({ text: '/nosuch thing', rewritten: '/nosuch thing' })).kind).toBe('submit');
+    expect(
+      decideComposerSubmit(input({ text: '/nosuch thing', rewritten: '/nosuch thing' })).kind,
+    ).toBe('submit');
   });
 });
 
@@ -529,14 +737,21 @@ describe('decideComposerSubmit — pill-adjacent command tokens', () => {
 
   it('separates the glued pill into the args of a skill command', () => {
     const text = `/skill:deploy${fileLink('abc12345')}`;
-    const plan = decideComposerSubmit(input({ text, rewritten: `/skill:deploy${fileLink('1')}`, skills: [DEPLOY] }));
+    const plan = decideComposerSubmit(
+      input({ text, rewritten: `/skill:deploy${fileLink('1')}`, skills: [DEPLOY] }),
+    );
     expect(plan).toMatchObject({ kind: 'skill-command', cmd: `/skill:deploy ${fileLink('1')}` });
   });
 
   it('an explicit command glued to a pill still wins over the single-pill activation', () => {
     const text = `/compact${fileLink('abc12345')}`;
     const plan = decideComposerSubmit(
-      input({ text, rewritten: `/compact${fileLink('1')}`, skillMentions: [{ name: 'deploy' }], skills: [DEPLOY] }),
+      input({
+        text,
+        rewritten: `/compact${fileLink('1')}`,
+        skillMentions: [{ name: 'deploy' }],
+        skills: [DEPLOY],
+      }),
     );
     expect(plan).toMatchObject({ kind: 'builtin-command', cmd: '/compact a.pdf' });
   });
@@ -544,35 +759,80 @@ describe('decideComposerSubmit — pill-adjacent command tokens', () => {
 
 describe('decideComposerSubmit — the gate only covers attachment-carrying branches', () => {
   it('runs non-consuming commands even when blocked (the pills stay pending)', () => {
-    expect(decideComposerSubmit(input({ text: '/new', rewritten: '/new', blocked: true }))).toMatchObject({ kind: 'builtin-command', cmd: '/new' });
-    expect(decideComposerSubmit(input({ text: '/plan', rewritten: '/plan', blocked: true }))).toMatchObject({ kind: 'mode', mode: 'plan' });
-    expect(decideComposerSubmit(input({ text: '/btw hi', rewritten: '/btw hi', blocked: true }))).toEqual({ kind: 'noop' });
+    expect(
+      decideComposerSubmit(input({ text: '/new', rewritten: '/new', blocked: true })),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/new' });
+    expect(
+      decideComposerSubmit(input({ text: '/plan', rewritten: '/plan', blocked: true })),
+    ).toMatchObject({ kind: 'mode', mode: 'plan' });
+    expect(
+      decideComposerSubmit(input({ text: '/btw hi', rewritten: '/btw hi', blocked: true })),
+    ).toEqual({ kind: 'noop' });
   });
 
   it('still rejects junk after a no-arg command when blocked', () => {
-    expect(decideComposerSubmit(input({ text: '/new foo', rewritten: '/new foo', blocked: true }))).toEqual({ kind: 'invalid-command', cmd: '/new' });
+    expect(
+      decideComposerSubmit(input({ text: '/new foo', rewritten: '/new foo', blocked: true })),
+    ).toEqual({ kind: 'invalid-command', cmd: '/new' });
   });
 
   it.each([
     ['a plain submit', input({ blocked: true })],
-    ['a skill command', input({ text: '/skill:deploy x', rewritten: '/skill:deploy x', skills: [DEPLOY], blocked: true })],
-    ['an unresolved /skill:', input({ text: '/skill:ghost x', rewritten: '/skill:ghost x', blocked: true })],
-    ['a single-pill activation', input({ text: 'go', rewritten: 'go', skillMentions: [{ name: 'deploy' }], skills: [DEPLOY], blocked: true })],
+    [
+      'a skill command',
+      input({
+        text: '/skill:deploy x',
+        rewritten: '/skill:deploy x',
+        skills: [DEPLOY],
+        blocked: true,
+      }),
+    ],
+    [
+      'an unresolved /skill:',
+      input({ text: '/skill:ghost x', rewritten: '/skill:ghost x', blocked: true }),
+    ],
+    [
+      'a single-pill activation',
+      input({
+        text: 'go',
+        rewritten: 'go',
+        skillMentions: [{ name: 'deploy' }],
+        skills: [DEPLOY],
+        blocked: true,
+      }),
+    ],
   ])('blocks %s while the gate is closed', (_label, gateInput) => {
     expect(decideComposerSubmit(gateInput).kind).toBe('noop');
   });
 });
 
-it.each(['/swarm', '/goal', '/btw'])('%s arguments retain attachments and obey the upload gate', (command) => {
-  const data = input({ text: `${command} inspect this`, rewritten: `${command} inspect this`, assembly: { promptAttachments: [IMG_ATT], fileAttIds: [], mediaAttIds: ['image'] } });
-  expect(decideComposerSubmit(data)).toMatchObject({ kind: 'prompt-command', attachments: [IMG_ATT] });
-  expect(decideComposerSubmit({ ...data, blocked: true })).toEqual({ kind: 'noop' });
-});
+it.each(['/swarm', '/goal', '/btw'])(
+  '%s arguments retain attachments and obey the upload gate',
+  (command) => {
+    const data = input({
+      text: `${command} inspect this`,
+      rewritten: `${command} inspect this`,
+      assembly: { promptAttachments: [IMG_ATT], fileAttIds: [], mediaAttIds: ['image'] },
+    });
+    expect(decideComposerSubmit(data)).toMatchObject({
+      kind: 'prompt-command',
+      attachments: [IMG_ATT],
+    });
+    expect(decideComposerSubmit({ ...data, blocked: true })).toEqual({ kind: 'noop' });
+  },
+);
 
 describe('decideSubmitKind — agrees with decideComposerSubmit without rewriting the text', () => {
   const cases: Array<[string, Partial<SubmitDecisionInput>]> = [
     ['empty text', { text: '', rewritten: '' }],
-    ['attachments only', { text: '', rewritten: '', assembly: { promptAttachments: [IMG_ATT], fileAttIds: [], mediaAttIds: [] } }],
+    [
+      'attachments only',
+      {
+        text: '',
+        rewritten: '',
+        assembly: { promptAttachments: [IMG_ATT], fileAttIds: [], mediaAttIds: [] },
+      },
+    ],
     ['blocked plain text', { blocked: true }],
     ['mode command', { text: '/plan', rewritten: '/plan' }],
     ['builtin without arguments', { text: '/new', rewritten: '/new' }],
@@ -580,17 +840,58 @@ describe('decideSubmitKind — agrees with decideComposerSubmit without rewritin
     ['invalid command', { text: '/new extra', rewritten: '/new extra' }],
     ['builtin with argument', { text: '/compact keep tests', rewritten: '/compact keep tests' }],
     ['prompt command', { text: '/btw hello there', rewritten: '/btw hello there' }],
-    ['prompt command while blocked', { text: '/btw hello there', rewritten: '/btw hello there', blocked: true }],
+    [
+      'prompt command while blocked',
+      { text: '/btw hello there', rewritten: '/btw hello there', blocked: true },
+    ],
     ['unresolved skill command', { text: '/skill:zzz go', rewritten: '/skill:zzz go' }],
-    ['skill command', { text: '/skill:deploy now', rewritten: '/skill:deploy now', skills: [DEPLOY] }],
-    ['single skill mention', { text: 'use it', rewritten: 'use it', skillMentions: [{ name: 'deploy' }], skills: [DEPLOY] }],
-    ['multiple skill mentions', { text: 'use both', rewritten: 'use both', skillMentions: [{ name: 'deploy' }, { name: 'review' }], skills: [DEPLOY, { name: 'review', description: 'Review it' }] }],
-    ['attachment pill followed by a mode command', { text: `${fileLink('a1')} /plan`, rewritten: `${fileLink('a1')} /plan` }],
-    ['attachment pill followed by text', { text: `${fileLink('a1')} please read`, rewritten: `${fileLink('a1')} please read` }],
+    [
+      'skill command',
+      { text: '/skill:deploy now', rewritten: '/skill:deploy now', skills: [DEPLOY] },
+    ],
+    [
+      'single skill mention',
+      {
+        text: 'use it',
+        rewritten: 'use it',
+        skillMentions: [{ name: 'deploy' }],
+        skills: [DEPLOY],
+      },
+    ],
+    [
+      'multiple skill mentions',
+      {
+        text: 'use both',
+        rewritten: 'use both',
+        skillMentions: [{ name: 'deploy' }, { name: 'review' }],
+        skills: [DEPLOY, { name: 'review', description: 'Review it' }],
+      },
+    ],
+    [
+      'attachment pill followed by a mode command',
+      { text: `${fileLink('a1')} /plan`, rewritten: `${fileLink('a1')} /plan` },
+    ],
+    [
+      'attachment pill followed by text',
+      { text: `${fileLink('a1')} please read`, rewritten: `${fileLink('a1')} please read` },
+    ],
     ['plain text', {}],
-    ['plugin command', { text: '/git:commit fix', rewritten: '/git:commit fix', pluginCommands: [{ pluginId: 'git', name: 'commit', description: 'Commit staged files' }] }],
-    ['goal replace control', { text: '/goal replace New objective', rewritten: '/goal replace New objective' }],
-    ['goal next control', { text: '/goal next queued objective', rewritten: '/goal next queued objective' }],
+    [
+      'plugin command',
+      {
+        text: '/git:commit fix',
+        rewritten: '/git:commit fix',
+        pluginCommands: [{ pluginId: 'git', name: 'commit', description: 'Commit staged files' }],
+      },
+    ],
+    [
+      'goal replace control',
+      { text: '/goal replace New objective', rewritten: '/goal replace New objective' },
+    ],
+    [
+      'goal next control',
+      { text: '/goal next queued objective', rewritten: '/goal next queued objective' },
+    ],
   ];
   for (const [name, partial] of cases) {
     it(name, () => {
@@ -602,28 +903,56 @@ describe('decideSubmitKind — agrees with decideComposerSubmit without rewritin
 
 describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => {
   it('routes /goal replace and /goal next as builtin-command controls', () => {
-    expect(decideComposerSubmit(input({ text: '/goal replace Ship feature', rewritten: '/goal replace Ship feature' }))).toMatchObject({
+    expect(
+      decideComposerSubmit(
+        input({ text: '/goal replace Ship feature', rewritten: '/goal replace Ship feature' }),
+      ),
+    ).toMatchObject({
       kind: 'builtin-command',
       cmd: '/goal replace Ship feature',
     });
-    expect(decideComposerSubmit(input({ text: '/goal next Follow-up task', rewritten: '/goal next Follow-up task' }))).toMatchObject({
+    expect(
+      decideComposerSubmit(
+        input({ text: '/goal next Follow-up task', rewritten: '/goal next Follow-up task' }),
+      ),
+    ).toMatchObject({
       kind: 'builtin-command',
       cmd: '/goal next Follow-up task',
     });
   });
 
   it('routes /spec, /hello-world, /operation, /init, /export-md as builtin commands', () => {
-    expect(decideComposerSubmit(input({ text: '/spec on', rewritten: '/spec on' }))).toMatchObject({ kind: 'builtin-command', cmd: '/spec on' });
-    expect(decideComposerSubmit(input({ text: '/hello-world status', rewritten: '/hello-world status' }))).toMatchObject({ kind: 'builtin-command', cmd: '/hello-world status' });
-    expect(decideComposerSubmit(input({ text: '/operation undo', rewritten: '/operation undo' }))).toMatchObject({ kind: 'builtin-command', cmd: '/operation undo' });
-    expect(decideComposerSubmit(input({ text: '/init', rewritten: '/init' }))).toMatchObject({ kind: 'builtin-command', cmd: '/init' });
-    expect(decideComposerSubmit(input({ text: '/export-md', rewritten: '/export-md' }))).toMatchObject({ kind: 'builtin-command', cmd: '/export-md' });
+    expect(decideComposerSubmit(input({ text: '/spec on', rewritten: '/spec on' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/spec on',
+    });
+    expect(
+      decideComposerSubmit(
+        input({ text: '/hello-world status', rewritten: '/hello-world status' }),
+      ),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/hello-world status' });
+    expect(
+      decideComposerSubmit(input({ text: '/operation undo', rewritten: '/operation undo' })),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/operation undo' });
+    expect(decideComposerSubmit(input({ text: '/init', rewritten: '/init' }))).toMatchObject({
+      kind: 'builtin-command',
+      cmd: '/init',
+    });
+    expect(
+      decideComposerSubmit(input({ text: '/export-md', rewritten: '/export-md' })),
+    ).toMatchObject({ kind: 'builtin-command', cmd: '/export-md' });
   });
 
   it('routes known plugin commands as plugin-command with pluginId, commandName, and args', () => {
     const pluginCommands = [{ pluginId: 'my-plugin', name: 'review', description: 'Review diff' }];
     expect(
-      decideComposerSubmit(input({ text: '/my-plugin:review src/', rewritten: '/my-plugin:review src/', pluginCommands })),
+      decideComposerSubmit(
+        input({
+          text: '/my-plugin:review src/',
+          rewritten: '/my-plugin:review src/',
+          pluginCommands,
+        }),
+      ),
     ).toMatchObject({
       kind: 'plugin-command',
       pluginId: 'my-plugin',
@@ -631,7 +960,9 @@ describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => 
       args: 'src/',
     });
     expect(
-      decideComposerSubmit(input({ text: '/my-plugin:review', rewritten: '/my-plugin:review', pluginCommands })),
+      decideComposerSubmit(
+        input({ text: '/my-plugin:review', rewritten: '/my-plugin:review', pluginCommands }),
+      ),
     ).toMatchObject({
       kind: 'plugin-command',
       pluginId: 'my-plugin',
@@ -645,7 +976,9 @@ describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => 
       kind: 'builtin-command',
       cmd: '/sessions',
     });
-    expect(decideComposerSubmit(input({ text: '/resume extra', rewritten: '/resume extra' }))).toMatchObject({
+    expect(
+      decideComposerSubmit(input({ text: '/resume extra', rewritten: '/resume extra' })),
+    ).toMatchObject({
       kind: 'invalid-command',
       cmd: '/sessions',
     });
@@ -657,7 +990,9 @@ describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => 
       kind: 'builtin-command',
       cmd: '/yolo',
     });
-    expect(decideComposerSubmit(input({ text: '/clipboard', rewritten: '/clipboard' }))).toMatchObject({
+    expect(
+      decideComposerSubmit(input({ text: '/clipboard', rewritten: '/clipboard' })),
+    ).toMatchObject({
       kind: 'builtin-command',
       cmd: '/copy',
     });
@@ -669,13 +1004,19 @@ describe('decideComposerSubmit — Batch 3 TUI parity & plugin commands', () => 
       kind: 'builtin-command',
       cmd: '/help',
     });
-    expect(decideComposerSubmit(input({ text: '/rename Sprint Plan', rewritten: '/rename Sprint Plan' }))).toMatchObject({
+    expect(
+      decideComposerSubmit(
+        input({ text: '/rename Sprint Plan', rewritten: '/rename Sprint Plan' }),
+      ),
+    ).toMatchObject({
       kind: 'builtin-command',
       cmd: '/title Sprint Plan',
       historyText: '/rename Sprint Plan',
       editText: 'Sprint Plan',
     });
-    expect(decideComposerSubmit(input({ text: '/thinking high', rewritten: '/thinking high' }))).toMatchObject({
+    expect(
+      decideComposerSubmit(input({ text: '/thinking high', rewritten: '/thinking high' })),
+    ).toMatchObject({
       kind: 'builtin-command',
       cmd: '/effort high',
       historyText: '/thinking high',

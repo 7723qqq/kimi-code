@@ -1,11 +1,16 @@
-// @vitest-environment jsdom
-import { createApp, h, nextTick, type App, type Ref } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { useInlineSlashTrigger } from '@moonshot-ai/app-client/composables';
-import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import {
+  liveComposerEditorFor,
+  runComposerMenuEdit,
+  type ComposerEditorApi,
+} from '@moonshot-ai/app-composer/runtime';
+import type { AppSkill } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import { createApp, h, nextTick, type App, type Ref } from 'vue';
+
 import Composer from '../src/composer/Composer.vue';
 
 const clientState = vi.hoisted(() => ({
@@ -62,6 +67,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       selectModel: vi.fn<() => void>(),
       compaction: vue.ref(null),
       config: vue.ref(null),
+      goalModeAvailable: vue.ref(true),
+      planModeAvailable: vue.ref(true),
+      swarmModeAvailable: vue.ref(true),
+      towerModeAvailable: vue.ref(true),
       promptPredictionHasTurn: vue.ref(false),
       promptPredictionPending: vue.ref(false),
       sessionMentionsAvailable: vue.ref(false),
@@ -76,10 +85,19 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-
 const SKILLS: AppSkill[] = [
-  { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
-  { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'user' },
+  {
+    name: 'review',
+    description: 'Review code changes',
+    path: '/skills/review/SKILL.md',
+    source: 'project',
+  },
+  {
+    name: 'release-notes',
+    description: 'Draft release notes',
+    path: '/skills/release-notes/SKILL.md',
+    source: 'user',
+  },
 ];
 
 let app: App | undefined;
@@ -92,9 +110,12 @@ let currentSid = '';
 function mountComposer(): void {
   submitted = [];
   app = createApp({
-    render: () => h(Composer, {
-      onSubmit: (payload: { text: string }) => { submitted.push(payload.text); },
-    }),
+    render: () =>
+      h(Composer, {
+        onSubmit: (payload: { text: string }) => {
+          submitted.push(payload.text);
+        },
+      }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
@@ -115,7 +136,9 @@ function slashMenuEl(): HTMLElement | null {
 }
 
 function optionNames(): string[] {
-  return [...document.querySelectorAll('#composer-slash-menu [role="option"] .slash-name')].map((el) => el.textContent ?? '');
+  return [...document.querySelectorAll('#composer-slash-menu [role="option"] .slash-name')].map(
+    (el) => el.textContent ?? '',
+  );
 }
 
 function pressKey(key: string): void {
@@ -128,13 +151,19 @@ beforeEach(() => {
     const storage = new Map<string, string>();
     return {
       getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => { storage.set(key, value); },
-      removeItem: (key: string) => { storage.delete(key); },
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
       clear: () => {
         storage.clear();
       },
       key: (index: number) => [...storage.keys()][index] ?? null,
-      get length() { return storage.size; },
+      get length() {
+        return storage.size;
+      },
     };
   };
   vi.stubGlobal('localStorage', createStorage());
@@ -149,11 +178,14 @@ beforeEach(() => {
   });
   window.scrollBy = () => {};
   HTMLElement.prototype.scrollIntoView = () => {};
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -173,7 +205,7 @@ beforeEach(() => {
   currentSid = `sess-inline-${++sessionSeq}`;
   clientState.activeSessionId!.value = currentSid;
   clientState.skills!.value = [...SKILLS];
-  setKimiClientDeps({ api: () => ({} as never), t: (key) => key });
+  setKimiClientDeps({ api: () => ({}) as never, t: (key) => key });
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   host = document.createElement('div');
   document.body.append(host);
@@ -260,15 +292,23 @@ describe('Composer inline slash menu', () => {
     pressKey('Tab');
     await nextTick();
 
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
     expect(ed.getText()).toContain('/skill:release-notes');
 
     pressKey('Enter');
     await nextTick();
 
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
-    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe('release-notes');
-    expect(ed.getSkillMentions()).toEqual([{ name: 'release-notes', path: '/skills/release-notes/SKILL.md' }]);
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe(
+      'release-notes',
+    );
+    expect(ed.getSkillMentions()).toEqual([
+      { name: 'release-notes', path: '/skills/release-notes/SKILL.md' },
+    ]);
   });
 
   it('opens skills after a newline and keeps /var/log and prose slashes silent', async () => {
@@ -297,17 +337,20 @@ describe('Composer inline slash menu', () => {
     expect(submitted).toEqual(['帮我 /notaskill']);
   });
 
-  it.each(['/', '、'])('keeps leading %s listing builtin commands alongside skills', async (trigger) => {
-    const ed = editorApi();
-    ed.replaceTextRange({ start: 0, end: 0 }, trigger);
-    await nextTick();
-    const names = optionNames();
-    expect(names).toContain('clear');
-    expect(names).toContain('plan');
-    expect(names).toContain('status');
-    expect(names).toContain('review');
-    expect(names).toContain('release-notes');
-  });
+  it.each(['/', '、'])(
+    'keeps leading %s listing builtin commands alongside skills',
+    async (trigger) => {
+      const ed = editorApi();
+      ed.replaceTextRange({ start: 0, end: 0 }, trigger);
+      await nextTick();
+      const names = optionNames();
+      expect(names).toContain('clear');
+      expect(names).toContain('plan');
+      expect(names).toContain('status');
+      expect(names).toContain('review');
+      expect(names).toContain('release-notes');
+    },
+  );
 
   it('treats / typed before an existing one-word mention pill as inline and preserves the pill', async () => {
     const ed = editorApi();
@@ -324,8 +367,12 @@ describe('Composer inline slash menu', () => {
     pressKey('Enter');
     await nextTick();
 
-    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe('review');
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe(
+      'review',
+    );
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
     expect(ed.getText()).toContain('[app.ts](src/app.ts)');
     expect(submitted).toEqual([]);
   });
@@ -365,7 +412,9 @@ describe('Composer inline slash menu', () => {
 
     host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
     await nextTick();
-    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('命令'));
+    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('命令'),
+    );
     expect(slashEntry).toBeDefined();
     slashEntry!.click();
     await nextTick();
@@ -397,12 +446,16 @@ describe('Composer inline slash menu', () => {
 
     expect(ed.getText()).toContain('hello /review');
     expect(optionNames()[0]).toBe('review');
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
 
     expect(runComposerMenuEdit(inputEl(), 'undo')).toBe(true);
     await nextTick();
     expect(ed.getText()).toContain('hello /view');
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
   });
 
   it('treats / typed before an existing draft as inline and preserves the draft after selecting a skill', async () => {
@@ -416,7 +469,9 @@ describe('Composer inline slash menu', () => {
     pressKey('Enter');
     await nextTick();
 
-    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe('review');
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe(
+      'review',
+    );
     expect(inputEl().textContent).toBe('review hello world');
     expect(ed.getText()).toContain('hello world');
     expect(submitted).toEqual([]);
@@ -437,7 +492,9 @@ describe('Composer inline slash menu', () => {
     ed.setSelectionRange(caret, caret);
     host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
     await nextTick();
-    const mentionEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('提及'));
+    const mentionEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.textContent?.includes('提及'),
+    );
     expect(mentionEntry).toBeDefined();
     mentionEntry!.click();
     await nextTick();
@@ -451,22 +508,32 @@ describe('Composer inline slash menu', () => {
     await nextTick();
 
     expect(ed.getText()).toContain('hello @reworld');
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
 
     expect(runComposerMenuEdit(inputEl(), 'undo')).toBe(true);
     await nextTick();
     expect(ed.getText()).toContain('hello @world');
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
 
     sheetInput!.value = 're';
     sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
-    sheetInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    sheetInput!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
     await nextTick();
 
-    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe('review');
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe(
+      'review',
+    );
     expect(inputEl().textContent).toContain('hello review world');
-    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe('app.ts');
+    expect(inputEl().querySelector('.mention-pill.mention-file')?.dataset.mentionName).toBe(
+      'app.ts',
+    );
   });
 
   it('does not reopen the closed mobile slash sheet when skills refresh', async () => {
@@ -481,7 +548,9 @@ describe('Composer inline slash menu', () => {
 
     host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
     await nextTick();
-    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('命令'));
+    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('命令'),
+    );
     slashEntry!.click();
     await nextTick();
     await nextTick();
@@ -581,7 +650,9 @@ describe('Composer inline slash menu', () => {
 
     host.querySelector<HTMLButtonElement>('.composer-attach')?.click();
     await nextTick();
-    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes('命令'));
+    const slashEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('命令'),
+    );
     expect(slashEntry).toBeDefined();
     slashEntry!.click();
     await nextTick();
@@ -597,10 +668,14 @@ describe('Composer inline slash menu', () => {
     await nextTick();
     expect(optionNames()[0]).toBe('review');
 
-    sheetInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    sheetInput!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
     await nextTick();
     await nextTick();
-    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe('review');
+    expect(inputEl().querySelector('.mention-pill.mention-skill')?.dataset.mentionName).toBe(
+      'review',
+    );
 
     ed.insertTextAt(ed.getText().length, ' /');
     await nextTick();
@@ -626,33 +701,40 @@ describe('Composer inline slash menu', () => {
   it.each([
     { trigger: '/', query: 'r', expected: '已有草稿 /r' },
     { trigger: '@', query: 'r', expected: '已有草稿 @r' },
-  ])('keeps focus in the mobile $trigger sheet search input during IME composition updates', async ({ trigger, query, expected }) => {
-    app?.unmount();
-    mobileViewport = true;
-    mountComposer();
-    await nextTick();
+  ])(
+    'keeps focus in the mobile $trigger sheet search input during IME composition updates',
+    async ({ trigger, query, expected }) => {
+      app?.unmount();
+      mobileViewport = true;
+      mountComposer();
+      await nextTick();
 
-    const ed = editorApi();
-    ed.replaceTextRange({ start: 0, end: 0 }, `已有草稿 ${trigger}`);
-    await nextTick();
+      const ed = editorApi();
+      ed.replaceTextRange({ start: 0, end: 0 }, `已有草稿 ${trigger}`);
+      await nextTick();
 
-    const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
-    expect(sheetInput).not.toBeNull();
-    sheetInput!.focus();
-    let sheetBlurs = 0;
-    let editorFocuses = 0;
-    sheetInput!.addEventListener('blur', () => { sheetBlurs++; });
-    inputEl().addEventListener('focus', () => { editorFocuses++; });
+      const sheetInput = document.querySelector<HTMLInputElement>('.sheet-root input');
+      expect(sheetInput).not.toBeNull();
+      sheetInput!.focus();
+      let sheetBlurs = 0;
+      let editorFocuses = 0;
+      sheetInput!.addEventListener('blur', () => {
+        sheetBlurs++;
+      });
+      inputEl().addEventListener('focus', () => {
+        editorFocuses++;
+      });
 
-    sheetInput!.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-    sheetInput!.value = query;
-    sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
-    await nextTick();
+      sheetInput!.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      sheetInput!.value = query;
+      sheetInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      await nextTick();
 
-    expect(sheetBlurs).toBe(0);
-    expect(editorFocuses).toBe(0);
-    expect(document.activeElement).toBe(sheetInput);
-    expect(ed.getText()).toBe(expected);
-    sheetInput!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-  });
+      expect(sheetBlurs).toBe(0);
+      expect(editorFocuses).toBe(0);
+      expect(document.activeElement).toBe(sheetInput);
+      expect(ed.getText()).toBe(expected);
+      sheetInput!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    },
+  );
 });

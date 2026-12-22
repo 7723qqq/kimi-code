@@ -1,5 +1,3 @@
-import { nextTick, ref } from 'vue';
-import { defineStore } from 'pinia';
 import {
   setContextInspectorEnabled,
   setServerHostProfile,
@@ -13,19 +11,25 @@ import type {
   ServerExperimentalBeta,
   ServerExperimentalFeature,
 } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError } from '@moonshot-ai/app-core/api';
+import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
 import {
   hasDesktopBridge,
+  permissionModeFromConfig,
   safeGetJson,
   safeGetString,
   safeRemove,
   safeSetString,
   STORAGE_KEYS,
 } from '@moonshot-ai/app-core/lib';
-import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
+import { defineStore } from 'pinia';
+import { nextTick, ref } from 'vue';
+
 import { getKimiWebApi } from '../client/deps';
 import type { OperationFailureReporter } from '../contracts';
-import { clientPinia } from './pinia';
 import { modelsStore } from './models';
+import { permissionsStore } from './permissions';
+import { clientPinia } from './pinia';
 
 export interface ConfigHooks {
   pushOperationFailure: OperationFailureReporter;
@@ -56,11 +60,7 @@ const LEGACY_LOCAL_EXPERIMENTAL_ENTRIES = [
   },
 ] as const;
 
-function syncLegacyLocalExperimentalKey(
-  id: string,
-  on: boolean,
-  serverOwnsFeature: boolean,
-): void {
+function syncLegacyLocalExperimentalKey(id: string, on: boolean, serverOwnsFeature: boolean): void {
   for (const entry of LEGACY_LOCAL_EXPERIMENTAL_ENTRIES) {
     if (entry.id !== id) continue;
     if (serverOwnsFeature || !on) {
@@ -183,7 +183,9 @@ export const useConfigStore = defineStore('kimi.config', () => {
     configWriteCommittedGeneration = generation;
   }
 
-  async function loadConfig(onError?: (error: unknown) => void): Promise<'committed' | 'superseded' | 'failed'> {
+  async function loadConfig(
+    onError?: (error: unknown) => void,
+  ): Promise<'committed' | 'superseded' | 'failed'> {
     const generation = ++configWriteGeneration;
     try {
       const api = getKimiWebApi();
@@ -201,7 +203,13 @@ export const useConfigStore = defineStore('kimi.config', () => {
   }
 
   async function updateConfig(patch: AppConfigPatch): Promise<boolean> {
-    const run = configWriteQueue.then(() => updateConfigNow(patch));
+    const defaultWriteStamp =
+      patch.defaultPermissionMode !== undefined
+        ? permissionsStore().noteDaemonDefaultWriteInitiated(
+            patch.defaultPermissionMode as PermissionMode,
+          )
+        : 0;
+    const run = configWriteQueue.then(() => updateConfigNow(patch, defaultWriteStamp));
     configWriteQueue = run.then(
       () => {},
       () => {},
@@ -209,7 +217,10 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return run;
   }
 
-  async function updateConfigNow(patch: AppConfigPatch): Promise<boolean> {
+  async function updateConfigNow(
+    patch: AppConfigPatch,
+    defaultWriteStamp: number,
+  ): Promise<boolean> {
     const generation = ++configWriteGeneration;
     try {
       const api = getKimiWebApi();
@@ -222,8 +233,28 @@ export const useConfigStore = defineStore('kimi.config', () => {
         configHooks?.pushConfigWarnings(next.warnings ?? []);
       }
       await nextTick();
+      if (defaultWriteStamp !== 0) {
+        permissionsStore().consumeDaemonDefaultWriteStamp(defaultWriteStamp);
+      }
       return true;
     } catch (error) {
+      if (defaultWriteStamp !== 0) {
+        if (isDaemonApiError(error)) {
+          permissionsStore().clearDaemonDefaultWriteInitiated(defaultWriteStamp);
+        } else {
+          void configWriteQueue.then(async () => {
+            let delivered = (await loadConfig()) !== 'failed';
+            if (!delivered) {
+              await new Promise((resolve) => setTimeout(resolve, 2_000));
+              delivered = (await loadConfig()) !== 'failed';
+            }
+            if (!delivered) return;
+            permissionsStore().reconcileDaemonDefaultWriteStamps(
+              permissionModeFromConfig(config.value?.defaultPermissionMode),
+            );
+          });
+        }
+      }
       configHooks?.pushOperationFailure('setConfig', error);
       return false;
     }
@@ -256,10 +287,7 @@ export const useConfigStore = defineStore('kimi.config', () => {
           const activePatch: Record<string, boolean> = {};
           const keysToRemove: string[] = [];
           for (const entry of LEGACY_LOCAL_EXPERIMENTAL_ENTRIES) {
-            if (
-              batch[entry.id] === true &&
-              safeGetString(entry.storageKey) === entry.trueLiteral
-            ) {
+            if (batch[entry.id] === true && safeGetString(entry.storageKey) === entry.trueLiteral) {
               activePatch[entry.id] = true;
               keysToRemove.push(entry.storageKey);
             }

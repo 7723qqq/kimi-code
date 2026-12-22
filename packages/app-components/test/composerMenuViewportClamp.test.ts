@@ -1,9 +1,9 @@
-// @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
 import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import { createApp, h, nextTick, ref, type App } from 'vue';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -13,7 +13,8 @@ const clientState = vi.hoisted(() => ({
   models: null as null | { value: AppModel[] },
   recentModelIds: null as null | { value: string[] },
   selectModel: vi.fn((id: string) => {
-    if (clientState.status!.value) clientState.status!.value = { ...clientState.status!.value, modelId: id, model: id };
+    if (clientState.status!.value)
+      clientState.status!.value = { ...clientState.status!.value, modelId: id, model: id };
     return Promise.resolve(true);
   }),
   setSessionModel: vi.fn<() => void>(),
@@ -77,6 +78,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
+      planModeAvailable: vue.ref(true),
+      swarmModeAvailable: vue.ref(true),
+      towerModeAvailable: vue.ref(true),
+      goalModeAvailable: vue.ref(true),
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
@@ -178,17 +183,28 @@ beforeEach(() => {
   storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, String(value)); },
-    removeItem: (key: string) => { storage.delete(key); },
-    clear: () => { storage.clear(); },
+    setItem: (key: string, value: string) => {
+      storage.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      storage.delete(key);
+    },
+    clear: () => {
+      storage.clear();
+    },
     key: (index: number) => [...storage.keys()][index] ?? null,
-    get length() { return storage.size; },
+    get length() {
+      return storage.size;
+    },
   });
-  vi.stubGlobal('ResizeObserver', class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -207,9 +223,12 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host.remove();
-  document.querySelectorAll('body > .sheet-root').forEach((el) => { el.remove(); });
+  document.querySelectorAll('body > .sheet-root').forEach((el) => {
+    el.remove();
+  });
   if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
-  if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+  if (origOffsetHeight)
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
   if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
   else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
   if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
@@ -227,7 +246,12 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
   const { default: Composer } = await import('../src/composer/Composer.vue');
   composerInstance = undefined;
   app = createApp({
-    render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
+    render: () =>
+      h(Composer, {
+        ref: (el) => {
+          composerInstance = el as typeof composerInstance;
+        },
+      }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
@@ -247,7 +271,12 @@ async function mountComposerWithNativeMenu(): Promise<{
   let dispatchModelAction: (action: ModelSelectMenuAction) => void = () => {};
   let closeMenu: (reason?: string) => void = () => {};
   app = createApp({
-    render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
+    render: () =>
+      h(Composer, {
+        ref: (el) => {
+          composerInstance = el as typeof composerInstance;
+        },
+      }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.provide(ComposerNativeMenuHostKey, {
@@ -263,8 +292,12 @@ async function mountComposerWithNativeMenu(): Promise<{
       return {
         available: true,
         open,
-        toggle: () => { open.value = !open.value; },
-        close: () => { open.value = false; },
+        toggle: () => {
+          open.value = !open.value;
+        },
+        close: () => {
+          open.value = false;
+        },
         refresh: () => {},
       };
     },
@@ -285,7 +318,8 @@ function mockUncrushedToolbar(): void {
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 200 });
   Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, value: 100 });
   const toolbar = host.querySelector<HTMLElement>('.toolbar');
-  if (toolbar) mockRect(toolbar, { left: 0, right: 1000, width: 1000, top: 0, bottom: 44, height: 44 });
+  if (toolbar)
+    mockRect(toolbar, { left: 0, right: 1000, width: 1000, top: 0, bottom: 44, height: 44 });
 }
 
 async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
@@ -359,7 +393,11 @@ describe('Composer recent model menu', () => {
     const labels = [...host.querySelectorAll<HTMLElement>('.mqm-body > .mqm-label')].map(
       (section) => section.textContent?.trim(),
     );
-    const rows = [...host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')];
+    const rows = [
+      ...host.querySelectorAll<HTMLElement>(
+        '.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row',
+      ),
+    ];
     const names = rows.map((row) => row.querySelector('.mqm-name')?.textContent?.trim());
 
     expect(labels).toEqual(['最近使用', 'openai']);
@@ -373,10 +411,14 @@ describe('Composer recent model menu', () => {
     expect(clientState.setThinking).not.toHaveBeenCalled();
     expect(clientState.status!.value?.modelId).toBe('gpt-6.1-sol');
 
-    const reorderedRows = [...host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')];
-    expect(
-      reorderedRows.map((row) => row.querySelector('.mqm-name')?.textContent?.trim()),
-    ).toEqual(['GPT-6.1 Sol', 'GPT-6.1 Sol', 'GPT-6 Astra']);
+    const reorderedRows = [
+      ...host.querySelectorAll<HTMLElement>(
+        '.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row',
+      ),
+    ];
+    expect(reorderedRows.map((row) => row.querySelector('.mqm-name')?.textContent?.trim())).toEqual(
+      ['GPT-6.1 Sol', 'GPT-6.1 Sol', 'GPT-6 Astra'],
+    );
     expect(reorderedRows[2]?.getAttribute('aria-checked')).toBe('true');
     expect(host.querySelector('.model-dropdown')).not.toBeNull();
 
@@ -389,14 +431,22 @@ describe('Composer recent model menu', () => {
     await nextTick();
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
-    expect(host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim()).toBe('Low');
+    expect(
+      host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim(),
+    ).toBe('Low');
 
     document.body.click();
     await nextTick();
-    await vi.waitFor(() => { expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'); });
+    await vi.waitFor(() => {
+      expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra');
+    });
     expect(clientState.setThinking).toHaveBeenCalledWith('low');
-    await vi.waitFor(() => { expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6-astra'); });
-    expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
+    await vi.waitFor(() => {
+      expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6-astra');
+    });
+    expect(
+      host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active'),
+    ).toBe(true);
   });
 
   it('saves the current model and effort as the default when only the effort is picked', async () => {
@@ -407,12 +457,16 @@ describe('Composer recent model menu', () => {
     await nextTick();
     host.querySelector<HTMLElement>('[data-row-key="action:effort"]')!.click();
     await nextTick();
-    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')].find((row) => row.textContent?.trim() === 'Low')!.click();
+    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')]
+      .find((row) => row.textContent?.trim() === 'Low')!
+      .click();
     await nextTick();
 
     document.body.click();
     await nextTick();
-    await vi.waitFor(() => { expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6.1-sol'); });
+    await vi.waitFor(() => {
+      expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6.1-sol');
+    });
     expect(clientState.setThinking).toHaveBeenCalledWith('low');
     expect(clientState.selectModel).not.toHaveBeenCalled();
   });
@@ -440,15 +494,23 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    const rows = [...host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')];
+    const rows = [
+      ...host.querySelectorAll<HTMLElement>(
+        '.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row',
+      ),
+    ];
     rows[2]?.click();
     await nextTick();
     expect(rows[2]?.getAttribute('aria-checked')).toBe('true');
 
-    host.querySelector<HTMLElement>('.mqm')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    host
+      .querySelector<HTMLElement>('.mqm')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await nextTick();
 
-    expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
+    expect(
+      host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active'),
+    ).toBe(true);
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
     expect(clientState.saveModelSelection).not.toHaveBeenCalled();
@@ -462,14 +524,20 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await nextTick();
 
-    host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')[2]?.click();
+    host
+      .querySelectorAll<HTMLElement>(
+        '.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row',
+      )[2]
+      ?.click();
     await nextTick();
 
     clientState.activeSessionId!.value = 'sess-2';
     await nextTick();
     await nextTick();
 
-    expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
+    expect(
+      host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active'),
+    ).toBe(true);
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
   });
@@ -718,7 +786,9 @@ describe('Composer toolbar popup viewport clamping', () => {
         offsetTop: 0,
         width: 360,
         height: 740,
-        addEventListener: (_type: string, fn: () => void) => { onVisualResize = fn; },
+        addEventListener: (_type: string, fn: () => void) => {
+          onVisualResize = fn;
+        },
         removeEventListener: vi.fn<() => void>(),
       },
     });
@@ -740,7 +810,9 @@ describe('Composer toolbar popup viewport clamping', () => {
 
     document.querySelector<HTMLElement>('.sheet-scrim')!.click();
     await nextTick();
-    await vi.waitFor(() => { expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'); });
+    await vi.waitFor(() => {
+      expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra');
+    });
   });
 
   it('discards staged mobile sheet selections on Escape while focus remains on the model pill', async () => {
@@ -755,7 +827,9 @@ describe('Composer toolbar popup viewport clamping', () => {
     document.querySelector<HTMLElement>('[data-row-key="provider:gpt-6-astra"]')!.click();
     await nextTick();
     pill.focus();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
     await nextTick();
 
     expect(clientState.selectModel).not.toHaveBeenCalled();
@@ -770,7 +844,9 @@ describe('Composer toolbar popup viewport clamping', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: mobileQueryMatches(query, isMobileViewport),
       media: query,
-      addEventListener: (_type: string, fn: (event: { matches: boolean }) => void) => { mediaListeners.push(fn); },
+      addEventListener: (_type: string, fn: (event: { matches: boolean }) => void) => {
+        mediaListeners.push(fn);
+      },
       removeEventListener: vi.fn<() => void>(),
     }));
     await mountComposer(390, 844);
@@ -783,10 +859,14 @@ describe('Composer toolbar popup viewport clamping', () => {
     expect(clientState.selectModel).not.toHaveBeenCalled();
 
     isMobileViewport = false;
-    mediaListeners.forEach((fn) => { fn({ matches: false }); });
+    mediaListeners.forEach((fn) => {
+      fn({ matches: false });
+    });
     await nextTick();
     window.dispatchEvent(new Event('resize'));
     await nextTick();
-    await vi.waitFor(() => { expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'); });
+    await vi.waitFor(() => {
+      expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra');
+    });
   });
 });

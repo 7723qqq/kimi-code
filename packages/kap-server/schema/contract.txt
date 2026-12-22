@@ -262,6 +262,11 @@ GET /api/v1/config response 200.data.subagent: any optional
 GET /api/v1/config response 200.data.subagent_backend: any optional
 GET /api/v1/config response 200.data.telemetry: boolean optional
 GET /api/v1/config response 200.data.thinking: any optional
+GET /api/v1/config response 200.data.tools.disabled: array optional
+GET /api/v1/config response 200.data.tools.disabled[]: string
+GET /api/v1/config response 200.data.tools.enabled: array optional
+GET /api/v1/config response 200.data.tools.enabled[]: string
+GET /api/v1/config response 200.data.tools: object closed optional
 GET /api/v1/config response 200.data.update_channel: enum "canary"|"latest"|"stable" optional
 GET /api/v1/config response 200.data.warnings: array optional
 GET /api/v1/config response 200.data.warnings[].domain: string optional
@@ -2523,6 +2528,17 @@ GET /api/v1/tools response 200.details: any optional
 GET /api/v1/tools response 200.msg: string
 GET /api/v1/tools response 200.request_id: string
 GET /api/v1/tools response 200: object closed
+GET /api/v1/tools/catalog response 200.code: enum 0
+GET /api/v1/tools/catalog response 200.data.tools: array
+GET /api/v1/tools/catalog response 200.data.tools[].name: string minLength=1
+GET /api/v1/tools/catalog response 200.data.tools[].source: enum "builtin"|"mcp"|"skill"
+GET /api/v1/tools/catalog response 200.data.tools[]: object closed
+GET /api/v1/tools/catalog response 200.data: object closed
+GET /api/v1/tools/catalog response 200.details: any optional
+GET /api/v1/tools/catalog response 200.msg: string
+GET /api/v1/tools/catalog response 200.request_id: string
+GET /api/v1/tools/catalog response 200: object closed
+GET /api/v1/tools/catalog: operation
 GET /api/v1/tools: operation
 GET /api/v1/ui-preferences response 200: oneOf
 GET /api/v1/ui-preferences response 200<code=0>.code: enum 0
@@ -3045,6 +3061,11 @@ POST /api/v1/config request.task: any optional
 POST /api/v1/config request.telemetry: boolean optional
 POST /api/v1/config request.thinking: any optional
 POST /api/v1/config request.token_counting: any optional
+POST /api/v1/config request.tools.disabled: array optional
+POST /api/v1/config request.tools.disabled[]: string
+POST /api/v1/config request.tools.enabled: array optional
+POST /api/v1/config request.tools.enabled[]: string
+POST /api/v1/config request.tools: object optional
 POST /api/v1/config request.update_channel: enum "canary"|"latest"|"stable" optional
 POST /api/v1/config request.watch: any optional
 POST /api/v1/config request.workspace: any optional
@@ -3124,6 +3145,11 @@ POST /api/v1/config response 200<code=0>.data.subagent: any optional
 POST /api/v1/config response 200<code=0>.data.subagent_backend: any optional
 POST /api/v1/config response 200<code=0>.data.telemetry: boolean optional
 POST /api/v1/config response 200<code=0>.data.thinking: any optional
+POST /api/v1/config response 200<code=0>.data.tools.disabled: array optional
+POST /api/v1/config response 200<code=0>.data.tools.disabled[]: string
+POST /api/v1/config response 200<code=0>.data.tools.enabled: array optional
+POST /api/v1/config response 200<code=0>.data.tools.enabled[]: string
+POST /api/v1/config response 200<code=0>.data.tools: object closed optional
 POST /api/v1/config response 200<code=0>.data.update_channel: enum "canary"|"latest"|"stable" optional
 POST /api/v1/config response 200<code=0>.data.warnings: array optional
 POST /api/v1/config response 200<code=0>.data.warnings[].domain: string optional
@@ -4524,11 +4550,13 @@ POST /api/v1/sessions/{session_id}/profile response 200: oneOf
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.compacting: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.compacting_started_at: any optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.goal_mode_available: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.hello_world_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.missing_model: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.model: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode_available: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_goal.phase: enum "blocked"|"complete"|"implementing"|"verifying"
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_goal.round: integer minimum=0 maximum=9007199254740991
@@ -4536,8 +4564,10 @@ POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.spec_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.status: enum "idle"|"running"
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.swarm_mode: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.swarm_mode_available: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.thinking: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.tower_mode: boolean
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.tower_mode_available: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent: object closed optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.session: shape 9676c27a
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data: object closed
@@ -6404,11 +6434,13 @@ ws server message agent.agent_id: string minLength=1
 ws server message agent.compacting: boolean
 ws server message agent.compacting_started_at: string optional
 ws server message agent.event_created_at: string
+ws server message agent.goal_mode_available: boolean
 ws server message agent.hello_world_mode: boolean optional
 ws server message agent.missing_model: string optional
 ws server message agent.model: string optional
 ws server message agent.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 ws server message agent.plan_mode: boolean
+ws server message agent.plan_mode_available: boolean
 ws server message agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
 ws server message agent.session_id: string minLength=1
 ws server message agent.spec_goal.phase: enum "blocked"|"complete"|"implementing"|"verifying"
@@ -6417,8 +6449,10 @@ ws server message agent.spec_goal: object optional
 ws server message agent.spec_mode: boolean optional
 ws server message agent.status: enum "idle"|"running"
 ws server message agent.swarm_mode: boolean
+ws server message agent.swarm_mode_available: boolean
 ws server message agent.thinking: string optional
 ws server message agent.tower_mode: boolean
+ws server message agent.tower_mode_available: boolean
 ws server message agent.type: const "agent"
 ws server message agent: object
 ws server message goal.agent_id: string minLength=1
@@ -6636,6 +6670,11 @@ ws server message session_event.payload<event.config.changed>.config.subagent: a
 ws server message session_event.payload<event.config.changed>.config.subagent_backend: any optional
 ws server message session_event.payload<event.config.changed>.config.telemetry: boolean optional
 ws server message session_event.payload<event.config.changed>.config.thinking: any optional
+ws server message session_event.payload<event.config.changed>.config.tools.disabled: array optional
+ws server message session_event.payload<event.config.changed>.config.tools.disabled[]: string
+ws server message session_event.payload<event.config.changed>.config.tools.enabled: array optional
+ws server message session_event.payload<event.config.changed>.config.tools.enabled[]: string
+ws server message session_event.payload<event.config.changed>.config.tools: object optional
 ws server message session_event.payload<event.config.changed>.config.update_channel: enum "canary"|"latest"|"stable" optional
 ws server message session_event.payload<event.config.changed>.config.warnings: array optional
 ws server message session_event.payload<event.config.changed>.config.warnings[].domain: string optional

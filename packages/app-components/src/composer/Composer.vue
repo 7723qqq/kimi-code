@@ -3,60 +3,25 @@ let composerMenuSequence = 0;
 </script>
 
 <script setup lang="ts">
-import { useComposerNativeMenuHost } from './nativeMenus';
-import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
-import { useBrowserReferenceDetails } from './browserReferenceDetails';
-import { BrowserScreenshotRecovery } from '@moonshot-ai/app-client/lib';
-import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
-import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
-import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
-import { v4 as randomUUID } from 'uuid';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, levelDeclaredBy, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
-import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
-import { placeholderText } from '@moonshot-ai/app-core/lib';
-import { MANAGED_KIMI_CODE_PROVIDER_ID, isPromptOptimizerTimeoutError } from '@moonshot-ai/app-core/api';
-import type { AppModel, ReadRequestOptions, SessionContextSummary, ThinkingLevel } from '@moonshot-ai/app-core/api';
-import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import ContextSummaryBody from './ContextSummaryBody.vue';
-import { resolveCompactPhase } from './compactPhase';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
-import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { getKimiWebApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import {
-  commitLevel,
-  effectiveThinkingLevel,
-  effortLabel,
-  isThinkingOn,
-  resolveEffortDescription,
-  thinkingLevelForModelSwitch,
-} from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, usePlugins, useRunningSendMode, useSlashMenu } from '@moonshot-ai/app-client/composables';
+  openAgentSettings,
+  openHostSettings,
+  useInlineSlashTrigger,
+  useInputHistory,
+  useIsMobile,
+  usePlugins,
+  useRunningSendMode,
+  useSlashMenu,
+} from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { configStore, effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import {
-  createComposerEditor,
-  discardStashedEditorState,
-  liveComposerEditorFor,
-  registerLiveComposerEditor,
-  type ComposerEditorApi,
-} from '@moonshot-ai/app-composer/runtime';
-import {
-  adoptAttachment,
-  attachmentReferenceName,
-  rebaseAttachmentMediaOrdinals,
-  type AttachmentEntry,
-  type AttachmentInventoryState,
-} from '@moonshot-ai/app-composer/features/attachment';
-import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
-import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
+import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
+import { BrowserScreenshotRecovery } from '@moonshot-ai/app-client/lib';
 import {
   applyEntryPatch,
   attachmentKind,
@@ -85,9 +50,82 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getKimiWebApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import {
+  configStore,
+  effortSwitchStore,
+  hostsStore,
+  sessionsStore,
+  modelsStore,
+} from '@moonshot-ai/app-client/stores';
+import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
+import {
+  adoptAttachment,
+  attachmentReferenceName,
+  rebaseAttachmentMediaOrdinals,
+  type AttachmentEntry,
+  type AttachmentInventoryState,
+} from '@moonshot-ai/app-composer/features/attachment';
+import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
+import {
+  composerSnapshotDocument,
+  docToText,
+  type ComposerDocumentSnapshot,
+} from '@moonshot-ai/app-composer/model';
+import {
+  mayStartWithSlashCommand,
+  parseAttachmentLinks,
+  removeAttachmentLinks,
+  rewriteAttachmentLinksForSubmit,
+  serializeAttachment,
+  stripAttachmentLinks,
+  submitNormalizedText,
+} from '@moonshot-ai/app-composer/model';
+import {
+  createComposerEditor,
+  discardStashedEditorState,
+  liveComposerEditorFor,
+  registerLiveComposerEditor,
+  type ComposerEditorApi,
+} from '@moonshot-ai/app-composer/runtime';
+import { useAppearance, useContextInspector } from '@moonshot-ai/app-core';
+import {
+  MANAGED_KIMI_CODE_PROVIDER_ID,
+  isPromptOptimizerTimeoutError,
+} from '@moonshot-ai/app-core/api';
+import type {
+  AppModel,
+  ReadRequestOptions,
+  SessionContextSummary,
+  ThinkingLevel,
+} from '@moonshot-ai/app-core/api';
+import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import {
+  analyzeLeadingSlashCommand,
+  basename,
+  buildSlashItems,
+  formatShortcutText,
+  formatTokens,
+  levelDeclaredBy,
+  providerDisplayName,
+  type SlashCommand,
+} from '@moonshot-ai/app-core/lib';
+import { placeholderText } from '@moonshot-ai/app-core/lib';
+import {
+  commitLevel,
+  effectiveThinkingLevel,
+  effortLabel,
+  isThinkingOn,
+  resolveEffortDescription,
+  thinkingLevelForModelSwitch,
+} from '@moonshot-ai/app-core/lib';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
-import type { PromptAttachment } from '@moonshot-ai/app-client/client';
+import type {
+  ModelSelectMenuAction,
+  ModelSelectMenuPayload,
+} from '@moonshot-ai/app-core/model-select-menu';
+import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import {
   ContextRing,
   Icon,
@@ -100,22 +138,49 @@ import {
   Tooltip,
   trackMenuSurface,
 } from '@moonshot-ai/app-ui';
-import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
-import { resolveComposerLinkTitle } from './linkTitleResolver';
-import BottomSheet from '../dialogs/BottomSheet.vue';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
+import { v4 as randomUUID } from 'uuid';
+import {
+  computed,
+  inject,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+  watchEffect,
+} from 'vue';
+import { useI18n } from 'vue-i18n';
+
 import MediaLightbox from '../chat/MediaLightbox.vue';
+import BottomSheet from '../dialogs/BottomSheet.vue';
+import { useBrowserReferenceDetails } from './browserReferenceDetails';
+import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
+import {
+  useComposerBrowserReferenceHost,
+  restoreBrowserCaptureBookmark,
+  browserMentionReference,
+  browserReferenceAnchor,
+  type BrowserCaptureResource,
+} from './browserReferences';
+import { resolveCompactPhase } from './compactPhase';
 import ComposerMediaRail from './ComposerMediaRail.vue';
-import SessionStatsBar from './SessionStatsBar.vue';
-import PromptOptimizeDialog from './PromptOptimizeDialog.vue';
-import ShellCommandDialog from './ShellCommandDialog.vue';
-import ModelMigrationNotice from './ModelMigrationNotice.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
+import ContextSummaryBody from './ContextSummaryBody.vue';
+import { resolveComposerLinkTitle } from './linkTitleResolver';
 import MentionMenu from './MentionMenu.vue';
 import { applyModelMenuDraft } from './modelMenuDraft';
-import SlashMenu from './SlashMenu.vue';
+import { clampModelMenuMaxHeight } from './modelMenuLayout';
+import ModelMigrationNotice from './ModelMigrationNotice.vue';
 import ModelSelectMenu from './ModelSelectMenu.vue';
 import ModelSelectSheet from './ModelSelectSheet.vue';
-import { clampModelMenuMaxHeight } from './modelMenuLayout';
+import { useComposerNativeMenuHost } from './nativeMenus';
+import PromptOptimizeDialog from './PromptOptimizeDialog.vue';
+import SessionStatsBar from './SessionStatsBar.vue';
+import ShellCommandDialog from './ShellCommandDialog.vue';
+import SlashMenu from './SlashMenu.vue';
 
 const props = defineProps<{
   variant?: 'full' | 'side-chat';
@@ -150,7 +215,9 @@ const sessionId = client.activeSessionId;
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
 const running = computed(() => client.activity.value !== 'idle');
 const working = client.working;
-const stopButtonVisible = computed(() => (isSideChat.value ? Boolean(props.workingOverride) : working.value));
+const stopButtonVisible = computed(() =>
+  isSideChat.value ? Boolean(props.workingOverride) : working.value,
+);
 const starting = client.isStartingFirstPrompt;
 const queued = client.queued;
 // oxlint-disable-next-line unicorn/no-useless-undefined -- the explicit default silences Vue's "injection not found" dev warning, which composerRunningSendMode.test.ts asserts against
@@ -204,14 +271,52 @@ const placeholder = computed(() =>
           ? t('status.goalPlaceholder')
           : planArmed.value || planMode.value
             ? t('status.planPlaceholder')
-            : t(isMobile.value || isSideChat.value ? 'composer.placeholder' : 'composer.placeholderHints')
+            : t(
+                isMobile.value || isSideChat.value
+                  ? 'composer.placeholder'
+                  : 'composer.placeholderHints',
+              ),
 );
 
 const emit = defineEmits<{
-  submit: [payload: { text: string; restoreText: string; editText: string; attachments: PromptAttachment[]; restoreEntries: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[]; forceQueue?: boolean }];
-  steer: [payload: { text: string; restoreText: string; editText: string; attachments: PromptAttachment[]; restoreEntries: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }];
+  submit: [
+    payload: {
+      text: string;
+      restoreText: string;
+      editText: string;
+      attachments: PromptAttachment[];
+      restoreEntries: AttachmentEntry[];
+      snapshot?: ComposerDocumentSnapshot;
+      skills?: { name: string; path?: string }[];
+      forceQueue?: boolean;
+    },
+  ];
+  steer: [
+    payload: {
+      text: string;
+      restoreText: string;
+      editText: string;
+      attachments: PromptAttachment[];
+      restoreEntries: AttachmentEntry[];
+      snapshot?: ComposerDocumentSnapshot;
+      skills?: { name: string; path?: string }[];
+    },
+  ];
   steerQueued: [index: number];
-  command: [payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }];
+  command: [
+    payload: {
+      cmd: string;
+      attachments: PromptAttachment[];
+      restoreText?: string;
+      skillName?: string;
+      skillPath?: string;
+      restoreEntries?: AttachmentEntry[];
+      snapshot?: ComposerDocumentSnapshot;
+      editText?: string;
+      delivery?: 'steer' | 'queue';
+      preserveDraft?: boolean;
+    },
+  ];
   interrupt: [];
   focusGoal: [];
   login: [];
@@ -219,11 +324,18 @@ const emit = defineEmits<{
 }>();
 
 const browserReferenceHost = useComposerBrowserReferenceHost();
-const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([sessionId.value, client.activeWorkspaceId.value]));
+const browserDetails = useBrowserReferenceDetails(() =>
+  JSON.stringify([sessionId.value, client.activeWorkspaceId.value]),
+);
 const browserReferences = ref<BrowserReference[]>([]);
 const browserCaptures = ref<BrowserCapture[]>([]);
 
-const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
+const towerExperimentEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
+const towerAvailable = computed(() => client.towerModeAvailable.value);
+const towerEntryEnabled = computed(() => towerExperimentEnabled.value && towerAvailable.value);
+const planEnabled = computed(() => client.planModeAvailable.value);
+const swarmEnabled = computed(() => client.swarmModeAvailable.value);
+const goalEnabled = computed(() => client.goalModeAvailable.value);
 
 const attachmentEntries = ref<AttachmentEntry[]>([]);
 const attachmentInventoryState = shallowRef<AttachmentInventoryState>({
@@ -239,26 +351,34 @@ const activeAttachmentEntries = computed(() => {
     .filter((entry): entry is AttachmentEntry => entry !== undefined);
 });
 
-const promptPredictionIdle = computed(() =>
-  client.experimentalFlags.value['prompt_prediction'] === true &&
-  client.promptPredictionHasTurn?.value === true &&
-  props.placeholderText === undefined &&
-  !starting.value &&
-  !isSideChat.value &&
-  !running.value &&
-  !goalMode.value &&
-  !planArmed.value &&
-  !planMode.value &&
-  text.value.trim().length === 0 &&
-  activeAttachmentEntries.value.length === 0
+const promptPredictionIdle = computed(
+  () =>
+    client.experimentalFlags.value['prompt_prediction'] === true &&
+    client.promptPredictionHasTurn?.value === true &&
+    props.placeholderText === undefined &&
+    !starting.value &&
+    !isSideChat.value &&
+    !running.value &&
+    !goalMode.value &&
+    !planArmed.value &&
+    !planMode.value &&
+    text.value.trim().length === 0 &&
+    activeAttachmentEntries.value.length === 0,
 );
 const promptPredictionSuggestion = computed(() => {
   const suggestion = client.promptPrediction?.value ?? null;
-  if (!promptPredictionIdle.value || suggestion === null || suggestion.sessionId !== sessionId.value) return;
+  if (
+    !promptPredictionIdle.value ||
+    suggestion === null ||
+    suggestion.sessionId !== sessionId.value
+  )
+    return;
   return suggestion;
 });
 const promptPredictionText = computed(() => promptPredictionSuggestion.value?.text);
-const promptPredictionPlaceholderActive = computed(() => promptPredictionIdle.value || promptPredictionText.value !== undefined);
+const promptPredictionPlaceholderActive = computed(
+  () => promptPredictionIdle.value || promptPredictionText.value !== undefined,
+);
 const promptPredictionPlaceholder = computed(() => promptPredictionText.value ?? placeholder.value);
 const promptPredictionActionAvailable = computed(() => promptPredictionIdle.value);
 const promptPredictionA11yId = useId();
@@ -267,11 +387,22 @@ const promptPredictionA11yText = computed(() => {
   return prediction === undefined ? '' : t('composer.promptPredictionHint', { prediction });
 });
 
-const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot } = useComposerDraft({
+const {
+  text,
+  editorRef,
+  loadForEdit: loadTextForEdit,
+  clearDraft,
+  loadDraftAttachments,
+  saveDraftAttachments,
+  saveDraft,
+  loadRestorableDraftSnapshot,
+  saveDraftSnapshot,
+} = useComposerDraft({
   sessionId: () => scopeId.value,
   onBeforeSessionSave: (sid) => {
     restoreBrowsingDraftForDeparture(sid);
-    if (editor !== null && editorSessionScope === composerSessionScope(sid)) saveDraftSnapshot(sid, editor.getSnapshot());
+    if (editor !== null && editorSessionScope === composerSessionScope(sid))
+      saveDraftSnapshot(sid, editor.getSnapshot());
   },
 });
 
@@ -285,17 +416,26 @@ watch(promptPredictionSuggestion, (suggestion) => {
   handleInput();
 });
 
-const highlightCommands = computed(() => buildSlashItems([], {
-  towerEnabled: towerEnabled.value,
-  extraBuiltins: props.extraBuiltinCommands,
-  pluginCommands: pluginCommands.value,
-}));
+const highlightCommands = computed(() =>
+  buildSlashItems([], {
+    towerEnabled: towerExperimentEnabled.value,
+    planEnabled: planEnabled.value,
+    swarmEnabled: swarmEnabled.value,
+    goalEnabled: goalEnabled.value,
+    extraBuiltins: props.extraBuiltinCommands,
+    pluginCommands: pluginCommands.value,
+  }),
+);
 
 const pendingCommandArgument = computed(() => {
   if (isSideChat.value || !mayStartWithSlashCommand(text.value)) return null;
-  const match = analyzeLeadingSlashCommand(submitNormalizedText(text.value), highlightCommands.value);
+  const match = analyzeLeadingSlashCommand(
+    submitNormalizedText(text.value),
+    highlightCommands.value,
+  );
   if (!match?.item.argHint) return null;
-  const hasArgument = text.value.slice(match.argumentRange.start, match.argumentRange.end).trim() !== '';
+  const hasArgument =
+    text.value.slice(match.argumentRange.start, match.argumentRange.end).trim() !== '';
   return hasArgument ? null : { command: match.item.name, hint: t(match.item.argHint) };
 });
 
@@ -303,7 +443,9 @@ const commandArgumentPlaceholder = computed(() => pendingCommandArgument.value?.
 
 const commandArgumentDescription = computed(() => {
   const pending = pendingCommandArgument.value;
-  return pending ? t('composer.commandArgumentHint', { command: pending.command, argument: pending.hint }) : '';
+  return pending
+    ? t('composer.commandArgumentHint', { command: pending.command, argument: pending.hint })
+    : '';
 });
 
 const commandArgumentDescriptionId = useId();
@@ -328,10 +470,12 @@ function referenceNameForAttachment(entry: AttachmentEntry): string {
   });
 }
 const attachmentMentionCandidates = computed(() =>
-  activeAttachmentEntries.value.filter((entry) => entry.purpose !== 'browser-screenshot').map((entry) => ({
-    entry,
-    label: referenceNameForAttachment(entry),
-  })),
+  activeAttachmentEntries.value
+    .filter((entry) => entry.purpose !== 'browser-screenshot')
+    .map((entry) => ({
+      entry,
+      label: referenceNameForAttachment(entry),
+    })),
 );
 const previewAttachmentId = ref<string | null>(null);
 const previewAttachmentImg = ref<HTMLImageElement | null>(null);
@@ -348,7 +492,9 @@ function entryPreviewMedia(entry: AttachmentEntry & { kind: 'image' | 'video' })
   };
 }
 const previewMedia = computed<ToolMedia | null>(() => {
-  const entry = activeMediaEntries.value.find((candidate) => candidate.attId === previewAttachmentId.value);
+  const entry = activeMediaEntries.value.find(
+    (candidate) => candidate.attId === previewAttachmentId.value,
+  );
   return entry === undefined ? null : entryPreviewMedia(entry);
 });
 const previewImages = computed<ToolMedia[]>(() =>
@@ -408,7 +554,8 @@ function bindAttachmentStore(sid: string | undefined): AttachmentEntry[] {
       .map((attId) => entries.find((entry) => entry.attId === attId))
       .filter((entry): entry is AttachmentEntry => entry !== undefined);
     saveDraftAttachments(sid, active);
-    if (editor !== null && editorSessionScope === scope) saveDraftSnapshot(sid, editor.getSnapshot());
+    if (editor !== null && editorSessionScope === scope)
+      saveDraftSnapshot(sid, editor.getSnapshot());
   });
   return draft.flatMap(({ attId }) => {
     const entry = composerAttachmentStore.entry(scope, attId);
@@ -438,7 +585,8 @@ function handleInventoryChange(inventory: AttachmentInventoryState): void {
   const previous = attachmentInventoryState.value;
   attachmentInventoryState.value = inventory;
   for (const attId of previous.activeIds) {
-    if (!inventory.activeIds.has(attId)) composerAttachmentStore.abortUpload(attachmentScope(), attId);
+    if (!inventory.activeIds.has(attId))
+      composerAttachmentStore.abortUpload(attachmentScope(), attId);
   }
   let entries = composerAttachmentStore.entries(attachmentScope()).map((entry) => ({
     ...entry,
@@ -467,7 +615,12 @@ function handleInventoryChange(inventory: AttachmentInventoryState): void {
         }
         const source = composerAttachmentStore.source(attachmentScope(), attId);
         const remoteSource = composerAttachmentStore.remoteSource(attachmentScope(), attId);
-        if (entry.fileId === undefined && source === undefined && remoteSource !== undefined && !composerAttachmentStore.uploadRunning(attachmentScope(), attId)) {
+        if (
+          entry.fileId === undefined &&
+          source === undefined &&
+          remoteSource !== undefined &&
+          !composerAttachmentStore.uploadRunning(attachmentScope(), attId)
+        ) {
           upsertEditorAttachmentEntry({ ...entry, ...remoteSource });
           continue;
         }
@@ -495,7 +648,9 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
   const destinationSid = scopeId.value;
   const destinationScope = attachmentScope(destinationSid);
   const foreignSession =
-    entry.sessionId !== undefined && entry.sessionId !== destinationSid && entry.fileId !== undefined;
+    entry.sessionId !== undefined &&
+    entry.sessionId !== destinationSid &&
+    entry.fileId !== undefined;
   if (!foreignSession) {
     composerAttachmentStore.upsert(destinationScope, entry);
     return;
@@ -513,7 +668,8 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
   };
   composerAttachmentStore.upsert(destinationScope, adopted);
   composerAttachmentStore.setRemoteSource(destinationScope, entry.attId, {
-    sessionId: sourceSessionId, fileId: sourceFileId,
+    sessionId: sourceSessionId,
+    fileId: sourceFileId,
   });
   const adoptionTask = composerAttachmentStore.beginUpload(destinationScope, entry.attId);
   if (adoptionTask === null) return;
@@ -523,7 +679,8 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
     const current = composerAttachmentStore.entry(destinationScope, entry.attId);
     return current?.key === adopted.key && current.uploading === true ? current : undefined;
   };
-  void getKimiWebApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
+  void getKimiWebApi()
+    .getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
     .then((blob) => {
       if (!isCurrent() || adoptionEntry() === undefined) return;
       composerAttachmentStore.setSource(destinationScope, entry.attId, blob);
@@ -547,7 +704,11 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
         error: 'upload-interrupted',
       });
       if (isCurrent()) {
-        composerAttachmentStore.settleUpload(destinationScope, entry.attId, adoptionTask.generation);
+        composerAttachmentStore.settleUpload(
+          destinationScope,
+          entry.attId,
+          adoptionTask.generation,
+        );
       }
     });
 }
@@ -585,19 +746,63 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
   const originScope = attachmentScope();
   const originWorkspace = client.activeWorkspaceId.value;
   const ed = editor;
-  const image = attachmentEntries.value.find((entry) => entry.attId === capture.screenshot?.attachmentId);
-  const screenshotState = capture.screenshot === undefined ? undefined : image?.uploading ? 'uploading' : image?.fileId === undefined || image.error !== undefined ? 'failed' : undefined;
-  const result = browserReferenceHost === null
-    ? await browserDetails.open({ reference, capture, thumbnail: image?.thumbnailUrl, screenshotState, canRetry: image !== undefined && browserScreenshotRecovery.canRecover(originScope, image.attId, { readRemote: readRemoteBrowserScreenshot }) })
-    : await browserReferenceHost.edit(reference, capture, image?.thumbnailUrl, false, screenshotState, browserReferenceAnchor(anchor));
-  if (result === null || editor !== ed || originScope !== attachmentScope() || client.activeWorkspaceId.value !== originWorkspace) return;
+  const image = attachmentEntries.value.find(
+    (entry) => entry.attId === capture.screenshot?.attachmentId,
+  );
+  const screenshotState =
+    capture.screenshot === undefined
+      ? undefined
+      : image?.uploading
+        ? 'uploading'
+        : image?.fileId === undefined || image.error !== undefined
+          ? 'failed'
+          : undefined;
+  const result =
+    browserReferenceHost === null
+      ? await browserDetails.open({
+          reference,
+          capture,
+          thumbnail: image?.thumbnailUrl,
+          screenshotState,
+          canRetry:
+            image !== undefined &&
+            browserScreenshotRecovery.canRecover(originScope, image.attId, {
+              readRemote: readRemoteBrowserScreenshot,
+            }),
+        })
+      : await browserReferenceHost.edit(
+          reference,
+          capture,
+          image?.thumbnailUrl,
+          false,
+          screenshotState,
+          browserReferenceAnchor(anchor),
+        );
+  if (
+    result === null ||
+    editor !== ed ||
+    originScope !== attachmentScope() ||
+    client.activeWorkspaceId.value !== originWorkspace
+  )
+    return;
   ed?.updateBrowserReference(id, result.comment, result.includeScreenshot);
-  if (result.retryScreenshot && image !== undefined) await recoverBrowserScreenshot(image.attId, true);
-  if (result.locate && browserReferenceHost !== null && !(await browserReferenceHost.locate(capture))) client.notify({ severity: 'warning', title: t('browserReference.stale') });
+  if (result.retryScreenshot && image !== undefined)
+    await recoverBrowserScreenshot(image.attId, true);
+  if (
+    result.locate &&
+    browserReferenceHost !== null &&
+    !(await browserReferenceHost.locate(capture))
+  )
+    client.notify({ severity: 'warning', title: t('browserReference.stale') });
 }
 
-
-async function acceptBrowserCapture(resource: BrowserCaptureResource, comment: string, bookmark: string, signal: AbortSignal, includeScreenshot = true): Promise<boolean> {
+async function acceptBrowserCapture(
+  resource: BrowserCaptureResource,
+  comment: string,
+  bookmark: string,
+  signal: AbortSignal,
+  includeScreenshot = true,
+): Promise<boolean> {
   const ed = editor;
   if (ed === null || signal.aborted) return false;
   const scope = attachmentScope();
@@ -607,14 +812,27 @@ async function acceptBrowserCapture(resource: BrowserCaptureResource, comment: s
   if (resource.assetId !== undefined && capture.screenshot !== undefined) {
     const attId = newAttId();
     const entry: AttachmentEntry = {
-      attId, key: `blob:${attId}`, kind: 'image', name: `browser-${resource.assetId}.png`, mediaType: 'image/png',
-      size: resource.size, uploading: true, refCount: 0, purpose: 'browser-screenshot',
-      browserAssetId: resource.assetId, thumbnailUrl: resource.thumbnail,
+      attId,
+      key: `blob:${attId}`,
+      kind: 'image',
+      name: `browser-${resource.assetId}.png`,
+      mediaType: 'image/png',
+      size: resource.size,
+      uploading: true,
+      refCount: 0,
+      purpose: 'browser-screenshot',
+      browserAssetId: resource.assetId,
+      thumbnailUrl: resource.thumbnail,
     };
     capture.screenshot.attachmentId = attId;
     composerAttachmentStore.upsert(scope, entry);
   }
-  ed.insertBrowserReference(capture, { id: `br_${randomUUID()}`, captureId: capture.id, comment: comment || undefined, includeScreenshot: capture.target.kind === 'region' || includeScreenshot });
+  ed.insertBrowserReference(capture, {
+    id: `br_${randomUUID()}`,
+    captureId: capture.id,
+    comment: comment || undefined,
+    includeScreenshot: capture.target.kind === 'region' || includeScreenshot,
+  });
   ed.focus();
   return true;
 }
@@ -629,15 +847,19 @@ onMounted(() => {
   const initialEntries = bindAttachmentStore(scopeId.value);
   editor = createComposerEditor(host, {
     initialText: text.value,
-    initialSnapshot: pendingDocumentSnapshot ?? loadRestorableDraftSnapshot(scopeId.value) ?? undefined,
+    initialSnapshot:
+      pendingDocumentSnapshot ?? loadRestorableDraftSnapshot(scopeId.value) ?? undefined,
     onChange: (value) => {
       text.value = value;
       if (!restoringInputHistory) handleInput();
     },
     onSnapshotChange: () => {
-      if (inventoryReady && editorSessionScope === attachmentScope() && editor !== null) saveDraftSnapshot(scopeId.value, editor.getSnapshot());
+      if (inventoryReady && editorSessionScope === attachmentScope() && editor !== null)
+        saveDraftSnapshot(scopeId.value, editor.getSnapshot());
     },
-    onBrowserReferenceOpen: (id, anchor) => { void showBrowserReference(id, anchor); },
+    onBrowserReferenceOpen: (id, anchor) => {
+      void showBrowserReference(id, anchor);
+    },
     onBrowserReferencesChange: refreshBrowserReferences,
     handleKeyDown: (e) => handleKeydown(e),
     onBlur: handleEditorBlur,
@@ -666,7 +888,10 @@ onMounted(() => {
   });
   inventoryReady = true;
   refreshBrowserReferences();
-  releaseBrowserTarget = browserReferenceHost?.registerTarget({ editor: () => editor, accept: acceptBrowserCapture });
+  releaseBrowserTarget = browserReferenceHost?.registerTarget({
+    editor: () => editor,
+    accept: acceptBrowserCapture,
+  });
   handleInventoryChange(editor.getAttachmentInventory());
   editor.refreshAttachmentLabels();
   editor.setEditable(!starting.value);
@@ -686,7 +911,8 @@ onMounted(() => {
   });
   watchEffect(() => {
     editor?.setPlaceholder(commandArgumentPlaceholder.value || promptPredictionPlaceholder.value, {
-      allowWhitespace: commandArgumentPlaceholder.value === '' && promptPredictionPlaceholderActive.value,
+      allowWhitespace:
+        commandArgumentPlaceholder.value === '' && promptPredictionPlaceholderActive.value,
     });
   });
 
@@ -738,11 +964,8 @@ onMounted(() => {
     if (editor && value !== editor.getText()) {
       const staged = pendingSeedEntries;
       pendingSeedEntries = null;
-      const entries = staged !== null
-        ? staged
-        : history.isBrowsing()
-          ? []
-          : activeAttachmentEntries.value;
+      const entries =
+        staged !== null ? staged : history.isBrowsing() ? [] : activeAttachmentEntries.value;
       editor.setText(value, { entries });
     }
   });
@@ -771,11 +994,16 @@ onMounted(() => {
     const dom = editor?.dom;
     if (!dom) return;
     dom.setAttribute('aria-label', t('composer.inputLabel'));
-    dom.setAttribute('aria-placeholder', placeholderText(commandArgumentPlaceholder.value || promptPredictionPlaceholder.value));
+    dom.setAttribute(
+      'aria-placeholder',
+      placeholderText(commandArgumentPlaceholder.value || promptPredictionPlaceholder.value),
+    );
     const descriptionIds = [
       commandArgumentDescription.value ? commandArgumentDescriptionId : '',
       promptPredictionA11yText.value ? promptPredictionA11yId : '',
-    ].filter((id) => id !== '').join(' ');
+    ]
+      .filter((id) => id !== '')
+      .join(' ');
     if (descriptionIds) dom.setAttribute('aria-describedby', descriptionIds);
     else dom.removeAttribute('aria-describedby');
     dom.setAttribute('aria-expanded', String(!!menuAriaControls.value));
@@ -847,7 +1075,9 @@ watch(locale, () => {
 });
 
 const history = useInputHistory({
-  text, editorRef, sessionId: () => scopeId.value,
+  text,
+  editorRef,
+  sessionId: () => scopeId.value,
   workspaceId: () => client.activeWorkspaceId.value ?? undefined,
   hasAttachments: () => activeAttachmentEntries.value.length > 0,
   getSnapshot: () => editor?.getSnapshot(),
@@ -887,7 +1117,12 @@ function armGoalMode(): void {
 function insertMentionEntry(entry: MentionEntry, range: { start: number; end: number }): void {
   if (entry.kind === 'browser') {
     const capture = browserCaptures.value.find((candidate) => candidate.id === entry.captureId);
-    if (capture !== undefined) editor?.insertBrowserReference(capture, browserMentionReference(capture.id, browserReferences.value, `br_${randomUUID()}`), range);
+    if (capture !== undefined)
+      editor?.insertBrowserReference(
+        capture,
+        browserMentionReference(capture.id, browserReferences.value, `br_${randomUUID()}`),
+        range,
+      );
     return;
   }
   if (entry.kind === 'attachment') {
@@ -933,7 +1168,8 @@ const {
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
-  beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
+  beforeExecute: (cmd) =>
+    props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
     if (cmd === '/plan') {
       armPlanMode();
@@ -955,9 +1191,12 @@ const {
   },
   historyPush: (entry) => history.push(entry),
   clearDraft,
-  towerEnabled: () => towerEnabled.value,
+  towerEnabled: () => towerEntryEnabled.value,
   extraBuiltins: () => props.extraBuiltinCommands,
   pluginCommands: () => pluginCommands.value,
+  planEnabled: () => planEnabled.value,
+  swarmEnabled: () => swarmEnabled.value,
+  goalEnabled: () => goalEnabled.value,
   resolveDesc: (item) => (item.isSkill || item.isPluginCommand ? item.desc : t(item.desc)),
 });
 
@@ -967,8 +1206,10 @@ const menuAriaControls = computed(() => {
   return;
 });
 const menuAriaActiveDescendant = computed(() => {
-  if (slashOpen.value && slashItems.value.length > 0) return `composer-slash-option-${slashActive.value}`;
-  if (mentionOpen.value && mentionItems.value.length > 0) return `composer-mention-option-${mentionActive.value}`;
+  if (slashOpen.value && slashItems.value.length > 0)
+    return `composer-slash-option-${slashActive.value}`;
+  if (mentionOpen.value && mentionItems.value.length > 0)
+    return `composer-mention-option-${mentionActive.value}`;
   return;
 });
 
@@ -995,10 +1236,16 @@ const {
   sessions: () => client.sessionMentionCandidates.value,
   searchSessions: client.searchSessionMentions,
   attachments: () => attachmentMentionCandidates.value,
-  browsers: () => browserCaptures.value.map((capture) => ({
-    captureId: capture.id, label: capture.label, title: capture.page.title, url: capture.page.url,
-    thumbnail: attachmentEntries.value.find((entry) => entry.attId === capture.screenshot?.attachmentId)?.thumbnailUrl,
-  })),
+  browsers: () =>
+    browserCaptures.value.map((capture) => ({
+      captureId: capture.id,
+      label: capture.label,
+      title: capture.page.title,
+      url: capture.page.url,
+      thumbnail: attachmentEntries.value.find(
+        (entry) => entry.attId === capture.screenshot?.attachmentId,
+      )?.thumbnailUrl,
+    })),
   insertMention: insertMentionEntry,
   completeMention: (completion, range) => {
     editor?.replaceTextRange(range, completion, { focus: !(isMobile.value && mentionOpen.value) });
@@ -1008,7 +1255,9 @@ const {
   },
 });
 
-const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('mention.sessions') : undefined));
+const mentionSubmenuTitle = computed(() =>
+  mentionSessionMenuOpen.value ? t('mention.sessions') : undefined,
+);
 
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
@@ -1061,7 +1310,9 @@ trackMenuSurface(mentionOpen, mentionMenuEl);
 
 function onTokenMenuOutsidePointerDown(e: PointerEvent): void {
   const target = e.target as Node;
-  const inside = [editorHostRef.value, slashMenuEl.value, mentionMenuEl.value].some((el) => el?.contains(target) === true);
+  const inside = [editorHostRef.value, slashMenuEl.value, mentionMenuEl.value].some(
+    (el) => el?.contains(target) === true,
+  );
   if (inside) return;
   closeSlashMenu();
   closeMentionMenu();
@@ -1092,11 +1343,14 @@ onUnmounted(() => {
   document.removeEventListener('selectionchange', onEditorSelectionChange);
 });
 
-watch(() => scopeId.value, () => {
-  expanded.value = false;
-  closeSlashMenu();
-  closeMentionMenu();
-});
+watch(
+  () => scopeId.value,
+  () => {
+    expanded.value = false;
+    closeSlashMenu();
+    closeMentionMenu();
+  },
+);
 
 function handleEditorBlur(): void {
   if (isMobile.value && (slashOpen.value || mentionOpen.value)) return;
@@ -1138,7 +1392,10 @@ function insertPathMention(path: string, kind: 'file' | 'folder'): void {
   const ed = editor;
   resetHistoryBrowse();
   if (!ed) return;
-  const pos = document.activeElement === ed.dom ? (ed.selectionStart ?? ed.getText().length) : ed.getText().length;
+  const pos =
+    document.activeElement === ed.dom
+      ? (ed.selectionStart ?? ed.getText().length)
+      : ed.getText().length;
   ed.insertMention({ kind, name: basename(path) || path, path }, { start: pos, end: pos });
   closeSlashMenu();
   closeMentionMenu();
@@ -1171,15 +1428,33 @@ function drivePillUpload(
     lastProgressAt = now;
     patchPillEntry(sid, attId, { uploadProgress: loaded / total });
   };
-  void upload(file, name, onProgress, task.signal).then((result) => {
-    if (!isCurrent()) return;
-    patchPillEntry(sid, attId, result ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
-    composerAttachmentStore.settleUpload(scope, attId, task.generation);
-  }).catch(() => {
-    if (!isCurrent()) return;
-    patchPillEntry(sid, attId, { uploading: false, error: 'upload-failed', uploadProgress: undefined });
-    composerAttachmentStore.settleUpload(scope, attId, task.generation);
-  });
+  void upload(file, name, onProgress, task.signal)
+    .then((result) => {
+      if (!isCurrent()) return;
+      patchPillEntry(
+        sid,
+        attId,
+        result
+          ? {
+              fileId: result.fileId,
+              mediaType: result.mediaType,
+              uploading: false,
+              error: undefined,
+              uploadProgress: undefined,
+            }
+          : { uploading: false, error: 'upload-failed', uploadProgress: undefined },
+      );
+      composerAttachmentStore.settleUpload(scope, attId, task.generation);
+    })
+    .catch(() => {
+      if (!isCurrent()) return;
+      patchPillEntry(sid, attId, {
+        uploading: false,
+        error: 'upload-failed',
+        uploadProgress: undefined,
+      });
+      composerAttachmentStore.settleUpload(scope, attId, task.generation);
+    });
 }
 
 function mintVideoThumbnail(
@@ -1192,14 +1467,16 @@ function mintVideoThumbnail(
   return createVideoThumbnail(source).then((thumbnailUrl) => {
     if (thumbnailUrl === undefined) return;
     const current = composerAttachmentStore.entry(scope, attId);
-    const active = liveComposerEditorFor(scope)?.getAttachmentInventory().activeIds.has(attId) === true;
+    const active =
+      liveComposerEditorFor(scope)?.getAttachmentInventory().activeIds.has(attId) === true;
     if (
       !active ||
       current?.kind !== 'video' ||
       current.key !== expected.key ||
       current.size !== expected.size ||
       current.lastModified !== expected.lastModified
-    ) return;
+    )
+      return;
     patchPillEntry(sid, attId, { thumbnailUrl });
   });
 }
@@ -1215,7 +1492,11 @@ function insertFileAttachments(
   const upload = uploadImage;
   if (!ed || !upload) return files.map(() => false);
   const { pasteImageAutoMention } = usePasteImageAutoMention();
-  const items: { attrs: { attId: string; name: string; kind: 'file' | 'image' | 'video' }; pos?: number; reference: boolean }[] = [];
+  const items: {
+    attrs: { attId: string; name: string; kind: 'file' | 'image' | 'video' };
+    pos?: number;
+    reference: boolean;
+  }[] = [];
   const uploads: { file: File; attId: string }[] = [];
   let dropPointAvailable = context.at !== undefined;
   let referenceTaken = false;
@@ -1225,14 +1506,26 @@ function insertFileAttachments(
     let pos: number | undefined;
     if (reference) {
       if (dropPointAvailable && context.at !== undefined) {
-        pos = ed.textOffsetAtCoords({ left: context.at.clientX, top: context.at.clientY }) ?? ed.getText().length;
+        pos =
+          ed.textOffsetAtCoords({ left: context.at.clientX, top: context.at.clientY }) ??
+          ed.getText().length;
         dropPointAvailable = false;
       } else if (!referenceTaken) {
-        pos = document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
+        pos =
+          document.activeElement === ed.dom
+            ? (ed.selectionStart ?? undefined)
+            : ed.getText().length;
       }
       referenceTaken = true;
     }
-    const plan = planFileAttachment(attachmentEntries.value, { name: file.name, size: file.size, path, mediaType: file.type || undefined, lastModified: file.lastModified || undefined, kind });
+    const plan = planFileAttachment(attachmentEntries.value, {
+      name: file.name,
+      size: file.size,
+      path,
+      mediaType: file.type || undefined,
+      lastModified: file.lastModified || undefined,
+      kind,
+    });
     const previewUrl = kind !== 'file' ? URL.createObjectURL(file) : undefined;
     if (plan.entry) {
       const entry = previewUrl !== undefined ? { ...plan.entry, previewUrl } : plan.entry;
@@ -1263,7 +1556,8 @@ function insertFileAttachments(
     if (kind === 'video' && storedEntry !== undefined && storedEntry.thumbnailUrl === undefined) {
       void mintVideoThumbnail(file, scopeId.value, plan.attId, storedEntry);
     }
-    const referenceName = storedEntry === undefined ? file.name : referenceNameForAttachment(storedEntry);
+    const referenceName =
+      storedEntry === undefined ? file.name : referenceNameForAttachment(storedEntry);
     items.push({
       attrs: {
         attId: plan.attId,
@@ -1295,7 +1589,10 @@ function insertFileAttachment(
 
 const browserScreenshotRecovery = new BrowserScreenshotRecovery(composerAttachmentStore);
 
-function readRemoteBrowserScreenshot(source: { sessionId: string; fileId: string }, signal: AbortSignal): Promise<Blob> {
+function readRemoteBrowserScreenshot(
+  source: { sessionId: string; fileId: string },
+  signal: AbortSignal,
+): Promise<Blob> {
   return getKimiWebApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
 }
 
@@ -1303,7 +1600,9 @@ function recoverBrowserScreenshot(attId: string, retry = false): Promise<boolean
   const sid = scopeId.value;
   const host = browserReferenceHost;
   return browserScreenshotRecovery.recover({
-    scope: attachmentScope(sid), attId, retry,
+    scope: attachmentScope(sid),
+    attId,
+    retry,
     readAsset: host === null ? undefined : (id) => host.readAsset(id),
     readRemote: readRemoteBrowserScreenshot,
     patch: (patch) => patchPillEntry(sid, attId, patch),
@@ -1320,7 +1619,8 @@ function insertScreenshotAnnotation(file: File, comment: string): boolean {
   const ed = editor;
   const upload = uploadImage;
   if (!ed || !upload) return false;
-  const pos = document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
+  const pos =
+    document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
   const kind = attachmentKind(file.type);
   const plan = planFileAttachment(attachmentEntries.value, {
     name: file.name,
@@ -1331,15 +1631,8 @@ function insertScreenshotAnnotation(file: File, comment: string): boolean {
     kind,
   });
   const previewUrl = URL.createObjectURL(file);
-  const entry = plan.entry === null
-    ? undefined
-    : { ...plan.entry, previewUrl };
-  ed.insertAttachmentWithText(
-    { attId: plan.attId, name: file.name, kind },
-    comment,
-    pos,
-    entry,
-  );
+  const entry = plan.entry === null ? undefined : { ...plan.entry, previewUrl };
+  ed.insertAttachmentWithText({ attId: plan.attId, name: file.name, kind }, comment, pos, entry);
   if (entry === undefined) URL.revokeObjectURL(previewUrl);
   if (plan.startUpload) drivePillUpload(file, file.name, sessionId.value, plan.attId, upload);
   return true;
@@ -1358,10 +1651,13 @@ function scheduleRemintRetry(inflightKey: string, destinationScope: string): voi
   }
   remintFailures.set(inflightKey, failures);
   if (remintRetryTimers.has(inflightKey)) return;
-  const timer = window.setTimeout(() => {
-    remintRetryTimers.delete(inflightKey);
-    if (editor !== null && attachmentScope() === destinationScope) remintMediaPreviews();
-  }, 250 * (2 ** (failures - 1)));
+  const timer = window.setTimeout(
+    () => {
+      remintRetryTimers.delete(inflightKey);
+      if (editor !== null && attachmentScope() === destinationScope) remintMediaPreviews();
+    },
+    250 * 2 ** (failures - 1),
+  );
   remintRetryTimers.set(inflightKey, timer);
 }
 
@@ -1372,13 +1668,22 @@ function remintMediaPreviews(): void {
   const destinationScope = attachmentScope(destinationSid);
   const activeIds = new Set(attachmentInventoryState.value.activeIds);
   for (const entry of composerAttachmentStore.entries(destinationScope)) {
-    if (activeIds.has(entry.attId) && entry.purpose === 'browser-screenshot' && entry.fileId === undefined) {
+    if (
+      activeIds.has(entry.attId) &&
+      entry.purpose === 'browser-screenshot' &&
+      entry.fileId === undefined
+    ) {
       void recoverBrowserScreenshot(entry.attId);
       continue;
     }
     const missingImagePreview = entry.kind === 'image' && entry.previewUrl === undefined;
     const missingVideoThumbnail = entry.kind === 'video' && entry.thumbnailUrl === undefined;
-    if (!activeIds.has(entry.attId) || entry.fileId === undefined || (!missingImagePreview && !missingVideoThumbnail)) continue;
+    if (
+      !activeIds.has(entry.attId) ||
+      entry.fileId === undefined ||
+      (!missingImagePreview && !missingVideoThumbnail)
+    )
+      continue;
     const { attId, fileId, sessionId: resourceSessionId } = entry;
     const inflightKey = `${destinationScope} ${resourceSessionId ?? ''} ${attId} ${fileId}`;
     if (remintInflight.has(inflightKey)) continue;
@@ -1394,9 +1699,10 @@ function remintMediaPreviews(): void {
       signal: remintTask.signal,
       ...(entry.kind === 'video' ? { prefixBytes: 2 * 1024 * 1024 } : {}),
     };
-    const request = resourceSessionId !== undefined
-      ? api.getSessionMediaBlob(resourceSessionId, fileId, readOptions)
-      : api.getFileBlob(fileId, readOptions);
+    const request =
+      resourceSessionId !== undefined
+        ? api.getSessionMediaBlob(resourceSessionId, fileId, readOptions)
+        : api.getFileBlob(fileId, readOptions);
     void request
       .then(async (blob) => {
         if (!isCurrent()) return;
@@ -1405,7 +1711,8 @@ function remintMediaPreviews(): void {
           current === undefined ||
           current.fileId !== fileId ||
           current.sessionId !== resourceSessionId
-        ) return;
+        )
+          return;
         if (current.kind === 'image' && current.previewUrl === undefined) {
           patchPillEntry(destinationSid, attId, { previewUrl: URL.createObjectURL(blob) });
         } else if (current.kind === 'video' && current.thumbnailUrl === undefined) {
@@ -1432,7 +1739,8 @@ function remintMediaPreviews(): void {
               current.sessionId === resourceSessionId &&
               current.previewUrl === undefined &&
               !composerAttachmentStore.uploadRunning(destinationScope, attId)
-            ) remintMediaPreviews();
+            )
+              remintMediaPreviews();
           });
         }
       });
@@ -1451,14 +1759,18 @@ function adoptFileAttachment(att: TurnAttachment, at?: number): void {
     return;
   }
   resetHistoryBrowse();
-  adoptAttachment(ed, {
-    kind: 'file',
-    name: att.name ?? 'file',
-    size: att.size,
-    mediaType: att.mediaType,
-    uploading: false,
-    fileId: att.fileId,
-  }, at);
+  adoptAttachment(
+    ed,
+    {
+      kind: 'file',
+      name: att.name ?? 'file',
+      size: att.size,
+      mediaType: att.mediaType,
+      uploading: false,
+      fileId: att.fileId,
+    },
+    at,
+  );
 }
 
 function adoptMediaAttachment(att: TurnAttachment, at?: number): void {
@@ -1466,16 +1778,21 @@ function adoptMediaAttachment(att: TurnAttachment, at?: number): void {
   if (!att.fileId || !ed) return;
   history.resetBrowsing();
   const kind = att.kind === 'video' ? 'video' : 'image';
-  adoptAttachment(ed, {
-    kind,
-    name: att.name ?? kind,
-    size: att.size,
-    mediaType: att.mediaType,
-    uploading: false,
-    fileId: att.fileId,
-    sessionId: att.sessionId,
-    mediaName: (ordinal) => `${t(kind === 'video' ? 'composer.attachmentVideo' : 'composer.attachmentImage')} ${ordinal}`,
-  }, at);
+  adoptAttachment(
+    ed,
+    {
+      kind,
+      name: att.name ?? kind,
+      size: att.size,
+      mediaType: att.mediaType,
+      uploading: false,
+      fileId: att.fileId,
+      sessionId: att.sessionId,
+      mediaName: (ordinal) =>
+        `${t(kind === 'video' ? 'composer.attachmentVideo' : 'composer.attachmentImage')} ${ordinal}`,
+    },
+    at,
+  );
   remintMediaPreviews();
 }
 
@@ -1549,7 +1866,10 @@ function patchPillEntry(
   if (live !== undefined) live.updateAttachmentEntry(attId, patch);
   else {
     const patched = composerAttachmentStore.patch(scope, attId, patch);
-    saveDraftAttachments(sid, mergePatchedDraftEntries(loadDraftAttachments(sid), attId, patch, patched));
+    saveDraftAttachments(
+      sid,
+      mergePatchedDraftEntries(loadDraftAttachments(sid), attId, patch, patched),
+    );
   }
   if (historyEntrySnapshot !== null && scope === attachmentScope()) {
     historyEntrySnapshot = applyEntryPatch(historyEntrySnapshot, attId, patch);
@@ -1571,7 +1891,8 @@ const {
   uploadImage: () => uploadImage,
   sessionId: () => scopeId.value,
   windowDrop: () => !isSideChat.value,
-  dropSurfaceVisible: () => (editorHostRef.value?.closest('.composer')?.getClientRects().length ?? 0) > 0,
+  dropSurfaceVisible: () =>
+    (editorHostRef.value?.closest('.composer')?.getClientRects().length ?? 0) > 0,
   insertFolderPaths,
   insertFileAttachment,
   insertFileAttachments,
@@ -1602,7 +1923,10 @@ function focus(): void {
 }
 
 function insertQuote(quote: string, comment?: string, source?: string): void {
-  editor?.insertQuote({ text: quote, ...(source !== undefined && source.length > 0 ? { source } : {}) }, comment);
+  editor?.insertQuote(
+    { text: quote, ...(source !== undefined && source.length > 0 ? { source } : {}) },
+    comment,
+  );
 }
 
 function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
@@ -1619,7 +1943,11 @@ function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
       });
     }
     const referenced = new Set(ed.getOrderedAttachmentIds());
-    const linkNames = new Map(parseAttachmentLinks(ed.getText()).map((link) => [link.attrs.attId, link.attrs.name] as const));
+    const linkNames = new Map(
+      parseAttachmentLinks(ed.getText()).map(
+        (link) => [link.attrs.attId, link.attrs.name] as const,
+      ),
+    );
     for (const entry of seedEntries) {
       const linkedName = linkNames.get(entry.attId);
       ed.upsertAttachmentEntry(
@@ -1631,7 +1959,9 @@ function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
       );
     }
     remintMediaPreviews();
-    const unreferencedFiles = new Map(unreferencedSeedFiles(atts, referenced).map(({ att, ordinal }) => [att, ordinal] as const));
+    const unreferencedFiles = new Map(
+      unreferencedSeedFiles(atts, referenced).map(({ att, ordinal }) => [att, ordinal] as const),
+    );
     let mediaOrdinal = 0;
     for (const att of atts) {
       if (att.kind === 'image' || att.kind === 'video') {
@@ -1696,7 +2026,11 @@ const pillGate = computed(() => {
   );
 });
 
-function submitAssembly(): { promptAttachments: PromptAttachment[]; fileAttIds: string[]; mediaAttIds: string[] } {
+function submitAssembly(): {
+  promptAttachments: PromptAttachment[];
+  fileAttIds: string[];
+  mediaAttIds: string[];
+} {
   const submit = buildSubmitPayload(
     attachmentInventoryState.value.orderedIds,
     activeAttachmentEntries.value,
@@ -1709,12 +2043,17 @@ function submitAssembly(): { promptAttachments: PromptAttachment[]; fileAttIds: 
   };
 }
 
-function rewriteForSubmit(trimmed: string, indexes: { fileAttIds: readonly string[]; mediaAttIds: readonly string[] }): string {
+function rewriteForSubmit(
+  trimmed: string,
+  indexes: { fileAttIds: readonly string[]; mediaAttIds: readonly string[] },
+): string {
   return rewriteAttachmentLinksForSubmit(trimmed, indexes, {
     resolveFolder: (attId) => attachmentEntries.value.find((e) => e.attId === attId)?.path,
     resolveMediaName: (attId, ordinal) => {
       const entry = attachmentEntries.value.find((candidate) => candidate.attId === attId);
-      return entry === undefined ? undefined : referenceNameForAttachment({ ...entry, mediaOrdinal: ordinal });
+      return entry === undefined
+        ? undefined
+        : referenceNameForAttachment({ ...entry, mediaOrdinal: ordinal });
     },
   });
 }
@@ -1756,7 +2095,10 @@ function persistPillsForDeparture(
     if (entry === undefined) continue;
     links.push(serializeAttachment({ ...attrs, attId: entry.attId, kind: entry.kind }));
   }
-  const kept = retainAttachmentsForDeparture(entries, sequence.map((attrs) => attrs.attId));
+  const kept = retainAttachmentsForDeparture(
+    entries,
+    sequence.map((attrs) => attrs.attId),
+  );
   if (links.length === 0 && kept.length === 0) return;
   saveDraftAttachments(scopeId.value, kept);
   text.value = links.join(' ');
@@ -1771,9 +2113,14 @@ function submitCommandContext() {
     running: running.value,
     queueLength: queued.value.length,
     goalMode: goalMode.value,
-    towerEnabled: towerEnabled.value,
+    towerEnabled: towerExperimentEnabled.value,
+    towerAvailable: towerAvailable.value,
+    towerActive: towerOn.value,
     extraBuiltins: props.extraBuiltinCommands,
     pluginCommands: pluginCommands.value,
+    planEnabled: planEnabled.value,
+    swarmEnabled: swarmEnabled.value,
+    goalEnabled: goalEnabled.value,
   };
 }
 
@@ -1783,10 +2130,21 @@ function currentSubmitDecision(): SubmitDecision {
   const assembly = submitAssembly();
   if (isSideChat.value) {
     if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
-    if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
+    if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing)
+      return { kind: 'noop' };
     const rewritten = rewriteForSubmit(trimmed, assembly);
-    const historyText = trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(rewritten);
-    return { kind: 'submit', text: rewriteInlineLinksForSubmit(rewritten).trim(), restoreText: trimmed, editText: rewritten, attachments: assembly.promptAttachments, historyText };
+    const historyText =
+      trimmed !== '' && removeAttachmentLinks(trimmed).trim() === ''
+        ? ''
+        : stripAttachmentLinks(rewritten);
+    return {
+      kind: 'submit',
+      text: rewriteInlineLinksForSubmit(rewritten).trim(),
+      restoreText: trimmed,
+      editText: rewritten,
+      attachments: assembly.promptAttachments,
+      historyText,
+    };
   }
   return decideComposerSubmit({
     text: trimmed,
@@ -1798,9 +2156,11 @@ function currentSubmitDecision(): SubmitDecision {
 }
 
 function isBlockedByProjectTrust(decision: SubmitDecision): boolean {
-  return props.sessionSubmitBlockedReason !== undefined &&
+  return (
+    props.sessionSubmitBlockedReason !== undefined &&
     (isSessionBoundSubmit(decision) ||
-      (decision.kind === 'builtin-command' && commandNeedsProjectTrust(decision.cmd)));
+      (decision.kind === 'builtin-command' && commandNeedsProjectTrust(decision.cmd)))
+  );
 }
 
 const canSend = computed(() => {
@@ -1812,13 +2172,16 @@ const canSend = computed(() => {
   const trimmed = text.value.trim();
   const assembly = submitAssembly();
   const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
-  return decideSubmitKind({
-    text: trimmed,
-    blocked,
-    assembly,
-    ...submitCommandContext(),
-  }).kind !== 'noop';
+  if (isSideChat.value)
+    return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
+  return (
+    decideSubmitKind({
+      text: trimmed,
+      blocked,
+      assembly,
+      ...submitCommandContext(),
+    }).kind !== 'noop'
+  );
 });
 
 const clearDispatchPolicy = {
@@ -1853,10 +2216,14 @@ function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
     const current = editor?.getSnapshot();
     if (
       current === undefined ||
-      docToText(composerSnapshotDocument(current)) !== docToText(composerSnapshotDocument(expectedSnapshot)) ||
-      JSON.stringify(current.attachmentOrder) !== JSON.stringify(expectedSnapshot.attachmentOrder) ||
-      JSON.stringify(current.browserReferences ?? []) !== JSON.stringify(expectedSnapshot.browserReferences ?? [])
-    ) return;
+      docToText(composerSnapshotDocument(current)) !==
+        docToText(composerSnapshotDocument(expectedSnapshot)) ||
+      JSON.stringify(current.attachmentOrder) !==
+        JSON.stringify(expectedSnapshot.attachmentOrder) ||
+      JSON.stringify(current.browserReferences ?? []) !==
+        JSON.stringify(expectedSnapshot.browserReferences ?? [])
+    )
+      return;
   }
   resetAfterDispatch(clearDispatchPolicy);
 }
@@ -1887,10 +2254,26 @@ function handleSteer(): void {
   historyEntrySnapshot = null;
   if (props.deferSubmitReset !== true || decision.kind === 'prompt-command') clearAfterDispatch();
   if (decision.kind === 'prompt-command') {
-    emit('command', { cmd: decision.cmd, attachments: decision.attachments, restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText, delivery: 'steer' });
+    emit('command', {
+      cmd: decision.cmd,
+      attachments: decision.attachments,
+      restoreText: decision.restoreText,
+      restoreEntries,
+      snapshot,
+      editText: decision.editText,
+      delivery: 'steer',
+    });
     return;
   }
-  emit('steer', { text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}) });
+  emit('steer', {
+    text: decision.text,
+    restoreText: decision.restoreText,
+    editText: decision.editText,
+    attachments: decision.attachments,
+    restoreEntries,
+    snapshot,
+    ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
+  });
 }
 
 function handleQueue(): void {
@@ -1909,10 +2292,27 @@ function handleQueue(): void {
   historyEntrySnapshot = null;
   if (props.deferSubmitReset !== true || decision.kind === 'prompt-command') clearAfterDispatch();
   if (decision.kind === 'prompt-command') {
-    emit('command', { cmd: decision.cmd, attachments: decision.attachments, restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText, delivery: 'queue' });
+    emit('command', {
+      cmd: decision.cmd,
+      attachments: decision.attachments,
+      restoreText: decision.restoreText,
+      restoreEntries,
+      snapshot,
+      editText: decision.editText,
+      delivery: 'queue',
+    });
     return;
   }
-  emit('submit', { text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}), forceQueue: true });
+  emit('submit', {
+    text: decision.text,
+    restoreText: decision.restoreText,
+    editText: decision.editText,
+    attachments: decision.attachments,
+    restoreEntries,
+    snapshot,
+    ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
+    forceQueue: true,
+  });
 }
 
 function handleSubmit(): void {
@@ -1922,8 +2322,18 @@ function handleSubmit(): void {
   }
   const decision = currentSubmitDecision();
   if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
+  if (decision.kind === 'disabled-command') {
+    client.notify({
+      severity: 'warning',
+      title: t('composer.disabledCommand', { cmd: decision.cmd }),
+    });
+    return;
+  }
   if (decision.kind === 'invalid-command') {
-    client.notify({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
+    client.notify({
+      severity: 'warning',
+      title: t('composer.noArgCommand', { cmd: decision.cmd }),
+    });
     return;
   }
   if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
@@ -1966,16 +2376,16 @@ function handleSubmit(): void {
     case 'skill-command':
     case 'unresolved-skill-command': {
       resetAfterDispatch(clearDispatchPolicy);
-      const skillName = decision.kind === 'unresolved-skill-command'
-        ? undefined
-        : decision.skillName;
+      const skillName =
+        decision.kind === 'unresolved-skill-command' ? undefined : decision.skillName;
       emit('command', {
         cmd: decision.cmd,
         attachments: decision.attachments,
         restoreText: decision.restoreText,
         ...(skillName !== undefined ? { skillName } : {}),
         skillPath: decision.kind === 'skill-activation' ? decision.skillPath : undefined,
-        restoreEntries, snapshot,
+        restoreEntries,
+        snapshot,
       });
       return;
     }
@@ -2006,12 +2416,25 @@ function handleSubmit(): void {
       resetAfterDispatch(preserveDispatchPolicy);
       if (decision.leave) {
         persistPillsForDeparture(restoreEntries, departurePills);
-        emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot });
+        emit('command', {
+          cmd: decision.cmd,
+          attachments: [],
+          restoreText: decision.restoreText,
+          restoreEntries,
+          snapshot,
+        });
         return;
       }
       const restorePills = preserveAttachmentPills();
       restorePills();
-      emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
+      emit('command', {
+        cmd: decision.cmd,
+        attachments: [],
+        restoreText: decision.restoreText,
+        restoreEntries,
+        snapshot,
+        editText: decision.editText,
+      });
       return;
     }
 
@@ -2275,7 +2698,14 @@ function cancelShellCommand(): void {
 function handleKeydown(e: KeyboardEvent): boolean {
   if (isComposingKeyEvent(e)) return false;
 
-  if (workMode.value && e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+  if (
+    workMode.value &&
+    e.key === 'Backspace' &&
+    !e.shiftKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey
+  ) {
     const sel = editorRef.value;
     if (sel?.selectionStart === 0 && sel.selectionEnd === 0) {
       e.preventDefault();
@@ -2326,14 +2756,18 @@ function handleKeydown(e: KeyboardEvent): boolean {
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      slashActive.value = (slashActive.value - 1 + slashItems.value.length) % slashItems.value.length;
+      slashActive.value =
+        (slashActive.value - 1 + slashItems.value.length) % slashItems.value.length;
       return true;
     }
     if (e.key === 'Enter') {
-      e.preventDefault();
-      const item = slashItems.value[slashActive.value];
-      if (item) selectSlashCommand(item);
-      return true;
+      if (currentSubmitDecision().kind !== 'disabled-command') {
+        e.preventDefault();
+        const item = slashItems.value[slashActive.value];
+        if (item) selectSlashCommand(item);
+        return true;
+      }
+      closeSlashMenu();
     }
     if (e.key === 'Tab') {
       e.preventDefault();
@@ -2349,7 +2783,15 @@ function handleKeydown(e: KeyboardEvent): boolean {
       dismissMentionMenu();
       return true;
     }
-    if (e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && mentionSessionMenuOpen.value && getMentionToken()?.token === '') {
+    if (
+      e.key === 'Backspace' &&
+      !e.shiftKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      mentionSessionMenuOpen.value &&
+      getMentionToken()?.token === ''
+    ) {
       e.preventDefault();
       leaveMentionSessionMenu();
       return true;
@@ -2370,7 +2812,9 @@ function handleKeydown(e: KeyboardEvent): boolean {
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        mentionNavigate((mentionActive.value - 1 + mentionItems.value.length) % mentionItems.value.length);
+        mentionNavigate(
+          (mentionActive.value - 1 + mentionItems.value.length) % mentionItems.value.length,
+        );
         return true;
       }
       if (e.key === 'Enter') {
@@ -2415,7 +2859,14 @@ function handleKeydown(e: KeyboardEvent): boolean {
     return true;
   }
 
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && running.value && !isSideChat.value) {
+  if (
+    e.key === 'Enter' &&
+    (e.metaKey || e.ctrlKey) &&
+    !e.shiftKey &&
+    !e.altKey &&
+    running.value &&
+    !isSideChat.value
+  ) {
     e.preventDefault();
     if (!e.repeat) {
       if (runningSendMode.value === 'steer') handleQueue();
@@ -2425,7 +2876,15 @@ function handleKeydown(e: KeyboardEvent): boolean {
   }
 
   const slashMenuBlocking = slashOpen.value && slashItems.value.length > 0;
-  if (!expanded.value && !slashMenuBlocking && !mentionOpen.value && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+  if (
+    !expanded.value &&
+    !slashMenuBlocking &&
+    !mentionOpen.value &&
+    !e.shiftKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey
+  ) {
     const browsing = history.isBrowsing();
     if (e.key === 'ArrowUp' && history.canRecallOlder()) {
       e.preventDefault();
@@ -2540,10 +2999,8 @@ function updateAddScrollState(): void {
     return;
   }
   const menuStyle = getComputedStyle(el);
-  const inset =
-    parseFloat(menuStyle.getPropertyValue('--menu-scrollbar-track-inset')) || 0;
-  const minThumb =
-    parseFloat(menuStyle.getPropertyValue('--menu-scrollbar-thumb-min')) || 24;
+  const inset = parseFloat(menuStyle.getPropertyValue('--menu-scrollbar-track-inset')) || 0;
+  const minThumb = parseFloat(menuStyle.getPropertyValue('--menu-scrollbar-thumb-min')) || 24;
   const track = clientHeight - inset * 2;
   const height = Math.max(minThumb, (clientHeight / scrollHeight) * track);
   const maxScroll = scrollHeight - clientHeight;
@@ -2584,7 +3041,13 @@ const modelMenuStyle = computed<Record<string, string>>(() => {
 });
 
 const anyPopupOpen = computed(
-  () => dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value || ctxCardOpen.value || slashOpen.value || mentionOpen.value,
+  () =>
+    dropdownOpen.value ||
+    permDropdownOpen.value ||
+    addMenuOpen.value ||
+    ctxCardOpen.value ||
+    slashOpen.value ||
+    mentionOpen.value,
 );
 
 function closeOverlays(): void {
@@ -2600,7 +3063,24 @@ function closeOverlays(): void {
 
 const isEmpty = () => text.value.trim().length === 0 && activeAttachmentEntries.value.length === 0;
 
-defineExpose({ loadForEdit, optimizeDraft: optimizeCurrentDraft, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({
+  loadForEdit,
+  optimizeDraft: optimizeCurrentDraft,
+  insertQuote,
+  insertScreenshotAnnotation,
+  insertPathMention,
+  addFiles,
+  loadAttachmentsForEdit,
+  restoreDraftEntries,
+  focus,
+  openModelMenu: (targetSid?: string) => {
+    if (!dropdownOpen.value) toggleDropdown(targetSid);
+  },
+  closeOverlays,
+  anyPopupOpen,
+  isEmpty,
+  clearAfterDispatch,
+});
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
@@ -2711,22 +3191,84 @@ function closeCtxCard(): void {
 }
 
 const addItems = computed(() => {
-  const items: { id: string; icon: IconName; nameKey: string; descKey?: string; shortcutKeys?: string[]; action: () => void }[] = [];
+  const items: {
+    id: string;
+    icon: IconName;
+    nameKey: string;
+    descKey?: string;
+    shortcutKeys?: string[];
+    action: () => void;
+  }[] = [];
   if (hasUpload.value) {
-    items.push({ id: 'files', icon: 'attachment', nameKey: 'composer.addFiles', descKey: 'composer.addFilesDesc', action: onAddFiles });
+    items.push({
+      id: 'files',
+      icon: 'attachment',
+      nameKey: 'composer.addFiles',
+      descKey: 'composer.addFilesDesc',
+      action: onAddFiles,
+    });
   }
   if (props.onCaptureScreenshot !== undefined) {
-    items.push({ id: 'screenshot', icon: 'screenshot', nameKey: 'composer.addScreenshot', descKey: 'composer.addScreenshotDesc', shortcutKeys: props.screenshotShortcutKeys, action: onAddScreenshot });
+    items.push({
+      id: 'screenshot',
+      icon: 'screenshot',
+      nameKey: 'composer.addScreenshot',
+      descKey: 'composer.addScreenshotDesc',
+      shortcutKeys: props.screenshotShortcutKeys,
+      action: onAddScreenshot,
+    });
   }
   if (isMobile.value) {
-    items.push({ id: 'slash', icon: 'terminal', nameKey: 'composer.addSlash', descKey: 'composer.addSlashDesc', action: onAddSlashMenu });
-    items.push({ id: 'mention', icon: 'at', nameKey: 'composer.addMention', descKey: 'composer.addMentionDesc', action: onAddMentionMenu });
+    items.push({
+      id: 'slash',
+      icon: 'terminal',
+      nameKey: 'composer.addSlash',
+      descKey: 'composer.addSlashDesc',
+      action: onAddSlashMenu,
+    });
+    items.push({
+      id: 'mention',
+      icon: 'at',
+      nameKey: 'composer.addMention',
+      descKey: 'composer.addMentionDesc',
+      action: onAddMentionMenu,
+    });
   }
-  items.push({ id: 'goal', icon: 'target', nameKey: 'status.goalLabel', descKey: 'composer.addGoalDesc', action: onAddGoalMode });
-  items.push({ id: 'plan', icon: 'file-edit', nameKey: 'status.planLabel', descKey: 'composer.addPlanDesc', action: onAddPlanMode });
-  items.push({ id: 'swarm', icon: 'sparkles', nameKey: 'status.swarmLabel', descKey: 'composer.addSwarmDesc', action: onAddSwarmMode });
-  if (towerEnabled.value) {
-    items.push({ id: 'tower', icon: 'tower', nameKey: 'status.towerLabel', descKey: 'composer.addTowerDesc', action: onAddTowerMode });
+  if (goalEnabled.value) {
+    items.push({
+      id: 'goal',
+      icon: 'target',
+      nameKey: 'status.goalLabel',
+      descKey: 'composer.addGoalDesc',
+      action: onAddGoalMode,
+    });
+  }
+  if (planEnabled.value) {
+    items.push({
+      id: 'plan',
+      icon: 'file-edit',
+      nameKey: 'status.planLabel',
+      descKey: 'composer.addPlanDesc',
+      action: onAddPlanMode,
+    });
+  }
+  if (swarmEnabled.value) {
+    items.push({
+      id: 'swarm',
+      icon: 'sparkles',
+      nameKey: 'status.swarmLabel',
+      descKey: 'composer.addSwarmDesc',
+      action: onAddSwarmMode,
+    });
+  }
+  if (towerEntryEnabled.value) {
+    items.push({
+      id: 'tower',
+      icon: 'tower',
+      nameKey: 'status.towerLabel',
+      descKey: 'composer.addTowerDesc',
+      action: onAddTowerMode,
+    });
   }
   if (isSideChat.value) {
     return items.filter((item) => item.id === 'files');
@@ -2757,7 +3299,8 @@ function onAddMenuKeydown(e: KeyboardEvent): void {
   const items = Array.from(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
   if (items.length === 0) return;
   const index = items.indexOf(document.activeElement as HTMLElement);
-  const next = e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
+  const next =
+    e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
   items[next]?.focus();
 }
 
@@ -2907,7 +3450,10 @@ const canCompactContext = computed(() => {
 
 watch(
   [ctxCardOpen, sessionId, () => status.value?.ctxUsed, () => running.value, compacting],
-  ([open, sid, used, isRunning, isCompacting], [wasOpen, prevSid, prevUsed, wasRunning, wasCompacting]) => {
+  (
+    [open, sid, used, isRunning, isCompacting],
+    [wasOpen, prevSid, prevUsed, wasRunning, wasCompacting],
+  ) => {
     if (!open) {
       ctxLoading.value = false;
       return;
@@ -2946,19 +3492,20 @@ function onCtxCardKeydown(event: KeyboardEvent): void {
   ctxBtnRef.value?.focus();
 }
 
-const currentModel = computed(() =>
-  models.value?.find((m) => m.id === status.value?.modelId),
-);
+const currentModel = computed(() => models.value?.find((m) => m.id === status.value?.modelId));
 const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
 
 function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
   if (!isThinkingOn(level)) return '';
   const hasEfforts = (model?.supportEfforts?.length ?? 0) > 0;
-  if (hasEfforts && level !== 'on') return t('composer.thinkingSuffixEffort', { level: effortLabel(level) });
+  if (hasEfforts && level !== 'on')
+    return t('composer.thinkingSuffixEffort', { level: effortLabel(level) });
   return t('composer.thinkingSuffix');
 }
 
-const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, thinkingLevel.value));
+const thinkingSuffix = computed(() =>
+  formatThinkingSuffix(currentModel.value, thinkingLevel.value),
+);
 
 const menuProvider = ref('');
 const recentModelsSnapshot = ref<AppModel[]>([]);
@@ -2973,8 +3520,8 @@ let menuTargetSessionId: string | null | undefined;
 let menuOpenedInSheet = false;
 let discardMenuDraftOnClose = false;
 
-const menuModel = computed(() =>
-  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
+const menuModel = computed(
+  () => models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
 );
 const menuDefaultThinkingLevel = computed(() =>
   effectiveThinkingLevel(
@@ -3006,7 +3553,9 @@ function prepareModelMenu(targetSid?: string): void {
   menuOpenedInSheet = isMobile.value;
   discardMenuDraftOnClose = false;
   const isBackgroundTarget =
-    menuTargetSessionId !== null && menuTargetSessionId !== undefined && menuTargetSessionId !== sessionId.value;
+    menuTargetSessionId !== null &&
+    menuTargetSessionId !== undefined &&
+    menuTargetSessionId !== sessionId.value;
   const initialModelId = isBackgroundTarget
     ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
     : status.value?.modelId;
@@ -3014,7 +3563,8 @@ function prepareModelMenu(targetSid?: string): void {
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
   menuSelectionPicked = false;
-  menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
+  menuProvider.value =
+    initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
   recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], initialModelId);
   providerModelsSnapshot.value = menuProvider.value
     ? providerModelsForMenu(catalog, menuProvider.value, initialModelId)
@@ -3053,7 +3603,8 @@ function setQuickMenuDefaultModel(modelId: string): void {
   const model = models.value?.find((entry) => entry.id === modelId);
   const label = model?.displayName ?? model?.model ?? modelId;
   void client.updateConfig({ defaultModel: modelId }).then((saved) => {
-    if (saved) client.notify({ severity: 'info', title: t('status.defaultModelSet', { model: label }) });
+    if (saved)
+      client.notify({ severity: 'info', title: t('status.defaultModelSet', { model: label }) });
     return saved;
   });
 }
@@ -3067,7 +3618,11 @@ function onModelSelectAction(action: ModelSelectMenuAction): void {
   if (action.type === 'select-provider') {
     if (!catalog.some((model) => model.provider === action.providerId)) return;
     menuProvider.value = action.providerId;
-    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, menuDraftModelId.value);
+    providerModelsSnapshot.value = providerModelsForMenu(
+      catalog,
+      action.providerId,
+      menuDraftModelId.value,
+    );
     return;
   }
   if (action.type === 'select-effort') {
@@ -3083,7 +3638,9 @@ function onModelSelectAction(action: ModelSelectMenuAction): void {
   if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
   menuDraftModelId.value = selected.id;
   if (action.effort !== undefined) {
-    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
+    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort)
+      ? action.effort
+      : undefined;
   }
   if (action.fromSearch === true) {
     menuProvider.value = selected.provider;
@@ -3100,11 +3657,13 @@ function commitModelMenuDraft(): void {
   const targetSid = menuTargetSessionId;
   if (modelId === undefined || sessionId.value !== menuOpenedSessionId) return;
   if (targetSid !== null && targetSid !== undefined && targetSid !== sessionId.value) {
-    if (menuThinkingLevel.value !== undefined) void client.setSessionModel(targetSid, modelId, menuThinkingLevel.value);
+    if (menuThinkingLevel.value !== undefined)
+      void client.setSessionModel(targetSid, modelId, menuThinkingLevel.value);
     return;
   }
   const effort =
-    menuDraftEffortSegment.value !== undefined && menuThinkingLevel.value !== menuDefaultThinkingLevel.value
+    menuDraftEffortSegment.value !== undefined &&
+    menuThinkingLevel.value !== menuDefaultThinkingLevel.value
       ? menuThinkingLevel.value
       : undefined;
   void applyModelMenuDraft(
@@ -3129,7 +3688,9 @@ function dismissModelMenu(): void {
 const planOn = computed(() => planArmed.value === true || planMode.value === true);
 const swarmOn = computed(() => swarmMode.value === true);
 const towerOn = computed(() => towerMode.value === true);
-const goalStatus = computed(() => goal.value?.status ?? activationBadges.value?.goal?.status ?? null);
+const goalStatus = computed(
+  () => goal.value?.status ?? activationBadges.value?.goal?.status ?? null,
+);
 const goalActive = computed(() => goalStatus.value !== null && goalStatus.value !== 'complete');
 
 const workMode = computed<'plan' | 'goal' | null>(() =>
@@ -3140,10 +3701,34 @@ function clearWorkMode(): void {
   else if (workMode.value === 'plan') client.togglePlanMode();
 }
 
-const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKey: string; descKey: string }[] = [
-  { mode: 'manual', icon: 'hand', color: 'var(--color-text)', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
-  { mode: 'yolo', icon: 'shield-question', color: 'var(--color-warning)', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
-  { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
+const PERM_MODES: {
+  mode: PermissionMode;
+  icon: IconName;
+  color: string;
+  labelKey: string;
+  descKey: string;
+}[] = [
+  {
+    mode: 'manual',
+    icon: 'hand',
+    color: 'var(--color-text)',
+    labelKey: 'status.permissionManual',
+    descKey: 'status.permissionManualDesc',
+  },
+  {
+    mode: 'yolo',
+    icon: 'shield-question',
+    color: 'var(--color-warning)',
+    labelKey: 'status.permissionYolo',
+    descKey: 'status.permissionYoloDesc',
+  },
+  {
+    mode: 'auto',
+    icon: 'full-access',
+    color: 'var(--color-danger)',
+    labelKey: 'status.permissionAuto',
+    descKey: 'status.permissionAutoDesc',
+  },
 ];
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
@@ -3339,9 +3924,7 @@ function measureToolbarCollapse(): void {
 
   const nameEl = mpNameRef.value;
   const valveExhausted =
-    nameEl !== null &&
-    textCrushed(nameEl) &&
-    nameEl.getBoundingClientRect().width < valveFloor;
+    nameEl !== null && textCrushed(nameEl) && nameEl.getBoundingClientRect().width < valveFloor;
   if (!valveExhausted) return;
   if (!toolbarLabelsCollapsed.value) {
     labelsCollapsedAt = width;
@@ -3378,7 +3961,10 @@ function openHostSetup(): void {
 const currentProvider = computed(() => currentModel.value?.provider ?? '');
 
 const previewingCurrentSession = computed(
-  () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
+  () =>
+    dropdownOpen.value &&
+    menuOpenedSessionId === sessionId.value &&
+    menuTargetSessionId === sessionId.value,
 );
 const pillModelLabel = computed(() => {
   if (previewingCurrentSession.value && menuModel.value !== undefined) {
@@ -3419,8 +4005,10 @@ onMounted(() => {
   void document.fonts?.ready.then(measureToolbarCollapse);
 });
 
-
-function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: string | undefined): void {
+function syncModelMenuSnapshots(
+  catalog: readonly AppModel[],
+  anchorModelId: string | undefined,
+): void {
   recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], anchorModelId);
   providerModelsSnapshot.value = menuProvider.value
     ? providerModelsForMenu(catalog, menuProvider.value, anchorModelId)
@@ -3431,7 +4019,10 @@ watch(models, (catalog) => {
   if (!dropdownOpen.value) return;
   const nextCatalog = catalog ?? [];
   const menuAnchorModelId = status.value?.modelId;
-  if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
+  if (
+    menuProvider.value === '' ||
+    !nextCatalog.some((model) => model.provider === menuProvider.value)
+  ) {
     menuProvider.value =
       nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||
       currentProvider.value ||
@@ -3542,10 +4133,18 @@ function clampPermissionMenuToViewport(): void {
     menu: menuElement(permDropdownRef.value),
     anchor: permPillRef.value,
     align: 'left',
-    setOffset: (value) => { permissionMenuLeft.value = value; },
-    setMaxWidth: (value) => { permissionMenuMaxWidth.value = value; },
-    setMaxHeight: (value) => { permissionMenuMaxHeight.value = value; },
-    setDropDown: (value) => { permMenuDropDown.value = value; },
+    setOffset: (value) => {
+      permissionMenuLeft.value = value;
+    },
+    setMaxWidth: (value) => {
+      permissionMenuMaxWidth.value = value;
+    },
+    setMaxHeight: (value) => {
+      permissionMenuMaxHeight.value = value;
+    },
+    setDropDown: (value) => {
+      permMenuDropDown.value = value;
+    },
   });
 }
 
@@ -3554,10 +4153,18 @@ function clampCtxCardToViewport(): void {
     menu: menuElement(ctxCardRef.value),
     anchor: ctxBtnRef.value,
     align: 'center',
-    setOffset: (value) => { ctxCardLeft.value = value; },
-    setMaxWidth: (value) => { ctxCardMaxWidth.value = value; },
-    setMaxHeight: (value) => { ctxCardMaxHeight.value = value; },
-    setDropDown: (value) => { ctxCardDropDown.value = value; },
+    setOffset: (value) => {
+      ctxCardLeft.value = value;
+    },
+    setMaxWidth: (value) => {
+      ctxCardMaxWidth.value = value;
+    },
+    setMaxHeight: (value) => {
+      ctxCardMaxHeight.value = value;
+    },
+    setDropDown: (value) => {
+      ctxCardDropDown.value = value;
+    },
   });
 }
 
@@ -3630,38 +4237,78 @@ onUnmounted(() => {
 
 const nativeMenuHost = useComposerNativeMenuHost();
 const nativeMenuId = `composer-${++composerMenuSequence}`;
-const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(option => ({
-  kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
-  selected: option.mode === status.value?.permission,
-  ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
-})));
+const nativePermissionItems = computed<NativeMenuItem[]>(() =>
+  PERM_MODES.map((option) => ({
+    kind: 'item',
+    id: option.mode,
+    label: t(option.labelKey),
+    description: t(option.descKey),
+    icon: option.icon,
+    selected: option.mode === status.value?.permission,
+    ...(option.mode === 'manual'
+      ? {}
+      : { tone: option.mode === 'auto' ? ('danger' as const) : ('warning' as const) }),
+  })),
+);
 const nativePermissionMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
+  id: `${nativeMenuId}-permission`,
+  width: 220,
+  autoWidth: true,
+  placement: 'top-start',
   items: () => nativePermissionItems.value,
-  onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
+  onSelect: (id) => {
+    if (PERM_MODES.some((option) => option.mode === id)) choosePermission(id as PermissionMode);
+  },
 });
 const nativeModelMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end', submitOnCtrlEnter: true,
+  id: `${nativeMenuId}-models`,
+  width: 240,
+  maxHeight: 480,
+  placement: 'top-end',
+  submitOnCtrlEnter: true,
   items: () => [],
   modelMenu: () => modelSelectMenuPayload.value,
   onSelect: () => {},
   onModelAction: onModelSelectAction,
-  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
+  onClose: (payload) => {
+    if (payload.reason !== 'escape') commitModelMenuDraft();
+  },
 });
-if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
-if (nativeModelMenu !== undefined) watch(nativeModelMenu.open, open => { dropdownOpen.value = open; });
-watch(permDropdownOpen, open => { if (!open) nativePermissionMenu?.close(); });
+if (nativePermissionMenu !== undefined)
+  watch(nativePermissionMenu.open, (open) => {
+    permDropdownOpen.value = open;
+  });
+if (nativeModelMenu !== undefined)
+  watch(nativeModelMenu.open, (open) => {
+    dropdownOpen.value = open;
+  });
+watch(permDropdownOpen, (open) => {
+  if (!open) nativePermissionMenu?.close();
+});
 watch(dropdownOpen, (open, wasOpen) => {
   if (open) return;
   nativeModelMenu?.close();
   if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
 });
-watch(() => status.value?.modelId, (modelId) => {
-  if (!dropdownOpen.value) menuDraftModelId.value = modelId;
+watch(
+  () => status.value?.modelId,
+  (modelId) => {
+    if (!dropdownOpen.value) menuDraftModelId.value = modelId;
+  },
+);
+watchEffect(() => {
+  if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh();
 });
-watchEffect(() => { if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh(); });
-watchEffect(() => { if (nativeModelMenu?.open.value) nativeModelMenu.refresh(); });
-watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDropdown(); });
+watchEffect(() => {
+  if (nativeModelMenu?.open.value) nativeModelMenu.refresh();
+});
+watch(
+  () => client.activeSessionId.value,
+  () => {
+    closeDropdown();
+    closePermDropdown();
+  },
+);
 </script>
 
 <template>
@@ -3711,7 +4358,12 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     <ModelMigrationNotice />
     <div v-if="runningSendTipVisible && !isSideChat" class="composer-tip" role="status">
       <Icon name="info" size="sm" class="composer-tip-icon" aria-hidden="true" />
-      <span class="composer-tip-text">{{ t('composer.runningSteerTipLead') }}<button type="button" class="composer-tip-link" @click="openRunningSendSettings">{{ t('composer.runningSteerTipSettings') }}</button>{{ t('composer.runningSteerTipTail') }}</span>
+      <span class="composer-tip-text"
+        >{{ t('composer.runningSteerTipLead')
+        }}<button type="button" class="composer-tip-link" @click="openRunningSendSettings">
+          {{ t('composer.runningSteerTipSettings') }}</button
+        >{{ t('composer.runningSteerTipTail') }}</span
+      >
       <IconButton
         class="composer-tip-close"
         size="sm"
@@ -3722,7 +4374,14 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         <Icon name="close" size="sm" />
       </IconButton>
     </div>
-    <div class="composer-card" :class="{ 'labels-collapsed': toolbarLabelsCollapsed, 'has-media': activeMediaEntries.length > 0, 'shell-mode': shellCommandText !== null }">
+    <div
+      class="composer-card"
+      :class="{
+        'labels-collapsed': toolbarLabelsCollapsed,
+        'has-media': activeMediaEntries.length > 0,
+        'shell-mode': shellCommandText !== null,
+      }"
+    >
       <ComposerMediaRail
         v-if="activeMediaEntries.length > 0"
         :entries="activeMediaEntries"
@@ -3757,7 +4416,13 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         />
 
         <Transition name="ui-menu-pop">
-          <div v-if="addMenuOpen && !isMobile" ref="addMenuRef" class="add-menu" @click.stop @keydown="onAddMenuKeydown">
+          <div
+            v-if="addMenuOpen && !isMobile"
+            ref="addMenuRef"
+            class="add-menu"
+            @click.stop
+            @keydown="onAddMenuKeydown"
+          >
             <div ref="addScrollRef" class="am-scroll" role="menu" @scroll="onAddMenuScroll">
               <div v-for="item in addItems" :key="item.id" class="am-entry">
                 <button
@@ -3779,10 +4444,18 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
                   :failure-reason="props.screenshotShortcutFailureReason"
                   @configure="onConfigureScreenshotShortcut"
                 />
-                <Kbd v-else-if="item.shortcutKeys?.length" class="am-shortcut" :keys="item.shortcutKeys" />
+                <Kbd
+                  v-else-if="item.shortcutKeys?.length"
+                  class="am-shortcut"
+                  :keys="item.shortcutKeys"
+                />
               </div>
             </div>
-            <div v-if="addThumb" class="scroll-thumb" :style="{ top: `${addThumb.top}px`, height: `${addThumb.height}px` }" />
+            <div
+              v-if="addThumb"
+              class="scroll-thumb"
+              :style="{ top: `${addThumb.top}px`, height: `${addThumb.height}px` }"
+            />
           </div>
         </Transition>
 
@@ -3793,19 +4466,23 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             :data-empty="text.length === 0"
             :data-wm="workMode ? 'true' : 'false'"
           ></div>
-          <span :id="commandArgumentDescriptionId" class="composer-sr-only" role="status">{{ commandArgumentDescription }}</span>
-          <span :id="promptPredictionA11yId" class="composer-sr-only" role="status">{{ promptPredictionA11yText }}</span>
+          <span :id="commandArgumentDescriptionId" class="composer-sr-only" role="status">{{
+            commandArgumentDescription
+          }}</span>
+          <span :id="promptPredictionA11yId" class="composer-sr-only" role="status">{{
+            promptPredictionA11yText
+          }}</span>
           <Tooltip :text="expanded ? t('composer.collapseTitle') : t('composer.expandTitle')">
-          <button
-            v-if="expanded || isGrown"
-            class="expand-btn"
-            type="button"
-            :aria-label="expanded ? t('composer.collapseTitle') : t('composer.expandTitle')"
-            @click="toggleExpand"
-          >
-            <Icon v-if="expanded" name="collapse" size="sm" />
-            <Icon v-else name="expand" size="sm" />
-          </button>
+            <button
+              v-if="expanded || isGrown"
+              class="expand-btn"
+              type="button"
+              :aria-label="expanded ? t('composer.collapseTitle') : t('composer.expandTitle')"
+              @click="toggleExpand"
+            >
+              <Icon v-if="expanded" name="collapse" size="sm" />
+              <Icon v-else name="expand" size="sm" />
+            </button>
           </Tooltip>
         </div>
       </div>
@@ -3886,12 +4563,20 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
                 :aria-checked="opt.mode === status.permission"
                 @click="choosePermission(opt.mode)"
               >
-                <span class="pd-icon"><Icon :name="opt.icon" size="md" :style="{ color: opt.color }" /></span>
+                <span class="pd-icon"
+                  ><Icon :name="opt.icon" size="md" :style="{ color: opt.color }"
+                /></span>
                 <span class="pd-info">
                   <span class="pd-name" :style="{ color: opt.color }">{{ t(opt.labelKey) }}</span>
                   <span class="pd-desc">{{ t(opt.descKey) }}</span>
                 </span>
-                <span class="pd-check"><Icon v-if="opt.mode === status.permission" name="check" size="sm" style="color: var(--color-accent)" /></span>
+                <span class="pd-check"
+                  ><Icon
+                    v-if="opt.mode === status.permission"
+                    name="check"
+                    size="sm"
+                    style="color: var(--color-accent)"
+                /></span>
               </MenuItem>
             </Menu>
           </Transition>
@@ -3911,7 +4596,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </IconButton>
           </span>
 
-          <span v-if="towerOn && towerEnabled && !isSideChat" class="tower-chip">
+          <span v-if="towerOn && towerExperimentEnabled && !isSideChat" class="tower-chip">
             <Icon class="tower-ic" name="tower" size="md" />
             <span class="tower-label">{{ t('status.towerLabel') }}</span>
             <IconButton
@@ -3925,7 +4610,6 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               <Icon name="close" size="sm" />
             </IconButton>
           </span>
-
         </div>
 
         <div ref="toolbarRightRef" class="toolbar-right">
@@ -3945,106 +4629,136 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               >
                 <ContextRing :pct="pct" :indeterminate="compacting" />
               </button>
-              <span
-                v-else
-                class="ctx-group"
-                role="img"
-                tabindex="0"
-                :aria-label="ctxTooltip"
-              >
+              <span v-else class="ctx-group" role="img" tabindex="0" :aria-label="ctxTooltip">
                 <ContextRing :pct="pct" :indeterminate="compacting" />
               </span>
             </template>
           </Tooltip>
 
-          <Tooltip v-if="status && !isSideChat && hostSetupId" :text="modelPillCollapsed ? t('login.configureHostModelsAction') : null">
-          <button
-            type="button"
-            class="model-pill login-pill"
-            :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-label="modelPillCollapsed ? t('login.configureHostModelsAction') : undefined"
-            @click.stop="openHostSetup"
+          <Tooltip
+            v-if="status && !isSideChat && hostSetupId"
+            :text="modelPillCollapsed ? t('login.configureHostModelsAction') : null"
           >
-            <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
-            <template v-else>
-              <Icon name="bolt" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.configureHostModelsAction') }}</span>
-            </template>
-          </button>
+            <button
+              type="button"
+              class="model-pill login-pill"
+              :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
+              :aria-label="modelPillCollapsed ? t('login.configureHostModelsAction') : undefined"
+              @click.stop="openHostSetup"
+            >
+              <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
+              <template v-else>
+                <Icon name="bolt" size="sm" />
+                <span ref="mpNameRef" class="mp-name">{{
+                  t('login.configureHostModelsAction')
+                }}</span>
+              </template>
+            </button>
           </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && (gateVerdict === 'ok' || (gateVerdict === 'upgrade' && currentModel))" :text="modelPillCollapsed ? modelIconLabel : null">
-          <button
-            ref="modelPillRef"
-            type="button"
-            class="model-pill"
-            :class="{ open: dropdownOpen, 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-haspopup="isMobile ? 'dialog' : 'menu'"
-            :aria-expanded="dropdownOpen"
-            :aria-label="modelPillCollapsed ? modelIconLabel : undefined"
-            @click.stop="toggleDropdown()"
+          <Tooltip
+            v-else-if="
+              status &&
+              !isSideChat &&
+              (gateVerdict === 'ok' || (gateVerdict === 'upgrade' && currentModel))
+            "
+            :text="modelPillCollapsed ? modelIconLabel : null"
           >
-            <Icon v-if="modelPillCollapsed" name="model" size="md" />
-            <template v-else>
-              <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
-              <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
-              <Icon class="cv" name="chevron-down" size="sm" />
-            </template>
-          </button>
+            <button
+              ref="modelPillRef"
+              type="button"
+              class="model-pill"
+              :class="{
+                open: dropdownOpen,
+                'icon-only': modelPillCollapsed,
+                'model-gone': modelPillGone,
+              }"
+              :aria-haspopup="isMobile ? 'dialog' : 'menu'"
+              :aria-expanded="dropdownOpen"
+              :aria-label="modelPillCollapsed ? modelIconLabel : undefined"
+              @click.stop="toggleDropdown()"
+            >
+              <Icon v-if="modelPillCollapsed" name="model" size="md" />
+              <template v-else>
+                <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
+                <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
+                <Icon class="cv" name="chevron-down" size="sm" />
+              </template>
+            </button>
           </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && (showPickModel || (gateVerdict === 'upgrade' && !currentModel))" :text="modelPillCollapsed ? t('login.pickModelAction') : null">
-          <button
-            ref="modelPillRef"
-            type="button"
-            class="model-pill"
-            :class="{ open: dropdownOpen, 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-haspopup="isMobile ? 'dialog' : 'menu'"
-            :aria-expanded="dropdownOpen"
-            :aria-label="modelPillCollapsed ? t('login.pickModelAction') : undefined"
-            @click.stop="toggleDropdown()"
+          <Tooltip
+            v-else-if="
+              status &&
+              !isSideChat &&
+              (showPickModel || (gateVerdict === 'upgrade' && !currentModel))
+            "
+            :text="modelPillCollapsed ? t('login.pickModelAction') : null"
           >
-            <Icon v-if="modelPillCollapsed" name="model" size="md" />
-            <template v-else>
-              <Icon name="model" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.pickModelAction') }}</span>
-              <Icon class="cv" name="chevron-down" size="sm" />
-            </template>
-          </button>
+            <button
+              ref="modelPillRef"
+              type="button"
+              class="model-pill"
+              :class="{
+                open: dropdownOpen,
+                'icon-only': modelPillCollapsed,
+                'model-gone': modelPillGone,
+              }"
+              :aria-haspopup="isMobile ? 'dialog' : 'menu'"
+              :aria-expanded="dropdownOpen"
+              :aria-label="modelPillCollapsed ? t('login.pickModelAction') : undefined"
+              @click.stop="toggleDropdown()"
+            >
+              <Icon v-if="modelPillCollapsed" name="model" size="md" />
+              <template v-else>
+                <Icon name="model" size="sm" />
+                <span ref="mpNameRef" class="mp-name">{{ t('login.pickModelAction') }}</span>
+                <Icon class="cv" name="chevron-down" size="sm" />
+              </template>
+            </button>
           </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && showConfigureModel" :text="modelPillCollapsed ? t('login.configureModelsAction') : null">
-          <button
-            type="button"
-            class="model-pill login-pill"
-            :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-label="modelPillCollapsed ? t('login.configureModelsAction') : undefined"
-            @click.stop="emit('configureModel')"
+          <Tooltip
+            v-else-if="status && !isSideChat && showConfigureModel"
+            :text="modelPillCollapsed ? t('login.configureModelsAction') : null"
           >
-            <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
-            <template v-else>
-              <Icon name="bolt" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.configureModelsAction') }}</span>
-            </template>
-          </button>
+            <button
+              type="button"
+              class="model-pill login-pill"
+              :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
+              :aria-label="modelPillCollapsed ? t('login.configureModelsAction') : undefined"
+              @click.stop="emit('configureModel')"
+            >
+              <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
+              <template v-else>
+                <Icon name="bolt" size="sm" />
+                <span ref="mpNameRef" class="mp-name">{{ t('login.configureModelsAction') }}</span>
+              </template>
+            </button>
           </Tooltip>
           <!-- Signed out / no models — the pill slot becomes the sign-in entry
                (deep-links into the settings account tab). It plays the model
                pill's role in the collapse: its name is the same valve, and it
                sheds to its bare icon (then yields entirely) on the same stages. -->
-          <Tooltip v-else-if="status && !isSideChat && showSignIn" :text="modelPillCollapsed ? t('login.action') : null">
-          <button
-            type="button"
-            class="model-pill login-pill"
-            :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-label="modelPillCollapsed ? t('login.action') : undefined"
-            @click.stop="emit('login')"
+          <Tooltip
+            v-else-if="status && !isSideChat && showSignIn"
+            :text="modelPillCollapsed ? t('login.action') : null"
           >
-            <Icon v-if="modelPillCollapsed" name="log-in" size="md" />
-            <template v-else>
-              <Icon name="log-in" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.action') }}</span>
-            </template>
-          </button>
+            <button
+              type="button"
+              class="model-pill login-pill"
+              :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
+              :aria-label="modelPillCollapsed ? t('login.action') : undefined"
+              @click.stop="emit('login')"
+            >
+              <Icon v-if="modelPillCollapsed" name="log-in" size="md" />
+              <template v-else>
+                <Icon name="log-in" size="sm" />
+                <span ref="mpNameRef" class="mp-name">{{ t('login.action') }}</span>
+              </template>
+            </button>
           </Tooltip>
-          <Tooltip v-if="stopButtonVisible" :text="t(interruptArmed ? 'composer.interruptConfirm' : 'composer.interruptTitle')">
+          <Tooltip
+            v-if="stopButtonVisible"
+            :text="t(interruptArmed ? 'composer.interruptConfirm' : 'composer.interruptTitle')"
+          >
             <button
               class="stop"
               :aria-label="t(interruptArmed ? 'composer.interruptConfirm' : 'composer.interrupt')"
@@ -4055,16 +4769,16 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </button>
           </Tooltip>
           <Tooltip :text="sendLabel">
-          <button
-            class="send"
-            :class="{ 'is-starting': starting }"
-            :aria-label="sendLabel"
-            :disabled="starting || !canSend"
-            @click="handleSubmit()"
-          >
-            <Spinner v-if="starting" size="sm" />
-            <Icon v-else name="send" size="sm" />
-          </button>
+            <button
+              class="send"
+              :class="{ 'is-starting': starting }"
+              :aria-label="sendLabel"
+              :disabled="starting || !canSend"
+              @click="handleSubmit()"
+            >
+              <Spinner v-if="starting" size="sm" />
+              <Icon v-else name="send" size="sm" />
+            </button>
           </Tooltip>
         </div>
 
@@ -4128,143 +4842,143 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           </div>
         </div>
       </Transition>
-  </div>
+    </div>
 
-  <!-- Optional footer (empty-session workspace picker) — a sibling of the
+    <!-- Optional footer (empty-session workspace picker) — a sibling of the
        card, so the attachment can tuck under the complete card shell. -->
-  <div v-if="$slots.footer" class="composer-footer">
-    <slot name="footer" />
-  </div>
-  <!-- Full-window drop target affordance: shown while files are dragged anywhere
+    <div v-if="$slots.footer" class="composer-footer">
+      <slot name="footer" />
+    </div>
+    <!-- Full-window drop target affordance: shown while files are dragged anywhere
        over the app (document-level listeners in useAttachmentUpload). Pure CSS
        show/hide — a Vue <Transition> can strand an invisible node when the drag
        ends before the enter transition starts. -->
-  <div class="drop-overlay" :class="{ show: isDragOver }" aria-hidden="true">
-    <div class="drop-card">
-      <Icon name="file-plus" size="lg" />
-      <span>{{ t('composer.dropToAttach') }}</span>
+    <div class="drop-overlay" :class="{ show: isDragOver }" aria-hidden="true">
+      <div class="drop-card">
+        <Icon name="file-plus" size="lg" />
+        <span>{{ t('composer.dropToAttach') }}</span>
+      </div>
     </div>
-  </div>
 
-  <Teleport to="body">
-    <ModelSelectSheet
-      v-if="status && isMobile"
-      :model-value="dropdownOpen"
-      :payload="modelSelectMenuPayload"
-      @update:model-value="(open) => { if (!open) closeDropdown(); }"
-      @action="onModelSelectAction"
-      @dismiss="dismissModelMenu"
-    />
-  </Teleport>
-  <!-- Mobile menu sheets: the slash / mention / add popups as grab-handle
+    <Teleport to="body">
+      <ModelSelectSheet
+        v-if="status && isMobile"
+        :model-value="dropdownOpen"
+        :payload="modelSelectMenuPayload"
+        @update:model-value="
+          (open) => {
+            if (!open) closeDropdown();
+          }
+        "
+        @action="onModelSelectAction"
+        @dismiss="dismissModelMenu"
+      />
+    </Teleport>
+    <!-- Mobile menu sheets: the slash / mention / add popups as grab-handle
        bottom sheets (the inline popups' viewport clamp is unreliable under
        the iOS software keyboard). Teleported to <body> — the composer card's
        container-type would otherwise capture the sheet's fixed positioning.
        Each sheet's search box edits the same /token or @token as the
        composer's text, so filtering and selection semantics are shared. -->
-  <Teleport to="body">
-    <BottomSheet
-      :model-value="isMobile && slashOpen"
-      :title="t('composer.slashSheetTitle')"
-      @update:model-value="onSlashSheetClose"
-    >
-      <div class="msheet-search">
-        <Input
-          ref="slashSearchRef"
-          v-model="slashSheetQuery"
-          :placeholder="t('composer.slashSearchPlaceholder')"
-          autocomplete="off"
-          spellcheck="false"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-haspopup="listbox"
-          :aria-expanded="!!menuAriaControls"
-          :aria-controls="menuAriaControls"
-          :aria-activedescendant="menuAriaActiveDescendant"
-          @keydown="handleKeydown"
-          @compositionstart="handleCompositionStart"
-          @compositionend="handleCompositionEnd"
-        />
-      </div>
-      <SlashMenu
-        layout="sheet"
-        :items="slashItems"
-        :ranges="slashRanges"
-        :active-index="slashActive"
-        :query="slashSheetQuery"
-        @select="selectSlashCommand"
-        @hover="slashActive = $event"
-      />
-    </BottomSheet>
-  </Teleport>
-  <Teleport to="body">
-    <BottomSheet
-      :model-value="isMobile && mentionOpen"
-      :title="t('composer.mentionSheetTitle')"
-      @update:model-value="onMentionSheetClose"
-    >
-      <div class="msheet-search">
-        <Input
-          ref="mentionSearchRef"
-          v-model="mentionSheetQuery"
-          :placeholder="t('composer.mentionSearchPlaceholder')"
-          autocomplete="off"
-          spellcheck="false"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-haspopup="listbox"
-          :aria-expanded="!!menuAriaControls"
-          :aria-controls="menuAriaControls"
-          :aria-activedescendant="menuAriaActiveDescendant"
-          @keydown="handleKeydown"
-          @compositionstart="handleCompositionStart"
-          @compositionend="handleCompositionEnd"
-        />
-      </div>
-      <MentionMenu
-        layout="sheet"
-        :items="mentionItems"
-        :active-index="mentionActive"
-        :loading="mentionLoading"
-        :query="mentionQuery"
-        :submenu-title="mentionSubmenuTitle"
-        @select="selectMentionItem"
-        @hover="mentionNavigate"
-        @back="leaveMentionSessionMenu"
-      />
-    </BottomSheet>
-  </Teleport>
-  <Teleport to="body">
-    <BottomSheet
-      :model-value="isMobile && addMenuOpen"
-      @update:model-value="onAddSheetClose"
-    >
-      <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">
-        <div v-for="item in addItems" :key="item.id" class="am-entry">
-          <button
-            type="button"
-            class="am-row"
-            role="menuitem"
-            @click="selectAddItem(item)"
-          >
-            <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
-            <span class="am-name">{{ t(item.nameKey) }}</span>
-            <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
-          </button>
-          <ComposerScreenshotShortcut
-            v-if="item.id === 'screenshot' && props.onConfigureScreenshotShortcut"
-            class="am-shortcut"
-            :keys="item.shortcutKeys ?? []"
-            :unavailable="props.screenshotShortcutUnavailable"
-            :failure-reason="props.screenshotShortcutFailureReason"
-            @configure="onConfigureScreenshotShortcut"
+    <Teleport to="body">
+      <BottomSheet
+        :model-value="isMobile && slashOpen"
+        :title="t('composer.slashSheetTitle')"
+        @update:model-value="onSlashSheetClose"
+      >
+        <div class="msheet-search">
+          <Input
+            ref="slashSearchRef"
+            v-model="slashSheetQuery"
+            :placeholder="t('composer.slashSearchPlaceholder')"
+            autocomplete="off"
+            spellcheck="false"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            :aria-expanded="!!menuAriaControls"
+            :aria-controls="menuAriaControls"
+            :aria-activedescendant="menuAriaActiveDescendant"
+            @keydown="handleKeydown"
+            @compositionstart="handleCompositionStart"
+            @compositionend="handleCompositionEnd"
           />
-          <Kbd v-else-if="item.shortcutKeys?.length" class="am-shortcut" :keys="item.shortcutKeys" />
         </div>
-      </div>
-    </BottomSheet>
-  </Teleport>
-</div>
+        <SlashMenu
+          layout="sheet"
+          :items="slashItems"
+          :ranges="slashRanges"
+          :active-index="slashActive"
+          :query="slashSheetQuery"
+          @select="selectSlashCommand"
+          @hover="slashActive = $event"
+        />
+      </BottomSheet>
+    </Teleport>
+    <Teleport to="body">
+      <BottomSheet
+        :model-value="isMobile && mentionOpen"
+        :title="t('composer.mentionSheetTitle')"
+        @update:model-value="onMentionSheetClose"
+      >
+        <div class="msheet-search">
+          <Input
+            ref="mentionSearchRef"
+            v-model="mentionSheetQuery"
+            :placeholder="t('composer.mentionSearchPlaceholder')"
+            autocomplete="off"
+            spellcheck="false"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            :aria-expanded="!!menuAriaControls"
+            :aria-controls="menuAriaControls"
+            :aria-activedescendant="menuAriaActiveDescendant"
+            @keydown="handleKeydown"
+            @compositionstart="handleCompositionStart"
+            @compositionend="handleCompositionEnd"
+          />
+        </div>
+        <MentionMenu
+          layout="sheet"
+          :items="mentionItems"
+          :active-index="mentionActive"
+          :loading="mentionLoading"
+          :query="mentionQuery"
+          :submenu-title="mentionSubmenuTitle"
+          @select="selectMentionItem"
+          @hover="mentionNavigate"
+          @back="leaveMentionSessionMenu"
+        />
+      </BottomSheet>
+    </Teleport>
+    <Teleport to="body">
+      <BottomSheet :model-value="isMobile && addMenuOpen" @update:model-value="onAddSheetClose">
+        <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">
+          <div v-for="item in addItems" :key="item.id" class="am-entry">
+            <button type="button" class="am-row" role="menuitem" @click="selectAddItem(item)">
+              <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
+              <span class="am-name">{{ t(item.nameKey) }}</span>
+              <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
+            </button>
+            <ComposerScreenshotShortcut
+              v-if="item.id === 'screenshot' && props.onConfigureScreenshotShortcut"
+              class="am-shortcut"
+              :keys="item.shortcutKeys ?? []"
+              :unavailable="props.screenshotShortcutUnavailable"
+              :failure-reason="props.screenshotShortcutFailureReason"
+              @configure="onConfigureScreenshotShortcut"
+            />
+            <Kbd
+              v-else-if="item.shortcutKeys?.length"
+              class="am-shortcut"
+              :keys="item.shortcutKeys"
+            />
+          </div>
+        </div>
+      </BottomSheet>
+    </Teleport>
+  </div>
 </template>
 
 <style scoped>
@@ -4453,7 +5167,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   color: var(--color-text-muted);
   cursor: pointer;
   padding: 0;
-  transition: background 0.12s, color 0.12s;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
 
 .expand-btn:hover {
@@ -4529,7 +5245,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 }
 
 .ph :deep(.mention-pill:not(.mention-missing).ProseMirror-selectednode),
-.ph :deep(.attachment-pill:not(.attachment-missing):not(.attachment-error).ProseMirror-selectednode),
+.ph
+  :deep(.attachment-pill:not(.attachment-missing):not(.attachment-error).ProseMirror-selectednode),
 .ph :deep(.quote-pill.ProseMirror-selectednode) {
   color: var(--color-link-hover);
 }
@@ -4554,7 +5271,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   color: var(--color-text-faint);
 }
 
-.ph :deep(.composer-placeholder-overlay[data-command-argument='true'][data-needs-separator='true']) {
+.ph
+  :deep(.composer-placeholder-overlay[data-command-argument='true'][data-needs-separator='true']) {
   margin-left: var(--space-1);
 }
 
@@ -4663,7 +5381,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   max-height: calc(var(--app-height, 100dvh) * 0.7);
 }
 
-.model-pill.model-gone { display: none; }
+.model-pill.model-gone {
+  display: none;
+}
 
 .composer-attach {
   width: var(--composer-control-size);
@@ -4701,7 +5421,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   flex-direction: column;
   gap: var(--menu-rows-seam);
 }
-.am-scroll::-webkit-scrollbar { display: none; }
+.am-scroll::-webkit-scrollbar {
+  display: none;
+}
 .scroll-thumb {
   position: absolute;
   right: var(--menu-scrollbar-edge);
@@ -4733,7 +5455,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   border-radius: var(--radius-menu-row);
   transition: background var(--duration-base) var(--ease-out);
 }
-.am-entry:hover:not(:has(.am-shortcut button:hover)) { background: var(--color-hover); }
+.am-entry:hover:not(:has(.am-shortcut button:hover)) {
+  background: var(--color-hover);
+}
 .am-row {
   display: flex;
   flex: 1;
@@ -4750,7 +5474,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   text-align: left;
   transition: background var(--duration-base) var(--ease-out);
 }
-.am-row:focus-visible { background: var(--color-selected); outline: none; }
+.am-row:focus-visible {
+  background: var(--color-selected);
+  outline: none;
+}
 @media (hover: none) {
   .am-row {
     padding-top: var(--menu-row-touch-padding-block);
@@ -4758,7 +5485,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   }
 }
 .am-entry:hover:not(:has(.am-shortcut button:hover)) .am-icon,
-.am-row:focus-visible .am-icon { color: var(--color-text); }
+.am-row:focus-visible .am-icon {
+  color: var(--color-text);
+}
 .am-icon {
   flex: none;
   width: var(--p-ic-sm);
@@ -4857,7 +5586,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--duration-slow) var(--ease-out), transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-slow) var(--ease-out);
+  transition:
+    background var(--duration-slow) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-slow) var(--ease-out);
   position: relative;
 }
 
@@ -4913,7 +5645,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.12s ease;
 }
 .stop:hover {
   background: var(--color-danger);
@@ -4958,7 +5693,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   gap: var(--space-1);
   min-width: 0;
 }
-.toolbar-left { flex: none; overflow: hidden; }
+.toolbar-left {
+  flex: none;
+  overflow: hidden;
+}
 .toolbar-right {
   flex: 1 1 auto;
   justify-content: flex-end;
@@ -4985,7 +5723,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  transition: background var(--duration-base) var(--ease-out),
+  transition:
+    background var(--duration-base) var(--ease-out),
     color var(--duration-base) var(--ease-out);
 }
 .perm-pill {
@@ -4995,7 +5734,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .swarm-chip::after,
 .tower-chip::after,
 .model-pill::after {
-  content: "";
+  content: '';
   position: absolute;
   inset: 0;
   border-radius: var(--radius-full);
@@ -5089,7 +5828,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   justify-content: center;
   flex: none;
 }
-.labels-collapsed .perm-pill-label { display: none; }
+.labels-collapsed .perm-pill-label {
+  display: none;
+}
 .labels-collapsed .swarm-chip,
 .labels-collapsed .tower-chip {
   position: relative;
@@ -5100,11 +5841,17 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   flex: none;
 }
 .labels-collapsed .swarm-label,
-.labels-collapsed .tower-label { display: none; }
+.labels-collapsed .tower-label {
+  display: none;
+}
 .labels-collapsed .swarm-ic,
-.labels-collapsed .tower-ic { transition: opacity var(--duration-base) var(--ease-out); }
+.labels-collapsed .tower-ic {
+  transition: opacity var(--duration-base) var(--ease-out);
+}
 .labels-collapsed .swarm-chip:hover .swarm-ic,
-.labels-collapsed .tower-chip:hover .tower-ic { opacity: 0; }
+.labels-collapsed .tower-chip:hover .tower-ic {
+  opacity: 0;
+}
 .labels-collapsed .swarm-x,
 .labels-collapsed .tower-x {
   position: absolute;
@@ -5120,7 +5867,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     height: var(--touch-target-min);
   }
   .labels-collapsed .swarm-chip:hover .swarm-ic,
-  .labels-collapsed .tower-chip:hover .tower-ic { opacity: 1; }
+  .labels-collapsed .tower-chip:hover .tower-ic {
+    opacity: 1;
+  }
   .labels-collapsed .swarm-x,
   .labels-collapsed .tower-x {
     inset: 0;
@@ -5325,14 +6074,18 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
 .pd-row {
   display: grid;
-  grid-template-columns: var(--p-ic-md) minmax(0, var(--composer-menu-desc-width, max-content)) var(--p-ic-sm);
+  grid-template-columns: var(--p-ic-md) minmax(0, var(--composer-menu-desc-width, max-content)) var(
+      --p-ic-sm
+    );
   column-gap: 7px;
   row-gap: 2px;
   align-items: start;
   padding: 6px 7px;
   border-radius: var(--radius-dropdown-row);
 }
-.pd-row.is-current { background: var(--color-hover); }
+.pd-row.is-current {
+  background: var(--color-hover);
+}
 
 .pd-icon {
   grid-column: 1;
@@ -5397,11 +6150,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
 @media (max-width: 640px) {
   .composer {
-    padding:
-      9px
-      var(--dock-inline-right, max(12px, var(--safe-right)))
-      max(24px, var(--safe-bottom))
-      var(--dock-inline-left, max(12px, var(--safe-left)));
+    padding: 9px var(--dock-inline-right, max(12px, var(--safe-right)))
+      max(24px, var(--safe-bottom)) var(--dock-inline-left, max(12px, var(--safe-left)));
   }
   .composer-card {
     --composer-control-size: 36px;
@@ -5506,7 +6256,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   .attach-btn::before,
   .expand-btn::before,
   .model-pill::before {
-    content: "";
+    content: '';
     position: absolute;
     inset: -6px;
   }

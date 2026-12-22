@@ -1,4 +1,3 @@
-
 import type { AppClientKind, AppVisibilityClientKind } from '../types';
 
 export interface WireEnvelope<T> {
@@ -114,12 +113,7 @@ export interface WireWorktreeSetupStep {
 }
 
 export interface WireWorktreeSetupFailure {
-  kind:
-    | 'fetch_failed'
-    | 'fetch_timeout'
-    | 'conflict'
-    | 'disk_full'
-    | 'create_failed';
+  kind: 'fetch_failed' | 'fetch_timeout' | 'conflict' | 'disk_full' | 'create_failed';
   remote_ref?: string;
   conflict_files?: string[];
   timeout_seconds?: number;
@@ -574,6 +568,10 @@ export interface WireAgentState {
   swarm_mode: boolean;
   hello_world_mode?: boolean;
   tower_mode: boolean;
+  plan_mode_available: boolean;
+  swarm_mode_available: boolean;
+  tower_mode_available: boolean;
+  goal_mode_available: boolean;
   profile_revision?: number;
 }
 
@@ -638,7 +636,12 @@ export interface WireTodoFrame extends WireAgentFrameBase {
   items: { title: string; status: 'pending' | 'in_progress' | 'done' }[];
 }
 
-export type WireAgentFeedFrame = WireAgentStateFrame | WireContextFrame | WireUsageFrame | WireGoalFrame | WireTodoFrame;
+export type WireAgentFeedFrame =
+  | WireAgentStateFrame
+  | WireContextFrame
+  | WireUsageFrame
+  | WireGoalFrame
+  | WireTodoFrame;
 
 export type WireFsKind = 'file' | 'directory' | 'symlink';
 
@@ -820,6 +823,7 @@ export interface WireConfig {
   default_provider?: string;
   default_model?: string;
   secondary_model?: unknown;
+  tools?: { enabled?: string[]; disabled?: string[] };
   models?: Record<string, unknown>;
   thinking?: unknown;
   plan_mode?: boolean;
@@ -926,7 +930,6 @@ export interface WireOAuthRegionResult {
   region: 'mainland-cn' | 'global';
 }
 
-
 export type WireManagedWorkspace =
   | {
       kind: 'personal';
@@ -972,9 +975,7 @@ export interface WireFileMeta {
   expires_at?: string;
 }
 
-export type WireServerFrame =
-  | WirePing
-  | WireEvent;
+export type WireServerFrame = WirePing | WireEvent;
 
 export interface WirePing {
   type: 'ping';

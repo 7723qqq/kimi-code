@@ -8,7 +8,8 @@ export default {
   queueLabel: '队列',
   placeholderRunning: '输入会加入队列 · <kbd>Ctrl</kbd>+<kbd>S</kbd> 立即插入运行中的回合',
   placeholderRunningMobile: '输入会加入队列',
-  placeholderRunningSteer: '输入会立即插入运行中的回合 · <kbd>{mod}</kbd>+<kbd>Enter</kbd> 加入队列',
+  placeholderRunningSteer:
+    '输入会立即插入运行中的回合 · <kbd>{mod}</kbd>+<kbd>Enter</kbd> 加入队列',
   placeholderRunningSteerMobile: '输入会立即插入运行中的回合',
   runningSteerTipLead: '运行中发送现默认立即插入当前回合，可在',
   runningSteerTipSettings: '设置',
@@ -114,5 +115,5 @@ export default {
   modelMigrationSwitchTo: '切换到 {name}',
   modelMigrationKeep: '保留当前模型',
   modelMigrationRetirement: '停用日期：{date}',
-
+  disabledCommand: '{cmd} 已在工具设置中禁用',
 } as const;

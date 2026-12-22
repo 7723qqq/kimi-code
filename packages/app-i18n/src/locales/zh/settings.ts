@@ -76,7 +76,8 @@ export default {
     localFailed: '导入失败，请重试',
     localNone: '本机没有可导入的自定义供应商',
     copyConfirmTitle: '将本机自定义供应商导入到「{host}」',
-    copyConfirmMessage: 'API Key 会一并导入，主机上的同名供应商会被覆盖。Kimi 账号不会导入，需在主机上单独登录。',
+    copyConfirmMessage:
+      'API Key 会一并导入，主机上的同名供应商会被覆盖。Kimi 账号不会导入，需在主机上单独登录。',
     copyConfirm: '导入',
   },
   lab: {
@@ -100,9 +101,11 @@ export default {
     sessionMentions: '引用会话',
     sessionMentionsHint: "在 {'@'} 菜单中搜索并引用其他会话，agent 会自行读取被引用会话的记录",
     contextInspector: '上下文用量',
-    contextInspectorHint: '在输入框圆环和会话信息中显示上下文的用量和组成，并可逐条查看模型收到的内容',
+    contextInspectorHint:
+      '在输入框圆环和会话信息中显示上下文的用量和组成，并可逐条查看模型收到的内容',
     promptPrediction: '提示词预测',
-    promptPredictionHint: '回合完成后预测你接下来可能输入的内容，显示在输入框占位提示中，按 Tab 或右方向键填入',
+    promptPredictionHint:
+      '回合完成后预测你接下来可能输入的内容，显示在输入框占位提示中，按 Tab 或右方向键填入',
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
     allFlagsTitle: '全部实验特性',
@@ -118,8 +121,7 @@ export default {
     features: {
       context_inspector: {
         title: '上下文用量',
-        description:
-          '在输入框圆环和会话信息中显示上下文的用量和组成，并可逐条查看模型收到的内容。',
+        description: '在输入框圆环和会话信息中显示上下文的用量和组成，并可逐条查看模型收到的内容。',
       },
       session_mentions: {
         title: '引用会话',
@@ -178,8 +180,7 @@ export default {
       },
       tower: {
         title: 'Tower 模式',
-        description:
-          '启用 tower 模式：让多个 agent 围绕同一目标协同工作，通过 /tower 命令切换。',
+        description: '启用 tower 模式：让多个 agent 围绕同一目标协同工作，通过 /tower 命令切换。',
       },
       wait_for: {
         title: 'WaitFor 工具',
@@ -193,8 +194,7 @@ export default {
       },
       goal_subagent_verifier: {
         title: '目标子代理验证器',
-        description:
-          '通过工作区中独立的只读子代理验证目标完成条件，而不是仅根据对话记录评估。',
+        description: '通过工作区中独立的只读子代理验证目标完成条件，而不是仅根据对话记录评估。',
       },
       openai_responses_beta: {
         title: 'OpenAI Responses API（Beta）',
@@ -222,10 +222,12 @@ export default {
     remove: '卸载',
     removeConfirmTitle: '卸载插件',
     stopProcessesConfirmTitle: '结束进程并继续安装',
-    stopProcessesConfirmMessage: '{name} 的进程仍在运行。继续安装会先结束这些进程，并中断正在进行的电脑操作',
+    stopProcessesConfirmMessage:
+      '{name} 的进程仍在运行。继续安装会先结束这些进程，并中断正在进行的电脑操作',
     stopProcessesConfirmAction: '结束进程并继续',
     webbridgeStopProcessesConfirmTitle: '停止进程并更新',
-    webbridgeStopProcessesConfirmMessage: '{name} 的相关进程仍在运行。更新前需停止这些进程，期间服务短暂不可用，正在进行的浏览器任务可能中断',
+    webbridgeStopProcessesConfirmMessage:
+      '{name} 的相关进程仍在运行。更新前需停止这些进程，期间服务短暂不可用，正在进行的浏览器任务可能中断',
     webbridgeStopProcessesConfirmAction: '停止并更新',
     removeConfirmMessage: '卸载 {name} 将删除其本地文件，之后可以重新安装',
     enabled: '启用',
@@ -236,7 +238,8 @@ export default {
     authorizing: '等待授权…',
     cancelAuthorization: '取消授权',
     resettingAuthorization: '正在取消授权…',
-    resetAuthorizationConfirmMessage: '确定要取消 {name} 的授权吗？这会清除本机保存的 OAuth 凭据，之后需要重新授权才能继续使用。',
+    resetAuthorizationConfirmMessage:
+      '确定要取消 {name} 的授权吗？这会清除本机保存的 OAuth 凭据，之后需要重新授权才能继续使用。',
     retryAuthorization: '重新授权',
     authorizationFailed: '授权失败，请稍后重试',
     retryAuthorizationStatus: '重试加载授权状态',
@@ -257,7 +260,8 @@ export default {
     customInstall: '安装自定义插件',
     customInstallPlaceholder: 'https://… 或 /本地/目录',
     customInstallHint: '支持 https zip 链接、GitHub 仓库地址或本地目录路径。',
-    missingManifest: '无法从 {source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json，或添加 .kimi-plugin/plugin.json 后重试。',
+    missingManifest:
+      '无法从 {source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json，或添加 .kimi-plugin/plugin.json 后重试。',
     webbridgeDisconnected: '扩展未连接',
     webbridgeGuideTitle: '连接浏览器扩展',
     webbridgeGuideDescription: '选择浏览器，在扩展商店中安装并启用 Kimi 浏览器扩展',
@@ -285,8 +289,10 @@ export default {
     marketplaceSourceActive: '当前市场源：{source}',
     apply: '应用',
     trustConfirmTitle: '信任并安装插件？',
-    trustConfirmMarketplaceMessage: '「{name}」为第三方插件（{source}）。插件可以访问您的本地环境与工具，请仅安装您信任的插件。',
-    trustConfirmCustomMessage: '即将从「{source}」安装自定义插件。插件可以访问您的本地环境与工具，请确保您信任该来源。',
+    trustConfirmMarketplaceMessage:
+      '「{name}」为第三方插件（{source}）。插件可以访问您的本地环境与工具，请仅安装您信任的插件。',
+    trustConfirmCustomMessage:
+      '即将从「{source}」安装自定义插件。插件可以访问您的本地环境与工具，请确保您信任该来源。',
     trustConfirmAction: '信任并安装',
     quotaNotice: '使用 {name} 时会消耗搜索额度。',
     loadErrorBadge: '加载异常',
@@ -405,7 +411,8 @@ export default {
   fontPreviewApolloGo: '鹰号，休斯敦。可以着陆。',
   fontPreviewApolloLanded: '休斯敦，这里是静海基地。**鹰号着陆了。**',
   fontPreviewApolloCopy: '静海，收到，你们落地了！刚才可把我们急坏了，好了好了。谢谢！',
-  fontPreviewApolloCrater: '最后这段飞得是久了点。自动导航差点把我们送进一个足球场大的坑，满地大石头，我们切到手动飞过去了。',
+  fontPreviewApolloCrater:
+    '最后这段飞得是久了点。自动导航差点把我们送进一个足球场大的坑，满地大石头，我们切到手动飞过去了。',
   fontRemoveFamilyTooltip: '从列表中移除此字体',
   fontsKimiCode: 'Kimi Code 自带字体',
   fontOriginBuiltIn: '自带',
@@ -416,7 +423,8 @@ export default {
   fontSystemMono: '系统等宽字体',
   fontNotoSansSc: '思源黑体',
   fontFamilyHint: '按顺序生效 · 拖动排序',
-  fontFamilyHintFull: '如果顺序靠前的字体中缺失某个字符，则会使用顺序靠后的字体进行渲染。若某字符在所有指定字体中都缺失，则会使用系统自带字体渲染。',
+  fontFamilyHintFull:
+    '如果顺序靠前的字体中缺失某个字符，则会使用顺序靠后的字体进行渲染。若某字符在所有指定字体中都缺失，则会使用系统自带字体渲染。',
   fontRemoveFamily: '移除 {font}',
   fontsLoading: '正在加载字体…',
   fontAddFamily: '添加「{font}」',
@@ -495,11 +503,14 @@ export default {
   noDefaultModel: '未设置默认模型',
   defaultPermission: '默认权限',
   defaultPermissionHint: '只影响之后新建的会话',
+  defaultThinking: '默认开启思考',
+  defaultThinkingHint: '新会话默认是否开启思考',
   defaultPlanMode: '默认计划模式',
   defaultPlanModeHint: '新会话默认进入计划模式',
   defaultTools: '内置工具',
   defaultToolsHint: '开启或禁用 Agent 可用的工具集合，禁用后对应工具将不可用',
-  defaultToolsHintLocalOnly: '开启或禁用 Agent 可用的工具集合，禁用后对应工具将不可用。仅对本机项目生效',
+  defaultToolsHintLocalOnly:
+    '开启或禁用 Agent 可用的工具集合，禁用后对应工具将不可用。仅对本机项目生效',
   defaultToolsEntryHint: '开启或禁用 Agent 可用的工具集合',
   defaultToolsEntryHintLocalOnly: '开启或禁用 Agent 可用的工具集合，仅对本机项目生效',
   defaultToolsEnabled: '已开启',
@@ -621,7 +632,8 @@ export default {
   completionGuardMaxAttempts: '单项最大尝试次数',
   completionGuardMaxAttemptsHint: '卡住超过该次数后隔离该项并自动切换到下一项',
   telemetry: '帮助改进 Kimi Code',
-  telemetryHint: '开启后，我们会收集使用数据（如功能点击、使用情况统计），用于分析和改进产品体验。数据不包含你的代码和对话内容。你可以随时关闭。更改将在重启后生效。',
+  telemetryHint:
+    '开启后，我们会收集使用数据（如功能点击、使用情况统计），用于分析和改进产品体验。数据不包含你的代码和对话内容。你可以随时关闭。更改将在重启后生效。',
   sessionRatingPrompts: '会话评分提示',
   sessionRatingPromptsHint: '偶尔在 Kimi 回复后请你评价这次会话',
   configUnavailable: '当前服务端没有返回 config，设置项暂不可用。',
@@ -644,7 +656,8 @@ export default {
   canaryUpdate: '更新 Canary',
   canaryImportStable: '从正式版导入界面设置…',
   canaryImportStableTitle: '从正式版导入界面设置',
-  canaryImportStableHint: '把正式版的界面设置（置顶、外观等 localStorage 偏好）复制到 Canary 并覆盖当前设置（原设置自动备份为 leveldb.bak）。确认后 Canary 会重启完成导入；正式版需保持退出状态。',
+  canaryImportStableHint:
+    '把正式版的界面设置（置顶、外观等 localStorage 偏好）复制到 Canary 并覆盖当前设置（原设置自动备份为 leveldb.bak）。确认后 Canary 会重启完成导入；正式版需保持退出状态。',
   canaryImportStableBtn: '导入并重启',
   canaryImportStableRunning: '正式版（Kimi Code）正在运行——请先退出它，再重新导入。',
   canaryImportStableNoData: '没有找到正式版的界面设置数据。',
@@ -664,7 +677,8 @@ export default {
   prPreviewErrInvalidPr: '请输入有效的 PR 号或 MoonshotAI/kimi-code 的 PR 链接。',
   prPreviewErrNotFound: '未找到该 PR，请确认 PR 号是否正确。',
   prPreviewErrForkBlocked: '出于安全限制，不支持预览外部 Fork 仓库的 PR（{detail}）。',
-  prPreviewErrNotReady: '该 PR 最新提交（{detail}）的预览包尚未发布完成，请等待 pkg.pr.new 构建跑完后重试。',
+  prPreviewErrNotReady:
+    '该 PR 最新提交（{detail}）的预览包尚未发布完成，请等待 pkg.pr.new 构建跑完后重试。',
   prPreviewErrNotReadyNoSha: '该 PR 的预览包尚未发布完成，请等待 pkg.pr.new 构建跑完后重试。',
   prPreviewErrIncompatibleAbi: '该 PR 改动了壳层原生依赖（{detail}），请下载独立安装包验证。',
   prPreviewErrCorrupt: '预览包校验未通过：{detail}',
@@ -672,7 +686,8 @@ export default {
   prPreviewRollbackTitle: '已自动退出 PR 预览',
   prPreviewRollbackCrashLoop: 'PR #{pr}（{sha}）连续启动失败，已自动回退至原版 Canary。',
   prPreviewRollbackBootError: 'PR #{pr}（{sha}）启动时抛出异常，已自动回退至原版 Canary。',
-  prPreviewRollbackIncompatible: 'Canary 已更新，原预览包 PR #{pr}（{sha}）与当前壳版本不兼容，已自动切回原版 Canary。',
+  prPreviewRollbackIncompatible:
+    'Canary 已更新，原预览包 PR #{pr}（{sha}）与当前壳版本不兼容，已自动切回原版 Canary。',
   prPreviewRollbackMissing: '未找到 PR #{pr}（{sha}）的本地预览缓存，已切回原版 Canary。',
   runtimeEnvironmentTitle: '测试环境',
   runtimeEnvironmentProdLabel: '正式环境',
@@ -710,7 +725,8 @@ export default {
   inlineSlashTrigger: '正文中使用 / 唤起技能',
   inlineSlashTriggerHint: '在正文中输入 / 打开技能列表，选中后插入技能标签',
   cacheHint: '提示缓存过期',
-  cacheHintHint: '长时间空闲后发送前提醒，避免以全价重发历史',  messageFolding: '消息折叠',
+  cacheHintHint: '长时间空闲后发送前提醒，避免以全价重发历史',
+  messageFolding: '消息折叠',
   turnFolding: '消息自动折叠',
   turnFoldingHint: '回合结束时自动折叠工作过程，仅展示总结',
   activityRunFolding: '工具调用汇总',
@@ -813,7 +829,7 @@ export default {
     healthTitle: '健康检查',
     attentionBannerTitle: 'SuperAgent 需要您确认',
     modeTitle: '会话 SuperAgent 模式',
-    modeHint: '为当前会话开启或关闭 SuperAgent 模式（对应 TUI 的 /superagent on{\'|\'}off）。',
+    modeHint: "为当前会话开启或关闭 SuperAgent 模式（对应 TUI 的 /superagent on{'|'}off）。",
     modeOn: '开启模式',
     modeOff: '关闭模式',
     modeActive: '已开启',
@@ -888,7 +904,8 @@ export default {
     importEmpty: '过去 30 天内未发现可导入的新会话。',
     importSelected: '导入选中项（{count}）',
     importAll: '全部导入',
-    importResult: '成功导入 {imported} 个会话（空记录 {empty}、不支持 {unsupported}、失败 {failed}）。',
+    importResult:
+      '成功导入 {imported} 个会话（空记录 {empty}、不支持 {unsupported}、失败 {failed}）。',
     tasksTitle: '后台任务与子智能体',
     tasksEmpty: '当前会话没有后台任务或子智能体。',
     taskStop: '停止',

@@ -1,4 +1,3 @@
-
 export { default as ErrorBoundary } from './ErrorBoundary.vue';
 export { default as PlatformLoginOptions } from './auth/PlatformLoginOptions.vue';
 export { default as AppToasts } from './AppToasts.vue';
@@ -102,8 +101,15 @@ export { default as AddWorkspaceDialog } from './dialogs/AddWorkspaceDialog.vue'
 export { default as BottomSheet } from './dialogs/BottomSheet.vue';
 export { default as ConfirmDialog } from './dialogs/ConfirmDialog.vue';
 export { default as ConfirmDialogHost } from './dialogs/ConfirmDialogHost.vue';
-export { default as CliSessionImportDialog, type CliSessionImportDialogTrack } from './dialogs/CliSessionImportDialog.vue';
-export type { ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone } from './dialogs/confirmDialogRow';
+export {
+  default as CliSessionImportDialog,
+  type CliSessionImportDialogTrack,
+} from './dialogs/CliSessionImportDialog.vue';
+export type {
+  ConfirmDialogCancelSource,
+  ConfirmDialogRow,
+  ConfirmDialogRowTone,
+} from './dialogs/confirmDialogRow';
 export { default as PastedTextDialog } from './dialogs/PastedTextDialog.vue';
 export { default as LinkCardHost } from './composer/LinkCardHost.vue';
 export { mountLinkCard } from './composer/linkCard';
@@ -156,6 +162,10 @@ export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
 export { default as SingleModelEffortPicker } from './settings/SingleModelEffortPicker.vue';
+export { default as DefaultToolsPanel } from './settings/DefaultToolsPanel.vue';
+export { default as DefaultToolsRow } from './settings/DefaultToolsRow.vue';
+export { default as DefaultToolsSetting } from './settings/DefaultToolsSetting.vue';
+export { default as SecondaryModelPicker } from './settings/SecondaryModelPicker.vue';
 
 export * from './chatTurnRendering';
 export * from './chat/tool-calls/toolArgs';
@@ -165,7 +175,10 @@ export * from './chat/tool-calls/toolRegistry';
 export * from './admin/pageItems';
 export * from './admin/formatAdminTime';
 export { planAdminBatchToast, undoBatchDirectionOf } from '@moonshot-ai/app-client/client';
-export type { AdminBatchToastPlan, SessionAdminBatchDirection } from '@moonshot-ai/app-client/client';
+export type {
+  AdminBatchToastPlan,
+  SessionAdminBatchDirection,
+} from '@moonshot-ai/app-client/client';
 export * from './admin/useSessionAdminBatch';
 export * from './composables/useAnchoredMenu';
 export * from './lib/toolMeta';

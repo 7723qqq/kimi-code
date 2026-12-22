@@ -1,16 +1,20 @@
 export default {
   inputLabel: 'Message input',
   placeholder: 'Type a message…',
-  placeholderHints: "Type <kbd>{'@'}</kbd> to reference files, or start with <kbd>/</kbd> for commands and skills",
+  placeholderHints:
+    "Type <kbd>{'@'}</kbd> to reference files, or start with <kbd>/</kbd> for commands and skills",
   commandArgumentHint: 'Type {argument} after {command}',
   promptPredictionHint: 'Prediction: {prediction}. Press Tab or Right Arrow to insert.',
   send: 'Send ↵',
   queueLabel: 'Queue',
-  placeholderRunning: 'Press <kbd>Enter</kbd> to queue · <kbd>Ctrl</kbd>+<kbd>S</kbd> to inject into the running turn',
+  placeholderRunning:
+    'Press <kbd>Enter</kbd> to queue · <kbd>Ctrl</kbd>+<kbd>S</kbd> to inject into the running turn',
   placeholderRunningMobile: 'Press <kbd>Enter</kbd> to queue',
-  placeholderRunningSteer: 'Press <kbd>Enter</kbd> to inject into the running turn · <kbd>{mod}</kbd>+<kbd>Enter</kbd> to queue',
+  placeholderRunningSteer:
+    'Press <kbd>Enter</kbd> to inject into the running turn · <kbd>{mod}</kbd>+<kbd>Enter</kbd> to queue',
   placeholderRunningSteerMobile: 'Press <kbd>Enter</kbd> to inject into the running turn',
-  runningSteerTipLead: 'Messages sent while running now steer into the current turn by default. Change this in ',
+  runningSteerTipLead:
+    'Messages sent while running now steer into the current turn by default. Change this in ',
   runningSteerTipSettings: 'Settings',
   runningSteerTipTail: '',
   runningSteerTipDismiss: 'Dismiss',
@@ -38,7 +42,8 @@ export default {
   addScreenshot: 'Screenshot',
   addScreenshotDesc: 'Capture a screen region with a comment',
   screenshotFailed: 'Screenshot failed, please try again',
-  screenshotSessionGone: 'The original conversation no longer exists, so the screenshot was not added',
+  screenshotSessionGone:
+    'The original conversation no longer exists, so the screenshot was not added',
   addGoalDesc: 'Set a goal to keep pursuing',
   addPlanDesc: 'Turn plan mode on',
   addSwarmDesc: 'Turn swarm mode on',
@@ -65,7 +70,8 @@ export default {
   thinkingSuffix: ' · Thinking',
   thinkingSuffixEffort: ' · {level}',
   noArgCommand: '{cmd} takes no arguments',
-  localFolderOnRemote: 'Local folders cannot be sent to a remote project; use @ to reference a path in the project',
+  localFolderOnRemote:
+    'Local folders cannot be sent to a remote project; use @ to reference a path in the project',
   pastedTextLines: '{n} line | {n} lines',
   pastedTextChars: '{n} character | {n} characters',
   viewPastedText: 'View text',
@@ -114,5 +120,5 @@ export default {
   modelMigrationSwitchTo: 'Switch to {name}',
   modelMigrationKeep: 'Keep current model',
   modelMigrationRetirement: 'Retirement date: {date}',
-
+  disabledCommand: '{cmd} is disabled in tool settings',
 } as const;

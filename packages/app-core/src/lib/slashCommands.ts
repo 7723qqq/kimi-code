@@ -1,7 +1,13 @@
-
 import Fuse, { type FuseResultMatch, type IFuseOptions } from 'fuse.js';
 import { pinyin } from 'pinyin-pro';
-import { replaceWithSourceMap, sourceOffsetAfter, sourceOffsetAt, trimSpans, type SourceMappedText } from './sourceMappedText';
+
+import {
+  replaceWithSourceMap,
+  sourceOffsetAfter,
+  sourceOffsetAt,
+  trimSpans,
+  type SourceMappedText,
+} from './sourceMappedText';
 
 export type SkillSourceKind = 'project' | 'global' | 'builtin' | 'plugin';
 
@@ -21,60 +27,115 @@ export interface SlashCommand {
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
-  { name: '/new',             desc: 'commands.new.desc', noArgs: true },
-  { name: '/clear',           desc: 'commands.clear.desc', noArgs: true },
-  { name: '/reset',           desc: 'commands.clear.desc', noArgs: true },
-  { name: '/sessions',        desc: 'commands.sessions.desc', noArgs: true },
-  { name: '/worktree',        desc: 'commands.worktree.desc', acceptsInput: false },
-  { name: '/login',           desc: 'commands.login.desc', noArgs: true },
-  { name: '/logout',          desc: 'commands.logout.desc', noArgs: true },
-  { name: '/plan',            desc: 'commands.plan.desc' },
-  { name: '/spec',            desc: 'commands.spec.desc' },
-  { name: '/hello-world',     desc: 'commands.helloWorld.desc' },
-  { name: '/swarm',           desc: 'commands.swarm.desc' },
-  { name: '/tower',           desc: 'commands.tower.desc' },
-  { name: '/goal',            desc: 'commands.goal.desc' },
-  { name: '/btw',             desc: 'commands.btw.desc', acceptsInput: true, argHint: 'commands.btw.argHint' },
-  { name: '/compact',         desc: 'commands.compact.desc', acceptsInput: true, argHint: 'commands.compact.argHint' },
-  { name: '/undo',            desc: 'commands.undo.desc', acceptsInput: true, argHint: 'commands.undo.argHint' },
-  { name: '/stop',            desc: 'commands.stop.desc', noArgs: true },
-  { name: '/fork',            desc: 'commands.fork.desc', noArgs: true },
-  { name: '/reload',          desc: 'commands.reload.desc', noArgs: true },
-  { name: '/export',          desc: 'commands.export.desc', noArgs: true },
-  { name: '/export-md',       desc: 'commands.exportMd.desc', noArgs: true },
-  { name: '/status',          desc: 'commands.status.desc', noArgs: true },
-  { name: '/init',            desc: 'commands.init.desc', noArgs: true },
-  { name: '/operation',       desc: 'commands.operation.desc', acceptsInput: true, argHint: 'commands.operation.argHint' },
-  { name: '/op',              desc: 'commands.operation.desc', acceptsInput: true, argHint: 'commands.operation.argHint' },
-  { name: '/title',           desc: 'commands.title.desc', acceptsInput: true, argHint: 'commands.title.argHint' },
-  { name: '/add-dir',         desc: 'commands.addDir.desc', acceptsInput: true, argHint: 'commands.addDir.argHint' },
-  { name: '/optimize',        desc: 'commands.optimize.desc', acceptsInput: true },
-  { name: '/mcp',             desc: 'commands.mcp.desc', noArgs: true },
-  { name: '/cron',            desc: 'commands.cron.desc', noArgs: true },
-  { name: '/superagent',      desc: 'commands.superagent.desc', noArgs: true },
-  { name: '/tasks',           desc: 'commands.tasks.desc', noArgs: true },
-  { name: '/workflow',        desc: 'commands.workflow.desc', acceptsInput: true, argHint: 'commands.workflow.argHint' },
+  { name: '/new', desc: 'commands.new.desc', noArgs: true },
+  { name: '/clear', desc: 'commands.clear.desc', noArgs: true },
+  { name: '/reset', desc: 'commands.clear.desc', noArgs: true },
+  { name: '/sessions', desc: 'commands.sessions.desc', noArgs: true },
+  { name: '/worktree', desc: 'commands.worktree.desc', acceptsInput: false },
+  { name: '/login', desc: 'commands.login.desc', noArgs: true },
+  { name: '/logout', desc: 'commands.logout.desc', noArgs: true },
+  { name: '/plan', desc: 'commands.plan.desc' },
+  { name: '/spec', desc: 'commands.spec.desc' },
+  { name: '/hello-world', desc: 'commands.helloWorld.desc' },
+  { name: '/swarm', desc: 'commands.swarm.desc' },
+  { name: '/tower', desc: 'commands.tower.desc' },
+  { name: '/goal', desc: 'commands.goal.desc' },
+  { name: '/btw', desc: 'commands.btw.desc', acceptsInput: true, argHint: 'commands.btw.argHint' },
+  {
+    name: '/compact',
+    desc: 'commands.compact.desc',
+    acceptsInput: true,
+    argHint: 'commands.compact.argHint',
+  },
+  {
+    name: '/undo',
+    desc: 'commands.undo.desc',
+    acceptsInput: true,
+    argHint: 'commands.undo.argHint',
+  },
+  { name: '/stop', desc: 'commands.stop.desc', noArgs: true },
+  { name: '/fork', desc: 'commands.fork.desc', noArgs: true },
+  { name: '/reload', desc: 'commands.reload.desc', noArgs: true },
+  { name: '/export', desc: 'commands.export.desc', noArgs: true },
+  { name: '/export-md', desc: 'commands.exportMd.desc', noArgs: true },
+  { name: '/status', desc: 'commands.status.desc', noArgs: true },
+  { name: '/init', desc: 'commands.init.desc', noArgs: true },
+  {
+    name: '/operation',
+    desc: 'commands.operation.desc',
+    acceptsInput: true,
+    argHint: 'commands.operation.argHint',
+  },
+  {
+    name: '/op',
+    desc: 'commands.operation.desc',
+    acceptsInput: true,
+    argHint: 'commands.operation.argHint',
+  },
+  {
+    name: '/title',
+    desc: 'commands.title.desc',
+    acceptsInput: true,
+    argHint: 'commands.title.argHint',
+  },
+  {
+    name: '/add-dir',
+    desc: 'commands.addDir.desc',
+    acceptsInput: true,
+    argHint: 'commands.addDir.argHint',
+  },
+  { name: '/optimize', desc: 'commands.optimize.desc', acceptsInput: true },
+  { name: '/mcp', desc: 'commands.mcp.desc', noArgs: true },
+  { name: '/cron', desc: 'commands.cron.desc', noArgs: true },
+  { name: '/superagent', desc: 'commands.superagent.desc', noArgs: true },
+  { name: '/tasks', desc: 'commands.tasks.desc', noArgs: true },
+  {
+    name: '/workflow',
+    desc: 'commands.workflow.desc',
+    acceptsInput: true,
+    argHint: 'commands.workflow.argHint',
+  },
   { name: '/import-sessions', desc: 'commands.importSessions.desc', noArgs: true },
-  { name: '/experiments',     desc: 'commands.experiments.desc', noArgs: true },
-  { name: '/usage',           desc: 'commands.usage.desc', noArgs: true },
-  { name: '/model',           desc: 'commands.model.desc', acceptsInput: true, argHint: 'commands.model.argHint' },
-  { name: '/secondary-model', desc: 'commands.secondaryModel.desc', acceptsInput: true, argHint: 'commands.secondaryModel.argHint' },
-  { name: '/advisor',         desc: 'commands.advisor.desc', acceptsInput: true, argHint: 'commands.advisor.argHint' },
-  { name: '/effort',          desc: 'commands.effort.desc' },
-  { name: '/provider',        desc: 'commands.provider.desc', acceptsInput: true, argHint: 'commands.provider.argHint' },
-  { name: '/permission',      desc: 'commands.permission.desc' },
-  { name: '/yolo',            desc: 'commands.yolo.desc', noArgs: true },
-  { name: '/auto',            desc: 'commands.auto.desc', noArgs: true },
-  { name: '/unrestricted',    desc: 'commands.unrestricted.desc', noArgs: true },
-  { name: '/theme',           desc: 'commands.theme.desc' },
-  { name: '/plugins',         desc: 'commands.plugins.desc', acceptsInput: true },
-  { name: '/skills',          desc: 'commands.skills.desc', noArgs: true },
-  { name: '/remote-control',  desc: 'commands.remoteControl.desc', noArgs: true },
-  { name: '/settings',        desc: 'commands.settings.desc', noArgs: true },
-  { name: '/feedback',        desc: 'commands.feedback.desc', noArgs: true },
-  { name: '/copy',            desc: 'commands.copy.desc', noArgs: true },
-  { name: '/help',            desc: 'commands.help.desc', noArgs: true },
-  { name: '/version',         desc: 'commands.version.desc', noArgs: true },
+  { name: '/experiments', desc: 'commands.experiments.desc', noArgs: true },
+  { name: '/usage', desc: 'commands.usage.desc', noArgs: true },
+  {
+    name: '/model',
+    desc: 'commands.model.desc',
+    acceptsInput: true,
+    argHint: 'commands.model.argHint',
+  },
+  {
+    name: '/secondary-model',
+    desc: 'commands.secondaryModel.desc',
+    acceptsInput: true,
+    argHint: 'commands.secondaryModel.argHint',
+  },
+  {
+    name: '/advisor',
+    desc: 'commands.advisor.desc',
+    acceptsInput: true,
+    argHint: 'commands.advisor.argHint',
+  },
+  { name: '/effort', desc: 'commands.effort.desc' },
+  {
+    name: '/provider',
+    desc: 'commands.provider.desc',
+    acceptsInput: true,
+    argHint: 'commands.provider.argHint',
+  },
+  { name: '/permission', desc: 'commands.permission.desc' },
+  { name: '/yolo', desc: 'commands.yolo.desc', noArgs: true },
+  { name: '/auto', desc: 'commands.auto.desc', noArgs: true },
+  { name: '/unrestricted', desc: 'commands.unrestricted.desc', noArgs: true },
+  { name: '/theme', desc: 'commands.theme.desc' },
+  { name: '/plugins', desc: 'commands.plugins.desc', acceptsInput: true },
+  { name: '/skills', desc: 'commands.skills.desc', noArgs: true },
+  { name: '/remote-control', desc: 'commands.remoteControl.desc', noArgs: true },
+  { name: '/settings', desc: 'commands.settings.desc', noArgs: true },
+  { name: '/feedback', desc: 'commands.feedback.desc', noArgs: true },
+  { name: '/copy', desc: 'commands.copy.desc', noArgs: true },
+  { name: '/help', desc: 'commands.help.desc', noArgs: true },
+  { name: '/version', desc: 'commands.version.desc', noArgs: true },
 ];
 
 export const SLASH_COMMAND_ALIASES: Readonly<Record<string, string>> = {
@@ -109,7 +170,9 @@ export const MODE_COMMANDS = {
 export type SlashModeCommand = (typeof MODE_COMMANDS)[keyof typeof MODE_COMMANDS];
 
 export function modeCommandFor(bare: string): SlashModeCommand | undefined {
-  return Object.hasOwn(MODE_COMMANDS, bare) ? MODE_COMMANDS[bare as keyof typeof MODE_COMMANDS] : undefined;
+  return Object.hasOwn(MODE_COMMANDS, bare)
+    ? MODE_COMMANDS[bare as keyof typeof MODE_COMMANDS]
+    : undefined;
 }
 
 export function parseSlash(input: string): { cmd: string; arg: string } | null {
@@ -139,7 +202,9 @@ export function analyzeLeadingSlashCommand(
   const found = findLeadingCommand(mapped.text);
   if (!found) return null;
   const canonicalCmd = normalizeSlashAlias(found.cmd);
-  const item = items.find((candidate) => candidate.isSkill !== true && candidate.name === canonicalCmd);
+  const item = items.find(
+    (candidate) => candidate.isSkill !== true && candidate.name === canonicalCmd,
+  );
   if (!item) return null;
   if (item.noArgs === true && found.arg.trim() !== '') return null;
 
@@ -210,8 +275,10 @@ export function defaultSkillPath(skills: readonly SkillRef[], name: string): str
 }
 
 export function skillRefMatches(skill: SkillRef, ref: SkillRef): boolean {
-  return skill.name.toLowerCase() === ref.name.toLowerCase() &&
-    (ref.path === undefined || skill.path === ref.path);
+  return (
+    skill.name.toLowerCase() === ref.name.toLowerCase() &&
+    (ref.path === undefined || skill.path === ref.path)
+  );
 }
 
 export function skillSourceKind(source?: string): SkillSourceKind | undefined {
@@ -237,10 +304,16 @@ export function formatSkillSourceLabel(
   t: (key: string) => string,
 ): string | undefined {
   if (sourceKind === undefined) return undefined;
-  return sourceKind === 'project' && workspaceLabel !== undefined ? workspaceLabel : t(`mention.${sourceKind}`);
+  return sourceKind === 'project' && workspaceLabel !== undefined
+    ? workspaceLabel
+    : t(`mention.${sourceKind}`);
 }
 
-export function skillCommandArgs(cmd: string, skillName: string, restoreText?: string): string | undefined {
+export function skillCommandArgs(
+  cmd: string,
+  skillName: string,
+  restoreText?: string,
+): string | undefined {
   for (const head of [`/${SKILL_COMMAND_PREFIX}${skillName}`, `/${skillName}`]) {
     if (cmd === head) return undefined;
     if (cmd.startsWith(`${head} `)) return cmd.slice(head.length + 1).trim() || undefined;
@@ -249,17 +322,29 @@ export function skillCommandArgs(cmd: string, skillName: string, restoreText?: s
 }
 
 export function buildSlashItems(
-  skills: ReadonlyArray<{ name: string; description: string; source?: string; path?: string; workspaceDir?: string }> = [],
+  skills: ReadonlyArray<{
+    name: string;
+    description: string;
+    source?: string;
+    path?: string;
+    workspaceDir?: string;
+  }> = [],
   opts?: {
     towerEnabled?: boolean;
+    planEnabled?: boolean;
+    swarmEnabled?: boolean;
+    goalEnabled?: boolean;
     extraBuiltins?: readonly SlashCommand[];
     pluginCommands?: ReadonlyArray<{ pluginId: string; name: string; description: string }>;
   },
 ): SlashCommand[] {
-  const builtins =
-    opts?.towerEnabled === true
-      ? SLASH_COMMANDS
-      : SLASH_COMMANDS.filter((item) => item.name !== '/tower');
+  const builtins = SLASH_COMMANDS.filter((item) => {
+    if (item.name === '/tower') return opts?.towerEnabled === true;
+    if (item.name === '/plan') return opts?.planEnabled !== false;
+    if (item.name === '/swarm') return opts?.swarmEnabled !== false;
+    if (item.name === '/goal') return opts?.goalEnabled !== false;
+    return true;
+  });
   const pluginItems: SlashCommand[] = (opts?.pluginCommands ?? []).map((c) => ({
     name: `/${c.pluginId}:${c.name}`,
     desc: c.description,
@@ -318,7 +403,10 @@ function buildUnits(text: string, full: string[], first: string[]): DescPinyinUn
   for (let i = 0; i < full.length; i++) {
     offsets.push(pos);
     const item = full[i]!;
-    if (item.length > 0 && text.slice(pos, pos + item.length).toLowerCase() === item.toLowerCase()) {
+    if (
+      item.length > 0 &&
+      text.slice(pos, pos + item.length).toLowerCase() === item.toLowerCase()
+    ) {
       literal.push(true);
       pos += item.length;
     } else {
@@ -416,11 +504,7 @@ function descMatchRange(desc: string, q: string): [number, number] | undefined {
   return pinyinSpanToText(units, 'full', si, si + q.length);
 }
 
-export function matchRanges(
-  query: string,
-  name: string,
-  desc: string,
-): SlashMatchRanges {
+export function matchRanges(query: string, name: string, desc: string): SlashMatchRanges {
   const q = query.trim().replace(/^\//, '').toLowerCase();
   if (q === '') return {};
   const n = nameMatchRange(name, q);
@@ -479,7 +563,10 @@ export interface SlashMatch {
   ranges: SlashMatchRanges;
 }
 
-function collectRanges(doc: SearchDoc, matches: readonly FuseResultMatch[] | undefined): SlashMatchRanges {
+function collectRanges(
+  doc: SearchDoc,
+  matches: readonly FuseResultMatch[] | undefined,
+): SlashMatchRanges {
   const name: [number, number][] = [];
   const desc: [number, number][] = [];
   for (const match of matches ?? []) {
@@ -542,7 +629,9 @@ export function filterCommandMatches(
         ? Number(a.doc.item.isSkill === true) - Number(b.doc.item.isSkill === true)
         : a.rank !== b.rank
           ? a.rank - b.rank
-          : a.score !== b.score ? a.score - b.score : a.doc.index - b.doc.index,
+          : a.score !== b.score
+            ? a.score - b.score
+            : a.doc.index - b.doc.index,
     );
   const groupKey = (match: (typeof ranked)[number]): string =>
     `${Number(match.doc.item.isSkill === true)}\0${match.rank}\0${match.doc.item.name}`;
@@ -551,11 +640,14 @@ export function filterCommandMatches(
     const key = groupKey(match);
     if (!groupOrder.has(key)) groupOrder.set(key, index);
   }
-  return ranked.sort((a, b) =>
-    a.doc.item.isSkill !== b.doc.item.isSkill
-      ? Number(a.doc.item.isSkill === true) - Number(b.doc.item.isSkill === true)
-      : a.rank !== b.rank
-        ? a.rank - b.rank
-        : groupOrder.get(groupKey(a))! - groupOrder.get(groupKey(b))! || a.doc.index - b.doc.index,
-  ).map(({ doc, ranges }) => ({ item: doc.item, ranges }));
+  return ranked
+    .sort((a, b) =>
+      a.doc.item.isSkill !== b.doc.item.isSkill
+        ? Number(a.doc.item.isSkill === true) - Number(b.doc.item.isSkill === true)
+        : a.rank !== b.rank
+          ? a.rank - b.rank
+          : groupOrder.get(groupKey(a))! - groupOrder.get(groupKey(b))! ||
+            a.doc.index - b.doc.index,
+    )
+    .map(({ doc, ranges }) => ({ item: doc.item, ranges }));
 }

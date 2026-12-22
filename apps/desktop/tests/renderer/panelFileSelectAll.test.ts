@@ -1,24 +1,30 @@
-// @vitest-environment jsdom
-import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { useSidebarTabs } from '@moonshot-ai/app-core';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import {
+  ModelDisplayKey,
+  noopProductTracker,
+  setProductTracker,
+  SubagentEffortKey,
+} from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { AgentPanel, DiffView, FilePreview } from '@moonshot-ai/app-components';
-import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
+import { useSidebarTabs } from '@moonshot-ai/app-core';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
-import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
-import appSource from '../../src/renderer/App.vue?raw';
-import filePreviewSource from '../../../../packages/app-components/src/FilePreview.vue?raw';
-import sideChatPanelSource from '../../../../packages/app-components/src/chat/SideChatPanel.vue?raw';
+import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
+
 import agentDetailPanelSource from '../../../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
-import compactionPanelSource from '../../../../packages/app-components/src/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
-import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
+import compactionPanelSource from '../../../../packages/app-components/src/chat/CompactionPanel.vue?raw';
+import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
+import sideChatPanelSource from '../../../../packages/app-components/src/chat/SideChatPanel.vue?raw';
+import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
 import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
+import filePreviewSource from '../../../../packages/app-components/src/FilePreview.vue?raw';
+import appSource from '../../src/renderer/App.vue?raw';
+import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
@@ -41,7 +47,13 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
-  registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
+  registerBrowserOverlayMenu: () => ({
+    available: false,
+    open: ref(false),
+    close() {},
+    refresh() {},
+    toggle() {},
+  }),
 }));
 
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
@@ -59,7 +71,8 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
   ChatPane: {
-    render: () => h('div', { class: 'chat' }, [h('p', { class: 'msg' }, 'CHAT_TRANSCRIPT_SENTINEL')]),
+    render: () =>
+      h('div', { class: 'chat' }, [h('p', { class: 'msg' }, 'CHAT_TRANSCRIPT_SENTINEL')]),
   },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
@@ -138,6 +151,7 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
     activeTurnEnd: ref(null),
     planMode: ref(false),
     planArmed: ref(false),
+    goalModeAvailable: ref(false),
     activeExternalOwner: ref(undefined),
     externalSessionSyncEnabled: ref(true),
     setExternalSessionSyncEnabled: vi.fn(),
@@ -152,35 +166,42 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
   };
   const paneRef = ref<ComponentPublicInstance | null>(null);
   app = createApp({
-    render: () => h('div', [
-      h(ConversationPane, {
-        ref: paneRef,
-        sessionId: 'session-1',
-        status: status.value as never,
-        supportsReplyFeedback: false,
-      }),
-      h('aside', { class: 'global-preview open' }, [
-        h('div', { class: 'panel-tab-bar' }, [
-          h('button', { class: 'ptb-tab-main', type: 'button' }, 'PANEL_TAB_SENTINEL'),
-        ]),
-        h('div', { class: 'pt-body' }, [
-          renderPanel
-            ? renderPanel()
-            : h(FilePreview, {
-                file: codeFile(),
-                loading: false,
-                displayPath: '/workspace/src/example.ts',
-                treeAvailable: true,
-                treeOpen: true,
-              }, {
-                sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
-              }),
+    render: () =>
+      h('div', [
+        h(ConversationPane, {
+          ref: paneRef,
+          sessionId: 'session-1',
+          status: status.value as never,
+          supportsReplyFeedback: false,
+        }),
+        h('aside', { class: 'global-preview open' }, [
+          h('div', { class: 'panel-tab-bar' }, [
+            h('button', { class: 'ptb-tab-main', type: 'button' }, 'PANEL_TAB_SENTINEL'),
+          ]),
+          h('div', { class: 'pt-body' }, [
+            renderPanel
+              ? renderPanel()
+              : h(
+                  FilePreview,
+                  {
+                    file: codeFile(),
+                    loading: false,
+                    displayPath: '/workspace/src/example.ts',
+                    treeAvailable: true,
+                    treeOpen: true,
+                  },
+                  {
+                    sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
+                  },
+                ),
+          ]),
         ]),
       ]),
-    ]),
   });
   app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.provide(IconResolverKey, (name: string) => ({
+    render: () => h('svg', { 'data-icon': name }),
+  }));
   app.provide(panelApiKey, undefined);
   app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
   app.provide(SubagentEffortKey, () => {});
@@ -206,7 +227,14 @@ function pressSelectAll(target: EventTarget): KeyboardEvent {
 }
 
 beforeAll(() => {
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
   useSidebarTabs().setSidebarTabs(true);
 });
 
@@ -215,7 +243,11 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   setProductTracker(noopProductTracker);
   setApplePlatform(false);
   host = document.createElement('div');
@@ -254,7 +286,9 @@ describe.each([
     expect(selection.toString()).not.toContain('PANEL_TAB_SENTINEL');
     expect(selection.toString()).not.toContain('FILE_TREE_SENTINEL');
     expect(selection.toString()).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
-    expect(host.querySelector('.fp-body')!.contains(selection.getRangeAt(0).commonAncestorContainer)).toBe(true);
+    expect(
+      host.querySelector('.fp-body')!.contains(selection.getRangeAt(0).commonAncestorContainer),
+    ).toBe(true);
   });
 
   it('selects only the file content from the menu path when a panel tab has focus', async () => {
@@ -302,17 +336,23 @@ describe.each([
 
 describe('right panel select-all scope across panel states', () => {
   it('scopes select-all to the error message in file preview error state', async () => {
-    mountWorkspace(() => h(FilePreview, {
-      file: null,
-      loading: false,
-      error: 'FILE_ERROR_SENTINEL',
-      closable: true,
-      displayPath: '/workspace/src/missing-file.ts',
-      treeAvailable: true,
-      treeOpen: true,
-    }, {
-      sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
-    }));
+    mountWorkspace(() =>
+      h(
+        FilePreview,
+        {
+          file: null,
+          loading: false,
+          error: 'FILE_ERROR_SENTINEL',
+          closable: true,
+          displayPath: '/workspace/src/missing-file.ts',
+          treeAvailable: true,
+          treeOpen: true,
+        },
+        {
+          sidebar: () => h('div', { class: 'tree-list' }, 'FILE_TREE_SENTINEL'),
+        },
+      ),
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.fp-error span')!);
@@ -327,11 +367,13 @@ describe('right panel select-all scope across panel states', () => {
   });
 
   it('scopes select-all to the loading indicator in file preview loading state', async () => {
-    mountWorkspace(() => h(FilePreview, {
-      file: null,
-      loading: true,
-      displayPath: '/workspace/src/loading-file.ts',
-    }));
+    mountWorkspace(() =>
+      h(FilePreview, {
+        file: null,
+        loading: true,
+        displayPath: '/workspace/src/loading-file.ts',
+      }),
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.fp-loading')!);
@@ -344,17 +386,19 @@ describe('right panel select-all scope across panel states', () => {
   });
 
   it('selects only the side chat transcript without the side chat composer', async () => {
-    mountWorkspace(() => h('div', { class: 'sc' }, [
-      h('div', { class: 'sc-body', 'data-panel-content': '' }, [
-        h('div', { class: 'chat' }, [
-          h('p', 'SIDE_QUESTION_SENTINEL'),
-          h('p', 'SIDE_CHAT_REPLY_SENTINEL'),
+    mountWorkspace(() =>
+      h('div', { class: 'sc' }, [
+        h('div', { class: 'sc-body', 'data-panel-content': '' }, [
+          h('div', { class: 'chat' }, [
+            h('p', 'SIDE_QUESTION_SENTINEL'),
+            h('p', 'SIDE_CHAT_REPLY_SENTINEL'),
+          ]),
+        ]),
+        h('div', { class: 'sc-composer' }, [
+          h('div', { class: 'composer-placeholder' }, 'SIDE_COMPOSER_PLACEHOLDER_SENTINEL'),
         ]),
       ]),
-      h('div', { class: 'sc-composer' }, [
-        h('div', { class: 'composer-placeholder' }, 'SIDE_COMPOSER_PLACEHOLDER_SENTINEL'),
-      ]),
-    ]));
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.sc-body .chat p')!.parentElement!);
@@ -369,11 +413,13 @@ describe('right panel select-all scope across panel states', () => {
 
   it('scopes select-all to the changed-file list in Diff list state', async () => {
     saveDiffViewMode('list');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [{ path: 'src/diff-list-sentinel.ts', status: 'modified' }],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
+    mountWorkspace(() =>
+      h(DiffView, {
+        mode: 'list',
+        changes: [{ path: 'src/diff-list-sentinel.ts', status: 'modified' }],
+        gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
+      }),
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.ch-list .fpath')!);
@@ -389,11 +435,13 @@ describe('right panel select-all scope across panel states', () => {
 
   it('scopes select-all to the changed-file tree in Diff tree state', async () => {
     saveDiffViewMode('tree');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [{ path: 'src/diff-tree-sentinel.ts', status: 'added' }],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
+    mountWorkspace(() =>
+      h(DiffView, {
+        mode: 'list',
+        changes: [{ path: 'src/diff-tree-sentinel.ts', status: 'added' }],
+        gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
+      }),
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.ch-tree .tree-file .tree-name')!);
@@ -409,11 +457,13 @@ describe('right panel select-all scope across panel states', () => {
 
   it('scopes select-all to the empty state in Diff clean state', async () => {
     saveDiffViewMode('list');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
+    mountWorkspace(() =>
+      h(DiffView, {
+        mode: 'list',
+        changes: [],
+        gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
+      }),
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.changes-pane > .empty-state')!);
@@ -427,24 +477,26 @@ describe('right panel select-all scope across panel states', () => {
   });
 
   it('scopes select-all to command and output in Bash sub-agent panels', async () => {
-    mountWorkspace(() => h(AgentPanel, {
-      member: {
-        id: 'bash-1',
-        name: 'Bash helper',
-        kind: 'bash',
-        phase: 'completed',
-        status: 'completed',
-        prompt: 'echo BASH_COMMAND_SENTINEL',
-        outputLines: ['BASH_OUTPUT_SENTINEL'],
-      },
-      turns: [],
-      running: false,
-      loading: false,
-      loadError: false,
-      hasMore: false,
-      loadingMore: false,
-      loadMoreError: false,
-    }));
+    mountWorkspace(() =>
+      h(AgentPanel, {
+        member: {
+          id: 'bash-1',
+          name: 'Bash helper',
+          kind: 'bash',
+          phase: 'completed',
+          status: 'completed',
+          prompt: 'echo BASH_COMMAND_SENTINEL',
+          outputLines: ['BASH_OUTPUT_SENTINEL'],
+        },
+        turns: [],
+        running: false,
+        loading: false,
+        loadError: false,
+        hasMore: false,
+        loadingMore: false,
+        loadMoreError: false,
+      }),
+    );
     await nextTick();
 
     pointerDown(host.querySelector('.bp-output-inner')!);
@@ -492,14 +544,18 @@ describe('select-all scope contracts', () => {
   it('keeps UI metadata and error action buttons out of text selections', () => {
     expect(chatPaneSource).toMatch(/\.u-meta\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.a-msg-ft\s*\{[^}]*user-select: none;/);
-    expect(filePreviewSource).toMatch(/\.fp-error\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
+    expect(filePreviewSource).toMatch(
+      /\.fp-error\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/,
+    );
   });
 
   it('keeps transient indicators, dividers, and queue controls out of chat selections', () => {
     expect(workingIndicatorSource).toMatch(/\.working-indicator\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.sending-placeholder\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.compact-divider\s*\{[^}]*user-select: none;/);
-    expect(chatPaneSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
+    expect(chatPaneSource).toMatch(
+      /\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/,
+    );
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);

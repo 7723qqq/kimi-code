@@ -1,7 +1,14 @@
-import { nextTick, ref, watch, type Ref } from 'vue';
-import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { buildSlashItems, filterCommandMatches, sortSkillsForMenu, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '@moonshot-ai/app-core/lib';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
+import type { AppSkill } from '@moonshot-ai/app-core/api';
+import {
+  buildSlashItems,
+  filterCommandMatches,
+  sortSkillsForMenu,
+  stripSkillPrefix,
+  type SlashCommand,
+  type SlashMatchRanges,
+} from '@moonshot-ai/app-core/lib';
+import { nextTick, ref, watch, type Ref } from 'vue';
 
 export interface SlashMenuDeps {
   text: Ref<string>;
@@ -20,7 +27,12 @@ export interface SlashMenuDeps {
   resolveDesc?: (item: SlashCommand) => string;
   towerEnabled?: () => boolean;
   extraBuiltins?: () => readonly SlashCommand[] | undefined;
-  pluginCommands?: () => ReadonlyArray<{ pluginId: string; name: string; description: string }> | undefined;
+  pluginCommands?: () =>
+    | ReadonlyArray<{ pluginId: string; name: string; description: string }>
+    | undefined;
+  planEnabled?: () => boolean;
+  swarmEnabled?: () => boolean;
+  goalEnabled?: () => boolean;
   inlineSlashEnabled?: () => boolean;
 }
 
@@ -33,7 +45,11 @@ export interface SlashMenuToken {
   inline: boolean;
 }
 
-export function resolveSlashMenuToken(text: string, caret: number, runEnd = text.length): SlashMenuToken | null {
+export function resolveSlashMenuToken(
+  text: string,
+  caret: number,
+  runEnd = text.length,
+): SlashMenuToken | null {
   const end = Math.max(0, Math.min(caret, text.length));
   let start = end;
   while (start > 0 && !/\s/.test(text[start - 1] ?? '')) start--;
@@ -49,7 +65,26 @@ export function resolveSlashMenuToken(text: string, caret: number, runEnd = text
 }
 
 export function useSlashMenu(deps: SlashMenuDeps) {
-  const { text, editorRef, skills, currentDir, emitCommand, beforeExecute, historyPush, clearDraft, insertSkillMention, replaceText, resolveDesc, towerEnabled, extraBuiltins, pluginCommands, inlineSlashEnabled } = deps;
+  const {
+    text,
+    editorRef,
+    skills,
+    currentDir,
+    emitCommand,
+    beforeExecute,
+    historyPush,
+    clearDraft,
+    insertSkillMention,
+    replaceText,
+    resolveDesc,
+    towerEnabled,
+    extraBuiltins,
+    pluginCommands,
+    planEnabled,
+    swarmEnabled,
+    goalEnabled,
+    inlineSlashEnabled,
+  } = deps;
 
   const open = ref(false);
   const items = ref<SlashCommand[]>([]);
@@ -69,7 +104,8 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   watch(
     text,
     (val) => {
-      if (dismissedStart !== null && val[dismissedStart] !== '/' && val[dismissedStart] !== '、') dismissedStart = null;
+      if (dismissedStart !== null && val[dismissedStart] !== '/' && val[dismissedStart] !== '、')
+        dismissedStart = null;
       if (completed !== null && val !== completed.text) completed = null;
     },
     { flush: 'sync' },
@@ -154,9 +190,13 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     }
     dismissedStart = null;
     query.value = token.query;
-    const menuSkills = token.query === '' ? sortSkillsForMenu(skills(), (skill) => skill, currentDir?.()) : skills();
+    const menuSkills =
+      token.query === '' ? sortSkillsForMenu(skills(), (skill) => skill, currentDir?.()) : skills();
     const all = buildSlashItems(menuSkills, {
       towerEnabled: towerEnabled?.() === true,
+      planEnabled: planEnabled?.() !== false,
+      swarmEnabled: swarmEnabled?.() !== false,
+      goalEnabled: goalEnabled?.() !== false,
       extraBuiltins: extraBuiltins?.(),
       pluginCommands: pluginCommands?.(),
     });
@@ -164,9 +204,11 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     const lowerQuery = token.query.toLowerCase();
     if (
       token.query.includes('/') &&
-      !candidates.some((item) =>
-        item.name.toLowerCase().startsWith(`/${lowerQuery}`) ||
-        (item.isSkill === true && stripSkillPrefix(item.name).toLowerCase().startsWith(lowerQuery)),
+      !candidates.some(
+        (item) =>
+          item.name.toLowerCase().startsWith(`/${lowerQuery}`) ||
+          (item.isSkill === true &&
+            stripSkillPrefix(item.name).toLowerCase().startsWith(lowerQuery)),
       )
     ) {
       items.value = [];
@@ -175,12 +217,19 @@ export function useSlashMenu(deps: SlashMenuDeps) {
       open.value = false;
       return;
     }
-    const matches = filterCommandMatches(`/${token.query}`, candidates, resolveDesc);    items.value = matches.map((match) => match.item);
+    const matches = filterCommandMatches(`/${token.query}`, candidates, resolveDesc);
+    items.value = matches.map((match) => match.item);
     ranges.value = matches.map((match) => match.ranges);
     const kept = completed !== null && completed.start === token.start ? completed.item : null;
-    active.value = kept === null
-      ? 0
-      : Math.max(0, items.value.findIndex((item) => item.name === kept.name && item.skillPath === kept.skillPath));
+    active.value =
+      kept === null
+        ? 0
+        : Math.max(
+            0,
+            items.value.findIndex(
+              (item) => item.name === kept.name && item.skillPath === kept.skillPath,
+            ),
+          );
     open.value = !token.inline && token.trigger === '/' ? true : matches.length > 0;
   }
 
@@ -270,5 +319,19 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     emitCommand(item.name);
   }
 
-  return { open, items, ranges, active, query, update, syncCaret, close, dismiss, primeInline, select, complete, getToken };
+  return {
+    open,
+    items,
+    ranges,
+    active,
+    query,
+    update,
+    syncCaret,
+    close,
+    dismiss,
+    primeInline,
+    select,
+    complete,
+    getToken,
+  };
 }

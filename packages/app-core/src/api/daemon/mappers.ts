@@ -1,4 +1,3 @@
-
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -59,7 +58,6 @@ import type {
   QuestionResponse,
   SessionTask,
 } from '../types';
-
 import type {
   WireApprovalResponse,
   WireCapabilityInstallProgress,
@@ -126,7 +124,9 @@ export function isPlaceholderSessionUsage(usage: AppSessionUsage): boolean {
   );
 }
 
-function toExternalSessionOwner(metadata: WireSession['metadata'] | undefined): ExternalSessionOwner | undefined {
+function toExternalSessionOwner(
+  metadata: WireSession['metadata'] | undefined,
+): ExternalSessionOwner | undefined {
   const raw = metadata?.['external_lock'];
   if (raw === null || typeof raw !== 'object') return undefined;
   const record = raw as Record<string, unknown>;
@@ -142,9 +142,7 @@ function toExternalSessionOwner(metadata: WireSession['metadata'] | undefined): 
   return { clientIdentity, clientDisplayName, pid };
 }
 
-function toWorkChangedExternalOwner(
-  value: unknown,
-): ExternalSessionOwner | null | undefined {
+function toWorkChangedExternalOwner(value: unknown): ExternalSessionOwner | null | undefined {
   if (value === null) return null;
   if (typeof value !== 'object') return undefined;
   const record = value as Record<string, unknown>;
@@ -221,7 +219,10 @@ export function toAppSessionWorktree(wire: WireSessionWorktree): AppSessionWorkt
   return {
     path: wire.path,
     branch: wire.branch,
-    base: wire.base === undefined ? undefined : { ref: wire.base.ref, remote: wire.base.remote, commit: wire.base.commit },
+    base:
+      wire.base === undefined
+        ? undefined
+        : { ref: wire.base.ref, remote: wire.base.remote, commit: wire.base.commit },
     includedLocalChanges: wire.included_local_changes,
     missing: wire.missing,
     branchMissing: wire.branch_missing,
@@ -251,7 +252,9 @@ export function toAppSessionWorktree(wire: WireSessionWorktree): AppSessionWorkt
               timeoutSeconds: setup.failure.timeout_seconds,
             },
     },
-    ...(wire.held_prompt === undefined ? {} : { heldPrompt: toAppWorktreeHeldPrompt(wire.held_prompt) }),
+    ...(wire.held_prompt === undefined
+      ? {}
+      : { heldPrompt: toAppWorktreeHeldPrompt(wire.held_prompt) }),
   };
 }
 
@@ -266,9 +269,12 @@ export function sessionWorktreeActionSegment(action: SessionWorktreeAction): str
   return SESSION_WORKTREE_ACTION_SEGMENTS[action];
 }
 
-export function toWireSessionWorktreeRetry(input: SessionWorktreeRetryInput | undefined): Record<string, unknown> {
+export function toWireSessionWorktreeRetry(
+  input: SessionWorktreeRetryInput | undefined,
+): Record<string, unknown> {
   const body: Record<string, unknown> = {};
-  if (input?.includeLocalChanges !== undefined) body['include_local_changes'] = input.includeLocalChanges;
+  if (input?.includeLocalChanges !== undefined)
+    body['include_local_changes'] = input.includeLocalChanges;
   if (input?.useRemote !== undefined) body['use_remote'] = input.useRemote;
   return body;
 }
@@ -380,15 +386,24 @@ export function toGitStatusEntry(wire: WireGitStatusResult): GitStatusEntry {
 
 export function toGitStatusBatchResult(wire: WireGitStatusBatchResult): GitStatusBatchResult {
   const results: GitStatusBatchResult['results'] = {};
-  for (const [root, value] of Object.entries(wire.results ?? {})) results[root] = toGitStatusEntry(value);
+  for (const [root, value] of Object.entries(wire.results ?? {}))
+    results[root] = toGitStatusEntry(value);
   return { results, errors: wire.errors ?? {} };
 }
 
-export function toPullRequestResult(data: WirePullRequest | null | undefined, details: unknown): PullRequestResult {
+export function toPullRequestResult(
+  data: WirePullRequest | null | undefined,
+  details: unknown,
+): PullRequestResult {
   const result: PullRequestResult = {
-    pullRequest: data === null || data === undefined ? null : { number: data.number, state: data.state, url: data.url },
+    pullRequest:
+      data === null || data === undefined
+        ? null
+        : { number: data.number, state: data.state, url: data.url },
   };
-  const lookup = (typeof details === 'object' && details !== null ? details : {}) as Partial<WirePullRequestLookupStatus>;
+  const lookup = (
+    typeof details === 'object' && details !== null ? details : {}
+  ) as Partial<WirePullRequestLookupStatus>;
   if (lookup.pull_request_status !== undefined) result.status = lookup.pull_request_status;
   if (lookup.pull_request_error !== undefined) result.error = lookup.pull_request_error;
   return result;
@@ -451,9 +466,7 @@ export function toAppCreatedWorktree(wire: WireCreatedWorktree): AppCreatedWorkt
   };
 }
 
-export function toAppWorktreeRemovalCheck(
-  wire: WireWorktreeRemovalCheck,
-): AppWorktreeRemovalCheck {
+export function toAppWorktreeRemovalCheck(wire: WireWorktreeRemovalCheck): AppWorktreeRemovalCheck {
   return {
     path: wire.path,
     missing: wire.missing,
@@ -492,7 +505,13 @@ export function toAppPromptContent(wire: WireMessageContent): AppMessageContent 
         ...(wire.name === undefined ? {} : { name: wire.name }),
       };
     case 'file':
-      return { type: 'file', fileId: wire.file_id, name: wire.name, mediaType: wire.media_type, size: wire.size };
+      return {
+        type: 'file',
+        fileId: wire.file_id,
+        name: wire.name,
+        mediaType: wire.media_type,
+        size: wire.size,
+      };
     case 'tool_use':
     case 'tool_result':
     case 'thinking':
@@ -737,7 +756,9 @@ function recordNullableNumber(source: Record<string, unknown>, key: string): num
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-export function toAppSessionRatingOffer(result: WireSessionRatingResult): AppSessionRatingOffer | null {
+export function toAppSessionRatingOffer(
+  result: WireSessionRatingResult,
+): AppSessionRatingOffer | null {
   return result.appearance === null
     ? null
     : { appearanceId: result.appearance.id, survey: result.appearance.survey };
@@ -753,7 +774,9 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
   return {
     status: state.status,
     compacting: state.compacting,
-    ...(state.compacting_started_at === undefined ? {} : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
+    ...(state.compacting_started_at === undefined
+      ? {}
+      : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
     model: state.model,
     thinking: state.thinking,
     permissionMode: state.permission_mode,
@@ -763,6 +786,10 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     swarmMode: state.swarm_mode,
     helloWorldMode: state.hello_world_mode,
     towerMode: state.tower_mode,
+    planModeAvailable: state.plan_mode_available,
+    swarmModeAvailable: state.swarm_mode_available,
+    towerModeAvailable: state.tower_mode_available,
+    goalModeAvailable: state.goal_mode_available,
     profileRevision: state.profile_revision,
   };
 }
@@ -776,24 +803,37 @@ export function toAppGoal(snapshot: unknown): AppGoal | null {
   }
 
   const budgetRaw = source['budget'];
-  const budget = budgetRaw && typeof budgetRaw === 'object' ? budgetRaw as Record<string, unknown> : {};
+  const budget =
+    budgetRaw && typeof budgetRaw === 'object' ? (budgetRaw as Record<string, unknown>) : {};
 
   return {
     goalId: recordString(source, 'goalId') ?? recordString(source, 'goal_id') ?? 'goal',
     objective: recordString(source, 'objective') ?? '',
-    completionCriterion: recordString(source, 'completionCriterion') ?? recordString(source, 'completion_criterion'),
+    completionCriterion:
+      recordString(source, 'completionCriterion') ?? recordString(source, 'completion_criterion'),
     status,
     turnsUsed: recordNumber(source, 'turnsUsed') ?? recordNumber(source, 'turns_used') ?? 0,
     tokensUsed: recordNumber(source, 'tokensUsed') ?? recordNumber(source, 'tokens_used') ?? 0,
     wallClockMs: recordNumber(source, 'wallClockMs') ?? recordNumber(source, 'wall_clock_ms') ?? 0,
-    terminalReason: recordString(source, 'terminalReason') ?? recordString(source, 'terminal_reason'),
+    terminalReason:
+      recordString(source, 'terminalReason') ?? recordString(source, 'terminal_reason'),
     budget: {
-      tokenBudget: recordNullableNumber(budget, 'tokenBudget') ?? recordNullableNumber(budget, 'token_budget'),
-      remainingTokens: recordNullableNumber(budget, 'remainingTokens') ?? recordNullableNumber(budget, 'remaining_tokens'),
-      turnBudget: recordNullableNumber(budget, 'turnBudget') ?? recordNullableNumber(budget, 'turn_budget'),
-      remainingTurns: recordNullableNumber(budget, 'remainingTurns') ?? recordNullableNumber(budget, 'remaining_turns'),
-      wallClockBudgetMs: recordNullableNumber(budget, 'wallClockBudgetMs') ?? recordNullableNumber(budget, 'wall_clock_budget_ms'),
-      remainingWallClockMs: recordNullableNumber(budget, 'remainingWallClockMs') ?? recordNullableNumber(budget, 'remaining_wall_clock_ms'),
+      tokenBudget:
+        recordNullableNumber(budget, 'tokenBudget') ?? recordNullableNumber(budget, 'token_budget'),
+      remainingTokens:
+        recordNullableNumber(budget, 'remainingTokens') ??
+        recordNullableNumber(budget, 'remaining_tokens'),
+      turnBudget:
+        recordNullableNumber(budget, 'turnBudget') ?? recordNullableNumber(budget, 'turn_budget'),
+      remainingTurns:
+        recordNullableNumber(budget, 'remainingTurns') ??
+        recordNullableNumber(budget, 'remaining_turns'),
+      wallClockBudgetMs:
+        recordNullableNumber(budget, 'wallClockBudgetMs') ??
+        recordNullableNumber(budget, 'wall_clock_budget_ms'),
+      remainingWallClockMs:
+        recordNullableNumber(budget, 'remainingWallClockMs') ??
+        recordNullableNumber(budget, 'remaining_wall_clock_ms'),
       overBudget: budget['overBudget'] === true || budget['over_budget'] === true,
     },
   };
@@ -804,7 +844,10 @@ export function toAppGoalJudge(judge: unknown): AppGoalJudge | undefined {
   const source = judge as Record<string, unknown>;
   const phase = recordString(source, 'phase');
   const mode = recordString(source, 'mode');
-  if ((phase !== 'started' && phase !== 'completed') || (mode !== 'checkin' && mode !== 'completion')) {
+  if (
+    (phase !== 'started' && phase !== 'completed') ||
+    (mode !== 'checkin' && mode !== 'completion')
+  ) {
     return undefined;
   }
   const path = recordString(source, 'path');
@@ -1050,7 +1093,9 @@ function envelopeSessionId(
 }
 
 function stringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
 }
 
 export function toAppEvent(wire: WireEvent): AppEvent {
@@ -1166,7 +1211,9 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       const sessionId = envelopeSessionId(w, payload);
       if (sessionId === undefined) return unknown();
       const patch = asRecord(payload['patch']);
-      const title = recordString(payload, 'title') ?? (patch === undefined ? undefined : recordString(patch, 'title'));
+      const title =
+        recordString(payload, 'title') ??
+        (patch === undefined ? undefined : recordString(patch, 'title'));
       const lastPrompt = patch === undefined ? undefined : recordString(patch, 'lastPrompt');
       if (title === undefined && lastPrompt === undefined) return unknown();
       return {
@@ -1261,15 +1308,27 @@ export function toAppEvent(wire: WireEvent): AppEvent {
         sessionId: typeof w.session_id === 'string' ? w.session_id : '__global__',
         busy: payload['busy'] === true,
         mainTurnActive: payload['main_turn_active'] === true,
-        pendingInteraction: payload['pending_interaction'] as 'none' | 'approval' | 'question' | undefined,
-        lastTurnReason: payload['last_turn_reason'] as 'completed' | 'cancelled' | 'failed' | undefined,
+        pendingInteraction: payload['pending_interaction'] as
+          | 'none'
+          | 'approval'
+          | 'question'
+          | undefined,
+        lastTurnReason: payload['last_turn_reason'] as
+          | 'completed'
+          | 'cancelled'
+          | 'failed'
+          | undefined,
         externalOwner: toWorkChangedExternalOwner(payload['external_owner']),
       };
     }
 
     case 'ui_preferences': {
       const payload = envelopePayload(w as { payload?: unknown });
-      if (typeof payload['revision'] !== 'number' || typeof payload['changed'] !== 'object' || payload['changed'] === null) {
+      if (
+        typeof payload['revision'] !== 'number' ||
+        typeof payload['changed'] !== 'object' ||
+        payload['changed'] === null
+      ) {
         return { type: 'unknown', raw: wire };
       }
       return {
@@ -1370,7 +1429,10 @@ export function toAppCatalogProvider(wire: WireCatalogProvider): AppCatalogProvi
 }
 
 export function toAppConfig(wire: WireConfig): AppConfig {
-  const providers: Record<string, { type: string; baseUrl?: string; defaultModel?: string; hasApiKey: boolean }> = {};
+  const providers: Record<
+    string,
+    { type: string; baseUrl?: string; defaultModel?: string; hasApiKey: boolean }
+  > = {};
   for (const [id, provider] of Object.entries(wire.providers)) {
     providers[id] = {
       type: provider.type,
@@ -1384,6 +1446,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    tools: wire.tools,
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,

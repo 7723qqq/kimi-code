@@ -1,14 +1,30 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
-import { useI18n } from 'vue-i18n';
-import type { ConversationStatus, PermissionMode } from '../../types';
-import type { AppModel, ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
-import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import {
+  useActivityRunFolding,
+  useConfirmDialog,
+  useExternalSessionSync,
+  useInlineSlashTrigger,
+  usePasteImageAutoMention,
+  usePlugins,
+  useRunningSendMode,
+  useTurnFolding,
+  type RunningSendMode,
+  type SettingsHighlightKey,
+} from '@moonshot-ai/app-client/composables';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useConfirmDialog, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, usePlugins, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
-import { track } from '../../lib/track';
+import {
+  BottomSheet,
+  BrowserTabTitleSetting,
+  FontSettingsPage,
+  FontSettingsRow,
+  McpPanel,
+  PluginsPanel,
+  ProvidersPanel,
+  useSettingsSubpage,
+} from '@moonshot-ai/app-components';
+import type { FontTarget } from '@moonshot-ai/app-core';
 import {
   commitLevel,
   effectiveThinkingLevel,
@@ -19,12 +35,25 @@ import {
   modelThinkingAvailability,
   segmentsFor,
 } from '@moonshot-ai/app-core/lib';
-import { BottomSheet, BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, McpPanel, PluginsPanel, ProvidersPanel, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core';
+import { formatTokens } from '@moonshot-ai/app-core/lib';
+import {
+  Avatar,
+  Badge,
+  Button,
+  Icon,
+  SegmentedControl,
+  Spinner,
+  Switch,
+} from '@moonshot-ai/app-ui';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+import type { AppModel, ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
+import { track } from '../../lib/track';
+import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
+import type { ConversationStatus, PermissionMode } from '../../types';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
-import { formatTokens } from '@moonshot-ai/app-core/lib';
-import { Avatar, Badge, Button, Icon, SegmentedControl, Spinner, Switch } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -34,11 +63,16 @@ const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
-const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();const { runningSendMode, setRunningSendMode } = useRunningSendMode();
+const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
+const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 
 function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
-  track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'mobile_settings' });
+  track('settings_changed', {
+    key: 'running-send-mode',
+    value: mode,
+    source_panel: 'mobile_settings',
+  });
 }
 
 const client = useKimiWebClient();
@@ -52,7 +86,10 @@ const props = withDefaults(
     status: ConversationStatus;
     thinking?: ThinkingLevel;
     planMode?: boolean;
+    planEnabled?: boolean;
+    swarmEnabled?: boolean;
     goalMode?: boolean;
+    goalEnabled?: boolean;
     goalActive?: boolean;
     swarmMode?: boolean;
     /** Tower-mode state for the session (experimental). */
@@ -80,8 +117,14 @@ const props = withDefaults(
 );
 
 const view = ref<'main' | 'providers' | 'plugins' | 'mcp'>('main');
-const { state: pluginsState, installedRows: installedPluginRows, probeSupport: probePluginSupport } = usePlugins();
-const pluginUpdateCount = computed(() => installedPluginRows.value.filter((row) => row.updateAvailable).length);
+const {
+  state: pluginsState,
+  installedRows: installedPluginRows,
+  probeSupport: probePluginSupport,
+} = usePlugins();
+const pluginUpdateCount = computed(
+  () => installedPluginRows.value.filter((row) => row.updateAvailable).length,
+);
 const fontPage = useSettingsSubpage<FontTarget>();
 const fontPageTarget = fontPage.page;
 const runningSendRowRef = ref<HTMLElement | null>(null);
@@ -107,7 +150,10 @@ watch(
   [() => props.modelValue, () => props.initialTab],
   ([open]) => {
     view.value =
-      open && (props.initialTab === 'providers' || props.initialTab === 'plugins' || props.initialTab === 'mcp')
+      open &&
+      (props.initialTab === 'providers' ||
+        props.initialTab === 'plugins' ||
+        props.initialTab === 'mcp')
         ? props.initialTab
         : 'main';
     fontPage.reset();
@@ -288,7 +334,14 @@ const permColor = computed<string>(() => {
 const permSub = computed<string>(() => {
   const p = props.status.permission;
   if (p === undefined) return '';
-  const desc = p === 'unrestricted' ? t('mobile.permUnrestrictedSub') : p === 'yolo' ? t('mobile.permYoloSub') : p === 'auto' ? t('mobile.permAutoSub') : t('mobile.permManualSub');
+  const desc =
+    p === 'unrestricted'
+      ? t('mobile.permUnrestrictedSub')
+      : p === 'yolo'
+        ? t('mobile.permYoloSub')
+        : p === 'auto'
+          ? t('mobile.permAutoSub')
+          : t('mobile.permManualSub');
   return `${p} · ${desc}`;
 });
 
@@ -298,7 +351,9 @@ const ctxPct = computed<number>(() =>
     : 0,
 );
 const ctxValue = computed<string>(() =>
-  props.status.ctxMax > 0 ? `${formatTokens(props.status.ctxUsed)}/${formatTokens(props.status.ctxMax)}` : t('status.statusNone'),
+  props.status.ctxMax > 0
+    ? `${formatTokens(props.status.ctxUsed)}/${formatTokens(props.status.ctxMax)}`
+    : t('status.statusNone'),
 );
 
 function setThinkingSegment(value: string): void {
@@ -306,7 +361,8 @@ function setThinkingSegment(value: string): void {
 }
 
 function cyclePermission(): void {
-  const idx = props.status.permission === undefined ? -1 : PERM_MODES.indexOf(props.status.permission);
+  const idx =
+    props.status.permission === undefined ? -1 : PERM_MODES.indexOf(props.status.permission);
   const next = PERM_MODES[(idx + 1) % PERM_MODES.length]!;
   emit('setPermission', next);
 }
@@ -381,340 +437,435 @@ function toggleAutoSessionTitle(): void {
       </div>
     </template>
     <div v-else-if="fontPageTarget" class="font-page">
-      <FontSettingsPage :key="fontPageTarget" :target="fontPageTarget" source-panel="mobile_settings" @back="fontPage.back()" />
+      <FontSettingsPage
+        :key="fontPageTarget"
+        :target="fontPageTarget"
+        source-panel="mobile_settings"
+        @back="fontPage.back()"
+      />
     </div>
     <template v-else>
-    <div class="group-title">{{ t('mobile.groupSession') }}</div>
-    <div class="card">
-      <button type="button" class="srow" @click="onPickModel">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusModel') }}</span>
-          <span class="srow-sub">{{ status.model }}</span>
-        </span>
-        <span class="chev">›</span>
-      </button>
-
-      <div class="srow read-only" :class="{ pref: thinkingSegments.length > 2 }">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusThinking') }}</span>
-          <span
-            v-if="thinkingAvailability === 'unsupported'"
-            class="srow-sub"
-          >{{ t('status.modeNotSupported') }}</span>
-        </span>
-        <SegmentedControl
-          v-if="thinkingSegments.length > 1"
-          :model-value="activeThinkingSegment"
-          :options="thinkingOptions"
-          size="sm"
-          @update:model-value="setThinkingSegment"
-        />
-        <span
-          v-else
-          class="srow-val"
-          :class="{ dim: thinkingLevel === 'off' }"
-        >{{ thinkingLevel === 'off' ? t('status.planOff') : effortLabel(thinkingLevel) }}</span>
-      </div>
-
-      <button  type="button" class="srow" role="switch" :aria-checked="planOn" @click="onTogglePlan">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusPlanMode') }}</span>
-          <span class="srow-sub">{{ t('mobile.planModeSub') }}</span>
-        </span>
-        <Switch :model-value="planOn" size="lg" decorative />
-      </button>
-
-      <button v-if="!goalActive" type="button" class="srow" role="switch" :aria-checked="goalOn" @click="onToggleGoal">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.goalLabel') }}</span>
-          <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
-        </span>
-        <Switch :model-value="goalOn" size="lg" decorative />
-      </button>
-      <button v-else type="button" class="srow" @click="onToggleGoal">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.goalLabel') }}</span>
-          <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
-        </span>
-        <Icon class="srow-chevron" name="chevron-right" size="sm" aria-hidden="true" />
-      </button>
-
-      <button  type="button" class="srow" role="switch" :aria-checked="swarmOn" @click="emit('toggleSwarm')">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusSwarmMode') }}</span>
-          <span class="srow-sub">{{ t('mobile.swarmModeSub') }}</span>
-        </span>
-        <Switch :model-value="swarmOn" size="lg" decorative />
-      </button>
-
-      <button v-if="towerEnabled" type="button" class="srow" role="switch" :aria-checked="towerOn" @click="emit('toggleTower')">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusTowerMode') }}</span>
-          <span class="srow-sub">{{ t('mobile.towerModeSub') }}</span>
-        </span>
-        <Switch :model-value="towerOn" size="lg" decorative />
-      </button>
-
-      <button type="button" class="srow" @click="cyclePermission">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusPermission') }}</span>
-          <span class="srow-sub" :style="{ color: permColor }">{{ permSub }}</span>
-        </span>
-        <span class="chev">›</span>
-      </button>
-
-      <div class="srow read-only">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('status.statusContext') }}</span>
-          <span class="srow-sub">{{ ctxValue }}</span>
-        </span>
-        <span class="ctx-meter" :aria-label="ctxValue">
-          <i :style="{ width: ctxPct + '%' }" />
-        </span>
-      </div>
-    </div>
-
-    <div class="cache-note">{{ t('status.cacheNote') }}</div>
-
-    <div class="group-title">{{ t('mobile.groupApp') }}</div>
-    <div class="card">
-      <div class="srow read-only pref">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('theme.colorSchemeLabel') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="colorScheme ?? 'system'"
-          :options="[
-            { value: 'light', label: t('theme.light'), icon: 'light-mode' },
-            { value: 'dark', label: t('theme.dark'), icon: 'dark-mode' },
-            { value: 'system', label: t('theme.system') },
-          ]"
-          @update:model-value="onColorScheme"
-        />
-      </div>
-
-      <div class="srow read-only pref">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('sidebar.language') }}</span>
-        </span>
-        <LanguageSwitcher panel="mobile_settings" />
-      </div>
-
-      <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="mobile_settings" />
-
-      <div class="srow read-only pref">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.uiFontSize') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="fontScale"
-          :options="[
-            { value: 'small', label: t('settings.uiFontSizeSmall') },
-            { value: 'medium', label: t('settings.uiFontSizeMedium') },
-            { value: 'large', label: t('settings.uiFontSizeLarge') },
-            { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
-          ]"
-          :aria-label="t('settings.uiFontSize')"
-          @update:model-value="emit('setFontScale', $event as FontScale)"
-        />
-      </div>
-
-      <FontSettingsRow target="ui" @open="fontPage.open" />
-      <FontSettingsRow target="transcript" @open="fontPage.open" />
-      <FontSettingsRow target="code" @open="fontPage.open" />
-      <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
-
-      <div
-        ref="runningSendRowRef"
-        class="srow read-only pref"
-        :class="{ 'srow-highlighted': highlightedSetting === 'running-send-mode' }"
-        :data-setting-highlighted="highlightedSetting === 'running-send-mode' ? 'true' : undefined"
-      >
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.runningSendMode') }}</span>
-          <span class="srow-sub">{{ t('settings.runningSendModeHint') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="runningSendMode"
-          :options="[
-            { value: 'steer', label: t('settings.runningSendSteer') },
-            { value: 'queue', label: t('settings.runningSendQueue') },
-          ]"
-          :aria-label="t('settings.runningSendMode')"
-          @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
-        />
-      </div>
-      <button type="button" class="srow" role="switch" :aria-checked="pasteImageAutoMention" @click="setPasteImageAutoMention(!pasteImageAutoMention)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.pasteImageAutoMention') }}</span>
-          <span class="srow-sub">{{ t('settings.pasteImageAutoMentionHint') }}</span>
-        </span>
-        <Switch :model-value="pasteImageAutoMention" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="externalSessionSyncEnabled" @click="setExternalSessionSyncEnabled(!externalSessionSyncEnabled)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.syncTuiSession') }}</span>
-          <span class="srow-sub">{{ t('settings.syncTuiSessionHint') }}</span>
-        </span>
-        <span class="toggle" :class="{ on: externalSessionSyncEnabled }" aria-hidden="true" />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="inlineSlashTrigger" @click="setInlineSlashTrigger(!inlineSlashTrigger)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
-          <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
-        </span>
-        <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="turnFolding" @click="setTurnFolding(!turnFolding)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.turnFolding') }}</span>
-          <span class="srow-sub">{{ t('settings.turnFoldingHint') }}</span>
-        </span>
-        <Switch :model-value="turnFolding" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="activityRunFolding" @click="setActivityRunFolding(!activityRunFolding)">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.activityRunFolding') }}</span>
-          <span class="srow-sub">{{ t('settings.activityRunFoldingHint') }}</span>
-        </span>
-        <Switch :model-value="activityRunFolding" size="lg" decorative />
-      </button>
-      <button type="button" class="srow" role="switch" :aria-checked="client.config.value?.autoSessionTitle !== false" @click="toggleAutoSessionTitle()">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.autoSessionTitle') }}</span>
-          <span class="srow-sub">{{ t('settings.autoSessionTitleHint') }}</span>
-        </span>
-        <Switch :model-value="client.config.value?.autoSessionTitle !== false" size="lg" decorative />
-      </button>
-
-      <button v-if="!pluginsState.unsupported" type="button" class="srow" @click="view = 'plugins'">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.tabs.plugins') }}</span>
-        </span>
-        <Badge v-if="pluginUpdateCount > 0" size="sm" variant="info">{{ pluginUpdateCount }}</Badge>
-        <span class="chev">›</span>
-      </button>
-      <button type="button" class="srow" @click="view = 'mcp'">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.tabs.mcp') }}</span>
-        </span>
-        <span class="chev">›</span>
-      </button>
-
-      <div v-if="serverVersion" class="srow read-only">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('settings.serverVersion') }}</span>
-        </span>
-        <span class="srow-val dim">{{ serverVersion }}</span>
-      </div>
-    </div>
-
-    <template v-if="signedIn && client.hasBusinessWorkspace.value">
-      <div class="group-title">{{ t('account.workspaceSection') }}</div>
+      <div class="group-title">{{ t('mobile.groupSession') }}</div>
       <div class="card">
-        <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
-          <input
-            v-model="mobileWorkspaceQuery"
-            type="search"
-            class="mobile-ws-search"
-            :placeholder="t('account.searchWorkspaces')"
-            :aria-label="t('account.searchWorkspaces')"
-          />
-        </div>
-        <template v-if="filteredMobileWorkspaces.length > 0">
-          <button
-            v-for="ws in filteredMobileWorkspaces"
-            :key="ws.key"
-            type="button"
-            class="srow mobile-ws-row"
-            :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
-            @click="void onMobileSelectWorkspace(ws)"
-          >
-            <Avatar
-              :src="ws.kind === 'personal' ? managedUserInfo?.avatar : undefined"
-              size="sm"
-              :shape="ws.kind === 'personal' ? 'circle' : 'square'"
-              aria-hidden="true"
-            >
-              <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
-                {{ mobileWorkspaceInitial(managedWorkspaceDisplayName(ws, t)) }}
-              </template>
-            </Avatar>
-            <span class="srow-main">
-              <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
-              <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
-            </span>
-            <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
-            <Icon v-else-if="ws.current" name="check" size="sm" />
-          </button>
-        </template>
-        <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
-          <Spinner size="sm" />
+        <button type="button" class="srow" @click="onPickModel">
           <span class="srow-main">
-            <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
+            <span class="srow-label">{{ t('status.statusModel') }}</span>
+            <span class="srow-sub">{{ status.model }}</span>
           </span>
-        </div>
-        <div v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0" class="srow read-only">
-          <span class="srow-main">
-            <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
-          </span>
-        </div>
-        <div v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value" class="srow read-only">
-          <span class="srow-main">
-            <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
-          </span>
-          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
-            {{ t('account.retryWorkspaces') }}
-          </Button>
-        </div>
-      </div>
-    </template>
+          <span class="chev">›</span>
+        </button>
 
-    <div class="group-title">{{ t('mobile.groupAccount') }}</div>
-    <div class="card">
-      <template v-if="signedIn">
-        <div class="srow read-only acct-profile">
-          <Avatar :src="managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
+        <div class="srow read-only" :class="{ pref: thinkingSegments.length > 2 }">
           <span class="srow-main">
-            <span class="acct-name-row">
-              <span class="srow-label">{{ managedUserInfo?.nickname || t('sidebar.defaultUserName') }}</span>
-              <Badge v-if="accountLevel" class="acct-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
-            </span>
-            <span class="srow-sub">{{ t('settings.signedIn') }}</span>
+            <span class="srow-label">{{ t('status.statusThinking') }}</span>
+            <span v-if="thinkingAvailability === 'unsupported'" class="srow-sub">{{
+              t('status.modeNotSupported')
+            }}</span>
           </span>
+          <SegmentedControl
+            v-if="thinkingSegments.length > 1"
+            :model-value="activeThinkingSegment"
+            :options="thinkingOptions"
+            size="sm"
+            @update:model-value="setThinkingSegment"
+          />
+          <span v-else class="srow-val" :class="{ dim: thinkingLevel === 'off' }">{{
+            thinkingLevel === 'off' ? t('status.planOff') : effortLabel(thinkingLevel)
+          }}</span>
         </div>
+
         <button
-          v-if="!rcMode"
+          v-if="planOn || planEnabled"
           type="button"
-          class="srow acct out"
-          :disabled="client.switchingWorkspaceKey.value !== null"
-          @click="onLogout"
+          class="srow"
+          role="switch"
+          :aria-checked="planOn"
+          @click="onTogglePlan"
         >
           <span class="srow-main">
-            <span class="srow-label">{{ t('sidebar.signOut') }}</span>
+            <span class="srow-label">{{ t('status.statusPlanMode') }}</span>
+            <span class="srow-sub">{{ t('mobile.planModeSub') }}</span>
+          </span>
+          <Switch :model-value="planOn" size="lg" decorative />
+        </button>
+
+        <button
+          v-if="!goalActive && goalEnabled"
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="goalOn"
+          @click="onToggleGoal"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('status.goalLabel') }}</span>
+            <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
+          </span>
+          <Switch :model-value="goalOn" size="lg" decorative />
+        </button>
+        <button v-else-if="goalActive" type="button" class="srow" @click="onToggleGoal">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('status.goalLabel') }}</span>
+            <span class="srow-sub">{{ t('mobile.goalModeSub') }}</span>
+          </span>
+          <Icon class="srow-chevron" name="chevron-right" size="sm" aria-hidden="true" />
+        </button>
+
+        <button
+          v-if="swarmOn || swarmEnabled"
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="swarmOn"
+          @click="emit('toggleSwarm')"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('status.statusSwarmMode') }}</span>
+            <span class="srow-sub">{{ t('mobile.swarmModeSub') }}</span>
+          </span>
+          <Switch :model-value="swarmOn" size="lg" decorative />
+        </button>
+
+        <button
+          v-if="towerOn || towerEnabled"
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="towerOn"
+          @click="emit('toggleTower')"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('status.statusTowerMode') }}</span>
+            <span class="srow-sub">{{ t('mobile.towerModeSub') }}</span>
+          </span>
+          <Switch :model-value="towerOn" size="lg" decorative />
+        </button>
+
+        <button type="button" class="srow" @click="cyclePermission">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('status.statusPermission') }}</span>
+            <span class="srow-sub" :style="{ color: permColor }">{{ permSub }}</span>
+          </span>
+          <span class="chev">›</span>
+        </button>
+
+        <div class="srow read-only">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('status.statusContext') }}</span>
+            <span class="srow-sub">{{ ctxValue }}</span>
+          </span>
+          <span class="ctx-meter" :aria-label="ctxValue">
+            <i :style="{ width: ctxPct + '%' }" />
+          </span>
+        </div>
+      </div>
+
+      <div class="cache-note">{{ t('status.cacheNote') }}</div>
+
+      <div class="group-title">{{ t('mobile.groupApp') }}</div>
+      <div class="card">
+        <div class="srow read-only pref">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('theme.colorSchemeLabel') }}</span>
+          </span>
+          <SegmentedControl
+            :model-value="colorScheme ?? 'system'"
+            :options="[
+              { value: 'light', label: t('theme.light'), icon: 'light-mode' },
+              { value: 'dark', label: t('theme.dark'), icon: 'dark-mode' },
+              { value: 'system', label: t('theme.system') },
+            ]"
+            @update:model-value="onColorScheme"
+          />
+        </div>
+
+        <div class="srow read-only pref">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('sidebar.language') }}</span>
+          </span>
+          <LanguageSwitcher panel="mobile_settings" />
+        </div>
+
+        <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="mobile_settings" />
+
+        <div class="srow read-only pref">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.uiFontSize') }}</span>
+          </span>
+          <SegmentedControl
+            :model-value="fontScale"
+            :options="[
+              { value: 'small', label: t('settings.uiFontSizeSmall') },
+              { value: 'medium', label: t('settings.uiFontSizeMedium') },
+              { value: 'large', label: t('settings.uiFontSizeLarge') },
+              { value: 'xlarge', label: t('settings.uiFontSizeXlarge') },
+            ]"
+            :aria-label="t('settings.uiFontSize')"
+            @update:model-value="emit('setFontScale', $event as FontScale)"
+          />
+        </div>
+
+        <FontSettingsRow target="ui" @open="fontPage.open" />
+        <FontSettingsRow target="transcript" @open="fontPage.open" />
+        <FontSettingsRow target="code" @open="fontPage.open" />
+        <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
+
+        <div
+          ref="runningSendRowRef"
+          class="srow read-only pref"
+          :class="{ 'srow-highlighted': highlightedSetting === 'running-send-mode' }"
+          :data-setting-highlighted="
+            highlightedSetting === 'running-send-mode' ? 'true' : undefined
+          "
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.runningSendMode') }}</span>
+            <span class="srow-sub">{{ t('settings.runningSendModeHint') }}</span>
+          </span>
+          <SegmentedControl
+            :model-value="runningSendMode"
+            :options="[
+              { value: 'steer', label: t('settings.runningSendSteer') },
+              { value: 'queue', label: t('settings.runningSendQueue') },
+            ]"
+            :aria-label="t('settings.runningSendMode')"
+            @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
+          />
+        </div>
+        <button
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="pasteImageAutoMention"
+          @click="setPasteImageAutoMention(!pasteImageAutoMention)"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.pasteImageAutoMention') }}</span>
+            <span class="srow-sub">{{ t('settings.pasteImageAutoMentionHint') }}</span>
+          </span>
+          <Switch :model-value="pasteImageAutoMention" size="lg" decorative />
+        </button>
+        <button
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="externalSessionSyncEnabled"
+          @click="setExternalSessionSyncEnabled(!externalSessionSyncEnabled)"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.syncTuiSession') }}</span>
+            <span class="srow-sub">{{ t('settings.syncTuiSessionHint') }}</span>
+          </span>
+          <span class="toggle" :class="{ on: externalSessionSyncEnabled }" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="inlineSlashTrigger"
+          @click="setInlineSlashTrigger(!inlineSlashTrigger)"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.inlineSlashTrigger') }}</span>
+            <span class="srow-sub">{{ t('settings.inlineSlashTriggerHint') }}</span>
+          </span>
+          <Switch :model-value="inlineSlashTrigger" size="lg" decorative />
+        </button>
+        <button
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="turnFolding"
+          @click="setTurnFolding(!turnFolding)"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.turnFolding') }}</span>
+            <span class="srow-sub">{{ t('settings.turnFoldingHint') }}</span>
+          </span>
+          <Switch :model-value="turnFolding" size="lg" decorative />
+        </button>
+        <button
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="activityRunFolding"
+          @click="setActivityRunFolding(!activityRunFolding)"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.activityRunFolding') }}</span>
+            <span class="srow-sub">{{ t('settings.activityRunFoldingHint') }}</span>
+          </span>
+          <Switch :model-value="activityRunFolding" size="lg" decorative />
+        </button>
+        <button
+          type="button"
+          class="srow"
+          role="switch"
+          :aria-checked="client.config.value?.autoSessionTitle !== false"
+          @click="toggleAutoSessionTitle()"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.autoSessionTitle') }}</span>
+            <span class="srow-sub">{{ t('settings.autoSessionTitleHint') }}</span>
+          </span>
+          <Switch
+            :model-value="client.config.value?.autoSessionTitle !== false"
+            size="lg"
+            decorative
+          />
+        </button>
+
+        <button
+          v-if="!pluginsState.unsupported"
+          type="button"
+          class="srow"
+          @click="view = 'plugins'"
+        >
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.tabs.plugins') }}</span>
+          </span>
+          <Badge v-if="pluginUpdateCount > 0" size="sm" variant="info">{{
+            pluginUpdateCount
+          }}</Badge>
+          <span class="chev">›</span>
+        </button>
+        <button type="button" class="srow" @click="view = 'mcp'">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.tabs.mcp') }}</span>
+          </span>
+          <span class="chev">›</span>
+        </button>
+
+        <div v-if="serverVersion" class="srow read-only">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('settings.serverVersion') }}</span>
+          </span>
+          <span class="srow-val dim">{{ serverVersion }}</span>
+        </div>
+      </div>
+
+      <template v-if="signedIn && client.hasBusinessWorkspace.value">
+        <div class="group-title">{{ t('account.workspaceSection') }}</div>
+        <div class="card">
+          <div v-if="showMobileWorkspaceSearch" class="srow read-only mobile-ws-search-row">
+            <input
+              v-model="mobileWorkspaceQuery"
+              type="search"
+              class="mobile-ws-search"
+              :placeholder="t('account.searchWorkspaces')"
+              :aria-label="t('account.searchWorkspaces')"
+            />
+          </div>
+          <template v-if="filteredMobileWorkspaces.length > 0">
+            <button
+              v-for="ws in filteredMobileWorkspaces"
+              :key="ws.key"
+              type="button"
+              class="srow mobile-ws-row"
+              :disabled="ws.disabled || client.switchingWorkspaceKey.value !== null"
+              @click="void onMobileSelectWorkspace(ws)"
+            >
+              <Avatar
+                :src="ws.kind === 'personal' ? managedUserInfo?.avatar : undefined"
+                size="sm"
+                :shape="ws.kind === 'personal' ? 'circle' : 'square'"
+                aria-hidden="true"
+              >
+                <template v-if="ws.kind !== 'personal' || !managedUserInfo?.avatar">
+                  {{ mobileWorkspaceInitial(managedWorkspaceDisplayName(ws, t)) }}
+                </template>
+              </Avatar>
+              <span class="srow-main">
+                <span class="srow-label">{{ managedWorkspaceDisplayName(ws, t) }}</span>
+                <span class="srow-sub">{{ mobileWorkspaceSublabel(ws) }}</span>
+              </span>
+              <Spinner v-if="client.switchingWorkspaceKey.value === ws.key" size="sm" />
+              <Icon v-else-if="ws.current" name="check" size="sm" />
+            </button>
+          </template>
+          <div v-else-if="client.managedWorkspacesLoading.value" class="srow read-only">
+            <Spinner size="sm" />
+            <span class="srow-main">
+              <span class="srow-sub">{{ t('account.loadingWorkspaces') }}</span>
+            </span>
+          </div>
+          <div
+            v-else-if="showMobileWorkspaceSearch && mobileWorkspaceQuery.trim().length > 0"
+            class="srow read-only"
+          >
+            <span class="srow-main">
+              <span class="srow-sub">{{ t('account.noMatchingWorkspaces') }}</span>
+            </span>
+          </div>
+          <div
+            v-if="client.managedWorkspacesError.value && !client.managedWorkspacesLoading.value"
+            class="srow read-only"
+          >
+            <span class="srow-main">
+              <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="client.switchingWorkspaceKey.value !== null"
+              @click="void client.reloadManagedWorkspaces()"
+            >
+              {{ t('account.retryWorkspaces') }}
+            </Button>
+          </div>
+        </div>
+      </template>
+
+      <div class="group-title">{{ t('mobile.groupAccount') }}</div>
+      <div class="card">
+        <template v-if="signedIn">
+          <div class="srow read-only acct-profile">
+            <Avatar :src="managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
+            <span class="srow-main">
+              <span class="acct-name-row">
+                <span class="srow-label">{{
+                  managedUserInfo?.nickname || t('sidebar.defaultUserName')
+                }}</span>
+                <Badge v-if="accountLevel" class="acct-level" variant="neutral" size="sm">{{
+                  accountLevel
+                }}</Badge>
+              </span>
+              <span class="srow-sub">{{ t('settings.signedIn') }}</span>
+            </span>
+          </div>
+          <button
+            v-if="!rcMode"
+            type="button"
+            class="srow acct out"
+            :disabled="client.switchingWorkspaceKey.value !== null"
+            @click="onLogout"
+          >
+            <span class="srow-main">
+              <span class="srow-label">{{ t('sidebar.signOut') }}</span>
+            </span>
+          </button>
+        </template>
+        <button v-else type="button" class="srow acct in" @click="onLogin">
+          <span class="srow-main">
+            <span class="srow-label">{{ t('sidebar.signIn') }}</span>
           </span>
         </button>
-      </template>
-      <button v-else type="button" class="srow acct in" @click="onLogin">
-        <span class="srow-main">
-          <span class="srow-label">{{ t('sidebar.signIn') }}</span>
-        </span>
-      </button>
-    </div>
+      </div>
 
-    <!-- Plan usage — the Settings dialog's PlanUsageCard, fetching per open.
+      <!-- Plan usage — the Settings dialog's PlanUsageCard, fetching per open.
          desktop fork: its PlanUsageCard requires `active` (view telemetry);
          the sheet mounts the card only while open, so mounted == visible. -->
-    <div v-if="signedIn && modelValue" class="usage">
-      <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue" />
-    </div>
+      <div v-if="signedIn && modelValue" class="usage">
+        <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue" />
+      </div>
     </template>
   </BottomSheet>
 </template>
 
 <style scoped>
 .group-title {
-  padding: var(--space-4) max(var(--space-4), var(--safe-right)) var(--space-2) max(var(--space-4), var(--safe-left));
+  padding: var(--space-4) max(var(--space-4), var(--safe-right)) var(--space-2)
+    max(var(--space-4), var(--safe-left));
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
@@ -781,9 +932,15 @@ function toggleAutoSessionTitle(): void {
   text-align: left;
   color: var(--color-text);
 }
-.srow:hover:not(.read-only) { background: var(--color-hover); }
-.srow:active:not(.read-only) { background: var(--color-surface-sunken); }
-.srow.read-only { cursor: default; }
+.srow:hover:not(.read-only) {
+  background: var(--color-hover);
+}
+.srow:active:not(.read-only) {
+  background: var(--color-surface-sunken);
+}
+.srow.read-only {
+  cursor: default;
+}
 
 .srow-main {
   flex: 1;
@@ -792,7 +949,10 @@ function toggleAutoSessionTitle(): void {
   flex-direction: column;
   gap: 1px;
 }
-.srow-label { font-size: var(--text-base); color: var(--color-text); }
+.srow-label {
+  font-size: var(--text-base);
+  color: var(--color-text);
+}
 .srow-sub {
   font-size: var(--text-base);
   color: var(--color-text-faint);
@@ -807,7 +967,8 @@ function toggleAutoSessionTitle(): void {
   color: var(--color-text);
 }
 .font-page {
-  margin: 0 max(var(--space-4), var(--safe-right)) var(--space-4) max(var(--space-4), var(--safe-left));
+  margin: 0 max(var(--space-4), var(--safe-right)) var(--space-4)
+    max(var(--space-4), var(--safe-left));
 }
 .providers-page {
   margin: 0 max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
@@ -817,7 +978,8 @@ function toggleAutoSessionTitle(): void {
 }
 .plugins-page,
 .mcp-page {
-  margin: 0 max(var(--space-4), var(--safe-right)) var(--space-4) max(var(--space-4), var(--safe-left));
+  margin: 0 max(var(--space-4), var(--safe-right)) var(--space-4)
+    max(var(--space-4), var(--safe-left));
 }
 .plugins-page :deep(.pp-panel-title),
 .mcp-page :deep(.mcp-panel__title) {
@@ -836,7 +998,8 @@ function toggleAutoSessionTitle(): void {
 }
 
 .cache-note {
-  padding: var(--space-1) max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
+  padding: var(--space-1) max(var(--space-4), var(--safe-right)) 0
+    max(var(--space-4), var(--safe-left));
   font-size: var(--text-xs);
   color: var(--color-text-faint);
   line-height: 1.4;
@@ -857,8 +1020,13 @@ function toggleAutoSessionTitle(): void {
   flex: 1 0 100%;
 }
 
-.srow.acct.in .srow-label { color: var(--color-accent-hover); font-weight: 500; }
-.srow.acct.out .srow-label { color: var(--color-danger); }
+.srow.acct.in .srow-label {
+  color: var(--color-accent-hover);
+  font-weight: 500;
+}
+.srow.acct.out .srow-label {
+  color: var(--color-danger);
+}
 .acct-name-row {
   display: flex;
   align-items: center;
@@ -878,7 +1046,8 @@ function toggleAutoSessionTitle(): void {
 }
 
 .usage {
-  margin: var(--space-4) max(var(--space-4), var(--safe-right)) 0 max(var(--space-4), var(--safe-left));
+  margin: var(--space-4) max(var(--space-4), var(--safe-right)) 0
+    max(var(--space-4), var(--safe-left));
 }
 .usage :deep(.sec) {
   margin-bottom: 0;
@@ -925,5 +1094,7 @@ function toggleAutoSessionTitle(): void {
 .srow,
 .srow-sub,
 .srow-val,
-.cache-note { font-family: var(--font-ui); }
+.cache-note {
+  font-family: var(--font-ui);
+}
 </style>
