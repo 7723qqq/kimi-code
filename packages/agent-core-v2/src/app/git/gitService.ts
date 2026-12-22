@@ -1,4 +1,4 @@
-import { join } from 'pathe';
+import { join, normalize } from 'pathe';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { LifecycleScope } from '#/app/scopes';
@@ -45,16 +45,9 @@ export class GitService implements IGitService {
   ) {}
 
   async status(cwd: string, options: GitStatusOptions = {}): Promise<FsGitStatusResponse> {
-    const inside = await this.runCommand('git', ['rev-parse', '--is-inside-work-tree'], cwd);
-    if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
-      throw this.gitUnavailable(
-        cwd,
-        inside.stderr.trim() || `git rev-parse exit ${inside.exitCode}`,
-      );
-    }
-
+    const scopeToCwd = options.scopeToCwd === true && !(await this.isWorkTreeRoot(cwd));
     let pathPrefix = '';
-    if (options.scopeToCwd === true) {
+    if (scopeToCwd) {
       const prefix = await this.runCommand('git', ['rev-parse', '--show-prefix'], cwd);
       if (prefix.exitCode !== 0) {
         throw this.gitUnavailable(
@@ -64,21 +57,18 @@ export class GitService implements IGitService {
       }
       pathPrefix = prefix.stdout.replace(/\r?\n$/, '');
     }
-    const statusArgs = ['status', '--porcelain=v1', '--branch', '-z'];
-    if (options.scopeToCwd === true) statusArgs.push('--', '.');
+    const statusArgs = ['status', '--porcelain=v2', '--branch', '-z'];
+    if (scopeToCwd) statusArgs.push('--', '.');
     const porc = await this.runCommand('git', statusArgs, cwd);
     if (porc.exitCode !== 0) {
       throw this.gitUnavailable(cwd, porc.stderr.trim() || `git status exit ${porc.exitCode}`);
     }
 
     const result = parsePorcelain(porc.stdout, options.pathFilter, pathPrefix);
-
-    const head = await this.runCommand('git', ['rev-parse', '--short', 'HEAD'], cwd);
-    const hasHead = head.exitCode === 0;
-    if (hasHead) result.head = head.stdout.trim();
+    const hasHead = result.head !== undefined;
 
     const records = porc.stdout.split('\0');
-    const dirty = records.some((record) => record.length > 0 && !record.startsWith('## '));
+    const dirty = records.some((record) => record.length > 0 && !record.startsWith('# '));
     if (dirty) {
       const paths = options.pathFilter === undefined ? [] : [...options.pathFilter].toSorted();
       const scope = paths.length > 0 ? paths : options.scopeToCwd === true ? ['.'] : [];
@@ -97,7 +87,7 @@ export class GitService implements IGitService {
           failures.push(commandFailure('git diff --numstat', numstat));
         }
       }
-      if (options.includeUntracked === true && records.some((record) => record.startsWith('?? '))) {
+      if (options.includeUntracked === true && records.some((record) => record.startsWith('? '))) {
         const untracked = await this.untrackedAdditions(cwd, scope);
         if (untracked.failure === undefined) result.additions += untracked.additions;
         else failures.push(untracked.failure);
@@ -240,6 +230,10 @@ export class GitService implements IGitService {
 
   findWorkTree(cwd: string): Promise<GitWorkTree | null> {
     return findGitWorkTree(this.fs, cwd);
+  }
+
+  private async isWorkTreeRoot(cwd: string): Promise<boolean> {
+    return (await findGitWorkTree(this.fs, cwd))?.root === normalize(cwd);
   }
 
   private async readPullRequest(cwd: string, branch: string): Promise<FsPullRequestLookup> {

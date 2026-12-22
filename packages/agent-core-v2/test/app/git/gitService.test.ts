@@ -131,14 +131,46 @@ describe('GitService', () => {
       expect(result.entries).toEqual({ '新名字.md': 'renamed' });
     });
 
-    it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
+    it('throws FS_GIT_UNAVAILABLE when not a repo or inside its .git directory', async () => {
       const notRepo = mkdtempSync(join(tmpdir(), 'not-repo-'));
       try {
         await expect(service.status(notRepo)).rejects.toMatchObject({
           code: ErrorCodes.FS_GIT_UNAVAILABLE,
         });
+        await expect(service.status(join(repo, '.git'))).rejects.toMatchObject({
+          code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        });
       } finally {
         rmSync(notRepo, { recursive: true, force: true });
+      }
+    });
+
+    it('reports the seven-character head commit, upstream and detached state from porcelain v2 headers', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const head = git(repo, 'rev-parse', 'HEAD').slice(0, 7);
+      expect(await service.status(repo, { includePullRequest: false })).toMatchObject({
+        head,
+        detached: false,
+      });
+      git(repo, 'checkout', '-q', '--detach');
+      const detached = await service.status(repo, { includePullRequest: false });
+      expect(detached).toMatchObject({ branch: '', detached: true, head });
+      expect(detached.upstream).toBeUndefined();
+    });
+
+    it('does not pass -- . when scopeToCwd is requested at the work tree root', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'changed\n');
+      const spawn = spyOn(HostProcessService.prototype, 'spawn');
+      try {
+        const scoped = await service.status(repo, { scopeToCwd: true, includePullRequest: false });
+        expect(scoped.entries).toEqual({ 'a.txt': 'modified' });
+        const statusCall = spawn.mock.calls.find(([, args]) => args[0] === 'status');
+        expect(statusCall?.[1]).not.toContain('--');
+      } finally {
+        spawn.mockRestore();
       }
     });
 
