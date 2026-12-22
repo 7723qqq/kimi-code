@@ -1150,6 +1150,48 @@ describe('useModelProviderState thinking on model selection', () => {
 
     expect(provider.resolveThinkingForPrompt('session-1', effortAppModel.id)).toBe('max');
   });
+
+  it('updates thinking once a target SSH host catalog finishes loading after a switch', async () => {
+    const hostBModel: AppModel = {
+      ...effortAppModel,
+      id: 'provider/remote-model',
+      model: 'remote-model',
+      supportEfforts: ['low', 'high'],
+      defaultEffort: 'high',
+    };
+    setKimiClientDeps({
+      api: () => ({
+        deviceApi: (hostId: string | undefined) => hostId === 'host-b'
+          ? {
+              listModels: async () => [hostBModel],
+              getConfig: async () => ({ defaultModel: hostBModel.id }),
+              listProviders: async () => [],
+            }
+          : undefined,
+      }) as never,
+      t: (key) => key,
+    });
+
+    try {
+      const state = createState({
+        activeSession: { id: 'session-2', model: hostBModel.id },
+        defaultModel: hostBModel.id,
+      });
+      modelsStore().setActiveHost('host-b');
+      state.thinkingBySession = { 'session-2': 'low' };
+      state.thinking = 'ultra';
+      createModelProvider(state);
+
+      await modelsStore().loadHostCatalog('host-b');
+      await nextTick();
+
+      expect(state.thinking).toBe('low');
+    } finally {
+      modelsStore().setActiveHost(undefined);
+      modelsStore().removeHosts(['host-b']);
+      resetKimiClientDeps();
+    }
+  });
 });
 
 describe('useModelProviderState provider refresh failures', () => {

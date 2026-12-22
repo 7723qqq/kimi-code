@@ -59,7 +59,7 @@ bun install
 - `bun run test` — 用 Bun 原生 `bun:test` 跑测试。**这是规范命令，也是 CI 使用的命令**（`.github/workflows/ci.yml`）。它会遍历每个包并在包内执行该包自己的池化 `bun test --parallel=N --timeout <n> --max-concurrency=1`；`--parallel` 隐含 `--isolate`，因此每个测试文件仍有独立的全局与模块注册表，各包 `bunfig.toml` 的 preload / ignore 仍然生效。`--isolate` 用于按文件复测：只跑某个包时，在该包内用 `bun test --isolate <路径>` 是范围最小的做法。
 - `bun run typecheck` — TypeScript 检查（注意：会先构建各包）。覆盖 `packages/*` 与 `desktop`、`kimi-code`、`vscode`、`vis/server`、`vis/web` 五个 app；**不覆盖** `docs/`（VitePress 内容）。
 - `bun run build:docs` — 构建用户文档。VitePress 遇到失效的内部链接会直接失败，因此改动 `docs/` 下任何内容后请运行它。
-- `bun run lint` — oxlint
+- `bun run lint` — oxlint 及仓库 lint 检查。所有检查都会跑完，最后列出失败的项
 - `bun run lint:fix` — oxlint 自动修复
 - `bun run build` — 构建全部包
 

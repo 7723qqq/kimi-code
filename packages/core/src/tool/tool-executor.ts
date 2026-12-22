@@ -13,6 +13,7 @@ import { ToolTimeoutError } from './types';
 import type {
   AfterExecuteHookContext,
   ExecutableTool,
+  ToolAbandonHandler,
   ToolAbortType,
   ToolAcknowledgement,
   ToolCall,
@@ -205,6 +206,7 @@ class CallControl<TContext> {
   private settledResult: ToolResult | undefined;
   private structured: Record<string, unknown> = {};
   private stopping: ((reason: unknown) => void) | undefined;
+  private abandonHandler: ToolAbandonHandler | undefined;
   private responseSettled = false;
   private stopped: { readonly reason: unknown } | undefined;
   private abandoned = false;
@@ -400,6 +402,9 @@ class CallControl<TContext> {
         ...this.view,
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
+        onAbandon: (handler) => {
+          if (!this.frozen) this.abandonHandler = handler;
+        },
         write: (text) => this.write(text),
         flush: () => this.flush(),
         set: (fields) => this.set(fields),
@@ -589,6 +594,10 @@ class CallControl<TContext> {
 
   write(text: string): number | undefined {
     if (text.length === 0 || this.frozen) return undefined;
+    return this.appendOutput(text);
+  }
+
+  private appendOutput(text: string): number | undefined {
     const log = this.outputLog();
     const offset = log.append(text);
     if (offset !== undefined && log.onAppend === undefined) this.emit({ type: 'output', offset, text });
@@ -639,8 +648,16 @@ class CallControl<TContext> {
         reason: this.closeError,
       }, 'tool event');
     } finally {
-      this.logUnsubscribe?.();
+      const unsubscribe = this.logUnsubscribe;
       this.logUnsubscribe = undefined;
+      try {
+        unsubscribe?.();
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.output_unsubscribe_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
     }
     return this.closeError ?? this.log.error();
   }
@@ -702,6 +719,7 @@ class CallControl<TContext> {
   seal(): void {
     this.responseSettled = true;
     this.stopping = undefined;
+    this.abandonHandler = undefined;
     this.detachAck = undefined;
     this.execution?.end();
   }
@@ -809,13 +827,26 @@ class CallControl<TContext> {
       ...this.logContext('tool.abandoned'),
       reason: stopReasonText(this.stopped.reason),
     }, 'tool event');
+    let resolvedValue = value;
+    if (resolvedValue === undefined && this.abandonHandler !== undefined) {
+      try {
+        const final = this.abandonHandler(this.stopped.reason);
+        resolvedValue = final?.result;
+        if (final?.appendOutput !== undefined) this.appendOutput(final.appendOutput);
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.abandon_handler_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
+    }
     const error = abortedError(this.call, this.currentPhase, 'abandoned', this.stopped.reason);
-    const measured = durationMs ?? value?.durationMs;
-    const result = value === undefined
+    const measured = durationMs ?? resolvedValue?.durationMs;
+    const result = resolvedValue === undefined
       ? { ...this.errorResult(error, [{ type: 'text', text: error.reason }]), ...durationPart(measured) }
       : {
           toolCallId: this.call.id,
-          content: value.content,
+          content: resolvedValue.content,
           outcome: { type: 'aborted', error } as ToolOutcome,
           ...durationPart(measured),
         };

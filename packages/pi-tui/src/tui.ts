@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 
 import { type AnimationClock, AnimationFrameScheduler } from "./animation-frame.ts";
 import { isKeyRelease, matchesKey } from "./keys.ts";
+import { isKeyPressOrPaste } from "./stdin-buffer.ts";
 import {
 	isOsc11BackgroundColorResponse,
 	parseOsc11BackgroundColor,
@@ -560,6 +561,7 @@ export interface TUI extends Component {
 	children: Component[];
 	terminal: Terminal;
 	onDebug?: () => void;
+	recoverTerminalFocus?: () => void;
 	readonly fullRedraws: number;
 	addChild(component: Component): void;
 	removeChild(component: Component): void;
@@ -626,6 +628,7 @@ export abstract class TuiBase extends Container implements TUI {
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	public onDebug?: () => void;
+	public recoverTerminalFocus?: () => void;
 	private suspendSignalHandler: (() => void) | undefined;
 	private readonly suspendSignalListener = (): void => this.suspendSignalHandler?.();
 	// From start() until stop(). Unlike `stopped`, false before the first start().
@@ -1377,6 +1380,8 @@ export abstract class TuiBase extends Container implements TUI {
 		if (this.consumeImageCapabilityResponse(data)) {
 			return;
 		}
+
+		if (this.recoverTerminalFocus && isKeyPressOrPaste(data)) this.recoverTerminalFocus();
 
 		if (this.inputListeners.size > 0) {
 			let current = data;

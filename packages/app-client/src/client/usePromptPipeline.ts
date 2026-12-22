@@ -1,6 +1,6 @@
 import { toRaw, type ComputedRef } from 'vue';
 import { isDaemonApiError, isSessionOccupiedError, WORKTREE_UNSUPPORTED_CODE } from '@moonshot-ai/app-core/api';
-import type { AppMessage, AppMessageContent, AppSession, AppWorkspace, AppWorktreeHeldPrompt, SessionWorktreeAction, SessionWorktreeRetryInput } from '@moonshot-ai/app-core/api';
+import type { AppMessage, AppMessageContent, AppSession, AppWorkspace, AppWorktreeHeldPrompt, AppWorktreeSetup, SessionWorktreeAction, SessionWorktreeRetryInput } from '@moonshot-ai/app-core/api';
 import { markSwarmPending, markThinkingPending, markTowerPending, skillIdentity, defaultSkillPath, isSessionWorktreeSettingUp, sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { offsetAttachmentLinkIndices } from '@moonshot-ai/app-composer/model';
@@ -45,6 +45,10 @@ const COMPACT_RETRY_DELAY_MS = 1000;
 const PROMPT_NOT_FOUND_CODE = 40402;
 const WORKSPACE_NOT_FOUND_CODE = 40410;
 const VALIDATION_FAILED_CODE = 40001;
+
+function sameSetup(a: AppWorktreeSetup | undefined, b: AppWorktreeSetup | undefined): boolean {
+  return a?.purpose === b?.purpose && a?.startedAt === b?.startedAt;
+}
 
 export interface PromptPipelineDeps {
   sideChat: UseSideChat;
@@ -239,27 +243,25 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
       : modelProvider.activateSkill(skillName, args, attachments, sid, opts);
   }
 
-  function applyWorktreeSession(session: AppSession): void {
-    sessionsStore().updateSession(session.id, (current) => ({
-      ...current,
-      cwd: session.cwd,
-      worktree: session.worktree,
-    }));
-    syncWorktreeHold(session.id);
-  }
-
   async function runSessionWorktreeAction(
     sid: string,
     action: SessionWorktreeAction,
     input?: SessionWorktreeRetryInput,
   ): Promise<boolean> {
     try {
+      const before = sessionOf(sid)?.worktree?.setup;
       const api = getKimiWebApi();
-      applyWorktreeSession(
-        await (input === undefined
-          ? api.sessionWorktreeAction(sid, action)
-          : api.sessionWorktreeAction(sid, action, input)),
-      );
+      const session = await (input === undefined
+        ? api.sessionWorktreeAction(sid, action)
+        : api.sessionWorktreeAction(sid, action, input));
+      const live = sessionOf(sid)?.worktree?.setup;
+      const reply = session.worktree?.setup;
+      const unchanged = sameSetup(before, live) && before?.status === live?.status;
+      const finishesLiveSetup = live?.status === 'running' && sameSetup(live, reply) && reply?.status !== 'running';
+      if (unchanged || finishesLiveSetup) {
+        sessionsStore().updateSession(sid, (current) => ({ ...current, cwd: session.cwd, worktree: session.worktree }));
+        syncWorktreeHold(sid);
+      }
       return true;
     } catch (error) {
       pushOperationFailure('sessionWorktree', error, { sessionId: sid });

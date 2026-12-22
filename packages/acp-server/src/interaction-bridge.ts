@@ -21,7 +21,7 @@ import type {
   QuestionAnswers,
   QuestionRequest,
   SessionApprovalRequest as ApprovalRequest,
-  SessionApprovalResponse as ApprovalResponse,
+  SessionApprovalResult as ApprovalResult,
 } from '@moonshot-ai/agent-core-v2';
 import type { IDisposable, SessionHandle } from '@moonshot-ai/klient';
 
@@ -188,7 +188,7 @@ export class AcpInteractionBridge {
       });
       const fallback: unknown =
         interaction.kind === 'approval'
-          ? ({ decision: 'rejected' } satisfies ApprovalResponse)
+          ? ({ decision: 'error', error: 'request_failed' } satisfies ApprovalResult)
           : null;
       await respond(fallback).then(
         () => {
@@ -213,7 +213,7 @@ export class AcpInteractionBridge {
    * RPC failure resolves with `decision: 'rejected'` — rejecting on failure is
    * strictly safer than approving when the client cannot confirm intent.
    */
-  private async handleApproval(req: ApprovalRequest): Promise<ApprovalResponse> {
+  private async handleApproval(req: ApprovalRequest): Promise<ApprovalResult> {
     const toolCall = buildPermissionToolCallUpdate(req);
     const options = approvalRequestToPermissionOptions(req);
     try {
@@ -222,19 +222,24 @@ export class AcpInteractionBridge {
         options: [...options],
         toolCall,
       });
-      return attachSelectedLabel(
-        response,
-        permissionResponseToApprovalResponse(req, response),
-        options,
-      );
+      const result = permissionResponseToApprovalResponse(req, response);
+      if (result.decision === 'error') {
+        log.warn('acp: unrecognized approval option', {
+          sessionId: this.sessionId,
+          toolCallId: req.toolCallId,
+          toolName: req.toolName,
+        });
+        return result;
+      }
+      return attachSelectedLabel(response, result, options);
     } catch (error) {
-      log.warn('acp: requestPermission failed; rejecting', {
+      log.warn('acp: approval request failed', {
         sessionId: this.sessionId,
         toolCallId: req.toolCallId,
         toolName: req.toolName,
         error: error instanceof Error ? error.message : String(error),
       });
-      return { decision: 'rejected' };
+      return { decision: 'error', error: 'request_failed' };
     }
   }
 

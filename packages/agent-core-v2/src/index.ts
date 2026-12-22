@@ -683,6 +683,7 @@ export {
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
+  type ApprovalResult as SessionApprovalResult,
 } from '#/features/interaction/approval';
 export * from '#/features/interaction/tools/ask-user-question/ask-user-question';
 import '#/features/interaction/interactionFeature';

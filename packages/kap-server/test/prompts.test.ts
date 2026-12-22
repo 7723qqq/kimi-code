@@ -52,6 +52,7 @@ import { environmentBindingKey } from '@moonshot-ai/agent-core-v2/agent/environm
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 
 import { projectPromptSnapshot, watchPromptSettlements } from '../src/routes/prompts';
+import { ErrorCode } from '../src/protocol/error-codes';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -2629,5 +2630,38 @@ describe('server-v2 /api/v1 prompts', () => {
       ?.accessor.get(IAgentToolPolicyService);
     expect(toolPolicy?.isToolActive('Bash')).toBe(false);
     expect(toolPolicy?.isToolActive('Read')).toBe(true);
+  });
+
+  it('accepts a prompt body larger than the default 1 MiB request limit', async () => {
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    await setSessionModel(id, 'stub');
+
+    const submitted = await call<{ prompt_id: string }>('POST', `/api/v1/sessions/${id}/prompts`, {
+      prompt_id: 'large-body',
+      content: [{ type: 'text', text: '长文本'.repeat(250_000) }],
+    });
+
+    expect(submitted.body.code).toBe(0);
+    expect(submitted.body.data.prompt_id).toBe('large-body');
+  });
+
+  it.each([
+    ['a declared Content-Length', (body: string) => body],
+    ['a chunked upload', (body: string) => new Blob([body]).stream()],
+  ])('answers an oversized prompt sent with %s with a readable error instead of a reset', async (_label, toBody) => {
+    const id = await createSession(home as string);
+    const body = JSON.stringify({ content: [{ type: 'text', text: '长'.repeat(3 * 1024 * 1024) }] });
+
+    const res = await fetch(`${base}/api/v1/sessions/${id}/prompts`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: toBody(body),
+      duplex: 'half',
+    } as never);
+    const envelope = (await res.json()) as Envelope<null>;
+
+    expect(envelope.code).toBe(ErrorCode.REQUEST_BODY_TOO_LARGE);
+    expect(envelope.details as unknown).toEqual({ limit_bytes: 8 * 1024 * 1024 });
   });
 });

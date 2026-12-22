@@ -8,6 +8,7 @@ import {
   assertLedgerClosure,
   assertLedgerOpenVerdict,
   classifyCommitFiles,
+  classifyVitestProbeResult,
   closureRowsToCheck,
   escapeTestNamePattern,
   isExecutableProbe,
@@ -166,9 +167,51 @@ test('a test name with regex metacharacters runs as a literal', () => {
   expect(runnerOutcomes.escaped.ok).toBe(true);
 });
 
-test('a Vitest-only suite is a skipped outcome, not a failure', () => {
+test('a Vitest-only suite runs under Vitest and reports a real pass', () => {
   expect(runnerOutcomes.vitest.ok).toBe(true);
-  expect(runnerOutcomes.vitest.skipped).toBe(true);
+  expect(runnerOutcomes.vitest.skipped).toBeUndefined();
+  expect(runnerOutcomes.vitest.detail).toContain('pass');
+});
+
+test('Vitest probe classification rejects skipped-only runs and wrong names even when Vitest exits 0', () => {
+  const name = 'wraps long lines instead of scrolling horizontally';
+  const passOut = [
+    `  \u2713 test/pastedTextDialog.test.ts > PastedTextDialog > ${name} 68ms`,
+    '      Tests  1 passed | 3 skipped (4)',
+  ].join('\n');
+  expect(classifyVitestProbeResult(0, passOut, name)).toEqual({
+    ok: true,
+    detail: '1 pass (vitest)',
+  });
+
+  const wrongNameOut = [
+    '  \u2193 test/pastedTextDialog.test.ts > PastedTextDialog > other test',
+    '      Tests  4 skipped (4)',
+  ].join('\n');
+  const wrongName = classifyVitestProbeResult(0, wrongNameOut, 'zzz nonexistent probe name');
+  expect(wrongName.ok).toBe(false);
+  expect(wrongName.detail).toContain('test name never ran under vitest');
+
+  const failOut = [
+    `  \u00d7 test/pastedTextDialog.test.ts > PastedTextDialog > ${name} 12ms`,
+    ' FAIL  test/pastedTextDialog.test.ts > PastedTextDialog > ' + name,
+    '      Tests  1 failed (1)',
+  ].join('\n');
+  const failed = classifyVitestProbeResult(1, failOut, name);
+  expect(failed.ok).toBe(false);
+  expect(failed.suiteLoadFailed).toBeUndefined();
+  expect(failed.detail).toContain('test failed under vitest');
+
+  const loadFailOut = [
+    ' FAIL  test/pastedTextDialog.test.ts [ test/pastedTextDialog.test.ts ]',
+    "Error: Cannot find module '/@fs/C:/x/app-i18n/src/index.ts'",
+    '      Tests  no tests',
+  ].join('\n');
+  expect(classifyVitestProbeResult(1, loadFailOut, name)).toEqual({
+    ok: false,
+    suiteLoadFailed: true,
+    detail: 'suite failed to load under vitest',
+  });
 });
 
 test('a bunfig-excluded bun:test that runs and fails is not a skip', () => {

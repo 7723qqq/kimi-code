@@ -577,11 +577,48 @@ export function buildApprovalBlock(a: AppApprovalRequest): ApprovalBlock {
     };
   }
 
-  if (kind === 'invocation' || kind === 'agent_call' || kind === 'skill_call') {
+  if (kind === 'skill_call') {
+    const name = typeof d['skill_name'] === 'string' && d['skill_name'].length > 0
+      ? d['skill_name']
+      : typeof d['name'] === 'string' && d['name'].length > 0
+        ? d['name']
+        : a.toolName;
+    const description = typeof d['args'] === 'string'
+      ? d['args']
+      : typeof d['description'] === 'string'
+        ? d['description']
+        : undefined;
+    return { kind: 'invocation', target: 'skill', name, description };
+  }
+
+  if (kind === 'agent_call') {
+    const name = typeof d['agent_name'] === 'string' && d['agent_name'].length > 0
+      ? d['agent_name']
+      : typeof d['name'] === 'string' && d['name'].length > 0
+        ? d['name']
+        : a.toolName;
+    const description = typeof d['prompt'] === 'string'
+      ? d['prompt']
+      : typeof d['description'] === 'string'
+        ? d['description']
+        : undefined;
+    return { kind: 'invocation', target: 'agent', name, description };
+  }
+
+  if (kind === 'goal_start') {
+    const objective = typeof d['objective'] === 'string' ? d['objective'] : '';
+    const completionCriterion = typeof d['completionCriterion'] === 'string'
+      ? d['completionCriterion']
+      : undefined;
+    return { kind: 'goal', objective, completionCriterion };
+  }
+
+  if (kind === 'invocation') {
+    const target = d['kind'] === 'agent' ? 'agent' : 'skill';
     return {
       kind: 'invocation',
-      kind2: typeof d['kind'] === 'string' ? d['kind'] : kind,
-      name: typeof d['name'] === 'string' ? d['name'] : a.toolName,
+      target,
+      name: typeof d['name'] === 'string' && d['name'].length > 0 ? d['name'] : a.toolName,
       description: typeof d['description'] === 'string' ? d['description'] : undefined,
     };
   }

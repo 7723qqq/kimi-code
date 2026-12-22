@@ -123,19 +123,29 @@ export function subscribeLegacyTurnEvents(
     });
   };
 
-  const emitStart = (envelope: CoreLoopEvent, turnId: number, message?: UserMessage): void => {
+  const emitStart = (
+    envelope: CoreLoopEvent,
+    turnId: number,
+    message?: UserMessage,
+    trigger?: TurnTrigger,
+  ): void => {
     activeTurnId = turnId;
     lastStep = undefined;
     const started = coreTurnStart(turnId, message);
     const promptAttachments = message === undefined
       ? undefined
       : turnPromptAttachments(message.content, started.origin);
+    const normalizedTrigger = trigger === undefined
+      ? undefined
+      : trigger === 'notify' || trigger === 'continue' ? trigger : 'normal';
     options.onEvent({
       type: 'turn.started',
       time: envelope.time,
       agentId,
       ...started,
       ...(promptAttachments === undefined ? {} : { promptAttachments }),
+      ...(normalizedTrigger === undefined ? {} : { trigger: normalizedTrigger }),
+      ...(message !== undefined && message.content.length === 0 ? { messageEmpty: true } : {}),
     });
   };
 
@@ -176,7 +186,7 @@ export function subscribeLegacyTurnEvents(
         turnTrigger = event.trigger;
         if (event.promptOnly !== true || activeTurnId === event.turnId) return;
         emitPrompt(envelope, event.turnId, event.trigger, event.message);
-        emitStart(envelope, event.turnId, event.message);
+        emitStart(envelope, event.turnId, event.message, event.trigger);
         return;
       }
       case 'turn.resumed': {
@@ -213,7 +223,7 @@ export function subscribeLegacyTurnEvents(
           const trigger = turnTrigger ?? 'continue';
           emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
           const message = trigger === 'continue' ? options.fallbackMessage?.() : turnMessage;
-          emitStart(envelope, event.turnId, message);
+          emitStart(envelope, event.turnId, message, trigger);
         }
         if (activeTurnId !== event.turnId) return;
         stepIds.set(event.step, event.stepId);

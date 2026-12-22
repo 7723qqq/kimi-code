@@ -9,6 +9,8 @@ import {
 } from '@moonshot-ai/core/llm/response';
 import { v4 as randomUUID } from 'uuid';
 
+import { headerValue } from '@moonshot-ai/core/llm/endpoint';
+import { isMarkup, summarizeErrorBody } from '@moonshot-ai/core/llm/protocol/errors';
 import { parseRetryAfterMs, requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
 import type { DecodeSink, Decoder } from '@moonshot-ai/core/llm/protocol/protocol';
 import {
@@ -215,6 +217,10 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const status = body?.error?.status;
     const statusCode = source === 'stream' ? undefined : error.status;
     const capturedHeaders = capturedForError;
+    const displayMessage =
+      source !== 'stream' && isMarkup(message) && isUnparsedResponse(capturedHeaders)
+        ? summarizeErrorBody(message)
+        : message;
     const bodyRequestId =
       typeof body?.error?.requestId === 'string' && body.error.requestId.length > 0
         ? body.error.requestId
@@ -228,7 +234,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
       return {
         kind: 'rate_limit',
-        message,
+        message: displayMessage,
         statusCode,
         requestId,
         retryAfterMs,
@@ -239,7 +245,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     if (code === 529 || status === 'OVERLOADED') {
       return {
         kind: 'overloaded',
-        message,
+        message: displayMessage,
         statusCode,
         requestId,
         retryAfterMs,
@@ -258,7 +264,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         headers,
       });
     }
-    return toLlmStatusErrorMessage({
+    const decoded = toLlmStatusErrorMessage({
       statusCode: error.status,
       message,
       retryable: isTransientHttpStatus(error.status),
@@ -266,6 +272,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       requestId,
       headers,
     });
+    return { ...decoded, message: displayMessage };
   }
   if (error instanceof Error) {
     const msg = sanitizeTransportErrorMessage(error.message);
@@ -302,6 +309,13 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return { kind: 'provider', message: `GoogleGenAI error: ${msg}`, retryable: true };
   }
   return { kind: 'unknown', message: `GoogleGenAI error: ${String(error)}`, retryable: false };
+}
+
+function isUnparsedResponse(headers: Record<string, string> | undefined): boolean {
+  return (
+    headers !== undefined &&
+    headerValue(headers, 'content-type')?.includes('application/json') !== true
+  );
 }
 
 function parseGoogleGenAIErrorBody(message: string): GoogleGenAIErrorBody | undefined {

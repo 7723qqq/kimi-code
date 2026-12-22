@@ -38,6 +38,10 @@ export const turnStartedEventSchema = z.object({
   prompt: z.string().optional(),
   /** The prompt record id when the turn was opened by a prompt submission. */
   promptId: z.string().optional(),
+  /** Why the engine started the turn. */
+  trigger: z.enum(['normal', 'notify', 'continue']).optional(),
+  /** True when the turn's triggering message exists but carries no content parts. */
+  messageEmpty: z.boolean().optional(),
 });
 
 export const turnEndedEventSchema = z.object({

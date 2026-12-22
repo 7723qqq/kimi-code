@@ -22,6 +22,7 @@ export {
   openTestAgent,
   permissionModeServices,
   permissionRulesServices,
+  realHostServices,
   sessionService,
   sessionServices,
   skillServices,

@@ -1,4 +1,4 @@
-import { join } from 'pathe';
+import { join, normalize } from 'pathe';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { LifecycleScope } from '#/app/scopes';
@@ -16,7 +16,7 @@ import type {
   GitStatusOptions,
 } from './git';
 import { IGitService, READ_ONLY_GIT_ENV } from './git';
-import { countTextLines, parseNumstat, parsePorcelain, parsePullRequest } from './gitParsers';
+import { countTextLines, parseHeadBranch, parseNumstat, parsePorcelain, parsePullRequest } from './gitParsers';
 import { findGitWorkTree, type GitWorkTree } from './workTree';
 
 const DIFF_MAX_BYTES = 1_048_576;
@@ -37,6 +37,7 @@ export class GitService implements IGitService {
     string,
     { branch: string; value: FsPullRequestLookup; fetchedAt: number }
   >();
+  private readonly runningCommands = new Map<string, Promise<RunResult>>();
 
   constructor(
     @IEnvironmentService private readonly resolver: EnvironmentResolver,
@@ -45,16 +46,9 @@ export class GitService implements IGitService {
   ) {}
 
   async status(cwd: string, options: GitStatusOptions = {}): Promise<FsGitStatusResponse> {
-    const inside = await this.runCommand('git', ['rev-parse', '--is-inside-work-tree'], cwd);
-    if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
-      throw this.gitUnavailable(
-        cwd,
-        inside.stderr.trim() || `git rev-parse exit ${inside.exitCode}`,
-      );
-    }
-
+    const scopeToCwd = options.scopeToCwd === true && !(await this.isWorkTreeRoot(cwd));
     let pathPrefix = '';
-    if (options.scopeToCwd === true) {
+    if (scopeToCwd) {
       const prefix = await this.runCommand('git', ['rev-parse', '--show-prefix'], cwd);
       if (prefix.exitCode !== 0) {
         throw this.gitUnavailable(
@@ -64,24 +58,21 @@ export class GitService implements IGitService {
       }
       pathPrefix = prefix.stdout.replace(/\r?\n$/, '');
     }
-    const statusArgs = ['status', '--porcelain=v1', '--branch', '-z'];
-    if (options.scopeToCwd === true) statusArgs.push('--', '.');
+    const statusArgs = ['status', '--porcelain=v2', '--branch', '-z'];
+    if (scopeToCwd) statusArgs.push('--', '.');
     const porc = await this.runCommand('git', statusArgs, cwd);
     if (porc.exitCode !== 0) {
       throw this.gitUnavailable(cwd, porc.stderr.trim() || `git status exit ${porc.exitCode}`);
     }
 
     const result = parsePorcelain(porc.stdout, options.pathFilter, pathPrefix);
-
-    const head = await this.runCommand('git', ['rev-parse', '--short', 'HEAD'], cwd);
-    const hasHead = head.exitCode === 0;
-    if (hasHead) result.head = head.stdout.trim();
+    const hasHead = result.head !== undefined;
 
     const records = porc.stdout.split('\0');
-    const dirty = records.some((record) => record.length > 0 && !record.startsWith('## '));
+    const dirty = records.some((record) => record.length > 0 && !record.startsWith('# '));
     if (dirty) {
       const paths = options.pathFilter === undefined ? [] : [...options.pathFilter].toSorted();
-      const scope = paths.length > 0 ? paths : options.scopeToCwd === true ? ['.'] : [];
+      const scope = paths.length > 0 ? paths : scopeToCwd ? ['.'] : [];
       const failures: string[] = [];
       if (hasHead) {
         const numstat = await this.runCommand(
@@ -97,7 +88,7 @@ export class GitService implements IGitService {
           failures.push(commandFailure('git diff --numstat', numstat));
         }
       }
-      if (options.includeUntracked === true && records.some((record) => record.startsWith('?? '))) {
+      if (options.includeUntracked === true && records.some((record) => record.startsWith('? '))) {
         const untracked = await this.untrackedAdditions(cwd, scope);
         if (untracked.failure === undefined) result.additions += untracked.additions;
         else failures.push(untracked.failure);
@@ -151,26 +142,25 @@ export class GitService implements IGitService {
     return { additions };
   }
 
+  async currentBranch(cwd: string): Promise<string | null> {
+    const directory = await this.fs.stat(cwd).catch(() => undefined);
+    if (directory?.isDirectory !== true) return null;
+    const resolved = await this.fs.realpath(cwd).catch(() => undefined);
+    if (resolved === undefined) return null;
+    const workTree = await findGitWorkTree(this.fs, resolved);
+    if (workTree === null) return null;
+    const head = await this.fs.readText(join(workTree.controlDirPath, 'HEAD')).catch(() => undefined);
+    return head === undefined ? null : parseHeadBranch(head);
+  }
+
   async pullRequest(cwd: string): Promise<FsPullRequest | null> {
     return (await this.pullRequestLookup(cwd)).pullRequest;
   }
 
   async pullRequestLookup(cwd: string): Promise<FsPullRequestLookup> {
-    const inside = await this.runCommand('git', ['rev-parse', '--is-inside-work-tree'], cwd);
-    if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
-      throw this.gitUnavailable(
-        cwd,
-        inside.stderr.trim() || `git rev-parse exit ${inside.exitCode}`,
-      );
-    }
-    const head = await this.runCommand('git', ['symbolic-ref', '--short', '-q', 'HEAD'], cwd);
-    if (head.exitCode !== 0 && head.exitCode !== 1) {
-      throw this.gitUnavailable(
-        cwd,
-        head.stderr.trim() || `git symbolic-ref exit ${head.exitCode}`,
-      );
-    }
-    return this.readPullRequest(cwd, head.stdout.trim());
+    const branch = await this.currentBranch(cwd);
+    if (branch === null) throw this.gitUnavailable(cwd, 'not a git work tree');
+    return this.readPullRequest(cwd, branch);
   }
 
   async diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse> {
@@ -242,6 +232,10 @@ export class GitService implements IGitService {
     return findGitWorkTree(this.fs, cwd);
   }
 
+  private async isWorkTreeRoot(cwd: string): Promise<boolean> {
+    return (await findGitWorkTree(this.fs, cwd))?.root === normalize(cwd);
+  }
+
   private async readPullRequest(cwd: string, branch: string): Promise<FsPullRequestLookup> {
     if (branch === '') return { pullRequest: null, status: 'none' };
     const cached = this.pullRequestCache.get(cwd);
@@ -257,6 +251,7 @@ export class GitService implements IGitService {
     const res = await this.runCommand('gh', ['pr', 'view', '--json', 'number,url,state,isDraft'], cwd, {
       env: { GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' },
       timeoutMs: PR_SPAWN_TIMEOUT_MS,
+      shareKey: branch,
     });
     const value = classifyPullRequestLookup(res);
     this.pullRequestCache.delete(cwd);
@@ -269,11 +264,34 @@ export class GitService implements IGitService {
     return value;
   }
 
-  private async runCommand(
+  private runCommand(
     cmd: string,
     args: readonly string[],
     cwd: string,
     options: RunOptions = {},
+  ): Promise<RunResult> {
+    const key = JSON.stringify([
+      cmd,
+      args,
+      cwd,
+      options.env ?? null,
+      options.timeoutMs ?? null,
+      options.shareKey ?? null,
+    ]);
+    const running = this.runningCommands.get(key);
+    if (running !== undefined) return running;
+    const started = this.executeCommand(cmd, args, cwd, options).finally(() => {
+      this.runningCommands.delete(key);
+    });
+    this.runningCommands.set(key, started);
+    return started;
+  }
+
+  private async executeCommand(
+    cmd: string,
+    args: readonly string[],
+    cwd: string,
+    options: RunOptions,
   ): Promise<RunResult> {
     const program = this.environmentId === LOCAL_ENVIRONMENT_ID ? localProgramPath(cmd, cwd) : cmd;
     if (program === undefined) {
@@ -390,6 +408,7 @@ function classifyPullRequestLookup(result: RunResult): FsPullRequestLookup {
 interface RunOptions {
   readonly timeoutMs?: number;
   readonly env?: Record<string, string>;
+  readonly shareKey?: string;
 }
 
 function localProgramPath(cmd: string, cwd: string): string | undefined {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
 
 import type { TUI } from '@moonshot-ai/pi-tui';
 
@@ -159,6 +159,33 @@ describe('ClipboardImageHintController', () => {
     expect(clipboardHasImage).toHaveBeenCalledTimes(2);
     expect(footer.getTransientHint()).toBeNull();
 
+    controller.stop();
+  });
+
+  it.each([
+    { event: 'another recovery', delay: 1000, checksBefore: 1, checksAfter: 1 },
+    { event: 'FocusIn', delay: 16, checksBefore: 0, checksAfter: 1 },
+    { event: 'FocusIn', delay: 1060, checksBefore: 1, checksAfter: 2 },
+  ])('shows one image hint when $event follows keyboard recovery by $delay ms', async ({ event, delay, checksBefore, checksAfter }) => {
+    const footer = createFakeFooter();
+    const showHint = spyOn(footer, 'setTransientHint');
+    const ui = createFakeTUI();
+    const controller = createController({ ui, footer, getModelSupportsImage: () => true, requestRender: mock() });
+    controller.start();
+    await primeEmptyBaseline(ui);
+    clipboardHasImageMock.mockClear().mockResolvedValue(true);
+
+    ui.emitInput(TERMINAL_FOCUS_OUT);
+    controller.recoverTerminalFocus();
+    await advance(delay);
+    expect(clipboardHasImage).toHaveBeenCalledTimes(checksBefore);
+    if (event === 'FocusIn') ui.emitInput(TERMINAL_FOCUS_IN);
+    else controller.recoverTerminalFocus();
+    await advance(1000);
+
+    expect(showHint).toHaveBeenCalledTimes(1);
+    expect(showHint).toHaveBeenCalledWith(expect.stringContaining('Image in clipboard'));
+    expect(clipboardHasImage).toHaveBeenCalledTimes(checksAfter);
     controller.stop();
   });
 

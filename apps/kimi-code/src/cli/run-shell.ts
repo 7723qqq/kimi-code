@@ -9,6 +9,7 @@ import {
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
 
+import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '#/constant/app';
 import { setLocale, t } from '#/i18n';
 import { detectPendingMigration, resolveLegacySourceHome, sameLegacyPath } from '#/migration/index';
@@ -345,6 +346,13 @@ export async function runShell(
       // terminal to the foreground server instead of exiting. The task runs
       // until the server stops (Ctrl+C), then this process exits.
       await tui.exitForegroundTask(exitCode);
+      return;
+    }
+    if (process.platform === 'win32' && exitCode === 0) {
+      process.exitCode = exitCode;
+      await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode, {
+        drainTimeoutMs: CLI_SHUTDOWN_TIMEOUT_MS,
+      });
       return;
     }
     process.exit(exitCode);

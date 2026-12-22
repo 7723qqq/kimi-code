@@ -26,6 +26,7 @@ export * from './cacheHint';
 export * from './formatZonedDateTime';
 export * from './gitStatusSummary';
 export * from './hostDisplay';
+export * from './imageObjectUrls';
 export * from './isAbsoluteLocalPath';
 export * from './log';
 export * from './managedWorkspace';

@@ -1,8 +1,14 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'bun:test';
+import {
+  CoreLoopEvent,
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IEventBus,
+} from '@moonshot-ai/agent-core-v2';
 import {
   createFixtureContext,
   homeFixtures,
@@ -12,7 +18,7 @@ import {
   type ModelFixtures,
 } from '@moonshot-ai/testkit/bun';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan } from '@moonshot-ai/testkit/model';
 
 import { retryingToSessionUpdate } from '../src/events-map';
 import { AcpSession } from '../src/session';
@@ -90,6 +96,25 @@ function agentText(client: TestClient, sessionId: string): string {
     .join('');
 }
 
+function updatesOf(client: TestClient, sessionId: string, kind: string): Array<{
+  readonly sessionUpdate: string;
+  readonly status?: string;
+  readonly rawOutput?: string;
+}> {
+  return client
+    .sessionUpdates()
+    .map(
+      (message) =>
+        message.params as {
+          sessionId: string;
+          update: { sessionUpdate: string; status?: string; rawOutput?: string };
+        },
+    )
+    .filter((params) => params.sessionId === sessionId)
+    .map((params) => params.update)
+    .filter((update) => update.sessionUpdate === kind);
+}
+
 describe('how session/prompt answers a turn that ended', () => {
   test('answers with the error when a model request fails, and takes the next prompt', async ({ model, testHome }) => {
     model.script(
@@ -149,6 +174,172 @@ describe('how session/prompt answers a turn that ended', () => {
     });
   });
 });
+
+describe('when the editor cannot return a permission decision', () => {
+  const ended = { result: { stopReason: 'end_turn' } };
+  const failures = [
+    { name: 'RPC error', answer: () => { throw new Error('private client detail'); } },
+    { name: 'unknown option', answer: () => ({ outcome: { outcome: 'selected', optionId: 'private-option' } }) },
+  ];
+
+  for (const { name, answer } of failures) {
+    test(`${name} leaves the file untouched and asks again on the next attempt`, async ({ model, testHome }) => {
+      const file = { path: 'notes.txt', content: 'Reviewed.' };
+      const path = join(testHome.workspace, file.path);
+      model.script(write(file), say('Checking.'));
+      await inAcpSession({ model, testHome }, { defaultPermissionMode: 'manual' }, async (client, sessionId) => {
+        let permissionCalls = 0;
+        client.onRequest('session/request_permission', () => {
+          permissionCalls += 1;
+          return answer();
+        });
+        expect(await promptAnswer(client, sessionId, 'Write the notes.')).toEqual(ended);
+        expect(permissionCalls).toBe(1);
+        await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+        const result = model.requests('main')[1]!.texts('tool').at(-1)!;
+        expect(result).toContain('approval failed');
+        expect(result).not.toMatch(/user rejected|private/);
+        expect(updatesOf(client, sessionId, 'tool_call_update')).toContainEqual(
+          expect.objectContaining({ status: 'failed', rawOutput: expect.stringContaining('approval failed') }),
+        );
+        model.script(write(file), say('Finished.'));
+        let approveCalls = 0;
+        client.onRequest('session/request_permission', () => {
+          approveCalls += 1;
+          return { outcome: { outcome: 'selected', optionId: 'approve_once' } };
+        });
+        expect(await promptAnswer(client, sessionId, 'Try again.')).toEqual(ended);
+        expect(approveCalls).toBe(1);
+        expect(await readFile(path, 'utf8')).toBe(file.content);
+        expect(model.requests('main')).toHaveLength(4);
+        expect(model.requests('main')[2]!.texts('tool')).toContain(result);
+      });
+    });
+
+    test(`${name} ends plan review without reporting a rejection or leaving Plan mode`, async ({ model, testHome }) => {
+      model.script(writePlan('# Check fares\n- Compare ticket prices'), exitPlanMode(), say('Still planning.'));
+      model.lane('subagent').script(
+        say(JSON.stringify({ ok: true, summary: 'Ready.', findings: [], checked: ['plan draft'] })),
+      );
+      await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+        await client.send('session/set_mode', { sessionId, modeId: 'plan' });
+        client.onRequest('session/request_permission', answer);
+        expect(await promptAnswer(client, sessionId, 'Plan the fare check.')).toEqual(ended);
+        expect(model.requests('main')).toHaveLength(2);
+        expect(await promptAnswer(client, sessionId, 'What happened?')).toEqual(ended);
+        const followUp = model.requests('main')[2]!;
+        expect(followUp.texts('tool').at(-1)).toContain('Plan approval failed. Plan mode remains active.');
+        expect(followUp.remindersSinceReply.join(' ')).toContain('Plan mode is active');
+      });
+    });
+  }
+});
+
+test('delivers each goal outcome once to its own session after both prompts end', async ({ model, testHome }) => {
+  const summary = 'The draft and the signed copy agree.';
+  const blocker = 'Which of the two conflicting dates should I use?';
+  model.script(
+    createGoal('Check the signed copy.'), updateGoal('complete'), held('summary', say(summary)),
+    createGoal('Publish on two incompatible dates.'), updateGoal('blocked'), held('blocker', say(blocker)),
+  );
+  model.lane('subagent').script(
+    say(JSON.stringify({ ok: true, reason: 'The signed copies match.' })),
+    say(JSON.stringify({ ok: false, impossible: true, reason: blocker })),
+  );
+  await inAcpSession({ model, testHome }, {}, async (client, first) => {
+    const { sessionId: second } = await client.send('session/new', {
+      cwd: testHome.workspace, mcpServers: [],
+    }) as { sessionId: string };
+    expect(second).not.toBe(first);
+    client.onRequest('session/request_permission', () => ({
+      outcome: { outcome: 'selected', optionId: 'approve_once' },
+    }));
+
+    const ended = { result: { stopReason: 'end_turn' } };
+    const firstPrompt = promptAnswer(client, first, 'Set a goal to check the signed copy.');
+    await model.hold('summary').reached();
+    model.expectCacheBreak('second ACP session starts its own conversation');
+    const secondPrompt = promptAnswer(client, second, 'Set a goal to resolve the publication date.');
+    await model.hold('blocker').reached();
+
+    const replies = () => [agentText(client, first), agentText(client, second)];
+    const usage = () =>
+      [first, second].map(
+        (id) =>
+          client
+            .sessionUpdates()
+            .map(({ params }) => params as SessionNotification)
+            .filter((params) => params.sessionId === id)
+            .filter((params) => params.update.sessionUpdate === 'usage_update').length,
+      );
+    expect(replies()).toEqual(['', '']);
+    model.hold('blocker').release();
+    expect(await secondPrompt).toEqual(ended);
+    await poll(() => {
+      expect(replies()).toEqual(['', blocker]);
+    });
+    model.hold('summary').release();
+    expect(await firstPrompt).toEqual(ended);
+    await poll(() => {
+      expect(replies()).toEqual([summary, blocker]);
+      expect(usage()).toEqual([1, 1]);
+    });
+
+    model.script(say('No differences.'), say('I will use Friday.'));
+    model.expectCacheBreak('first ACP session continues its own conversation');
+    expect(await promptAnswer(client, first, 'Any differences?')).toEqual(ended);
+    model.expectCacheBreak('second ACP session continues its own conversation');
+    expect(await promptAnswer(client, second, 'Use Friday.')).toEqual(ended);
+    await poll(() => {
+      expect(usage()).toEqual([2, 2]);
+    });
+    expect(replies()).toEqual([summary + 'No differences.', blocker + 'I will use Friday.']);
+    const followUps = model.requests('main').slice(-2);
+    expect(followUps.map((request) => request.texts('assistant').filter(Boolean))).toEqual([[summary], [blocker]]);
+  });
+}, 30_000);
+
+test('streams a notification turn with no new input after the editor prompt ends', async ({ model, testHome }) => {
+  model.script(say('First answer.'), say('Fresh answer.'));
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    expect(await promptAnswer(client, sessionId, 'Hello.')).toEqual({ result: { stopReason: 'end_turn' } });
+    const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
+    const bus = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
+    const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
+    const turnId = 42;
+    emit({ type: 'turn.started', turnId, trigger: 'notify', message: { role: 'user', content: [] } });
+    emit({ type: 'step.started', turnId, step: 1, stepId: 'notify-step' });
+    emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Goal finished.' } });
+    emit({ type: 'turn.ended', turnId, outcome: { type: 'done', cause: { by: 'loop', reason: 'stop_turn' } } });
+    await poll(() => {
+      expect(agentText(client, sessionId)).toBe('First answer.Goal finished.');
+      const usage = client
+        .sessionUpdates()
+        .map(({ params }) => params as SessionNotification)
+        .filter((params) => params.sessionId === sessionId)
+        .filter((params) => params.update.sessionUpdate === 'usage_update').length;
+      expect(usage).toBe(2);
+    });
+    expect(await promptAnswer(client, sessionId, 'Ready?')).toEqual({ result: { stopReason: 'end_turn' } });
+    expect(agentText(client, sessionId)).toBe('First answer.Goal finished.Fresh answer.');
+  });
+}, 30_000);
+
+test('drops late output and accepts a new prompt when a notification is aborted before its first step', async ({ model, testHome }) => {
+  model.script(say('Fresh answer.'));
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    const live = getLiveSessionById(client.server.core.accessor, sessionId)!;
+    const bus = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
+    const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
+    const turnId = 42;
+    emit({ type: 'turn.started', turnId, trigger: 'notify', message: { role: 'user', content: [] } });
+    emit({ type: 'turn.ended', turnId, outcome: { type: 'aborted' } });
+    emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Stale reply.' } });
+
+    expect(await promptAnswer(client, sessionId, 'Ready?')).toEqual({ result: { stopReason: 'end_turn' } });
+    expect(agentText(client, sessionId)).toBe('Fresh answer.');
+  });
+}, 30_000);
 
 test('streams a background task notification between editor prompts', async ({ model, testHome }) => {
   const started = 'Started the count in the background.';

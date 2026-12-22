@@ -349,6 +349,16 @@ describe('StdioMcpClient', () => {
     }
   }, 15000);
 
+  it('lists the tools from every page', async () => {
+    const client = createClient({ transport: 'stdio', ...mockStdioServer({ toolsPerPage: 1 }) });
+    try {
+      await client.connect();
+      expect((await client.listTools()).map((tool) => tool.name)).toEqual(['echo', 'boom', 'read_env', 'whoami']);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('connects, lists tools, and round-trips a text result', async () => {
     const client = createClient({
       transport: 'stdio',

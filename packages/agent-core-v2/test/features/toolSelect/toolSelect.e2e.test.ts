@@ -289,16 +289,15 @@ describe('progressive tool disclosure end-to-end', () => {
         ),
       ).toEqual([]);
     }
-    expect(historyText(ctx.llmCalls[3]!.history)).toContain('has an updated description');
-    expect(historyText(ctx.llmCalls[3]!.history)).toContain(`${inlineName} updated desc`);
-    expect(historyText(ctx.llmCalls[3]!.history)).not.toContain('not applied in this session');
+    expect(historyText(ctx.llmCalls[3]!.history)).not.toContain('has an updated description');
+    expect(historyText(ctx.llmCalls[3]!.history)).not.toContain(`${inlineName} updated desc`);
     expect(ctx.get(IAgentToolRegistryService).resolve(inlineName)).toBe(inlineTool);
     expect(
       ctx.get(IAgentContextMemoryService).get().filter(
         (message) =>
           message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
 
     const runtimeWire = ctx.llmCalls[5]!;
     expect(ctx.get(IAgentProfileService).data().activeToolNames).toBeUndefined();

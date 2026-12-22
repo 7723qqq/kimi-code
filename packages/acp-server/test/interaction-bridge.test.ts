@@ -136,7 +136,7 @@ describe('AcpInteractionBridge', () => {
     bridge.dispose();
   });
 
-  it('responds rejected when the client RPC fails', async () => {
+  it('responds with a request_failed error when the client RPC fails', async () => {
     const session = makeFakeSession();
     const conn = {
       requestPermission: async () => {
@@ -147,7 +147,9 @@ describe('AcpInteractionBridge', () => {
     const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
     await flush();
 
-    expect(session.responses).toEqual([{ id: 'approval-1', response: { decision: 'rejected' } }]);
+    expect(session.responses).toEqual([
+      { id: 'approval-1', response: { decision: 'error', error: 'request_failed' } },
+    ]);
     bridge.dispose();
   });
 

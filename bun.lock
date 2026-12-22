@@ -28,7 +28,7 @@
     },
     "apps/desktop": {
       "name": "kimi-code-app",
-      "version": "1.7.1",
+      "version": "1.7.2",
       "dependencies": {
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@toon-format/toon": "4.1.1",
@@ -92,7 +92,7 @@
     },
     "apps/kimi-code": {
       "name": "@moonshot-ai/kimi-code",
-      "version": "2.10.1",
+      "version": "2.10.2",
       "bin": {
         "kimi": "dist/main.mjs",
       },
@@ -179,7 +179,7 @@
     },
     "apps/vscode": {
       "name": "kimi-code",
-      "version": "0.11.2",
+      "version": "0.11.3",
       "dependencies": {
         "@base-ui/react": "^1.0.0",
         "@fontsource-variable/inter": "5.2.8",
@@ -266,7 +266,7 @@
     },
     "packages/agent-core-v2": {
       "name": "@moonshot-ai/agent-core-v2",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "dependencies": {
         "@antfu/utils": "^9.3.0",
         "@anthropic-ai/claude-agent-sdk": "^0.3.304",
@@ -284,7 +284,7 @@
         "ajv": "^8.18.0",
         "ajv-formats": "^3.0.1",
         "chokidar": "^4.0.3",
-        "cross-spawn": "^7.0.6",
+        "cross-spawn": "^7.1.2",
         "ignore": "^5.3.2",
         "immer": "^11.1.0",
         "jimp": "catalog:",
@@ -502,7 +502,7 @@
     },
     "packages/core": {
       "name": "@moonshot-ai/core",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.95.2",
         "@aws/bedrock-token-generator": "^1.1.0",
@@ -533,7 +533,7 @@
     },
     "packages/kap-server": {
       "name": "@moonshot-ai/kap-server",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "dependencies": {
         "@fastify/multipart": "^10.0.0",
         "@fastify/swagger": "^9.7.0",
@@ -565,7 +565,7 @@
     },
     "packages/klient": {
       "name": "@moonshot-ai/klient",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "dependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
@@ -589,7 +589,7 @@
     },
     "packages/node-sdk": {
       "name": "@moonshot-ai/kimi-code-sdk",
-      "version": "0.26.1",
+      "version": "0.26.2",
       "dependencies": {
         "@antfu/utils": "^9.3.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
@@ -737,6 +737,7 @@
     "@hono/node-server": ">=2.0.5",
     "body-parser": ">=2.3.0",
     "brace-expansion": ">=5.0.8",
+    "cross-spawn": "^7.1.2",
     "diff": ">=8.0.3",
     "dompurify": ">=3.4.12",
     "esbuild": ">=0.28.1",
@@ -758,6 +759,7 @@
     "nanoid": ">=3.3.18",
     "postcss": ">=8.5.18",
     "protobufjs": ">=7.5.5",
+    "proxy-addr": ">=2.0.8",
     "qs": ">=6.15.2",
     "react-router": ">=7.15.1 <8.0.0",
     "serialize-javascript": ">=7.0.3",
@@ -2491,7 +2493,7 @@
 
     "cross-dirname": ["cross-dirname@0.1.0", "", {}, "sha512-+R08/oI0nl3vfPcqftZRpytksBXDzOUveBq/NBVx0sUp1axwzPQrKinNx5yd5sxPu8j1wIy8AfnVQ+5eFdha6Q=="],
 
-    "cross-spawn": ["cross-spawn@7.0.6", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.0.6.tgz", { "dependencies": { "path-key": "3.1.1", "shebang-command": "2.0.0", "which": "2.0.2" } }, "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="],
+    "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 
     "css-select": ["css-select@5.2.2", "https://registry.npmmirror.com/css-select/-/css-select-5.2.2.tgz", { "dependencies": { "boolbase": "1.0.0", "css-what": "6.2.2", "domhandler": "5.0.3", "domutils": "3.2.2", "nth-check": "2.1.1" } }, "sha512-TizTzUddG/xYLA3NXodFM0fSbNizXjOKhqiQQwvhlspadZokn1KDy0NZFS0wuEubIYAV5/c1/lAr0TaaFXEXzw=="],
 
@@ -3097,7 +3099,7 @@
 
     "isbinaryfile": ["isbinaryfile@5.0.7", "", {}, "sha512-gnWD14Jh3FzS3CPhF0AxNOJ8CxqeblPTADzI38r0wt8ZyQl5edpy75myt08EG2oKvpyiqSqsx+Wkz9vtkbTqYQ=="],
 
-    "isexe": ["isexe@2.0.0", "https://registry.npmmirror.com/isexe/-/isexe-2.0.0.tgz", {}, "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw=="],
+    "isexe": ["isexe@2.0.0", "", {}, "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw=="],
 
     "istanbul-lib-coverage": ["istanbul-lib-coverage@3.2.2", "https://registry.npmmirror.com/istanbul-lib-coverage/-/istanbul-lib-coverage-3.2.2.tgz", {}, "sha512-O8dpsF+r0WV/8MNRKfnmrtCWhuKjxrq2w+jpzBL5UZKTi2LeVWnWOmWRxFlesJONmc+wLAGvKQZEOanko0LFTg=="],
 
@@ -3737,7 +3739,7 @@
 
     "protobufjs": ["protobufjs@8.7.1", "https://registry.npmmirror.com/protobufjs/-/protobufjs-8.7.1.tgz", { "dependencies": { "long": "5.3.2" } }, "sha512-agdGHrXNTv0IrYscJPDou/PlEJk1c/hBZ9o/B5NH2i/nSPtPqacNxzgwf1CebXxFMjMrZH5sqv9uQuw96aGt/A=="],
 
-    "proxy-addr": ["proxy-addr@2.0.7", "https://registry.npmmirror.com/proxy-addr/-/proxy-addr-2.0.7.tgz", { "dependencies": { "forwarded": "0.2.0", "ipaddr.js": "1.9.1" } }, "sha512-llQsMLSUDUPT44jdrU/O37qlnifitDP+ZwrmmZcoSKyLKvtZxpyV0n2/bD/N4tBAAZ/gJEdZU7KMraoK1+XYAg=="],
+    "proxy-addr": ["proxy-addr@2.0.8", "", { "dependencies": { "forwarded": "0.2.0", "ipaddr.js": "1.9.1" } }, "sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ=="],
 
     "publint": ["publint@0.3.18", "https://registry.npmmirror.com/publint/-/publint-0.3.18.tgz", { "dependencies": { "@publint/pack": "0.1.4", "package-manager-detector": "1.6.0", "picocolors": "1.1.1", "sade": "1.8.1" }, "bin": { "publint": "src/cli.js" } }, "sha512-JRJFeBTrfx4qLwEuGFPk+haJOJN97KnPuK01yj+4k/Wj5BgoOK5uNsivporiqBjk2JDaslg7qJOhGRnpltGeog=="],
 
@@ -4365,7 +4367,7 @@
 
     "whatwg-url": ["whatwg-url@17.2.0", "https://registry.npmmirror.com/whatwg-url/-/whatwg-url-17.2.0.tgz", { "dependencies": { "@exodus/bytes": "^1.16.0", "tr46": "^7.0.0", "webidl-conversions": "^8.0.1" } }, "sha512-IhLIHNcBrzIixC5XXsbr4DxdjajyA5vQ5RwGZMtrUp+GbtE5Nrsge9QKau7jXrC0aTXLYGV0xiW7Tb4YS2aomw=="],
 
-    "which": ["which@2.0.2", "https://registry.npmmirror.com/which/-/which-2.0.2.tgz", { "dependencies": { "isexe": "2.0.0" }, "bin": { "node-which": "./bin/node-which" } }, "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA=="],
+    "which": ["which@2.0.2", "", { "dependencies": { "isexe": "^2.0.0" }, "bin": { "node-which": "./bin/node-which" } }, "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA=="],
 
     "which-module": ["which-module@2.0.1", "https://registry.npmmirror.com/which-module/-/which-module-2.0.1.tgz", {}, "sha512-iBdZ57RDvnOR9AGBhML2vFZf7h8vmBjhoaZqODJBFWHVtKkDmKuHai3cx5PgVMrX5YDNp27AofYbAwctSS+vhQ=="],
 

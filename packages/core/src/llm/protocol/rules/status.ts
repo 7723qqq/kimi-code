@@ -1,3 +1,8 @@
+import { summarizeUnparsedErrorBody } from '@moonshot-ai/core/llm/protocol/errors';
+import {
+  headersToRecord,
+  parseRetryAfterMs,
+} from '@moonshot-ai/core/llm/protocol/kit/http';
 import type { LlmRemoteErrorMessage, LlmStatusErrorInfo } from '@moonshot-ai/core/llm/response';
 
 const NETWORK_RE = /network|connection|connect|disconnect|terminated|socket|econnreset|epipe/i;
@@ -267,4 +272,23 @@ export function toLlmStatusErrorMessage(input: LlmStatusErrorInput): LlmRemoteEr
     }
   }
   return { kind: 'status', message: input.message, ...info };
+}
+
+export function toLlmUnparsedStatusErrorMessage(error: {
+  readonly status?: number;
+  readonly message: string;
+  readonly error?: unknown;
+  readonly requestID?: string | null;
+  readonly headers?: unknown;
+}): LlmRemoteErrorMessage | undefined {
+  if (error.status === undefined || error.error !== undefined) return undefined;
+  const classified = toLlmStatusErrorMessage({
+    statusCode: error.status,
+    message: error.status === 413 ? error.message : '',
+    retryable: isTransientHttpStatus(error.status),
+    requestId: error.requestID ?? null,
+    retryAfterMs: parseRetryAfterMs(error.headers),
+    headers: headersToRecord(error.headers),
+  });
+  return { ...classified, message: summarizeUnparsedErrorBody(error.message) };
 }

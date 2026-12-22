@@ -377,8 +377,10 @@ export class AcpSession {
         const mode = this.readMode?.();
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
-      events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
+      events.on('turn.started', ({ turnId, origin, trigger, messageEmpty }) => {
+        if (isAgentStartedOrigin(origin) || (trigger === 'notify' && messageEmpty === true)) {
+          this.agentStartedTurnIds.add(turnId);
+        }
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -422,8 +424,9 @@ export class AcpSession {
       events.on('compaction.cancelled', () => {
         this.emitLocalChunk(t('acp.session.compactionCancelled'));
       }),
-      events.on('compaction.blocked', () => {
-        this.emitLocalChunk(t('acp.session.compactionBlocked'));
+      events.on('error', (event) => {
+        if (event['code'] !== 'compaction.failed') return;
+        this.emitLocalChunk(t('acp.session.compactionFailed', { message: event.message }));
       }),
     );
     try {
