@@ -246,6 +246,11 @@ function isMissingRoute(error: unknown): boolean {
   return isDaemonApiError(error) && error.code === 404;
 }
 
+function clearInstalledSnapshot(): void {
+  state.installed = [];
+  state.loaded = false;
+}
+
 async function refresh(force = false): Promise<void> {
   if (state.loading) {
     if (force) pendingForceRefresh = true;
@@ -280,11 +285,12 @@ async function refresh(force = false): Promise<void> {
       state.unsupported = isMissingRoute(installedResult.reason);
       state.error = state.unsupported ? null : errorMessage(installedResult.reason);
       if (state.unsupported) {
-        state.installed = [];
+        clearInstalledSnapshot();
         pluginCommands.value = [];
       }
     } else {
       state.installed = installedResult.value;
+      state.loaded = true;
       state.unsupported = false;
       if (marketplaceResult.status === 'fulfilled') {
         state.entries = marketplaceResult.value;
@@ -321,7 +327,6 @@ async function refresh(force = false): Promise<void> {
     }
   } finally {
     state.loading = false;
-    state.loaded = true;
     if (pendingForceRefresh) {
       pendingForceRefresh = false;
       void refresh(true);
@@ -393,7 +398,7 @@ async function probeSupport(): Promise<void> {
     if (isMissingRoute(error)) {
       state.unsupported = true;
       state.entries = [];
-      state.installed = [];
+      clearInstalledSnapshot();
     } else {
       state.unsupported = false;
     }
