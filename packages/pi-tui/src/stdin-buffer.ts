@@ -24,6 +24,19 @@ const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
 const DEFAULT_ESCAPE_TIMEOUT_MS = 10;
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
+const CSI_REPORTS = [
+	{ header: /^\x1b\[6;\d+;/, bytes: /[\d;t]/ },
+	{ header: /^\x1b\[<\d+;/, bytes: /[\d;Mm]/ },
+	{ header: /^\x1b\[[\d;]*:/, bytes: /[\d;:u~A-FHPQRS]/ },
+];
+
+function matchCsiReport(data: string): { headerLength: number; bytes: RegExp } | undefined {
+	for (const report of CSI_REPORTS) {
+		const header = data.match(report.header)?.[0];
+		if (header !== undefined) return { headerLength: header.length, bytes: report.bytes };
+	}
+	return undefined;
+}
 
 /**
  * Check if a string is a complete escape sequence or needs more data
@@ -200,9 +213,21 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 
 		// Try to extract a sequence starting at this position
 		if (remaining.startsWith(ESC)) {
+			const csiReport = matchCsiReport(remaining);
 			// Find the end of this escape sequence
 			let seqEnd = 1;
 			while (seqEnd <= remaining.length) {
+				if (csiReport && seqEnd > csiReport.headerLength) {
+					const char = remaining[seqEnd - 1]!;
+					if (char === "\x18" || char === "\x1a") {
+						pos += seqEnd;
+						break;
+					}
+					if (!csiReport.bytes.test(char)) {
+						pos += seqEnd - 1;
+						break;
+					}
+				}
 				const candidate = remaining.slice(0, seqEnd);
 				const status = isCompleteSequence(candidate);
 
@@ -418,7 +443,11 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			this.emitDataSequence(sequence);
 		}
 
-		if (this.buffer.length > 0) {
+		if (this.timeout) {
+			this.timers.clearTimeout(this.timeout);
+			this.timeout = null;
+		}
+		if (this.buffer.length > 0 && !matchCsiReport(this.buffer)) {
 			const timeoutMs = this.buffer === ESC ? this.escapeTimeoutMs : this.timeoutMs;
 			this.timeout = this.timers.setTimeout(() => {
 				const flushed = this.flush();
