@@ -11,6 +11,7 @@ export {
   getKimiWebApi,
   getDeviceApi,
   t,
+  clientLocale,
   type KimiClientDeps,
 } from './deps';
 export { setSessionLifecycleHandlers, type SessionLifecycleHandlers } from './sessionLifecycle';

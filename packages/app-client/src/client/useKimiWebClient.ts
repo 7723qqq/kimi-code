@@ -5,6 +5,7 @@ import {
   useSessionMentions,
   useSidebarTabs,
 } from '@moonshot-ai/app-core';
+
 import {
   DaemonApiError,
   isBusinessMembershipRevokedCode,
@@ -191,7 +192,7 @@ import {
 } from './adminBatchToast';
 import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
 import { createWorkspaceBoot } from './boot';
-import { getKimiWebApi, t } from './deps';
+import { getKimiWebApi, t, clientLocale } from './deps';
 import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createPromptPrediction } from './promptPrediction';
@@ -1903,11 +1904,7 @@ function toUiTask(task: AppTask): TaskItem {
   } else if (task.completedAt && task.startedAt) {
     durationMs = new Date(task.completedAt).getTime() - new Date(task.startedAt).getTime();
     timing = t('tasks.timingDone', {
-      time: formatTaskDuration(durationMs, {
-        h: t('status.timeUnitHour'),
-        m: t('status.timeUnitMinute'),
-        s: t('status.timeUnitSecond'),
-      }),
+      time: formatTaskDuration(durationMs, clientLocale()),
     });
   } else {
     timing = task.status;
