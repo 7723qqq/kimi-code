@@ -69,7 +69,7 @@
       "env": null,
       "files": [
         "packages/agent-core-v2/src/_base/di/cascadeEngine.ts",
-        "packages/oauth/src/oauth-token-transaction.ts"
+        "packages/account/src/oauth-token-transaction.ts"
       ],
       "globals": null,
       "plugins": null,

@@ -173,7 +173,7 @@
         ./packages/klient
         ./packages/migration-legacy
         ./packages/node-sdk
-        ./packages/oauth
+        ./packages/account
         ./packages/pi-tui
         ./packages/product
         ./packages/remote-control

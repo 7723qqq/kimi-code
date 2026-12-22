@@ -26,7 +26,7 @@ const mocks = {
   getCachedAccessToken: jest.fn(async () => 'tok'),
 };
 
-const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-account')) };
 const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
 
 void mock.module('@moonshot-ai/kimi-telemetry', () => ({
@@ -37,7 +37,7 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   flushTelemetry: jest.fn(async () => {}),
 }));
 
-void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
+void mock.module('@moonshot-ai/kimi-code-account', () => ({
   ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'managed:kimi-code',

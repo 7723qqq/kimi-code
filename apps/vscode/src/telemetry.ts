@@ -2,7 +2,7 @@ import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
   KIMI_REGION_PROFILES,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   KimiAuthFacade,
   loadRuntimeConfigSafe,

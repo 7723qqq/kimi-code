@@ -54,7 +54,7 @@
         "@moonshot-ai/app-markdown": "workspace:*",
         "@moonshot-ai/app-ui": "workspace:*",
         "@moonshot-ai/kap-server": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/testkit": "workspace:^",
         "@moonshot-ai/vite-preset": "workspace:*",
@@ -101,7 +101,7 @@
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/i18n-shared": "workspace:^",
         "@moonshot-ai/kap-server": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
@@ -184,7 +184,7 @@
         "@base-ui/react": "^1.0.0",
         "@fontsource-variable/inter": "5.2.8",
         "@moonshot-ai/i18n-shared": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
@@ -253,6 +253,19 @@
         "vitepress": "^1.5.0",
       },
     },
+    "packages/account": {
+      "name": "@moonshot-ai/kimi-code-account",
+      "version": "0.6.0",
+      "dependencies": {
+        "@moonshot-ai/runtime-shared": "workspace:*",
+        "proper-lockfile": "^4.1.2",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@moonshot-ai/testkit": "workspace:^",
+        "@types/proper-lockfile": "^4.1.4",
+      },
+    },
     "packages/acp-server": {
       "name": "@moonshot-ai/acp-server",
       "version": "0.0.7",
@@ -275,7 +288,7 @@
         "@google/genai": "^1.49.0",
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@moonshot-ai/core": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "@moonshot-ai/tree-sitter-bash": "workspace:^",
@@ -539,7 +552,7 @@
         "@fastify/swagger": "^9.7.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/core": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
@@ -603,25 +616,12 @@
         "@anthropic-ai/sdk": "^0.95.2",
         "@google/genai": "^1.49.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/klient": "workspace:^",
         "@types/yazl": "^2.4.6",
         "openai": "^6.34.0",
-      },
-    },
-    "packages/oauth": {
-      "name": "@moonshot-ai/kimi-code-oauth",
-      "version": "0.6.0",
-      "dependencies": {
-        "@moonshot-ai/runtime-shared": "workspace:*",
-        "proper-lockfile": "^4.1.2",
-        "zod": "catalog:",
-      },
-      "devDependencies": {
-        "@moonshot-ai/testkit": "workspace:^",
-        "@types/proper-lockfile": "^4.1.4",
       },
     },
     "packages/pi-tui": {
@@ -642,7 +642,7 @@
       "version": "0.2.0",
       "dependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "semver": "^7.7.4",
         "zod": "catalog:",
       },
@@ -655,7 +655,7 @@
       "version": "0.0.6",
       "dependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "https-proxy-agent": "^7.0.6",
@@ -1381,7 +1381,7 @@
 
     "@moonshot-ai/kimi-code": ["@moonshot-ai/kimi-code@workspace:apps/kimi-code"],
 
-    "@moonshot-ai/kimi-code-oauth": ["@moonshot-ai/kimi-code-oauth@workspace:packages/oauth"],
+    "@moonshot-ai/kimi-code-account": ["@moonshot-ai/kimi-code-account@workspace:packages/account"],
 
     "@moonshot-ai/kimi-code-product": ["@moonshot-ai/kimi-code-product@workspace:packages/product"],
 

@@ -440,16 +440,16 @@
     },
     {
       "kind": "dependency",
-      "workspace": "packages/oauth",
-      "path": "packages/oauth/package.json",
+      "workspace": "packages/account",
+      "path": "packages/account/package.json",
       "name": "@moonshot-ai/kosong",
       "references": [],
       "classification": "unused-dependency"
     },
     {
       "kind": "dependency",
-      "workspace": "packages/oauth",
-      "path": "packages/oauth/package.json",
+      "workspace": "packages/account",
+      "path": "packages/account/package.json",
       "name": "@types/proper-lockfile",
       "references": [],
       "classification": "unused-dependency"
@@ -18127,8 +18127,8 @@
     },
     {
       "kind": "export",
-      "workspace": "packages/oauth",
-      "path": "packages/oauth/src/api-error.ts",
+      "workspace": "packages/account",
+      "path": "packages/account/src/api-error.ts",
       "name": "ApiErrorDetails",
       "references": [],
       "classification": "internal-only"

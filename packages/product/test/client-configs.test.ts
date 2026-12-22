@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';

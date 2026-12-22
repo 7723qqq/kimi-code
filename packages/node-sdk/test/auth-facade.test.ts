@@ -20,7 +20,7 @@ import {
   resolveKimiTokenStorageName,
   type DeviceAuthorization,
   type TokenInfo,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { parse as parseToml } from 'smol-toml';
 

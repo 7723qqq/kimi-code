@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
+import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-account';
 import { normalize } from 'pathe';
 
 import type { RunShellChildProcess } from '#/cli/run-shell';
@@ -102,7 +102,7 @@ function childProcessStub(): RunShellChildProcess {
 
 const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk')) };
 const realSdkLite = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
-const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-account')) };
 const realTuiConfig = { ...(await import('../../src/tui/config')) };
 const realMigration = { ...(await import('../../src/migration/index')) };
 
@@ -149,7 +149,7 @@ void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
   flushDiagnosticLogsSync: mocks.flushDiagnosticLogsSync,
 }));
 
-void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
+void mock.module('@moonshot-ai/kimi-code-account', () => ({
   ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'kimi-code',

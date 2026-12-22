@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-import { KIMI_REGION_PROFILES, type KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, type KimiRegion } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { readJsonFile, writeJsonFile } from '#/shared/node/json-file';

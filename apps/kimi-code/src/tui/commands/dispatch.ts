@@ -1,4 +1,4 @@
-import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
+import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 import { TuiAltScreen, type Component, type Focusable } from '@moonshot-ai/pi-tui';
 

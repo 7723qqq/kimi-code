@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-oauth';
+import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-account';
 
 import {
   resetUnexpectedErrorHandler,

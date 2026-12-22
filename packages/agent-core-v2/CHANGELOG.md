@@ -71,7 +71,7 @@
 
 - [#6272](https://github.com/MoonshotAI/kimi-code/pull/6272) [`271d8a1`](https://github.com/MoonshotAI/kimi-code/commit/271d8a118ba15999732cd3538b7f8e2c24bdf932) Thanks [@sailist](https://github.com/sailist)! - Download remote HTTP(S) image URLs into session media storage with redirect, size, timeout, and magic-byte validation before sending requests to a model, and fall back to a text reference carrying the original URL when the download fails or the model cannot accept images.
 
-- [#6333](https://github.com/MoonshotAI/kimi-code/pull/6333) [`e960295`](https://github.com/MoonshotAI/kimi-code/commit/e960295e7677c4a5d687d2b268a17cd4aa2ccf18) Thanks [@liruifengv](https://github.com/liruifengv)! - Rename the internal workspace package `@moonshot-ai/kimi-code-oauth` (`packages/oauth`) to `@moonshot-ai/kimi-code-account` (`packages/account`) and update workspace dependencies, imports, and bundling references. Exported APIs, subpath exports, and runtime behavior remain unchanged.
+- [#6333](https://github.com/MoonshotAI/kimi-code/pull/6333) [`e960295`](https://github.com/MoonshotAI/kimi-code/commit/e960295e7677c4a5d687d2b268a17cd4aa2ccf18) Thanks [@liruifengv](https://github.com/liruifengv)! - Rename the internal workspace package `@moonshot-ai/kimi-code-account` (`packages/account`) to `@moonshot-ai/kimi-code-account` (`packages/account`) and update workspace dependencies, imports, and bundling references. Exported APIs, subpath exports, and runtime behavior remain unchanged.
 
 - [#6183](https://github.com/MoonshotAI/kimi-code/pull/6183) [`300e0ab`](https://github.com/MoonshotAI/kimi-code/commit/300e0ab0e6b9e3f94dd76f839b10ffc07cd77b05) Thanks [@sailist](https://github.com/sailist)! - Coordinate permission mode broadcasts across the agents of a session at session scope, let features register broadcast exemptions, and resolve the startup default permission mode inside the permission mode domain instead of the agent lifecycle.
 
@@ -253,7 +253,7 @@
 
 - Updated dependencies [[`2d5b605`](https://github.com/MoonshotAI/kimi-code/commit/2d5b605640d9f395e65ab1cca4cda59fe22239ba), [`38b3655`](https://github.com/MoonshotAI/kimi-code/commit/38b3655b6e81b0733357cfa01f0bda170b413a2d), [`d792685`](https://github.com/MoonshotAI/kimi-code/commit/d7926852e25ef411df53c02bef854582e2424552), [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd), [`fa87436`](https://github.com/MoonshotAI/kimi-code/commit/fa87436e8a1001c39ee2bf026a81b4c157204d4e), [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333), [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333), [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333), [`220db5f`](https://github.com/MoonshotAI/kimi-code/commit/220db5fc1d3c7516b6c485dc2cb7862dafeb2b77), [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333), [`b8733af`](https://github.com/MoonshotAI/kimi-code/commit/b8733af81bf07eefbbde58f334eec7ded519f1f0), [`43ec981`](https://github.com/MoonshotAI/kimi-code/commit/43ec981b5a0cace18221dfd3e2f460d072f71515), [`93a518d`](https://github.com/MoonshotAI/kimi-code/commit/93a518d9c492e8fdc5ba708004c8eec11fa1fefc), [`93a518d`](https://github.com/MoonshotAI/kimi-code/commit/93a518d9c492e8fdc5ba708004c8eec11fa1fefc), [`fb96710`](https://github.com/MoonshotAI/kimi-code/commit/fb9671004f15e994f35cdf56de8f55afd506d261), [`c629186`](https://github.com/MoonshotAI/kimi-code/commit/c6291862dea986084ffadc6114e7fd0e753563f1), [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd), [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3)]:
   - @moonshot-ai/core@0.3.2
-  - @moonshot-ai/kimi-code-oauth@0.6.1
+  - @moonshot-ai/kimi-code-account@0.6.1
 
 ## 0.7.1
 
@@ -428,7 +428,7 @@
 
 - Updated dependencies [[`42dc696`](https://github.com/MoonshotAI/kimi-code/commit/42dc696f084a984c800d08bf1fe889f9d3a7d082), [`4d833db`](https://github.com/MoonshotAI/kimi-code/commit/4d833dbe5d75f6ab208d4fb904280051ba6f8696), [`df01263`](https://github.com/MoonshotAI/kimi-code/commit/df012634965362680ac6169afa315b071d1f4d21), [`f3beb18`](https://github.com/MoonshotAI/kimi-code/commit/f3beb188c18664088d223e33b1d5c13e48954546), [`7ed0981`](https://github.com/MoonshotAI/kimi-code/commit/7ed09816db7ae7c7887badbed9206d68592c1650), [`6c6021b`](https://github.com/MoonshotAI/kimi-code/commit/6c6021b89e556277b9456ab92f8c52e85143178a), [`13b273f`](https://github.com/MoonshotAI/kimi-code/commit/13b273f487c2bbab214c77e1274a6846d7c7c8d0), [`f3beb18`](https://github.com/MoonshotAI/kimi-code/commit/f3beb188c18664088d223e33b1d5c13e48954546), [`31b168d`](https://github.com/MoonshotAI/kimi-code/commit/31b168d300f0a6386391e793154d2fe2d8d8609d), [`6214c0a`](https://github.com/MoonshotAI/kimi-code/commit/6214c0afa366225f4b0bf27a60688c7b977b7963), [`63ed5a8`](https://github.com/MoonshotAI/kimi-code/commit/63ed5a898fce429f14a74a36b372c0142c4039f7), [`4d21e4d`](https://github.com/MoonshotAI/kimi-code/commit/4d21e4d4d148c673864c23176a5b5cf544336fc9)]:
   - @moonshot-ai/core@0.3.0
-  - @moonshot-ai/kimi-code-oauth@0.6.0
+  - @moonshot-ai/kimi-code-account@0.6.0
 
 ## 0.6.3
 
@@ -497,7 +497,7 @@
 - [#5300](https://github.com/MoonshotAI/kimi-code/pull/5300) [`fce3af9`](https://github.com/MoonshotAI/kimi-code/commit/fce3af9e694a5a572699546ebe8e28ccf004ed88) Thanks [@Grapedge](https://github.com/Grapedge)! - Record model attribution for reply feedback and support cancellable multipart feedback uploads.
 
 - Updated dependencies [[`fce3af9`](https://github.com/MoonshotAI/kimi-code/commit/fce3af9e694a5a572699546ebe8e28ccf004ed88)]:
-  - @moonshot-ai/kimi-code-oauth@0.5.1
+  - @moonshot-ai/kimi-code-account@0.5.1
 
 ## 0.6.0
 
@@ -516,7 +516,7 @@
 ### Patch Changes
 
 - Updated dependencies [[`9f0693b`](https://github.com/MoonshotAI/kimi-code/commit/9f0693becb63a329cbf764325688448e76f40922)]:
-  - @moonshot-ai/kimi-code-oauth@0.5.0
+  - @moonshot-ai/kimi-code-account@0.5.0
 
 ## 0.5.0
 
@@ -557,7 +557,7 @@
 - [#2911](https://github.com/MoonshotAI/kimi-code/pull/2911) [`249d8fa`](https://github.com/MoonshotAI/kimi-code/commit/249d8faa3447427665185a900926d048213d2ac7) Thanks [@7Sageer](https://github.com/7Sageer)! - Normalize provider tool call ids at the LLM ingestion boundary (`ToolCallIdNormalizer` in `llmRequester`): self-hosted endpoints may renumber ids per response, and a repeated id corrupted every downstream keying — dropped tool results in context rebuild, `duplicate_tool_call_dropped` in the strict projector, merged transcript frames, misrouted approvals. The first occurrence passes through unchanged; later ones are rewritten to a readable `<id>__<n>` suffix, kept consistent between streamed deltas and the finalized message, logged for provenance, and rolled back when the attempt fails so projection retries re-stream under the same ids. Interaction ids are additionally minted engine-side (`approval_<uuid>` / `question_<uuid>` / `user_tool_<uuid>`) instead of deriving from the provider toolCallId.
 
 - Updated dependencies [[`6be2697`](https://github.com/MoonshotAI/kimi-code/commit/6be26978b123bacf1c5ebce52bbeb6f7b7ff0629), [`4a93f70`](https://github.com/MoonshotAI/kimi-code/commit/4a93f70aa2cf5f70a88b4f8eeb2e409aab2c8f59)]:
-  - @moonshot-ai/kimi-code-oauth@0.4.0
+  - @moonshot-ai/kimi-code-account@0.4.0
 
 ## 0.3.2
 
@@ -580,7 +580,7 @@
 ### Patch Changes
 
 - Updated dependencies [[`40172c7`](https://github.com/MoonshotAI/kimi-code/commit/40172c7ca96ca981b043b793588dd32e898979fa)]:
-  - @moonshot-ai/kimi-code-oauth@0.3.0
+  - @moonshot-ai/kimi-code-account@0.3.0
 
 ## 0.2.0
 

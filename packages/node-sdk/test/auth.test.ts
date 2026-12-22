@@ -11,7 +11,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   OAuthWorkspaceSwitchError,
   type DeviceAuthorization,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
 import { SDKRpcClientV2 } from '#/sdk-rpc-client-v2';

@@ -31,7 +31,7 @@
 .\packages\agent-core-v2\test\session\agentLifecycle\agentLifecycle.test.ts:1474:  it('ensureMainAgent returns one handle when calls start concurrently', async () => {
 .\packages\agent-core-v2\test\session\agentLifecycle\agentLifecycle.test.ts:1559:  it('getOrRestoreAgent returns one handle when rebuild calls start concurrently', async () => {
 .\packages\node-sdk\scripts\build-dts.mjs:21:  ['@moonshot-ai/kosong', 'kosong'],
-.\packages\node-sdk\api-extractor.json:4:  "bundledPackages": ["@moonshot-ai/kimi-code-oauth", "@moonshot-ai/kosong"],
+.\packages\node-sdk\api-extractor.json:4:  "bundledPackages": ["@moonshot-ai/kimi-code-account", "@moonshot-ai/kosong"],
 .\packages\minidb\test\e2e\compaction-race.test.ts:84:  // (e.g. when the e2e files run concurrently).
 .\packages\i18n\src\locales\en.ts:271:      'Agent instance "{{agentId}}" is already running and cannot run concurrently',
 .\packages\i18n\src\locales\en.d.ts:229:    readonly subagentAlreadyRunning: 'Agent instance "{{agentId}}" is already running and cannot run concurrently';

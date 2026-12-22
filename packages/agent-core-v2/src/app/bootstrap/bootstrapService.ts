@@ -1,4 +1,4 @@
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import { basename, join, relative } from 'pathe';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';

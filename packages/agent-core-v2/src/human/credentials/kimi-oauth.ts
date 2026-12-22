@@ -1,4 +1,4 @@
-import type { BearerTokenProvider } from '@moonshot-ai/kimi-code-oauth';
+import type { BearerTokenProvider } from '@moonshot-ai/kimi-code-account';
 
 import { createOAuthCredentialProvider } from '#/credentials/credentials';
 import type { LlmCredentialProvider } from '#/llm/requester/requester';

@@ -3,7 +3,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   kimiCodeBaseUrl,
   type BearerTokenProvider,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { Error2 } from '#/_base/errors/errors';
 import type { WebSearchProvider } from '#/features/web/tools/web-search/web-search';

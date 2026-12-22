@@ -66,8 +66,8 @@ Counts: Tier A 234, Tier B 2044.
 | D0054 | A | dependency | packages/kosong | packages/kosong/package.json | zod-to-json-schema | unused-dependency | pending | - |  |
 | D0055 | A | dependency | packages/node-sdk | packages/node-sdk/package.json | @moonshot-ai/kosong | unused-dependency | pending | - |  |
 | D0056 | A | dependency | packages/node-sdk | packages/node-sdk/package.json | @types/yazl | unused-dependency | pending | - |  |
-| D0057 | A | dependency | packages/oauth | packages/oauth/package.json | @moonshot-ai/kosong | unused-dependency | pending | - |  |
-| D0058 | A | dependency | packages/oauth | packages/oauth/package.json | @types/proper-lockfile | unused-dependency | pending | - |  |
+| D0057 | A | dependency | packages/account | packages/account/package.json | @moonshot-ai/kosong | unused-dependency | pending | - |  |
+| D0058 | A | dependency | packages/account | packages/account/package.json | @types/proper-lockfile | unused-dependency | pending | - |  |
 | D0059 | A | dependency | packages/pi-tui | packages/pi-tui/package.json | marked-cjk-friendly | unused-dependency | pending | - |  |
 | D0060 | A | dependency | packages/product | packages/product/package.json | @types/semver | unused-dependency | pending | - |  |
 | D0061 | A | dependency | packages/remote-control | packages/remote-control/package.json | @types/ws | unused-dependency | pending | - |  |
@@ -2047,7 +2047,7 @@ Counts: Tier A 234, Tier B 2044.
 | D2035 | B | export | packages/node-sdk | packages/node-sdk/src/v2/session-wiring.ts | readStatusModelContext | user-state | pending | 2 | packages/node-sdk/src/sdk-rpc-client-v2.ts<br>packages/node-sdk/test/session-event-wiring.test.ts |
 | D2036 | B | export | packages/node-sdk | packages/node-sdk/src/v2/session-wiring.ts | SessionEventSink | test-only | pending | 1 | packages/node-sdk/test/session-event-wiring.test.ts |
 | D2037 | B | export | packages/node-sdk | packages/node-sdk/src/v2/session-wiring.ts | SessionEventWiring | user-state | pending | 2 | packages/node-sdk/src/sdk-rpc-client-v2.ts<br>packages/node-sdk/test/session-event-wiring.test.ts |
-| D2038 | B | export | packages/oauth | packages/oauth/src/api-error.ts | ApiErrorDetails | internal-only | pending | - |  |
+| D2038 | B | export | packages/account | packages/account/src/api-error.ts | ApiErrorDetails | internal-only | pending | - |  |
 | D2039 | B | export | packages/pi-tui | packages/pi-tui/src/alt-screen-search.ts | AltScreenSearchResult | internal-only | pending | - |  |
 | D2040 | B | export | packages/pi-tui | packages/pi-tui/src/alt-screen-search.ts | AltScreenSearchSegment | internal-only | pending | - |  |
 | D2041 | B | export | packages/pi-tui | packages/pi-tui/src/layout-node.ts | LayoutComponent | internal-only | pending | - |  |

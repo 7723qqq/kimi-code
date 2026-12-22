@@ -1,4 +1,4 @@
-import { kimiRegionSchema } from '@moonshot-ai/kimi-code-oauth';
+import { kimiRegionSchema } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { isoDateTimeSchema } from '#/_base/utils/isoDateTime';
@@ -160,4 +160,4 @@ export {
   type ManagedUsageResult,
   managedUserInfoResultSchema,
   type ManagedUserInfoResult,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';

@@ -114,7 +114,7 @@ export async function runAcpServerWithStream(
   // session index all persist to disk. `clientIdentity` is required by the
   // engine: reuse the advertised ACP `agentInfo` (the embedding CLI's
   // name/version) with the CLI platform — the literal matches
-  // `KIMI_CODE_PLATFORM` from `@moonshot-ai/kimi-code-oauth`, which this
+  // `KIMI_CODE_PLATFORM` from `@moonshot-ai/kimi-code-account`, which this
   // package does not depend on.
   const { app: core } = bootstrap(
     {

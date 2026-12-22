@@ -11,7 +11,7 @@ import {
   resolveKimiCodeOAuthRef,
   type KimiHostIdentity,
   type ManagedKimiOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ProviderConfig as KosongProviderConfig } from './model-provider';
 import type { ProviderRequestAuth } from '@moonshot-ai/core';
 import { UNKNOWN_CAPABILITY } from '@moonshot-ai/core';

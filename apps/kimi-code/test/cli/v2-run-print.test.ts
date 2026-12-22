@@ -60,7 +60,7 @@ import { resetKimiRegionCache } from '../../src/utils/region';
 import { setEnv, restoreEnvs } from '../helpers/stubs';
 
 const realAgentCore = { ...(await import('@moonshot-ai/agent-core-v2')) };
-const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-account')) };
 const realSdkLite = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
 const realTelemetry = { ...(await import('@moonshot-ai/kimi-telemetry')) };
 
@@ -97,7 +97,7 @@ void mock.module('@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader', () => 
   resolveMcpJsonPaths: mocks.resolveMcpJsonPaths,
 }));
 
-void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
+void mock.module('@moonshot-ai/kimi-code-account', () => ({
   ...realOAuth,
   createKimiDefaultHeaders: mocks.createKimiDefaultHeaders,
   createKimiDeviceId: mocks.createKimiDeviceId,

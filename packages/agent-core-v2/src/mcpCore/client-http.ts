@@ -1,7 +1,7 @@
 import { type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { McpSdkClient as Client } from './client-sdk';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { FetchLike } from '@moonshot-ai/kimi-code-oauth';
+import type { FetchLike } from '@moonshot-ai/kimi-code-account';
 
 import { ErrorCodes, Error2 } from '#/errors';
 

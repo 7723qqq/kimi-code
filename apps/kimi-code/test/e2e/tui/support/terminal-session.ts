@@ -3,7 +3,7 @@ import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-account';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
   createTestHome,

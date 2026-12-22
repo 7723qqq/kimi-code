@@ -224,7 +224,7 @@
 
 - Covers: R3.1, R3.2, R3.3, R3.4
 - Acceptance:
-  - Verify: 产出 `specs/miles-morales-animal-man-dove/evidence/audit/S3.md`、`S7.md`；D1–D9 矩阵完整；每面新增 ≥3 个对抗性测试；分别运行 `bun scripts/run-tests.mjs --package=packages/agent-core-v2`、`bun scripts/run-tests.mjs --package=packages/oauth`；保存 fail-before/after 日志。
+  - Verify: 产出 `specs/miles-morales-animal-man-dove/evidence/audit/S3.md`、`S7.md`；D1–D9 矩阵完整；每面新增 ≥3 个对抗性测试；分别运行 `bun scripts/run-tests.mjs --package=packages/agent-core-v2`、`bun scripts/run-tests.mjs --package=packages/account`；保存 fail-before/after 日志。
   - Pass: 本任务为 coverage plan / follow-up（本 spec 只要求 S1/S4 + 一个面的 pilot；如实施，按原 acceptance：矩阵无空白格；新增测试通过；错误映射与 fail-closed 行为有断言；fixed 项有回归测试）。
   - Evidence: `S3.md`、`S7.md`、测试文件、日志。
   - Report: 记录覆盖状态、测试数、fixed 数。
@@ -331,7 +331,7 @@
 
 - Covers: R0.3, R0.4, R5.1
 - Acceptance:
-  - Verify: `git status --porcelain=v1 > specs/miles-morales-animal-man-dove/evidence/final/git-status.txt`；对 T0.1 记录的每个 pre-existing modified/untracked 文件重算 `sha256sum` 并与 `user-state.sha256` 对比；对 hash 变化的 pre-existing 文件，在 `spec-touched-user-files.md` 登记 `git diff -- <path>` 与 spec 的编辑说明（不复制用户文件内容，不生成 user-state 内容副本）；检查本 spec 新增的临时文件/目录是否已删除，并用 `find .tmp -type f | sort` 与 `specs/miles-morales-animal-man-dove/evidence/baseline/tmp-files.txt` 对比，确认 pre-existing `.tmp/` 文件未减少、未新增本 spec 的临时文件；确认没有启动的服务器/后台任务残留（`netstat -ano` 检查相关端口，若有）；检查深审改动是否只落在 R0.3 列出的核心包（含 `packages/kosong`、`packages/minidb`、`packages/oauth`），`apps/desktop`、`apps/vscode`、`apps/vis`、`docs` 是否只有卫生级改动或未改动。
+  - Verify: `git status --porcelain=v1 > specs/miles-morales-animal-man-dove/evidence/final/git-status.txt`；对 T0.1 记录的每个 pre-existing modified/untracked 文件重算 `sha256sum` 并与 `user-state.sha256` 对比；对 hash 变化的 pre-existing 文件，在 `spec-touched-user-files.md` 登记 `git diff -- <path>` 与 spec 的编辑说明（不复制用户文件内容，不生成 user-state 内容副本）；检查本 spec 新增的临时文件/目录是否已删除，并用 `find .tmp -type f | sort` 与 `specs/miles-morales-animal-man-dove/evidence/baseline/tmp-files.txt` 对比，确认 pre-existing `.tmp/` 文件未减少、未新增本 spec 的临时文件；确认没有启动的服务器/后台任务残留（`netstat -ano` 检查相关端口，若有）；检查深审改动是否只落在 R0.3 列出的核心包（含 `packages/kosong`、`packages/minidb`、`packages/account`），`apps/desktop`、`apps/vscode`、`apps/vis`、`docs` 是否只有卫生级改动或未改动。
   - Pass: 未被本 spec 触碰的 pre-existing 文件 hash 与基线一致；每个 hash 变化的 pre-existing 文件都列入 `spec-touched-user-files.md`，diff 只包含 spec 声明的编辑并保留用户的基线改动；本 spec 新增/修改的文件全部在 `spec-created-files.txt` 或其后续更新中；没有本 spec 新增的 `.tmp/` 或临时脚本，pre-existing `.tmp/` 保持原样；深审改动不越出 R0.3 的核心包范围；无后台进程；证据目录完整且未复制用户文件内容。
   - Evidence: `specs/miles-morales-animal-man-dove/evidence/final/git-status.txt`、清理清单。
   - Report: 记录新增/修改/删除文件是否都能对应到 spec 台账，以及是否有用户修改丢失。

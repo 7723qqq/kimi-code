@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import type { KimiRegionProfile } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiRegionProfile } from '@moonshot-ai/kimi-code-account';
 import { Command } from 'commander';
 
 import { registerInstallDesktopCommand } from '#/cli/sub/install-desktop';

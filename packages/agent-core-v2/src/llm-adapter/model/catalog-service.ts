@@ -1,8 +1,8 @@
-import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-oauth';
+import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-account';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
-} from '@moonshot-ai/kimi-code-oauth/provider-credential';
+} from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';

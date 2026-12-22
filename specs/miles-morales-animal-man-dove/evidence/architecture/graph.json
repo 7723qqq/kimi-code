@@ -27,7 +27,7 @@
         "@moonshot-ai/app-markdown": "workspace:*",
         "@moonshot-ai/app-ui": "workspace:*",
         "@moonshot-ai/kap-server": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/testkit": "workspace:^",
         "@moonshot-ai/vite-preset": "workspace:*",
@@ -88,7 +88,7 @@
         "@moonshot-ai/app-markdown": "workspace:*",
         "@moonshot-ai/app-ui": "workspace:*",
         "@moonshot-ai/kap-server": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/testkit": "workspace:^",
         "@moonshot-ai/vite-preset": "workspace:*",
@@ -132,7 +132,7 @@
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/i18n-shared": "workspace:^",
         "@moonshot-ai/kap-server": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
@@ -169,7 +169,7 @@
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/i18n-shared": "workspace:^",
         "@moonshot-ai/kap-server": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
@@ -281,7 +281,7 @@
         "@base-ui/react": "^1.0.0",
         "@fontsource-variable/inter": "5.2.8",
         "@moonshot-ai/i18n-shared": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
@@ -340,7 +340,7 @@
         "@base-ui/react": "^1.0.0",
         "@fontsource-variable/inter": "5.2.8",
         "@moonshot-ai/i18n-shared": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-sdk": "workspace:^",
         "@moonshot-ai/kimi-telemetry": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
@@ -447,7 +447,7 @@
         "@google/genai": "^1.49.0",
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@moonshot-ai/core": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/minidb": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
@@ -501,7 +501,7 @@
         "@google/genai": "^1.49.0",
         "@modelcontextprotocol/sdk": "^1.29.0",
         "@moonshot-ai/core": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/minidb": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
@@ -885,7 +885,7 @@
         "@fastify/swagger": "^9.7.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/core": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
@@ -912,7 +912,7 @@
         "@fastify/swagger": "^9.7.0",
         "@moonshot-ai/agent-core-v2": "workspace:^",
         "@moonshot-ai/core": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/migration-legacy": "workspace:^",
@@ -1028,7 +1028,7 @@
         "smol-toml": "catalog:",
         "yazl": "catalog:",
         "zod": "catalog:",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/klient": "workspace:^",
@@ -1046,7 +1046,7 @@
       "peerDependencies": {},
       "devDependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/klient": "workspace:^",
@@ -1055,8 +1055,8 @@
       }
     },
     {
-      "name": "@moonshot-ai/kimi-code-oauth",
-      "path": "packages/oauth",
+      "name": "@moonshot-ai/kimi-code-account",
+      "path": "packages/account",
       "dependencies": {
         "@moonshot-ai/kosong": "workspace:*",
         "@moonshot-ai/runtime-shared": "workspace:*",
@@ -1103,14 +1103,14 @@
       "path": "packages/product",
       "dependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "semver": "^7.7.4",
         "zod": "catalog:",
         "@types/semver": "^7.7.0"
       },
       "runtimeDependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "semver": "^7.7.4",
         "zod": "catalog:"
       },
@@ -1124,7 +1124,7 @@
       "path": "packages/remote-control",
       "dependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "https-proxy-agent": "^7.0.6",
@@ -1133,7 +1133,7 @@
       },
       "runtimeDependencies": {
         "@moonshot-ai/agent-core-v2": "workspace:^",
-        "@moonshot-ai/kimi-code-oauth": "workspace:^",
+        "@moonshot-ai/kimi-code-account": "workspace:^",
         "@moonshot-ai/kimi-i18n": "workspace:^",
         "@moonshot-ai/runtime-shared": "workspace:^",
         "https-proxy-agent": "^7.0.6",
@@ -3093,13 +3093,13 @@
     },
     {
       "from": "apps/desktop",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "dev"
     },
     {
       "from": "apps/desktop",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/desktop/src/main/app/identity.ts"
     },
@@ -4245,133 +4245,133 @@
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "dev"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/host-identity.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/sub/login-flow.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/sub/provider.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/telemetry.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/update/rollout.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/v2/run-v2-print.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/cli/version.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/banner/audience.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/commands/auth.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/commands/dispatch.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/commands/prompts.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/commands/workspace.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/components/dialogs/platform-selector.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/components/dialogs/provider-manager.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/components/messages/usage-panel.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/kimi-tui.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/tui/utils/business-membership.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/utils/provider-managed.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/utils/recommended-effort.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/utils/region.ts"
     },
     {
       "from": "apps/kimi-code",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/kimi-code/src/utils/usage/usage-format.ts"
     },
@@ -5763,31 +5763,31 @@
     },
     {
       "from": "apps/vscode",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
       "from": "apps/vscode",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/vscode/src/handlers/auth.handler.ts"
     },
     {
       "from": "apps/vscode",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/vscode/src/runtime/kimi-runtime.ts"
     },
     {
       "from": "apps/vscode",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/vscode/src/telemetry.ts"
     },
     {
       "from": "apps/vscode",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "apps/vscode/src/utils/region.ts"
     },
@@ -6675,205 +6675,205 @@
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/agent/loop/requestObservation.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/agentIdentity/agentIdentity.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/auth/auth.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/auth/authService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/auth/feedbackService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/auth/oauthProtocol.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/auth/webSearch/webSearchService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/authLegacy/authLegacyService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/bootstrap/bootstrap.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/bootstrap/bootstrapService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/capability/entries/context.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/capability/entries/kimiCu.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/capability/entries/kimiWebbridge.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/kosongConfig/discoveryService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/kosongConfig/modelsDevImportService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/kosongConfig/oauthTokenAdapter.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/plugin/marketplace.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/plugin/marketplaceService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/plugin/pluginService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/region/region.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/region/regionService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/telemetry/cloudAppender.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/app/web/webService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/human/credentials/kimi-oauth.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/llm-adapter/model/catalog-service.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/llm-adapter/model/model-auth.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/mcpCore/client-http.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/mcpCore/client-sse.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/mcpCore/oauth/provider.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/os/backends/host/tools/rgLocator.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/provider-catalog/model/model-auth.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/provider-catalog/providerCatalogService.ts"
     },
     {
       "from": "packages/agent-core-v2",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/agent-core-v2/src/session/sessionTitle/sessionTitleService.ts"
     },
@@ -11757,67 +11757,67 @@
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/routes/feedback.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/routes/modelCatalog.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/routes/oauth.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/routes/registerApiV1Routes.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/routes/remoteControl.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/routes/sessionExport.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/services/clientConfigs.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/services/feedback/feedbackService.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/services/telemetry.ts"
     },
     {
       "from": "packages/kap-server",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/kap-server/src/start.ts"
     },
@@ -12471,49 +12471,49 @@
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "dev"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/auth.ts"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/index.ts"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/kimi-code-model-provider.ts"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/model-provider.ts"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/oauth-error.ts"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/sdk-rpc-client-v2.ts"
     },
     {
       "from": "packages/node-sdk",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/node-sdk/src/types.ts"
     },
@@ -12560,25 +12560,25 @@
       "source": "packages/node-sdk/src/rpc.ts"
     },
     {
-      "from": "packages/oauth",
+      "from": "packages/account",
       "to": "packages/kosong",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
-      "from": "packages/oauth",
+      "from": "packages/account",
       "to": "packages/runtime-shared",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
-      "from": "packages/oauth",
+      "from": "packages/account",
       "to": "packages/runtime-shared",
       "kind": "source",
-      "source": "packages/oauth/src/region.ts"
+      "source": "packages/account/src/region.ts"
     },
     {
-      "from": "packages/oauth",
+      "from": "packages/account",
       "to": "packages/testkit",
       "kind": "package",
       "dependencyKind": "dev"
@@ -12615,19 +12615,19 @@
     },
     {
       "from": "packages/product",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
       "from": "packages/product",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/product/src/client-configs/node/client-configs.ts"
     },
     {
       "from": "packages/product",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/product/src/session-rating/node/kfc.ts"
     },
@@ -12669,19 +12669,19 @@
     },
     {
       "from": "packages/remote-control",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "package",
       "dependencyKind": "runtime"
     },
     {
       "from": "packages/remote-control",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/remote-control/src/device-client.ts"
     },
     {
       "from": "packages/remote-control",
-      "to": "packages/oauth",
+      "to": "packages/account",
       "kind": "source",
       "source": "packages/remote-control/src/remote-control.ts"
     },

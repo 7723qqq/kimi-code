@@ -9,7 +9,7 @@ import {
   kimiRegionProfile,
   resolveKimiRegion,
   type KimiRegion,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { dirname, isAbsolute, join } from 'pathe';
 
 import { abortable } from '#/_base/utils/abort';

@@ -15,7 +15,7 @@ import {
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
   type TokenInfo,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { getLocale, setLocale } from '@moonshot-ai/kimi-i18n';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 

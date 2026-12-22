@@ -25,7 +25,7 @@ F-001 is fixed with a fail-before/after log. F-002/F-003 are residual resource-l
 | S3 config/policy | fail-closed managed policy, invalid sections, precedence | `packages/agent-core-v2` |
 | S5 KAP routes/WS | unknown event, out-of-order frames, cancel, error mapping | `packages/kap-server`, `packages/app-core` |
 | S6 concurrency/locks | lock contention without real sleeps, stale locks, release ordering | `packages/agent-core-v2`, `packages/minidb` |
-| S7 auth/retry | token refresh races, 401 mapping, retry-after bounds | `packages/oauth` |
+| S7 auth/retry | token refresh races, 401 mapping, retry-after bounds | `packages/account` |
 | S8 TUI input/stream | typing during stream, cancel race, session switch, unknown tool, width/escape | `apps/kimi-code` |
 | S9 app-client state | session-switch race, stale response, reconnect overwrite, unavailable model | `packages/app-client` |
 

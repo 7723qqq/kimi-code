@@ -7,7 +7,7 @@ import {
   type KimiRegionProfile,
   type KimiRegionResolution,
   type KimiRegionResolver,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   loadRuntimeConfigSafe,
   resolveConfigPath,

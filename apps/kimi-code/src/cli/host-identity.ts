@@ -2,7 +2,7 @@
  * Kimi Code host identity and product User-Agent.
  */
 
-import { createKimiUserAgent, type KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import { createKimiUserAgent, type KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
 import { CLI_MSH_PLATFORM, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 

@@ -9,7 +9,7 @@ import type {
   ThinkingEffort,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
-import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-oauth';
+import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-account';
 
 import { t } from '#/i18n';
 import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';

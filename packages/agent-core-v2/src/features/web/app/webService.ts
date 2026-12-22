@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { KIMI_CODE_PROVIDER_NAME, kimiCodeBaseUrl } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_CODE_PROVIDER_NAME, kimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';

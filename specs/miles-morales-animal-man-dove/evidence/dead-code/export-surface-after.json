@@ -29812,8 +29812,8 @@
       "bin": []
     },
     {
-      "name": "@moonshot-ai/kimi-code-oauth",
-      "dir": "packages/oauth",
+      "name": "@moonshot-ai/kimi-code-account",
+      "dir": "packages/account",
       "exports": [
         {
           "subpath": ".",

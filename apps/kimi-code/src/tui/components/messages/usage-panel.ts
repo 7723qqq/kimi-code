@@ -4,7 +4,7 @@
  * status, MCP, plugins, goal) renders the same box language.
  */
 
-import { formatDuration } from '@moonshot-ai/kimi-code-oauth';
+import { formatDuration } from '@moonshot-ai/kimi-code-account';
 import type { SessionUsage, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 import { visibleWidth } from '@moonshot-ai/pi-tui';

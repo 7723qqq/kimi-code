@@ -1,4 +1,4 @@
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 
 import { IOAuthService } from '#/features/auth/auth';
 import { IConfigService } from '#/app/config/config';

@@ -18,7 +18,7 @@ import {
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { Events, Methods } from '../shared/bridge';
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '../shared/errors';
 import { BridgeHandler } from '../src/bridge-handler';
@@ -814,7 +814,7 @@ function createResumedSession(id: string, workDir: string) {
 }
 
 describe("Enterprise workspace RPC and membership revocation", () => {
-  it("keeps shared BUSINESS_MEMBERSHIP_REVOKED_MESSAGE identical to @moonshot-ai/kimi-code-oauth", () => {
+  it("keeps shared BUSINESS_MEMBERSHIP_REVOKED_MESSAGE identical to @moonshot-ai/kimi-code-account", () => {
     expect(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE).toBe(OAUTH_REVOKED_MESSAGE);
   });
 

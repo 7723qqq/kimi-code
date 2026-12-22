@@ -1,4 +1,4 @@
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
 
 import type { FetchLike } from '#/_base/utils/fetchLike';
 import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';

@@ -3,7 +3,7 @@ import {
   OAuthConnectionError,
   OAuthUnauthorizedError,
   RetryableRefreshError,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { ErrorCodes, KimiError } from '#/errors';
 

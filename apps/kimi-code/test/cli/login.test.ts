@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import type { Mock } from 'bun:test';
 
-import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_REGION_PROFILES, OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
 import * as telemetryModule from '@moonshot-ai/kimi-telemetry';
 import { Command } from 'commander';
@@ -336,7 +336,7 @@ describe('kimi login', () => {
       },
     );
 
-    const oauthModule = await import('@moonshot-ai/kimi-code-oauth');
+    const oauthModule = await import('@moonshot-ai/kimi-code-account');
     spyOn(oauthModule.GoogleOAuthManager, 'detectAntigravityCredentials').mockReturnValue({
       available: false,
     });
@@ -386,7 +386,7 @@ describe('kimi login', () => {
   });
 
   it('drives Antigravity sync flow when --provider antigravity is passed', async () => {
-    const oauthModule = await import('@moonshot-ai/kimi-code-oauth');
+    const oauthModule = await import('@moonshot-ai/kimi-code-account');
     spyOn(oauthModule.GoogleOAuthManager, 'detectAntigravityCredentials').mockReturnValue({
       available: true,
       email: 'test@gmail.com',

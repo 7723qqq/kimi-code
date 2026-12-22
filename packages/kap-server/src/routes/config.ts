@@ -11,7 +11,7 @@ import {
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelTelemetry';
-import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';

@@ -40,7 +40,7 @@
 
 ### R0.3 范围
 
-死代码、未用依赖、lint/类型/测试门禁、文档一致性与构建健康覆盖全部 workspace；性能与边界深审聚焦 `packages/agent-core-v2`、`packages/core`、`packages/kosong`、`packages/minidb`、`packages/oauth`、`packages/kap-server`、`packages/app-core`、`packages/app-client`、`apps/kimi-code`。`apps/desktop`、`apps/vscode`、`apps/vis`、`docs` 只做全仓卫生层面的检查，不做同等深度审计。
+死代码、未用依赖、lint/类型/测试门禁、文档一致性与构建健康覆盖全部 workspace；性能与边界深审聚焦 `packages/agent-core-v2`、`packages/core`、`packages/kosong`、`packages/minidb`、`packages/account`、`packages/kap-server`、`packages/app-core`、`packages/app-client`、`apps/kimi-code`。`apps/desktop`、`apps/vscode`、`apps/vis`、`docs` 只做全仓卫生层面的检查，不做同等深度审计。
 
 ### R0.4 工作区保护
 
@@ -128,7 +128,7 @@
 - **S4** LLM 流解析与错误分类：`packages/core/src/llm/stream.ts`、`packages/core/src/llm/protocol/**`、`packages/kosong/src/errors.ts`。
 - **S5** KAP REST/WebSocket 路由：`packages/kap-server/src/routes/**`、`packages/kap-server/src/transport/ws/v1/sessionEventBroadcaster.ts`、`packages/app-core/src/api/daemon/{ws,wire,eventReducer,mappers}.ts`。
 - **S6** 并发与锁：`packages/minidb/src/{wal,compaction,lockfile,lifecycle}.ts`、session index mirror 的并发路径。
-- **S7** 认证/令牌刷新/重试：`packages/oauth/src/**`、`packages/agent-core-v2/src/app/auth/feedback/upload.ts`、`packages/agent-core-v2/src/human/llm/errors.ts`。
+- **S7** 认证/令牌刷新/重试：`packages/account/src/**`、`packages/agent-core-v2/src/app/auth/feedback/upload.ts`、`packages/agent-core-v2/src/human/llm/errors.ts`。
 - **S8** TUI 输入与流式状态：`apps/kimi-code/src/tui/controllers/{streaming-ui,session-event-handler}.ts`、`apps/kimi-code/src/tui/components/messages/tool-renderers/registry.ts`。
 - **S9** 客户端会话状态：`packages/app-client/src/client/{sessionSelection,sessionActions,useKimiWebClient,usePromptPipeline}.ts` 及相关 store；重点探测会话切换竞态、过期响应、重连后的状态覆盖、不可用模型、队列/发送失败。
 

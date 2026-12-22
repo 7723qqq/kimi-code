@@ -12,8 +12,8 @@ import type {
   ManagedAccountProfileResult,
   ManagedWorkspacesResult,
   WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
-import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+} from '@moonshot-ai/kimi-code-account';
+import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';

@@ -18,13 +18,13 @@ import {
   type ProvidersSection,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { syncProviderRegistryCredential } from '@moonshot-ai/kimi-code-oauth';
+import { syncProviderRegistryCredential } from '@moonshot-ai/kimi-code-account';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
   nonEmptyString,
   reconcileProviderCredentialUpdate,
-} from '@moonshot-ai/kimi-code-oauth/provider-credential';
+} from '@moonshot-ai/kimi-code-account/provider-credential';
 import type { FetchProviderModelsResult } from '@moonshot-ai/kimi-code-product/provider-models';
 import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
 import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';

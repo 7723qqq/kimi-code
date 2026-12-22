@@ -3,7 +3,7 @@
  * response validation, API failures, timeouts, and transport errors.
  * Wiring: the real request builder with only the external fetch boundary
  * stubbed. Run with:
- * `bun test packages/oauth/test/managed-tools.test.ts`.
+ * `bun test packages/account/test/managed-tools.test.ts`.
  */
 
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';

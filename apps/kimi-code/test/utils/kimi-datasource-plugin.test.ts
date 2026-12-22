@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { resolveKimiCodeOAuthKey } from '@moonshot-ai/kimi-code-oauth';
+import { resolveKimiCodeOAuthKey } from '@moonshot-ai/kimi-code-account';
 
 import {
   createHost,
@@ -601,7 +601,7 @@ describe('kimi-datasource MCP server', () => {
 
 // Pin the expected credential file name to the canonical OAuth-key resolver so
 // this test fails if the plugin's standalone digest drifts from the source of
-// truth in @moonshot-ai/kimi-code-oauth. The credential file name is the OAuth
+// truth in @moonshot-ai/kimi-code-account. The credential file name is the OAuth
 // key with its `oauth/` prefix stripped.
 function kimiCodeEnvCredentialName(options: {
   readonly oauthHost: string;

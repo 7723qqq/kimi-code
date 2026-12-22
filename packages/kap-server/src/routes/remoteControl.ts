@@ -1,5 +1,5 @@
 import type { ITelemetryService } from '@moonshot-ai/agent-core-v2';
-import { createKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { createKimiDeviceId } from '@moonshot-ai/kimi-code-account';
 import {
   acquireRemoteControlLock,
   inspectRemoteControlLock,

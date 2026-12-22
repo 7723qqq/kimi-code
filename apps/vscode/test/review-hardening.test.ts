@@ -44,8 +44,8 @@ describe('tsdown alias map', () => {
     expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-sdk');
     expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-telemetry');
     expect(Object.keys(alias)).toContain('@moonshot-ai/migration-legacy');
-    expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-oauth');
-    expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-oauth/provider-credential');
+    expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-account');
+    expect(Object.keys(alias)).toContain('@moonshot-ai/kimi-code-account/provider-credential');
   });
 });
 

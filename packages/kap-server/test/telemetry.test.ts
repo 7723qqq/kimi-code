@@ -15,7 +15,7 @@ import {
   TelemetryService,
 } from '@moonshot-ai/agent-core-v2';
 import { logSeed } from '@moonshot-ai/agent-core-v2';
-import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { readKimiDeviceId } from '@moonshot-ai/kimi-code-account';
 
 import { initializeServerTelemetry, shutdownServerTelemetry } from '../src/services/telemetry';
 import { setGlobal, restoreGlobals } from './helpers/stubs';

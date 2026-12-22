@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import type {
   createKimiDeviceId as createKimiDeviceIdFn,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type {
   ExportSessionInput,
   ExportSessionManifest,
@@ -30,7 +30,7 @@ let tmp: string;
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
-const realOAuth = { ...(await import('@moonshot-ai/kimi-code-oauth')) };
+const realOAuth = { ...(await import('@moonshot-ai/kimi-code-account')) };
 const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk')) };
 const realSdkLite = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
 
@@ -89,7 +89,7 @@ void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
   resolveKimiHome: mocks.resolveKimiHome,
 }));
 
-void mock.module('@moonshot-ai/kimi-code-oauth', () => ({
+void mock.module('@moonshot-ai/kimi-code-account', () => ({
   ...realOAuth,
   createKimiDeviceId: mocks.createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME: 'kimi-code',

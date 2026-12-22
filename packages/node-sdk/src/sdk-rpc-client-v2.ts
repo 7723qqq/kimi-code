@@ -278,7 +278,7 @@ import type {
   FsSuggestStreamEvent,
 } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
-import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
+import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-account';
 import {
   getLocale as getEngineLocale,
   setLocale as setEngineLocale,

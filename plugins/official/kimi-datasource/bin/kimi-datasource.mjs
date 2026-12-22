@@ -385,7 +385,7 @@ function resolveKimiCodeCredentialName(host) {
     return 'kimi-code';
   }
 
-  // Keep this in sync with packages/oauth/src/managed-kimi-code.ts.
+  // Keep this in sync with packages/account/src/managed-kimi-code.ts.
   const digest = createHash('sha256')
     .update(JSON.stringify({ oauthHost, baseUrl }))
     .digest('hex')

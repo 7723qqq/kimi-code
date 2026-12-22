@@ -5,7 +5,7 @@
  * command itself chalks the colour afterwards.
  */
 
-import { type ManagedQuota, type ManagedQuotaEntry } from '@moonshot-ai/kimi-code-oauth';
+import { type ManagedQuota, type ManagedQuotaEntry } from '@moonshot-ai/kimi-code-account';
 
 import { t } from '#/i18n';
 

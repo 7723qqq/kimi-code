@@ -60,7 +60,7 @@ packages/klient/vitest.config.ts
 packages/klient/test/e2e/legacy/report/vitest-reporter.ts
 packages/migration-legacy/vitest.config.ts
 packages/node-sdk/vitest.config.ts
-packages/oauth/vitest.config.ts
+packages/account/vitest.config.ts
 packages/product/vitest.config.ts
 packages/pi-tui/vitest.config.ts
 packages/remote-control/vitest.config.ts

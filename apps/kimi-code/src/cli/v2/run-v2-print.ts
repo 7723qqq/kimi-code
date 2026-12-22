@@ -86,7 +86,7 @@ import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalO
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { SDKRpcClientV2, type CreatedWorktree } from '@moonshot-ai/kimi-code-sdk';
 import {
   initializeTelemetry,

@@ -24,7 +24,7 @@
  * negated flag writes it and a `--clear-*` flag is what drops the key.
  */
 
-import { isOpenPlatformId } from '@moonshot-ai/kimi-code-oauth/open-platform-defs';
+import { isOpenPlatformId } from '@moonshot-ai/kimi-code-account/open-platform-defs';
 import type {
   Catalog,
   CatalogProviderEntry,

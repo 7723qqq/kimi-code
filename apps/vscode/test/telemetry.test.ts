@@ -80,7 +80,7 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => {
   };
 });
 
-void mock.module('@moonshot-ai/kimi-code-oauth', () => {
+void mock.module('@moonshot-ai/kimi-code-account', () => {
   const current = host();
   return {
     createKimiDeviceId: current.createKimiDeviceId,

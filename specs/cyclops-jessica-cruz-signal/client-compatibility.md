@@ -202,9 +202,9 @@ Host 内容接口返回原始 bytes（`R/workspaceFs.ts:291-338`）；guessMime(
 | `pollOAuthLogin` | 匹配 | GET /oauth/login → null或flow_id/status/resolved_at?/error_message?；状态枚举一致。R/oauth.ts:98；K/app/auth/oauthProtocol.ts:42。 |
 | `cancelOAuthLogin` | 匹配 | DELETE /oauth/login → cancelled/status；无pending可合法false。R/oauth.ts:118；K/app/auth/authService.ts:245。 |
 | `logout` | 匹配 | POST /oauth/logout {} → logged_out:true；额外provider忽略，隧道清理失败50001。R/oauth.ts:144；P/rest-oauth.ts:18。 |
-| `getUsage` | 匹配 | GET /oauth/usage → raw {kind:ok,quota}或{kind:error,message,status?}，内层camelCase usages/extraUsage由service生产，不误用旧snake mapper。R/oauth.ts:265；packages/oauth/src/managed-usage.ts:61,85,102。 |
-| `getUserInfo` | 匹配 | GET /oauth/userinfo → raw kind/userInfo camelCase字段，cloud snake转化存在。R/oauth.ts:285；packages/oauth/src/managed-userinfo.ts:56,90,100。 |
-| `getOAuthRegion` | 匹配 | GET /oauth/region → region:mainland-cn/global；错/5s race回退null。R/oauth.ts:305；packages/oauth/src/region.ts:44。 |
+| `getUsage` | 匹配 | GET /oauth/usage → raw {kind:ok,quota}或{kind:error,message,status?}，内层camelCase usages/extraUsage由service生产，不误用旧snake mapper。R/oauth.ts:265；packages/account/src/managed-usage.ts:61,85,102。 |
+| `getUserInfo` | 匹配 | GET /oauth/userinfo → raw kind/userInfo camelCase字段，cloud snake转化存在。R/oauth.ts:285；packages/account/src/managed-userinfo.ts:56,90,100。 |
+| `getOAuthRegion` | 匹配 | GET /oauth/region → region:mainland-cn/global；错/5s race回退null。R/oauth.ts:305；packages/account/src/region.ts:44。 |
 | `getClientConfig` | 匹配 | POST /client_configs {name} → config??null；不把background/signal写body；model_switch_confirm parser与调用相符。R/clientConfigs.ts:23-32；services/clientConfigs.ts:51,71。 |
 
 远程设备、OAuth回调、usage/account、registry/catalog等外部系统运行情况本次未调用；上表的匹配仅认证本地wire边界。

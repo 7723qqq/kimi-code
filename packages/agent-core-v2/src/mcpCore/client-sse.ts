@@ -4,7 +4,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import { McpSdkClient as Client } from './client-sdk';
 import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
-import type { FetchLike } from '@moonshot-ai/kimi-code-oauth';
+import type { FetchLike } from '@moonshot-ai/kimi-code-account';
 
 import { ErrorCodes, Error2 } from '#/errors';
 

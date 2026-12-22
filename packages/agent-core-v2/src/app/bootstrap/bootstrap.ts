@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 
 import { setLog, type LogArgs, type LogImpl } from '@moonshot-ai/core/utils/log';
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import { join } from 'pathe';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';

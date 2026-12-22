@@ -46,7 +46,7 @@ import {
   createKimiDefaultHeaders,
   KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { createRemoteControlManager, RemoteControlDeviceClient } from '@moonshot-ai/remote-control';
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
 

@@ -33,7 +33,7 @@
  * `setOptions`.
  */
 
-import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-oauth';
+import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import {
   Container,

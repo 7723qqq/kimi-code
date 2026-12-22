@@ -76,7 +76,7 @@
     "@google/genai": "^1.49.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@moonshot-ai/core": "workspace:^",
-    "@moonshot-ai/kimi-code-oauth": "workspace:^",
+    "@moonshot-ai/kimi-code-account": "workspace:^",
     "@moonshot-ai/kimi-i18n": "workspace:^",
     "@moonshot-ai/runtime-shared": "workspace:^",
     "@moonshot-ai/tree-sitter-bash": "workspace:^",

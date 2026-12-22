@@ -5,7 +5,7 @@
  * otherwise falls back to reading the host CLI's `package.json#version`.
  */
 
-import { createKimiUserAgent, type KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth/identity';
+import { createKimiUserAgent, type KimiHostIdentity } from '@moonshot-ai/kimi-code-account/identity';
 
 import { CLI_MSH_PLATFORM, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 

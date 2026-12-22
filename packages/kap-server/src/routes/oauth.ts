@@ -23,7 +23,7 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   type ManagedKimiCodeModelInfo,
   type ManagedKimiConfigShape,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   inspectRemoteControlLock,
   type RemoteControlDeviceClient,

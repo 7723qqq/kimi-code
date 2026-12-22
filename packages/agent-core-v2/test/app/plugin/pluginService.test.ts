@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { KIMI_CODE_PROVIDER_NAME, KimiOAuthToolkit } from "@moonshot-ai/kimi-code-oauth";
+import { KIMI_CODE_PROVIDER_NAME, KimiOAuthToolkit } from "@moonshot-ai/kimi-code-account";
 import { ScopeActivation, _clearScopedRegistryForTests, registerScopedService } from "#/_base/di/scope";
 import { createScopedTestHost, SILENT_TEST_LOGGER, stubPair, type ScopedTestHost } from "#/_base/di/test";
 import { ILogService } from "#/_base/log/log";

@@ -189,7 +189,7 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - `services.holdNext('title' | 'storage' | …)` holds the next request to that endpoint; `hold.reached()` resolves with the request and `hold.release()` lets it answer. A request whose client gives up while held is dropped.
 - `services.requests(endpoint?)` lists every request with its path, headers, `authorization` and parsed JSON. With `accessToken` set, a wrong bearer token gets 401 and fails `verify()`.
 
-`services.verify()` fails on an unexpected request, a title request with no scripted reply, a scripted title nobody asked for, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/oauth/test/kimi-services-contract.test.ts` drives the real managed clients against these services.
+`services.verify()` fails on an unexpected request, a title request with no scripted reply, a scripted title nobody asked for, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real managed clients against these services.
 
 ## The KAP harness
 

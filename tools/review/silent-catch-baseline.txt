@@ -164,12 +164,12 @@ packages/node-sdk/src/utils/fs.ts  1
 packages/node-sdk/src/v2/resume-replay.ts  1
 packages/node-sdk/src/v2/session-wiring.ts  3
 # Closing the callback server, answering a dead connection and reading accounts.json are best effort.
-packages/oauth/src/google-oauth.ts  3
-packages/oauth/src/identity.ts  2
-packages/oauth/src/oauth-manager.ts  3
-packages/oauth/src/oauth.ts  1
-packages/oauth/src/region-cache.ts  3
-packages/oauth/src/storage.ts  2
+packages/account/src/google-oauth.ts  3
+packages/account/src/identity.ts  2
+packages/account/src/oauth-manager.ts  3
+packages/account/src/oauth.ts  1
+packages/account/src/region-cache.ts  3
+packages/account/src/storage.ts  2
 packages/pi-tui/src/autocomplete.ts  1
 packages/pi-tui/src/native-module-path.ts  1
 packages/pi-tui/src/native-platform.ts  1

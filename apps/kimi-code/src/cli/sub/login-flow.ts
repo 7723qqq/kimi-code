@@ -10,7 +10,7 @@ import type {
   DeviceAuthorization,
   KimiRegion,
   ManagedKimiConfigShape,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { createKimiCodeHostIdentity } from '#/cli/version';
@@ -22,7 +22,7 @@ import { openUrl } from '#/utils/open-url';
 // The OAuth toolkit and the SDK harness pull the zod/engine stack; both load
 // on dispatch so importing this module (command registration) stays light.
 async function loadOAuth() {
-  return import('@moonshot-ai/kimi-code-oauth');
+  return import('@moonshot-ai/kimi-code-account');
 }
 
 async function loadHarness() {
