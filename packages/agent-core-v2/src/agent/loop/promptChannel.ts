@@ -46,6 +46,7 @@ export class AgentPromptChannel implements IAgentPromptChannel {
   ) {}
 
   async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
+    await this.loop.ready();
     const text = promptMetadataTextFromContentParts(payload.input);
     const rejectIfBusy = payload.rejectIfBusy === true;
     const admission = this.loop.beginPromptAdmission(payload.promptId);
