@@ -5,6 +5,24 @@ import type { Terminal } from "../src/terminal.ts";
 // Extract Terminal class from the module
 const XtermTerminal = xterm.Terminal;
 
+/** What one cell shows. Color modes: 0 default, 1 16-color palette, 2 256-color palette, 3 RGB. */
+export interface VirtualTerminalCell {
+	readonly chars: string;
+	readonly width: number;
+	readonly fgMode: number;
+	readonly fg: number;
+	readonly bgMode: number;
+	readonly bg: number;
+	readonly bold: boolean;
+	readonly dim: boolean;
+	readonly italic: boolean;
+	readonly underline: boolean;
+	readonly blink: boolean;
+	readonly inverse: boolean;
+	readonly invisible: boolean;
+	readonly strikethrough: boolean;
+}
+
 /**
  * Virtual terminal for testing using xterm.js for accurate terminal emulation
  */
@@ -212,6 +230,30 @@ export class VirtualTerminal implements Terminal {
 		return {
 			x: buffer.cursorX,
 			y: buffer.cursorY,
+		};
+	}
+
+	/** Read a viewport cell. An erased cell reads as a space, as in getViewport(). */
+	getCell(x: number, y: number): VirtualTerminalCell {
+		const buffer = this.xterm.buffer.active;
+		const cell = buffer.getLine(buffer.viewportY + y)?.getCell(x);
+		if (!cell) throw new RangeError(`No cell at column ${x}, row ${y}`);
+		const chars = cell.getChars();
+		return {
+			chars: chars === "" && cell.getWidth() === 1 ? " " : chars,
+			width: cell.getWidth(),
+			fgMode: cell.getFgColorMode() >>> 24,
+			fg: cell.getFgColor(),
+			bgMode: cell.getBgColorMode() >>> 24,
+			bg: cell.getBgColor(),
+			bold: cell.isBold() !== 0,
+			dim: cell.isDim() !== 0,
+			italic: cell.isItalic() !== 0,
+			underline: cell.isUnderline() !== 0,
+			blink: cell.isBlink() !== 0,
+			inverse: cell.isInverse() !== 0,
+			invisible: cell.isInvisible() !== 0,
+			strikethrough: cell.isStrikethrough() !== 0,
 		};
 	}
 

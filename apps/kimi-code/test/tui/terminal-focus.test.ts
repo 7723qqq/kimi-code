@@ -45,6 +45,7 @@ describe('terminal focus tracking', () => {
         terminalFocused: true,
       },
       ui: {
+        requestRender: mock(),
         addInputListener: mock((listener) => {
           listeners.push(listener);
           return removeInputListener;
@@ -74,7 +75,7 @@ describe('terminal focus tracking', () => {
       terminalState: { focused: false },
       terminal: { write: mock() },
       editor: { terminalFocused: true },
-      ui: { addInputListener: mock(() => removeInputListener) },
+      ui: { requestRender: mock(), addInputListener: mock(() => removeInputListener) },
     } as unknown as TUIState;
 
     const dispose = installTerminalFocusTracking(state);

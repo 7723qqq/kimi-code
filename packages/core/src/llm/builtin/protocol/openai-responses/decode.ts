@@ -20,11 +20,7 @@ export type RawChunk = Record<string, unknown>;
 
 export type RawResponse = Record<string, unknown>;
 
-export type RawUsage = {
-  input_tokens?: number;
-  output_tokens?: number;
-  input_tokens_details?: { cached_tokens?: number } | null;
-};
+export type { OpenAIResponsesRawUsage as RawUsage } from './contract';
 
 type RawObject = Record<string, unknown>;
 
@@ -308,13 +304,14 @@ export function parseUsage(usage: RawObject | null | undefined): Partial<TokenUs
   }
   const inputTokens = readNumberField(usage, 'input_tokens') ?? 0;
   const outputTokens = readNumberField(usage, 'output_tokens') ?? 0;
-  const details = readObjectField(usage, 'input_tokens_details');
-  const cached = details === undefined ? undefined : readNumberField(details, 'cached_tokens');
+  const details = readObjectField(usage, 'input_tokens_details') ?? {};
+  const inputCacheRead = readNumberField(details, 'cached_tokens');
+  const inputCacheCreation = readNumberField(details, 'cache_write_tokens') ?? 0;
   return {
-    inputOther: inputTokens - (cached ?? 0),
+    inputOther: inputTokens - (inputCacheRead ?? 0) - inputCacheCreation,
     output: outputTokens,
-    inputCacheRead: cached,
-    inputCacheCreation: 0,
+    inputCacheRead,
+    inputCacheCreation,
     raw: usage,
   };
 }

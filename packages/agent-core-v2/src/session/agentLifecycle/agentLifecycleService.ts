@@ -74,6 +74,7 @@ import {
   type CreateAgentOptions,
   type ForkAgentOptions,
   IAgentLifecycleService,
+  MAIN_AGENT_ID,
 } from "./agentLifecycle";
 import { onCoreTurnLifecycle } from "#/agent/loop/coreLoopEvent";
 import { IAgentTaskService } from "#/agent/task/task";

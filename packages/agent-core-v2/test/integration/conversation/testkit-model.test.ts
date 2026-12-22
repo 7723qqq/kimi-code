@@ -65,6 +65,7 @@ interface TestkitModelModule {
     },
   ): unknown;
   reply(...steps: readonly unknown[]): unknown;
+  createGoal(...args: readonly unknown[]): unknown;
   say(text: string | readonly string[]): unknown;
   thinkSigned(text: string, signature: string, then?: unknown): unknown;
   held(name: string, step: unknown, beforeUnit?: number): unknown;
@@ -76,7 +77,7 @@ interface TestkitModelModule {
 }
 
 const testkit = (await import('@moonshot-ai/testkit/model' as string)) as TestkitModelModule;
-const { call, held, rawResponse, reply, say, startFakeModel, thinkSigned } = testkit;
+const { call, createGoal, held, rawResponse, reply, say, startFakeModel, thinkSigned } = testkit;
 
 const agents: TestAgentContext[] = [];
 const models: FakeModel[] = [];
@@ -102,6 +103,27 @@ const completed = expect.objectContaining({
 });
 
 type ProviderType = 'kimi' | 'openai' | 'anthropic' | 'google-genai';
+
+for (const mode of ['manual', 'yolo'] as const) {
+  test(`rejecting a proposed goal in ${mode} leaves no goal and accepts the next prompt`, async () => {
+    const { agent, model } = await testkitAgent();
+    await agent.rpc.setPermission({ mode });
+    model.script(createGoal('Compare ticket prices.'), say('Understood.'), say('Ready.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Propose the fare comparison.' }] });
+    const pending = await agent.takeApprovalRequest();
+    expect((await agent.rpc.getGoal({})).goal).toBeNull();
+    pending.respond({ decision: 'rejected' });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    expect((await agent.rpc.getGoal({})).goal).toBeNull();
+    expect(model.requests('main')[1]!.texts('tool').at(-1)).toContain('user rejected');
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Can we continue?' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(3);
+    expect(requests[2]!.view.messages.at(-1)).toMatchObject({ role: 'user', text: 'Can we continue?' });
+    model.verify();
+  });
+}
 
 function providerInitialConfig(type: ProviderType, baseUrl: string) {
   const providerName = 'test-provider';

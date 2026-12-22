@@ -391,15 +391,27 @@ function dedupeItemIds(items: readonly NativeMessage[]): NativeMessage[] {
   });
 }
 
+const DEVELOPER_PREFIX_MODELS = new Set(['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra']);
+
 function flatten(
   native: NativeModule<NativeMessage, NativeTool, OpenAIResponsesParams>,
   module: OpenAIResponsesModule,
 ): Request {
+  const model = module.model.spec.name;
+  let instructions = native.system || undefined;
+  let input = dedupeItemIds(native.messages);
+  if (instructions && DEVELOPER_PREFIX_MODELS.has(model)) {
+    input = [
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }] },
+      ...input,
+    ];
+    instructions = undefined;
+  }
   const baseParams = withExtras(
     {
-      model: module.model.spec.name,
-      instructions: native.system ? native.system : undefined,
-      input: dedupeItemIds(native.messages),
+      model,
+      instructions,
+      input,
       tools: native.tools.length === 0 ? undefined : native.tools,
       store: false,
       ...native.params,

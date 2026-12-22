@@ -1265,7 +1265,10 @@ export class KimiTUI {
     this.state.ui.start();
     this.programStatus.refresh();
     this.startClipboardImageHintController();
-    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state);
+    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state, () => {
+      this.programStatus.acknowledgeResults();
+      this.clipboardImageHintController?.recoverTerminalFocus();
+    });
     this.refreshTerminalThemeTracking();
   }
 
@@ -4637,6 +4640,7 @@ export class KimiTUI {
     this.btwPanelController.clear();
     this.state.footer.setBackgroundCounts({ bashTasks: 0, agentTasks: 0 });
     this.sessionEventHandler.notifications.clear();
+    this.state.terminalState.notificationKeys.clear();
     this.streamingUI.setTurnId(undefined);
     this.setAppState({
       mcpServersSummary: null,

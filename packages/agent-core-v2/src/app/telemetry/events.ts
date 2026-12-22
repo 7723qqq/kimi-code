@@ -256,7 +256,7 @@ export interface PlanSubmittedEvent {
 }
 
 export interface PlanResolvedEvent {
-  outcome: 'approved' | 'dismissed' | 'rejected_and_exited' | 'revise' | 'rejected';
+  outcome: 'error' | 'approved' | 'dismissed' | 'rejected_and_exited' | 'revise' | 'rejected';
   chosen_option?: string;
   has_feedback?: boolean;
 }

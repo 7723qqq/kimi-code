@@ -22,6 +22,7 @@ import {
   createFakeModel,
   exitPlanMode,
   held,
+  httpError,
   say,
   write,
   type FakeModel,
@@ -1424,6 +1425,28 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(completion).toContain('Messages compacted:');
     expect(completion).toContain('Tokens before:');
     expect(completion).toContain('Tokens after:');
+  }, 30_000);
+
+  it('/compact explains why a requested compaction failed instead of asking for a retry', async () => {
+    const c = await boot();
+    const sessionId = await newSession(c);
+
+    model!.script(
+      say('turn reply'),
+      httpError(400, { message: 'The summary request was refused.' }),
+    );
+    const result = (await c.send('session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: 'say something' }],
+    })) as { stopReason: string };
+    expect(result.stopReason).toBe('end_turn');
+
+    const { chunk, stopReason } = await runSlash(c, sessionId, '/compact');
+    expect(stopReason).toBe('end_turn');
+    expect(chunk).toContain('Context compaction started');
+
+    const failure = await waitForChunk(c, 'Compaction failed:');
+    expect(failure).toMatch(/Compaction failed: .*The summary request was refused\./);
   }, 30_000);
 
   async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {

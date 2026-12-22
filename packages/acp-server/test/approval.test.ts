@@ -146,10 +146,10 @@ describe('permissionResponseToApprovalResponse', () => {
     ).toEqual({ decision: 'rejected' });
   });
 
-  it('maps an unknown optionId to rejected (defensive)', () => {
+  it('maps an unknown optionId to an invalid_option error', () => {
     expect(
       permissionResponseToApprovalResponse(makeRequest(commandDisplay), selected('mystery')),
-    ).toEqual({ decision: 'rejected' });
+    ).toEqual({ decision: 'error', error: 'invalid_option' });
   });
 
   it('maps the legacy Python kimi-cli optionIds like their canonical counterparts', () => {
@@ -238,7 +238,7 @@ describe('permissionResponseToApprovalResponse', () => {
 
     expect(
       permissionResponseToApprovalResponse(makeRequest(display), selected('plan_opt_0')),
-    ).toEqual({ decision: 'rejected' });
+    ).toEqual({ decision: 'error', error: 'invalid_option' });
   });
 });
 

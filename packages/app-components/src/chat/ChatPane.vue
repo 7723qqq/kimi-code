@@ -343,10 +343,14 @@ watch(
   },
 );
 
+function turnStateSettled(state: ChatTurn['daemonTurnState']): boolean {
+  return state === 'completed' || state === 'failed' || state === 'cancelled';
+}
+
 const streamingTurnId = computed<string | null>(() => {
   if (!props.turnActive || props.turns.length === 0) return null;
   const last = props.turns.at(-1)!;
-  return last.role === 'assistant' ? last.id : null;
+  return last.role === 'assistant' && !turnStateSettled(last.daemonTurnState) ? last.id : null;
 });
 
 const assistantTurnGroups = computed(() => {
@@ -369,9 +373,7 @@ const lastAssistantGroup = computed<ChatTurn[] | undefined>(() => {
 
 function groupSettled(group: readonly ChatTurn[]): boolean {
   const state = group.at(-1)?.daemonTurnState;
-  if (state !== undefined) {
-    return state === 'completed' || state === 'failed' || state === 'cancelled';
-  }
+  if (state !== undefined) return turnStateSettled(state);
   if (group.some((turn) => turn.id === streamingTurnId.value)) return false;
   if (!props.working) return true;
   return lastAssistantGroup.value !== group;
@@ -2296,8 +2298,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-text-wrap-args {
   margin-top: var(--space-1);
 }
-.u-text-wrap.is-clamped {
-  min-width: 120px;
+.u-text-wrap.is-clamped::before {
+  content: '';
+  width: 120px;
+  max-width: 100%;
 }
 .u-text-wrap.is-clamped > .u-text,
 .u-text-wrap.is-clamped > .skill-act-args {
@@ -3034,6 +3038,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .q-clamp {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
 }
 .q-body {
   flex: 1;

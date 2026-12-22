@@ -2454,6 +2454,23 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     useConfirmDialog().settle(false);
   });
 
+  it('shows an idle send bubble before the submit is acknowledged', async () => {
+    let acknowledge!: (value: unknown) => void;
+    apiMock.submitPrompt.mockImplementationOnce(
+      (_sid: string, input: PromptSubmission) => new Promise((resolve) => {
+        acknowledge = resolve;
+      }),
+    );
+    const ws = createWorkspaceRig(createState(), promptDeps({ activity: computed(() => 'idle') }));
+    const send = ws.sendPrompt(ws.createPromptEnvelope({ text: 'hello' }));
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
+    expect(promptStore().optimisticMessagesBySession.sess_1).toMatchObject([
+      { content: [{ type: 'text', text: 'hello' }] },
+    ]);
+    acknowledge({ promptId: sentPromptId(), userMessageId: sentPromptId() });
+    expect(await send).toBe('ok');
+  });
+
   it('keeps an occupied send bubble visible until the user cancels', async () => {
     let rejectSubmit!: (err: unknown) => void;
     apiMock.submitPrompt.mockImplementationOnce(

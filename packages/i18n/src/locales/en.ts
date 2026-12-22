@@ -938,8 +938,7 @@ export const en = {
         'Session was updated by another client. Close and reopen the session, then retry.',
       promptFailed: 'session prompt failed',
       compactionCancelled: 'Compaction cancelled.',
-      compactionBlocked:
-        'Compaction is blocked by the current turn; retry when the turn is idle.',
+      compactionFailed: 'Compaction failed: {{message}}',
       unknownCommand:
         'Unknown ACP command: /{{name}}. Use /help to see available commands.',
       turnInProgress: 'another turn is already in progress',

@@ -7,6 +7,7 @@ import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/ki
 import { normalize } from 'pathe';
 
 import type { RunShellChildProcess } from '#/cli/run-shell';
+import { CLI_SHUTDOWN_TIMEOUT_MS, HEADLESS_FORCE_EXIT_GRACE_MS } from '#/constant/app';
 import { resetKimiRegionCache } from '#/utils/region';
 
 import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
@@ -287,6 +288,34 @@ describe('runShell', () => {
         }
       }
     });
+  }
+
+  async function expectSuccessfulExit(
+    onExit: () => Promise<void>,
+    exit: ReturnType<typeof mockProcessExit>,
+  ): Promise<void> {
+    const windows = process.platform === 'win32';
+    const previous = process.exitCode;
+    jest.useFakeTimers();
+    try {
+      const done = onExit().catch((error: unknown) => {
+        if (!(error instanceof ExitCalled)) throw error;
+        return error.code;
+      });
+      await jest.advanceTimersByTimeAsync(CLI_SHUTDOWN_TIMEOUT_MS);
+      expect(await done).toBe(windows ? undefined : 0);
+      if (windows) {
+        expect(exit).not.toHaveBeenCalled();
+        expect(process.exitCode).toBe(0);
+      } else {
+        expect(exit).toHaveBeenCalledTimes(1);
+        expect(exit.mock.calls[0]).toEqual([0]);
+        expect(process.exitCode).toBe(previous);
+      }
+    } finally {
+      jest.useRealTimers();
+      process.exitCode = previous;
+    }
   }
 
   it('builds the harness through the SDK factory', async () => {
@@ -1019,8 +1048,9 @@ describe('runShell', () => {
       mocks.lifecycleTrack.mockClear();
       mocks.withTelemetryContext.mockClear();
 
-      await expect((tui as { onExit: () => Promise<void> }).onExit()).rejects.toBeInstanceOf(
-        ExitCalled,
+      await expectSuccessfulExit(
+        (tui as { onExit: () => Promise<void> }).onExit,
+        exitSpy,
       );
 
       expect(mocks.setCrashPhase).toHaveBeenCalledWith('shutdown');
@@ -1078,8 +1108,9 @@ describe('runShell', () => {
       const openedUrl = 'http://127.0.0.1:58627/sessions/ses-1#token=tok-1';
       (tui as { exitOpenUrl?: string }).exitOpenUrl = openedUrl;
 
-      await expect((tui as { onExit: () => Promise<void> }).onExit()).rejects.toBeInstanceOf(
-        ExitCalled,
+      await expectSuccessfulExit(
+        (tui as { onExit: () => Promise<void> }).onExit,
+        exitSpy,
       );
 
       expect(stderr.text()).toContain(' To resume this session: kimi -r ses-1');
@@ -1090,6 +1121,115 @@ describe('runShell', () => {
       stdout.restore();
       stderr.restore();
     }
+  });
+
+  describe('Windows terminal shutdown', () => {
+    function setupWindowsPlatform(): () => void {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      const previousExitCode = process.exitCode;
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+      return () => {
+        jest.useRealTimers();
+        process.exitCode = previousExitCode;
+        Object.defineProperty(process, 'platform', platform);
+      };
+    }
+
+    it.each(['drained', 'blocked'] as const)(
+      'keeps the successful status and bounds cleanup with %s output',
+      async (state) => {
+        const restorePlatform = setupWindowsPlatform();
+        const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+        const writers: Array<{ mockRestore(): void }> = [];
+        try {
+          stubTuiStartup();
+          await runShell(minimalCliOptions, '1.2.3-test');
+          const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: () => Promise<void> }];
+          jest.useFakeTimers();
+          process.exitCode = 9;
+          const flush = new Map<string, () => void>();
+          for (const name of ['stdout', 'stderr'] as const) {
+            const write = jest.spyOn(process[name], 'write').mockImplementation(((_chunk: string, cb?: () => void) => {
+              if (typeof cb === 'function') flush.set(name, cb);
+              return false;
+            }) as never);
+            writers.push(write);
+          }
+          let finished = false;
+          const done = tui.onExit().then(() => {
+            finished = true;
+          });
+          await jest.advanceTimersByTimeAsync(0);
+          expect(exit).not.toHaveBeenCalled();
+          expect(process.exitCode).toBe(0);
+          expect(flush.size).toBe(2);
+          flush.get('stdout')!();
+          await jest.advanceTimersByTimeAsync(1);
+          expect(finished).toBe(false);
+          if (state === 'drained') {
+            flush.get('stderr')!();
+          } else {
+            await jest.advanceTimersByTimeAsync(CLI_SHUTDOWN_TIMEOUT_MS - 1);
+          }
+          await done;
+          await jest.advanceTimersByTimeAsync(HEADLESS_FORCE_EXIT_GRACE_MS - 1);
+          expect(exit).not.toHaveBeenCalled();
+          await jest.advanceTimersByTimeAsync(1);
+          expect(exit).toHaveBeenCalledTimes(1);
+          expect(exit).toHaveBeenCalledWith(0);
+        } finally {
+          for (const writer of writers) writer.mockRestore();
+          exit.mockRestore();
+          restorePlatform();
+        }
+      },
+    );
+
+    it('leaves the exit code and process lifetime to the foreground task', async () => {
+      const restorePlatform = setupWindowsPlatform();
+      const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      const stdout = captureProcessWrite('stdout');
+      try {
+        stubTuiStartup();
+        await runShell(minimalCliOptions, '1.2.3-test');
+        const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{
+          onExit: () => Promise<void>;
+          exitForegroundTask?: (code: number) => Promise<void>;
+        }];
+        const task = jest.fn(async (_code: number) => {});
+        tui.exitForegroundTask = task;
+        process.exitCode = 7;
+        jest.useFakeTimers();
+        await tui.onExit();
+        await jest.advanceTimersByTimeAsync(CLI_SHUTDOWN_TIMEOUT_MS + HEADLESS_FORCE_EXIT_GRACE_MS);
+        expect(task).toHaveBeenCalledTimes(1);
+        expect(task).toHaveBeenCalledWith(0);
+        expect(process.exitCode).toBe(7);
+        expect(exit).not.toHaveBeenCalled();
+      } finally {
+        stdout.restore();
+        exit.mockRestore();
+        restorePlatform();
+      }
+    });
+
+    it('still forces a requested interrupt to exit immediately with 130', async () => {
+      const restorePlatform = setupWindowsPlatform();
+      const exit = mockProcessExit();
+      const stdout = captureProcessWrite('stdout');
+      try {
+        stubTuiStartup();
+        await runShell(minimalCliOptions, '1.2.3-test');
+        const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: (code: number) => Promise<void> }];
+        await expect(tui.onExit(130)).rejects.toBeInstanceOf(ExitCalled);
+        expect(exit).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(130);
+      } finally {
+        stdout.restore();
+        exit.mockRestore();
+        restorePlatform();
+      }
+    });
   });
 
   it('surfaces an invalid target config as an error for kimi migrate, not silently', async () => {

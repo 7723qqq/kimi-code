@@ -19,3 +19,7 @@ export interface ApprovalResponse {
   readonly feedback?: string;
   readonly selectedLabel?: string;
 }
+
+export type ApprovalResult =
+  | ApprovalResponse
+  | { readonly decision: 'error'; readonly error: 'request_failed' | 'invalid_option' };

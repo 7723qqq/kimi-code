@@ -1,3 +1,4 @@
+import cacheWrite from './cache-write';
 import doneReconciliation from './done-reconciliation';
 import reasoningSummaryParts from './reasoning-summary-parts';
 import doneOnlyFunctionCall from './done-only-function-call';
@@ -15,6 +16,7 @@ export const openAIResponsesDecodeFixtures = [
   reasoningSummaryParts,
   messagePhaseAndIds,
   textAndReasoning,
+  ...cacheWrite,
   functionCallFragments,
   doneOnlyFunctionCall,
   argumentsBeforeAdded,

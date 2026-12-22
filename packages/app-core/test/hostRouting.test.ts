@@ -400,6 +400,22 @@ describe('HostRouter', () => {
     ]);
   });
 
+  it('ignores hostsChanged events reported by remote hosts', async () => {
+    const { api, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+    api.connectEvents(handlers);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
+    (handlers.onEvent as ReturnType<typeof vi.fn>).mockClear();
+
+    hostHandlers.onEvent(
+      { type: 'hostsChanged', hosts: [host('behind-dev', 'pending')] },
+      { sessionId: '' },
+    );
+
+    expect(handlers.onEvent).not.toHaveBeenCalled();
+  });
+
   it('reports the first connect of a host stream so late hosts get loaded', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();

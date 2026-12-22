@@ -21,6 +21,7 @@ import { Emitter } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import type { TurnModelState } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFlagService } from '#/app/flag/flag';
@@ -81,7 +82,7 @@ function structured(message: string | null): string {
 describe('SessionPromptPredictionService', () => {
   it('keeps prediction isolated, strictly once, cancellable, and stale-safe', async () => {
     let enabled = false;
-    let lastEnded = { turnId: 0, reason: 'completed' as const };
+    let lastEnded: TurnModelState['lastEnded'] = { turnId: 0, reason: 'completed' };
     let contextSnapshot: readonly ContextMessage[] = [
       { role: 'user', content: [{ type: 'text', text: 'hello' }], toolCalls: [] },
     ];
@@ -323,13 +324,24 @@ describe('SessionPromptPredictionService', () => {
       status: 'invalid',
     }));
 
+    lastEnded = { turnId: 11, reason: 'completed', endedAt: Date.now() - 4 * 60 * 60 * 1000 };
+    nextResult = () => Promise.resolve(finish(structured('inspect the failing test')));
+    await expect(service.predict({ predictionId: 'expired-turn', expectedTurnId: 11 })).resolves.toBeNull();
+    expect(generatedRequests()).toHaveLength(10);
+
+    lastEnded = { turnId: 12, reason: 'completed', endedAt: Date.now() - 30_000 };
+    await expect(service.predict({ predictionId: 'fresh-turn', expectedTurnId: 12 })).resolves.toBe(
+      'inspect the failing test',
+    );
+    expect(generatedRequests()).toHaveLength(11);
+
     lastEnded = { turnId: 10, reason: 'completed' };
     nextResult = () => new Promise<PredictionOutcome>(() => {});
     const disposed = service.predict({ predictionId: 'dispose', expectedTurnId: 10 });
-    await waitFor(() => expect(generatedRequests()).toHaveLength(11));
+    await waitFor(() => expect(generatedRequests()).toHaveLength(12));
     service.dispose();
     await expect(disposed).resolves.toBeNull();
-    expect(generatedRequests()[10]?.signal?.aborted).toBe(true);
+    expect(generatedRequests()[11]?.signal?.aborted).toBe(true);
     expect(telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
       status: 'cancelled',
       reason: 'disposed',

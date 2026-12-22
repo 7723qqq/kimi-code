@@ -54,6 +54,7 @@ export type PermissionPolicyResult =
       readonly resolveApproval?: (
         result: ApprovalResponse,
       ) => PermissionPolicyResolution | undefined;
+      readonly resolveApprovalError?: () => ExecutableToolResult;
       readonly resolveError?: (error: unknown) => PermissionPolicyResolution | undefined;
       readonly resolveNonInteractive?: () => Exclude<
         PermissionPolicyResolution,

@@ -21,6 +21,7 @@ import {
   isUnreachableConnection,
   sanitizeTransportErrorMessage,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '@moonshot-ai/core/llm/protocol/rules/status';
 
 export type RawUsage = {
@@ -298,6 +299,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawAnthropicSDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { error?: { type?: unknown; message?: unknown; code?: unknown } }
       | undefined;

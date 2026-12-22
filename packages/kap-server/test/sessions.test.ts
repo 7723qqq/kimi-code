@@ -44,6 +44,7 @@ import {
   ISessionMetadata,
   ISessionPromptPredictionService,
   ISessionTitleService,
+  ISessionWorkdir,
   ITelemetryService,
   IWireService,
   IProjectInstanceManager,
@@ -1884,6 +1885,41 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(got.body.data.archived).toBe(true);
   });
 
+  it('keeps listing a session pinned in a removed directory, resumes it there, and archives and restores it', async () => {
+    const root = join(home as string, 'repo');
+    const worktree = join(home as string, 'repo-wt');
+    await createGitWorktree(
+      { main: root, worktree },
+      { files: { 'index.ts': 'export {};\n' } },
+    );
+    try {
+      const created = (
+        await postJson<SessionWire>('/api/v1/sessions', {
+          metadata: { cwd: worktree },
+        })
+      ).body.data;
+      const id = created.id;
+      await settleSessionIndexReadModel(server as RunningServer);
+      await closeSessionById((server as RunningServer).core.accessor, id);
+      const removed = Bun.spawnSync(['git', '-C', root, 'worktree', 'remove', '--force', worktree]);
+      expect(removed.exitCode).toBe(0);
+
+      const listed = await getJson<PageWire>(
+        `/api/v1/sessions?workspace_id=${encodeURIComponent(created.workspace_id)}`,
+      );
+      expect(listed.body.data.items.find((item) => item.id === id)?.cwd).toBe(slashPathOf(worktree));
+      const resumed = await resumeSessionById((server as RunningServer).core.accessor, id);
+      expect(resumed?.accessor.get(ISessionWorkdir).cwd).toBe(slashPathOf(worktree));
+      const archived = await postJson<{ archived: boolean }>(`/api/v1/sessions/${id}:archive`);
+      expect(archived.body.code).toBe(0);
+      const restored = await postJson<SessionWire>(`/api/v1/sessions/${id}:restore`);
+      expect(restored.body.data).toMatchObject({ id, cwd: slashPathOf(worktree), archived: false });
+    } finally {
+      await rm(worktree, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('restores an archived session via :restore and returns it to the default list', async () => {
     const cwd = home as string;
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
@@ -2286,6 +2322,21 @@ describe('server-v2 /api/v1/sessions', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+
+    const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const coldId = coldCreated.body.data.id;
+    await closeSessionById((server as RunningServer).core.accessor, coldId);
+    const coldPredicted = await postJson<{ prediction: string | null }>(`/api/v1/sessions/${coldId}:predict-prompt`, {
+      prediction_id: 'cold-prediction',
+      expected_turn_id: 0,
+    });
+    expect(coldPredicted.body.data).toEqual({ prediction: null });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
+    const coldCancelled = await postJson<{ cancelled: boolean }>(`/api/v1/sessions/${coldId}:cancel-prompt-prediction`, {
+      prediction_id: 'cold-prediction',
+    });
+    expect(coldCancelled.body.data).toEqual({ cancelled: false });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
   });
 
   it('cold-loads a persisted session on :undo and reports an unknown turn instead of 40401', async () => {

@@ -17,6 +17,7 @@ import type {
 import type {
   SessionApprovalRequest as ApprovalRequest,
   SessionApprovalResponse as ApprovalResponse,
+  SessionApprovalResult as ApprovalResult,
 } from '@moonshot-ai/agent-core-v2';
 import { REVIEW_DECISION_LABELS, ReviewDecision } from '@moonshot-ai/agent-core-v2';
 import { t } from '@moonshot-ai/kimi-i18n';
@@ -187,7 +188,7 @@ export function approvalRequestToPermissionOptions(
 
 /**
  * Translate an ACP {@link RequestPermissionResponse} into an engine
- * {@link ApprovalResponse}.
+ * {@link ApprovalResult}.
  *
  * Decision mapping (canonical / non-plan_review path):
  *  - `cancelled` outcome → `decision: 'cancelled'`.
@@ -198,18 +199,19 @@ export function approvalRequestToPermissionOptions(
  *  - Legacy Python kimi-cli (< v0.9.0) ids `approve` / `approve_for_session`
  *    map like `approve_once` / `approve_always` so custom ACP clients built
  *    against the old SDK are not silently rejected.
- *  - Any other optionId → defensive `rejected` (rejecting is strictly safer
- *    than approving for an unknown id).
+ *  - Any other optionId → `decision: 'error'` with `error: 'invalid_option'`,
+ *    reported as an approval failure rather than a user rejection.
  *
  * For `plan_review`, the `plan_opt_<i>` / `plan_approve` / `plan_revise` /
  * `plan_reject_and_exit` optionIds map directly to the discriminator, and the
  * matched option's label is attached as `selectedLabel` so the downstream
- * policy can drive its branch off a stable string.
+ * policy can drive its branch off a stable string. Unknown optionIds produce
+ * `decision: 'error'` with `error: 'invalid_option'`.
  */
 export function permissionResponseToApprovalResponse(
   req: ApprovalRequest,
   response: RequestPermissionResponse,
-): ApprovalResponse {
+): ApprovalResult {
   if (response.outcome.outcome === 'cancelled') {
     return { decision: 'cancelled' };
   }
@@ -246,8 +248,7 @@ export function permissionResponseToApprovalResponse(
     case REJECT_OPTION_ID:
       return { decision: 'rejected' };
     default:
-      // Unknown optionId — defensive fallback. Reject is safer than approve.
-      return { decision: 'rejected' };
+      return { decision: 'error', error: 'invalid_option' };
   }
 }
 
@@ -260,7 +261,7 @@ function mapReviewOptionId(
     readonly revise: string;
     readonly rejectAndExit: string;
   },
-): ApprovalResponse {
+): ApprovalResult {
   if (optionId === ids.approve) {
     return { decision: 'approved' };
   }
@@ -279,9 +280,8 @@ function mapReviewOptionId(
     if (options !== undefined && Number.isInteger(i) && i >= 0 && i < options.length) {
       return { decision: 'approved', selectedLabel: options[i]!.label };
     }
-    return { decision: 'rejected' };
   }
-  return { decision: 'rejected' };
+  return { decision: 'error', error: 'invalid_option' };
 }
 
 /**

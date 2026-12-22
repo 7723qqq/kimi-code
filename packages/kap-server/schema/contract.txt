@@ -4641,6 +4641,7 @@ POST /api/v1/sessions/{session_id}/prompts response 200<code=40931>: shape 212b5
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40939>: shape 889ba3f8
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40940>: shape b0ef3a47
+POST /api/v1/sessions/{session_id}/prompts response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/prompts/{tail} param path:session_id: string
 POST /api/v1/sessions/{session_id}/prompts/{tail} param path:tail: string
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200: oneOf
@@ -4769,6 +4770,7 @@ POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40931>: shape
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40939>: shape 889ba3f8
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40940>: shape b0ef3a47
+POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/skills/{tail}: operation
 POST /api/v1/sessions/{session_id}/spec:resume param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/spec:resume response 200: oneOf
@@ -4862,6 +4864,7 @@ POST /api/v1/sessions/{session_id}/steer response 200<code=40927>: shape 73b4450
 POST /api/v1/sessions/{session_id}/steer response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/steer response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/steer response 200<code=40940>: shape b0ef3a47
+POST /api/v1/sessions/{session_id}/steer response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/steer: operation
 POST /api/v1/sessions/{session_id}/title/generate param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/title/generate request.force: boolean optional
@@ -7522,6 +7525,11 @@ shape 83e667f0.models[]: string minLength=1
 shape 83e667f0.registry: shape c5ac1e84 optional
 shape 83e667f0.status: enum "connected"|"error"|"unconfigured"
 shape 83e667f0.type: string minLength=1
+shape 85fd33f3.code: enum 41307
+shape 85fd33f3.data: enum null nullable
+shape 85fd33f3.details: any optional
+shape 85fd33f3.msg: string
+shape 85fd33f3.request_id: string
 shape 888796cb.cache_creation_tokens: integer minimum=0 maximum=9007199254740991
 shape 888796cb.cache_read_tokens: integer minimum=0 maximum=9007199254740991
 shape 888796cb.context_limit: integer minimum=0 maximum=9007199254740991 optional
