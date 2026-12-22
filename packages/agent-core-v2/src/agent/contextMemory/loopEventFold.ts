@@ -133,6 +133,10 @@ export function createLoopEventFold(sink: LoopEventFoldSink): LoopEventFold {
   return createLoopEventFoldWithState(sink);
 }
 
+interface ReplayFold extends LoopEventFold {
+  readonly hasBufferedMessages: boolean;
+}
+
 interface InitialFoldState {
   readonly openHasToolCalls: boolean;
   readonly openVacuous: boolean;
@@ -142,7 +146,7 @@ interface InitialFoldState {
 function createLoopEventFoldWithState(
   sink: LoopEventFoldSink,
   initial?: InitialFoldState,
-): LoopEventFold {
+): ReplayFold {
   let openStepUuid: string | null | undefined = initial === undefined ? undefined : null;
   let openHasToolCalls = initial?.openHasToolCalls ?? false;
   let openVacuous = initial?.openVacuous ?? true;
@@ -227,6 +231,9 @@ function createLoopEventFoldWithState(
   };
 
   return {
+    get hasBufferedMessages() {
+      return deferred.length > 0 || heldResults.size > 0;
+    },
     appendMessage(message, time) {
       if (pending.size > 0 || heldResults.size > 0) {
         deferred.push({ message, time });
@@ -325,7 +332,7 @@ interface FoldSink extends LoopEventFoldSink {
 }
 
 interface BoundFold {
-  readonly fold: LoopEventFold;
+  readonly fold: ReplayFold;
   readonly sink: FoldSink;
 }
 
@@ -355,7 +362,7 @@ export function foldLoopEvent(
 
 export function resetFold(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const sink = createFoldSink(state, false);
-  boundFoldMap.set(state, { fold: createLoopEventFold(sink), sink });
+  boundFoldMap.set(state, { fold: createLoopEventFoldWithState(sink), sink });
   return state;
 }
 
@@ -525,6 +532,11 @@ function stepEndSealMeta(
   const hasTiming = Object.values(timing).some((value) => value !== undefined);
   if (event.usage === undefined && !hasTiming) return undefined;
   return { usage: event.usage, llmTiming: hasTiming ? timing : undefined };
+}
+
+export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {
+  const bound = boundOf(state, false);
+  return bound.fold.hasBufferedMessages ? foldSettle(state) : state;
 }
 
 export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {

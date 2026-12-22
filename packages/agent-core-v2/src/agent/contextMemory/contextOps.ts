@@ -19,6 +19,7 @@ import {
 import { isPromptOwnedInjection, isUndoAnchor } from './conversationTime';
 import {
   foldAppendMessage,
+  foldBeforeCompaction,
   foldLoopEvent,
   resetFold,
 } from './loopEventFold';
@@ -41,7 +42,7 @@ export const contextMemoryKey = defineState('contextMemory', (): ContextMessage[
   .on(ContextClear, (s) => (s.length === 0 ? undefined : (resetFold([]) as ContextMessage[])))
   .on(ContextApplyCompaction, (s, e) => {
     const result = buildContextCompactionShape(
-      s,
+      foldBeforeCompaction(s),
       readContextCompactionShapeInput(e as unknown as ContextApplyCompactionPayload),
     );
     return resetFold([...result.messages]) as ContextMessage[];
@@ -92,7 +93,8 @@ export function applyContextCompactionRecord(
   state: readonly ContextMessage[],
   record: ContextCompactionRecord,
 ): ContextMessage[] {
-  const result = buildContextCompactionShape(state, readContextCompactionShapeInput(record));
+  const input = readContextCompactionShapeInput(record);
+  const result = buildContextCompactionShape(foldBeforeCompaction(state), input);
   return resetFold([...result.messages]) as ContextMessage[];
 }
 
