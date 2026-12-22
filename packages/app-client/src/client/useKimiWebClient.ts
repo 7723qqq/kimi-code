@@ -839,6 +839,7 @@ function canUsePromptPrediction(sessionId: string): boolean {
 
 const promptPredictionController = createPromptPrediction({
   api: getKimiWebApi,
+  activeSessionId: () => rawState.activeSessionId,
   isActiveSession: (sessionId) => sessionId === rawState.activeSessionId,
   canPredict: canUsePromptPrediction,
   hasEmptyInput: hasEmptyPromptPredictionInput,
@@ -2151,6 +2152,11 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     else if (fresh) settleMainTurnEnd(entry, turn);
     else phases.set(turn.turn_id, 'settled');
   }
+  const tail = entry.view.turns.findLast((turn) => turn.kind === 'agent');
+  if (tail !== undefined) {
+    if (tail.status === 'running') promptPredictionController.handleTurnStarted(sessionId);
+    else promptPredictionController.reduceTurnEnded(sessionId, tail);
+  }
   if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
     pruneEchoedPrompts(sessionId);
     return;
@@ -2160,6 +2166,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
 }
 
 function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]): void {
+  promptPredictionController.handleTurnsRemoved(entry.sessionId, turnIds);
   const phases = turnPhasesOf(entry);
   for (const turnId of turnIds) phases.delete(turnId);
   clearTurnFileHistorySession(entry.sessionId);
@@ -2181,6 +2188,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
   pruneEchoedPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
+  promptPredictionController.reduceTurnEnded(sessionId, turn);
   if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(sessionId)) {
     void authStore().handleBusinessMembershipRevoked();
   }
@@ -2190,8 +2198,6 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     firstTurn: turn.ordinal === 0,
     promptId: openerPromptId(turn),
     ratingTurnId: turn.turn_id,
-    predictionSourceId: turn.turn_id,
-    predictionTurnId: turn.ordinal,
     continuation: turn.continuation,
   });
 }
@@ -3727,8 +3733,6 @@ function onMainTurnEnd(
     firstTurn: boolean;
     promptId?: string;
     ratingTurnId?: string;
-    predictionSourceId?: string;
-    predictionTurnId?: number;
     continuation?: ConversationContinuation;
   },
 ): void {
@@ -3769,10 +3773,6 @@ function onMainTurnEnd(
         void sessionSelection.selectSession(sid, { source: 'notification' });
       },
     });
-  }
-
-  if (opts.predictionSourceId !== undefined && opts.predictionTurnId !== undefined && Number.isSafeInteger(opts.predictionTurnId)) {
-    promptPredictionController.handleTurnEnded(sid, opts.predictionSourceId, opts.predictionTurnId, status === 'idle');
   }
 }
 
