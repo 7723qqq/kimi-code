@@ -28,6 +28,7 @@ import {
   isUnreachableConnection,
   sanitizeTransportErrorMessage,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '@moonshot-ai/core/llm/protocol/rules/status';
 
 
@@ -482,6 +483,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as { code?: unknown; message?: unknown; type?: unknown } | undefined;
     const message = typeof body?.message === 'string' ? body.message : '';
     const code = error.code ?? (typeof body?.code === 'string' ? body.code : undefined);

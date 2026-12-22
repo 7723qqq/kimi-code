@@ -5,6 +5,8 @@ import { deferred, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures'
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
+import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import { IConfigService } from '#/app/config/config';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 
 import {
@@ -64,13 +66,16 @@ interface TestkitModelModule {
     },
   ): unknown;
   reply(...steps: readonly unknown[]): unknown;
+  rawResponse(options: { status: number; headers?: Record<string, string>; chunks: readonly string[] }): unknown;
+  httpError(status: number, options?: { message?: string }): unknown;
   say(text: string | readonly string[]): unknown;
+  agent(args: { description: string; prompt: string }): unknown;
   thinkSigned(text: string, signature: string, then?: unknown): unknown;
   held(name: string, step: unknown, beforeUnit?: number): unknown;
 }
 
 const testkit = (await import('@moonshot-ai/testkit/model' as string)) as TestkitModelModule;
-const { call, held, reply, say, startFakeModel, thinkSigned } = testkit;
+const { agent: subagent, call, held, httpError, rawResponse, reply, say, startFakeModel, thinkSigned } = testkit;
 
 const agents: TestAgentContext[] = [];
 const models: FakeModel[] = [];
@@ -95,7 +100,7 @@ const completed = expect.objectContaining({
   args: expect.objectContaining({ reason: 'completed' }),
 });
 
-type ProviderType = 'kimi' | 'openai' | 'anthropic' | 'google-genai';
+type ProviderType = 'kimi' | 'openai' | 'openai_responses' | 'anthropic' | 'google-genai';
 
 function providerInitialConfig(type: ProviderType, baseUrl: string) {
   const providerName = 'test-provider';
@@ -563,6 +568,98 @@ test('allows undo after stopping a turn whose background task just finished', as
     expect(noticeTexts).not.toContain('Second turn to cancel.');
     expect(noticeTexts).toContain('task.completed');
   });
+});
+
+const GATEWAY_PAGE = {
+  status: 502,
+  headers: { 'content-type': 'text/html' },
+  chunks: [
+    '<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n',
+    '<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n',
+  ],
+};
+
+async function askOnce(agent: TestAgentContext): Promise<readonly unknown[]> {
+  await agent.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 1 });
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
+  return agent.untilTurnEnd();
+}
+
+function failedTurn(message: string, statusCode: number): unknown {
+  const error = expect.objectContaining({ message, details: expect.objectContaining({ statusCode }) });
+  return expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'failed', error }) });
+}
+
+for (const provider of [
+  { type: 'kimi', baseUrl: 'https://api.example.test/v1' },
+  { type: 'openai', baseUrl: 'https://api.example.test/v1' },
+  { type: 'openai_responses', baseUrl: 'https://api.example.test/v1' },
+  { type: 'anthropic', baseUrl: 'https://api.example.test' },
+  { type: 'google-genai', baseUrl: 'https://api.example.test' },
+] as const) {
+  test(`a ${provider.type} request answered by a gateway HTML page fails with the page title`, async () => {
+    const { agent, model } = await providerAgent(provider.type);
+    model.script(rawResponse(GATEWAY_PAGE));
+    expect(await askOnce(agent)).toContainEqual(failedTurn('502 Bad Gateway', 502));
+    model.verify();
+  });
+}
+
+for (const entry of [
+  { body: 'an HTML page without a title', status: 502, type: 'text/html', text: '<html>bad gateway</html>', message: 'HTTP 502 Bad Gateway' },
+  { body: 'JSON without a message', status: 404, type: 'application/json', text: '{"detail":"Not Found"}', message: 'HTTP 404 Not Found' },
+]) {
+  test(`a request answered by ${entry.body} fails with the HTTP status`, async () => {
+    const { agent, model } = await providerAgent('openai');
+    model.script(rawResponse({ status: entry.status, headers: { 'content-type': entry.type }, chunks: [entry.text] }));
+    expect(await askOnce(agent)).toContainEqual(failedTurn(entry.message, entry.status));
+    model.verify();
+  });
+}
+
+test('a subagent answered by a gateway HTML page tells the parent model why it failed', async () => {
+  const { agent, model } = await providerAgent('openai');
+  model.script(subagent({ description: 'Review files', prompt: 'Review a.ts.' }), rawResponse(GATEWAY_PAGE), say('Reported.'));
+  await askOnce(agent);
+  expect(model.requests('main').at(-1)!.texts('tool').at(-1)).toContain('Reason: 502 Bad Gateway\n');
+  model.verify();
+});
+
+function subagentFailureReasons(agent: TestAgentContext): readonly unknown[] {
+  return agent.allEvents
+    .filter(({ type, event }) => type !== '[wire]' && event === 'subagent.failed')
+    .map(({ args }) => (args as { readonly error?: unknown }).error);
+}
+
+test('a subagent rejected with 400 tells the parent model and the client why', async () => {
+  const message = 'Invalid request: unsupported parameter.';
+  const { agent, model } = await providerAgent('openai');
+  model.script(subagent({ description: 'Review files', prompt: 'Review a.ts.' }), httpError(400, { message }), say('Reported.'));
+  await askOnce(agent);
+  const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+  expect(result).toContain(`Reason: ${message}\n`);
+  expect(result).toContain('stop_reason: provider_error');
+  expect(subagentFailureReasons(agent)).toEqual([message]);
+  model.verify();
+});
+
+test('a subagent that runs out of retries on 429 tells the parent model and the client why', async () => {
+  const message = 'Too many requests, slow down.';
+  const { agent, model } = await providerAgent('openai');
+  model.script(
+    subagent({ description: 'Review files', prompt: 'Review a.ts.' }),
+    httpError(429, { message }),
+    httpError(429, { message }),
+    say('Reported.'),
+  );
+  await agent.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 2 });
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Have a subagent review a.ts.' }] });
+  await agent.untilTurnEnd();
+  const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+  expect(result).toContain(`Reason: ${message}\n`);
+  expect(result).toContain('stop_reason: provider_error');
+  expect(subagentFailureReasons(agent)).toEqual([message]);
+  model.verify();
 });
 
 test('allows manual compaction after stopping a turn whose background task just finished and delivers the notice on the next prompt', async () => {
