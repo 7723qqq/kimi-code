@@ -13,6 +13,42 @@ const MAX_ARCHIVE_ENTRIES = 10_000;
 const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 const MAX_TOTAL_EXTRACTED_BYTES = 256 * 1024 * 1024;
 
+const HTML_PREFIX_RE =
+  /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<meta\b|<title\b|<script\b|<!--[\s\S]*?<html\b)/i;
+
+export function hasZipMagicBytes(buffer: Buffer): boolean {
+  return (
+    buffer.byteLength >= 4 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    ((buffer[2] === 0x03 && buffer[3] === 0x04) ||
+      (buffer[2] === 0x05 && buffer[3] === 0x06) ||
+      (buffer[2] === 0x07 && buffer[3] === 0x08))
+  );
+}
+
+export function looksLikeHtmlPayload(buffer: Buffer): boolean {
+  if (buffer.byteLength === 0 || hasZipMagicBytes(buffer)) return false;
+  const sample = buffer
+    .subarray(0, Math.min(buffer.byteLength, 2048))
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trimStart();
+  return HTML_PREFIX_RE.test(sample);
+}
+
+export function assertValidZipBuffer(buffer: Buffer, sourceUrl?: string): void {
+  if (hasZipMagicBytes(buffer)) return;
+  if (looksLikeHtmlPayload(buffer)) {
+    const prefix = sourceUrl === undefined ? 'URL' : `URL ${sourceUrl}`;
+    throw new Error2(
+      ErrorCodes.PLUGIN_LOAD_FAILED,
+      `${prefix} returned an HTML page (possibly a login page or repository web page) instead of a .zip archive`,
+      { details: sourceUrl === undefined ? undefined : { url: sourceUrl } },
+    );
+  }
+}
+
 export async function downloadZip(
   url: string,
   signal?: AbortSignal,
@@ -20,12 +56,9 @@ export async function downloadZip(
   timeoutMs: number = 5 * 60 * 1000,
 ): Promise<Buffer> {
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(
-    () => {
-      controller.abort();
-    },
-    timeoutMs,
-  );
+  const timeoutHandle = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
   try {
     const downloadSignal =
       signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]);
@@ -77,6 +110,7 @@ export async function downloadZip(
 }
 
 export async function extractZip(buffer: Buffer, destDir: string): Promise<string> {
+  assertValidZipBuffer(buffer);
   await mkdir(destDir, { recursive: true });
   const destDirResolved = path.resolve(destDir);
   let settled = false;

@@ -205,7 +205,13 @@ export {
   type VideoURLPart,
 } from '#human/llm/message';
 export type { ToolDescription as Tool } from '#human/llm/message';
-export { addUsage, emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+export {
+  addUsage,
+  emptyUsage,
+  grandTotal,
+  inputTotal,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 export type { FinishReason } from '@moonshot-ai/core/llm/response';
 export type {
   JsonObjectResponseFormat,
@@ -321,6 +327,8 @@ export * from '#/app/plugin/commands';
 export * from '#/app/plugin/manifest';
 export * from '#/app/plugin/store';
 export * from '#/app/plugin/source';
+export * from '#/app/plugin/subpath';
+export * from '#/app/plugin/git-resolver';
 export * from '#/app/plugin/github-resolver';
 export * from '#/app/plugin/archive';
 export * from '#/app/plugin/availability';

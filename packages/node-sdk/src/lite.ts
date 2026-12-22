@@ -67,6 +67,7 @@ export {
   withBuiltInEntries,
   withLatestVersions,
 } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
+export { isRemoteOrGitPluginSource } from '@moonshot-ai/agent-core-v2/app/plugin/source';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';
 export { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/agent-core-v2/app/plugin/nodeFallback';
 export { removeProviderFromConfig } from '#/v2/config-mapper';
@@ -118,7 +119,6 @@ export {
   resolvePowerShellExecutable,
 } from '@moonshot-ai/agent-core-v2/agent/tools/os/powershell/powershell';
 
-
 export {
   buildImageCompressionCaption,
   gateImageFormatParts,
@@ -132,7 +132,10 @@ export {
   normalizeImageMime,
   parseImageDataUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-format-policy';
-export { persistOriginalImage, sessionMediaOriginalsDir } from '@moonshot-ai/agent-core-v2/agent/media/image-originals';
+export {
+  persistOriginalImage,
+  sessionMediaOriginalsDir,
+} from '@moonshot-ai/agent-core-v2/agent/media/image-originals';
 export { compressBase64ForModel, compressImageForModel } from '#/image';
 export type { ImageLimitsReader } from '#/image';
 export type {
@@ -182,10 +185,7 @@ export {
   matchSingleMediaPathTag,
   parseDaemonFileUrl,
 } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
-export type {
-  DaemonFileRef,
-  MediaKind,
-} from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
+export type { DaemonFileRef, MediaKind } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
 
 export type {
   FeedbackAttachmentLevel,

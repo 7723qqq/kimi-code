@@ -26,7 +26,7 @@ export const pluginSummarySchema = z.object({
   commandCount: z.number(),
   hasErrors: z.boolean(),
   managed: z.boolean().optional(),
-  source: z.enum(['local-path', 'zip-url', 'github']),
+  source: z.enum(['local-path', 'zip-url', 'github', 'git']),
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalogId: z.string().optional(),
   installedAt: z.string(),
@@ -94,7 +94,10 @@ export const marketplaceSourceQuerySchema = z.strictObject({
   source: z.string().min(1).optional(),
 });
 
-const pluginArchiveSha256Schema = z.string().regex(/^[A-Fa-f0-9]{64}$/).optional();
+const pluginArchiveSha256Schema = z
+  .string()
+  .regex(/^[A-Fa-f0-9]{64}$/)
+  .optional();
 
 export const previewPluginRequestSchema = z
   .object({

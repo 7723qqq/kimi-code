@@ -1,9 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
+import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -611,5 +614,194 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(updatesRes.body.data.updates).toEqual([]);
 
     await call('POST', '/api/v1/plugins/plug-a:remove');
+  });
+
+  it('installs a GitLab monorepo subdirectory plugin over /api/v1/plugins and offers its skill in a real session turn', async () => {
+    const repoRoot = await mkdtemp(join(tmpdir(), 'kap-git-subdir-'));
+    const bareRepo = join(repoRoot, 'acme', 'team', 'plugins.git');
+    const workRepo = join(repoRoot, 'work');
+    const workDir = join(repoRoot, 'session-workspace');
+    await mkdir(bareRepo, { recursive: true });
+    await mkdir(join(workRepo, 'packages', 'acme-git-plugin', 'skills', 'board-v2-skill'), {
+      recursive: true,
+    });
+    await mkdir(workDir, { recursive: true });
+
+    const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    execFileSync('git', ['init', '--bare', '--initial-branch=main'], {
+      cwd: bareRepo,
+      env: gitEnv,
+    });
+    execFileSync('git', ['init', '-b', 'feat/board/v2'], { cwd: workRepo, env: gitEnv });
+    execFileSync('git', ['remote', 'add', 'origin', bareRepo], { cwd: workRepo, env: gitEnv });
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-git-plugin',
+        version: '1.3.0',
+        description: 'Git subdir plugin',
+        skills: ['./skills'],
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'skills', 'board-v2-skill', 'SKILL.md'),
+      '---\nname: board-v2-skill\ndescription: UniqueGitLabMonorepoSubdirSkill\n---\n\nSkill body.',
+      'utf8',
+    );
+    execFileSync('git', ['add', '.'], { cwd: workRepo, env: gitEnv });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Bot',
+        '-c',
+        'user.email=bot@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-m',
+        'init',
+      ],
+      { cwd: workRepo, env: gitEnv },
+    );
+    execFileSync('git', ['push', 'origin', 'feat/board/v2'], { cwd: workRepo, env: gitEnv });
+
+    const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    const backendBin = join(gitExecPath, 'git-http-backend');
+    const gitHttp = await startHttpFixture((req, res) => {
+      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const child = spawn(backendBin, [], {
+        env: {
+          ...process.env,
+          GIT_PROJECT_ROOT: repoRoot,
+          GIT_HTTP_EXPORT_ALL: '1',
+          PATH_INFO: decodeURIComponent(parsed.pathname),
+          QUERY_STRING: parsed.search.slice(1),
+          REQUEST_METHOD: req.method ?? 'GET',
+          CONTENT_TYPE: req.headers['content-type'] ?? '',
+          CONTENT_LENGTH: req.headers['content-length'] ?? '',
+          REMOTE_ADDR: '127.0.0.1',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      req.pipe(child.stdin);
+      const chunks: Buffer[] = [];
+      child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+      child.on('close', () => {
+        const output = Buffer.concat(chunks);
+        const crlf = output.indexOf('\r\n\r\n');
+        const lf = output.indexOf('\n\n');
+        const useCrlf = crlf !== -1 && (lf === -1 || crlf < lf);
+        const sep = useCrlf ? crlf : lf;
+        const sepLen = useCrlf ? 4 : 2;
+        const headers: Record<string, string> = {};
+        let statusCode = 200;
+        for (const line of output.subarray(0, sep).toString('utf8').split(/\r?\n/)) {
+          const colon = line.indexOf(':');
+          if (colon === -1) continue;
+          const key = line.slice(0, colon).trim();
+          const value = line.slice(colon + 1).trim();
+          if (key.toLowerCase() === 'status') statusCode = Number.parseInt(value, 10) || 200;
+          else headers[key] = value;
+        }
+        res.writeHead(statusCode, headers);
+        res.end(output.subarray(sep + sepLen));
+      });
+    });
+
+    const model = await startFakeModel();
+    model.script(say('Plugin skill received.'));
+    const sessionHome = await mkdtemp(join(tmpdir(), 'kap-git-session-home-'));
+    await writeFile(
+      join(sessionHome, 'config.toml'),
+      [
+        'default_model = "testkit"',
+        '[providers.testkit]',
+        'type = "kimi"',
+        `base_url = "${model.baseUrl}"`,
+        'api_key = "sk-testkit"',
+        '[models.testkit]',
+        'provider = "testkit"',
+        'model = "testkit-model"',
+        'max_context_size = 262144',
+      ].join('\n'),
+      'utf8',
+    );
+    const sessionServer = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: sessionHome,
+      logLevel: 'silent',
+    });
+    const sessionBase = `http://127.0.0.1:${sessionServer.port}`;
+    const sessionHeaders = {
+      ...authHeaders(sessionServer),
+      'content-type': 'application/json',
+    };
+
+    const gitlabSource = `${gitHttp.origin}/acme/team/plugins/-/tree/feat/board/v2/packages/acme-git-plugin`;
+    try {
+      const installResp = (await fetch(`${sessionBase}/api/v1/plugins`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({ source: gitlabSource }),
+      }).then((r) => r.json())) as Envelope<{
+        id: string;
+        version?: string;
+        source: string;
+        origin: string;
+        skillCount: number;
+      }>;
+      expect(installResp.code).toBe(0);
+      expect(installResp.data).toMatchObject({
+        id: 'acme-git-plugin',
+        version: '1.3.0',
+        source: 'git',
+        origin: 'custom',
+        skillCount: 1,
+      });
+
+      const createdSession = (await fetch(`${sessionBase}/api/v1/sessions`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({ metadata: { cwd: workDir } }),
+      }).then((r) => r.json())) as Envelope<{ id: string }>;
+      expect(createdSession.code).toBe(0);
+      const sessionId = createdSession.data.id;
+      expect(sessionId).toBeDefined();
+
+      const promptResp = (await fetch(
+        `${sessionBase}/api/v1/sessions/${encodeURIComponent(sessionId)}/prompts`,
+        {
+          method: 'POST',
+          headers: sessionHeaders,
+          body: JSON.stringify({
+            content: [{ type: 'text', text: 'hello' }],
+            permission_mode: 'yolo',
+          }),
+        },
+      ).then((r) => r.json())) as Envelope<unknown>;
+      expect(promptResp.code).toBe(0);
+
+      const deadline = Date.now() + 15_000;
+      while (model.requests('main').length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      const llmRequests = model.requests('main');
+      expect(llmRequests).toHaveLength(1);
+      const requestDump = JSON.stringify(llmRequests[0]);
+      expect(requestDump).toContain('acme-git-plugin:board-v2-skill');
+      expect(requestDump).toContain('UniqueGitLabMonorepoSubdirSkill');
+      model.verify();
+    } finally {
+      await sessionServer.close();
+      await model.close();
+      await gitHttp.close();
+      await rm(sessionHome, { recursive: true, force: true });
+      await rm(repoRoot, { recursive: true, force: true });
+    }
   });
 });

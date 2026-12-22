@@ -2,6 +2,7 @@ import { homedir as osHomedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
 import {
+  isRemoteOrGitPluginSource,
   log,
   type CapabilityStatus,
   type PluginInfo,
@@ -576,6 +577,7 @@ async function pollCapabilityInstall(
 }
 
 export const __pluginsCommandInternals = {
+  installPluginFromSource,
   isCapabilityEntry,
   installCapabilityFromPanel,
   isDefaultMarketplaceCatalog,
@@ -1031,6 +1033,9 @@ function sourceIdentity(plugin: PluginSummary): string {
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github:${plugin.github.owner}/${plugin.github.repo}`;
   }
+  if (plugin.source === 'git') {
+    return `git:${plugin.originalSource ?? plugin.id}`;
+  }
   return plugin.source;
 }
 
@@ -1057,7 +1062,7 @@ async function reloadPlugins(host: SlashCommandHost): Promise<void> {
 
 function resolvePluginInstallSource(source: string, workDir: string): string {
   const trimmed = source.trim();
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  if (isRemoteOrGitPluginSource(trimmed)) return trimmed;
   if (trimmed === '~') return osHomedir();
   if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);

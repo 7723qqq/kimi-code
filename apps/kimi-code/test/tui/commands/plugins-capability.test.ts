@@ -6,6 +6,7 @@ import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonsh
 import { __pluginsCommandInternals, type CapabilityPollOptions } from '#/tui/commands/plugins';
 import { PluginStopProcessesConfirmComponent } from '#/tui/components/dialogs/plugins-selector';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
+import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 /** Capability polling needs no real delay: the loop is driven by the fake statuses. */
@@ -17,6 +18,7 @@ const {
   isDefaultMarketplaceCatalog,
   pollCapabilityInstall,
   removePlugin,
+  installPluginFromSource,
 } = __pluginsCommandInternals;
 
 function fakeHost(overrides: {
@@ -154,6 +156,57 @@ describe('plugins command capability surface', () => {
     expect(isCapabilityEntry({ id: 'kimi-cu', source: 'capability:kimi-cu' } as never)).toBe(false);
   });
 
+  it('preserves Git, SSH, and GitLab tree sources without workspace path mangling and formats source labels', async () => {
+    const sources: string[] = [];
+    const host = {
+      state: { appState: { workDir: '/workspace' }, ui: { requestRender: () => undefined } },
+      harness: {
+        listPlugins: mock(() => Promise.resolve([])),
+        installPlugin: mock((src: string) => {
+          sources.push(src);
+          return Promise.resolve({
+            id: 'demo',
+            displayName: 'Demo',
+            version: '1.0.0',
+            source: 'git',
+            originalSource: src,
+            origin: 'custom',
+            mcpServerCount: 0,
+          });
+        }),
+      },
+      showStatus: () => undefined,
+      showError: () => undefined,
+      showNotice: () => undefined,
+    } as never;
+    await installPluginFromSource(host, 'git@git.example.com:acme/plugins.git#main:packages/board');
+    await installPluginFromSource(host, 'ssh://git@git.example.com/acme/plugins.git#v1.2.0');
+    await installPluginFromSource(
+      host,
+      'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+    );
+
+    expect(sources).toEqual([
+      'git@git.example.com:acme/plugins.git#main:packages/board',
+      'ssh://git@git.example.com/acme/plugins.git#v1.2.0',
+      'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+    ]);
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+        github: undefined,
+      } as never),
+    ).toBe('git git.example.com/acme/plugins');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'git@git.example.com:acme/plugins.git#main:packages/board',
+        github: undefined,
+      } as never),
+    ).toBe('git git.example.com/acme/plugins');
+  });
+
   it('logs progress without replacing the generic installing label', async () => {
     let calls = 0;
     const { host } = fakeHost({
@@ -191,7 +244,11 @@ describe('plugins command capability surface', () => {
     const running = installCapabilityFromPanel(
       pending.host,
       panel.panel,
-      { id: 'kimi-cu-win', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+      {
+        id: 'kimi-cu-win',
+        displayName: 'Kimi Computer Use',
+        source: 'capability:kimi-cu',
+      } as never,
       NO_WAIT,
     );
 
@@ -221,7 +278,11 @@ describe('plugins command capability surface', () => {
     const running = installCapabilityFromPanel(
       pending.host,
       panel.panel,
-      { id: 'kimi-cu-win', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+      {
+        id: 'kimi-cu-win',
+        displayName: 'Kimi Computer Use',
+        source: 'capability:kimi-cu',
+      } as never,
       NO_WAIT,
     );
 

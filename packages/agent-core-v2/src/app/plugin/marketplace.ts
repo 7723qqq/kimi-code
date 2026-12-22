@@ -7,6 +7,8 @@ import { gt, valid } from 'semver';
 import type { FetchLike } from '#/_base/utils/fetchLike';
 import { isRecord } from '#/_base/utils/guards';
 
+import { isRemoteOrGitPluginSource } from './source';
+
 export function isMissingMarketplaceTokenError(error: unknown): boolean {
   return (
     error instanceof OAuthUnauthorizedError &&
@@ -466,6 +468,9 @@ function numberField(
 
 function resolveEntrySource(source: string, location: MarketplaceLocation, home: string): string {
   const trimmed = source.trim();
+  if (isRemoteOrGitPluginSource(trimmed)) {
+    return trimmed;
+  }
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return trimmed;
   }
@@ -481,27 +486,47 @@ function resolveEntrySource(source: string, location: MarketplaceLocation, home:
 }
 
 function deriveVersionFromGithubSource(source: string): string | undefined {
+  const hashIndex = source.indexOf('#');
+  if (hashIndex !== -1) {
+    const hash = source.slice(hashIndex + 1);
+    const colonIndex = hash.indexOf(':');
+    const rawRef = colonIndex === -1 ? hash : hash.slice(0, colonIndex);
+    if (rawRef.length > 0) {
+      const candidate = decodeSegmentSafe(rawRef).replace(/^v/i, '');
+      if (valid(candidate) !== null) return candidate;
+    }
+  }
   let url: URL;
   try {
     url = new URL(source);
   } catch {
     return undefined;
   }
+  const segments = url.pathname.split('/').filter(Boolean);
+  const dashIndex = segments.findIndex(
+    (segment, index) => segment === '-' && segments[index + 1] === 'tree',
+  );
+  if (dashIndex >= 1 && segments.length === dashIndex + 3) {
+    const candidate = decodeSegmentSafe(segments[dashIndex + 2]!).replace(/^v/i, '');
+    return valid(candidate) !== null ? candidate : undefined;
+  }
   if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') {
     return undefined;
   }
-  const [, , kind, a, b] = url.pathname.split('/').filter(Boolean);
+  const [, , kind, a, b] = segments;
   const ref =
     kind === 'releases' && a === 'tag' ? b : kind === 'tree' || kind === 'commit' ? a : undefined;
   if (ref === undefined) return undefined;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(ref);
-  } catch {
-    decoded = ref;
-  }
-  const candidate = decoded.replace(/^v/i, '');
+  const candidate = decodeSegmentSafe(ref).replace(/^v/i, '');
   return valid(candidate) !== null ? candidate : undefined;
+}
+
+function decodeSegmentSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 async function resolveLatestGithubRelease(

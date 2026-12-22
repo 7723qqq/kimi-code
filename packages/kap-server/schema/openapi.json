@@ -3982,7 +3982,8 @@
             "enum": [
               "local-path",
               "zip-url",
-              "github"
+              "github",
+              "git"
             ],
             "type": "string"
           },
@@ -18146,7 +18147,8 @@
                               "enum": [
                                 "local-path",
                                 "zip-url",
-                                "github"
+                                "github",
+                                "git"
                               ],
                               "type": "string"
                             },

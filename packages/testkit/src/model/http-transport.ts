@@ -1,4 +1,11 @@
-import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse } from 'node:http';
+import {
+  createServer,
+  validateHeaderName,
+  validateHeaderValue,
+  type IncomingMessage,
+  type RequestListener,
+  type ServerResponse,
+} from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { TestkitError } from '#/errors';
@@ -11,9 +18,13 @@ export interface HttpEndpoint {
 }
 
 export async function serveHttp(handler: RequestHandler): Promise<HttpEndpoint> {
-  const server = createServer((request, response) => {
+  return startHttpFixture((request, response) => {
     void dispatch(handler, request, response);
   });
+}
+
+export async function startHttpFixture(listener: RequestListener): Promise<HttpEndpoint> {
+  const server = createServer(listener);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -32,7 +43,11 @@ export async function serveHttp(handler: RequestHandler): Promise<HttpEndpoint> 
   };
 }
 
-async function dispatch(handler: RequestHandler, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function dispatch(
+  handler: RequestHandler,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
   let bytes: Buffer;
   try {
     bytes = await readBody(request);
@@ -42,7 +57,16 @@ async function dispatch(handler: RequestHandler, request: IncomingMessage, respo
   }
   const sink = new HttpSink(request, response);
   try {
-    await handler({ method: request.method ?? 'GET', path: request.url ?? '/', headers: headersOf(request), body: bytes.toString('utf8'), bytes: new Uint8Array(bytes) }, sink);
+    await handler(
+      {
+        method: request.method ?? 'GET',
+        path: request.url ?? '/',
+        headers: headersOf(request),
+        body: bytes.toString('utf8'),
+        bytes: new Uint8Array(bytes),
+      },
+      sink,
+    );
   } catch (error) {
     sink.crash(error);
   }
@@ -92,7 +116,8 @@ class HttpSink implements PlaybackSink {
 
   head(status: number, headers: Readonly<Record<string, string>>): void {
     if (this.response.headersSent || this.gone) return;
-    if (!Number.isInteger(status) || status < 100 || status > 999) throw new TestkitError(`HTTP status ${status} is out of range`);
+    if (!Number.isInteger(status) || status < 100 || status > 999)
+      throw new TestkitError(`HTTP status ${status} is out of range`);
     for (const [name, value] of Object.entries(headers)) {
       validateHeaderName(name);
       validateHeaderValue(name, value);

@@ -1,5 +1,14 @@
 export { TestkitError, WaitTimeoutError } from '#/errors';
-export { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { startHttpFixture, type HttpEndpoint } from '#/model/http-transport';
+export {
+  CLI_BUILD_ENV,
+  KIMI_SERVICE_URL,
+  kimiCliBuild,
+  kimiCliCommand,
+  kimiCliEnv,
+  kimiServiceStubs,
+  type KimiCliBuild,
+} from '#/fixtures/cli';
 export {
   kimiConfigToml,
   mergeKimiConfig,
@@ -9,7 +18,13 @@ export {
   type ProviderConfig,
   type TomlValue,
 } from '#/fixtures/config';
-export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
+export {
+  isolateProcessEnv,
+  TEST_ENV_DEFAULTS,
+  testEnv,
+  UNIT_TEST_SWITCHES,
+  type TestEnvOptions,
+} from '#/fixtures/env';
 export {
   bashPathOf,
   createGitRepository,
@@ -18,7 +33,14 @@ export {
   type GitRepositoryOptions,
   type GitWorktreeLayout,
 } from '#/fixtures/git';
-export { createTestHome, osHomeEnv, removeDirectory, shortPathOf, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+export {
+  createTestHome,
+  osHomeEnv,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type TestHome,
+} from '#/fixtures/home';
 export {
   FAKE_MCP_SERVER,
   fakeMcpServer,
@@ -47,7 +69,13 @@ export {
   type FakeMcpHttpServer,
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
-export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
+export {
+  BROKEN_DATA_URLS,
+  dataUrl,
+  mp4Header,
+  ONE_PIXEL_PNG_BASE64,
+  solidPng,
+} from '#/fixtures/media';
 export {
   installNetworkGuard,
   NETWORK_GUARD_PRELOAD,
@@ -76,7 +104,13 @@ export {
   type JsonDifference,
 } from '#/fixtures/golden';
 export { repoPath } from '#/fixtures/repo';
-export { createNormalizer, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
+export {
+  createNormalizer,
+  normalize,
+  slashPathOf,
+  type NormalizeOptions,
+  type Normalizer,
+} from '#/fixtures/normalize';
 export { TIMEOUTS } from '#/fixtures/timeouts';
 export {
   deferred,
