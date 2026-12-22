@@ -8375,6 +8375,16 @@ command = "vim"
     expect(driver.state.appState.tokenSpeedAverage).toBeCloseTo(123.75, 6);
   });
 
+  it('clears terminal notification dedupe keys on a session switch', async () => {
+    const { driver } = await makeDriver();
+    driver.state.terminalState.notificationKeys.add('turn-complete:local:1');
+    driver.state.terminalState.notificationKeys.add('approval:req-1');
+
+    (driver as unknown as { resetSessionRuntime(): void }).resetSessionRuntime();
+
+    expect(driver.state.terminalState.notificationKeys.size).toBe(0);
+  });
+
   it('resets the cache counters and session totals on a session switch', async () => {
     const { driver } = await makeDriver();
     const tui = driver as unknown as {

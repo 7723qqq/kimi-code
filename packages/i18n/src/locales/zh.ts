@@ -864,7 +864,7 @@ export const zh: DeepPartial<typeof import('./en').default> = {
       staleSession: '会话已被另一个客户端更新。请关闭并重新打开会话后重试。',
       promptFailed: '会话请求失败',
       compactionCancelled: '上下文压缩已取消。',
-      compactionBlocked: '当前轮次正在运行，暂时无法压缩上下文；请等待轮次空闲后重试。',
+      compactionFailed: '上下文压缩失败：{{message}}',
       unknownCommand: '未知的 ACP 命令：/{{name}}。使用 /help 查看可用命令。',
       turnInProgress: '已有另一个轮次正在进行',
       compacting: '正在压缩对话上下文…',

@@ -4640,6 +4640,7 @@ export class KimiTUI {
     this.btwPanelController.clear();
     this.state.footer.setBackgroundCounts({ bashTasks: 0, agentTasks: 0 });
     this.sessionEventHandler.notifications.clear();
+    this.state.terminalState.notificationKeys.clear();
     this.streamingUI.setTurnId(undefined);
     this.setAppState({
       mcpServersSummary: null,

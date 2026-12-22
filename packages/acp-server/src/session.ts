@@ -424,8 +424,9 @@ export class AcpSession {
       events.on('compaction.cancelled', () => {
         this.emitLocalChunk(t('acp.session.compactionCancelled'));
       }),
-      events.on('compaction.blocked', () => {
-        this.emitLocalChunk(t('acp.session.compactionBlocked'));
+      events.on('error', (event) => {
+        if (event['code'] !== 'compaction.failed') return;
+        this.emitLocalChunk(t('acp.session.compactionFailed', { message: event.message }));
       }),
     );
     try {
