@@ -1,10 +1,15 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
 
-import type { TelemetryContextPatch, TelemetryPrimitive, TelemetryProperties } from './context';
+import type { TelemetryContextPatch, TelemetryIdentity, TelemetryPrimitive, TelemetryProperties } from './context';
 import type { StrictPropertyCheck, TelemetryEventName, TelemetryEventPayload } from './events';
 
-export type { TelemetryContextPatch, TelemetryPrimitive, TelemetryProperties } from './context';
+export type {
+  TelemetryContextPatch,
+  TelemetryIdentity,
+  TelemetryPrimitive,
+  TelemetryProperties,
+} from './context';
 
 export interface TelemetryAppenderRecord {
   readonly event: string;
@@ -14,6 +19,7 @@ export interface TelemetryAppenderRecord {
 
 export interface ITelemetryAppender {
   track(record: TelemetryAppenderRecord): void;
+  setIdentity?(identity: TelemetryIdentity | null): void;
   flush?(): Promise<void> | void;
   shutdown?(): Promise<void> | void;
 }
@@ -29,6 +35,7 @@ export interface ITelemetryService {
   withContext(patch: TelemetryContextPatch): ITelemetryService;
   setContext(patch: TelemetryContextPatch): void;
   getContext(): Readonly<TelemetryContextPatch>;
+  setIdentity?(identity: TelemetryIdentity | null): void;
   addAppender(appender: ITelemetryAppender): IDisposable;
   removeAppender(appender: ITelemetryAppender): void;
   setEnabled(enabled: boolean): void;
@@ -51,6 +58,7 @@ export const noopTelemetryService: ITelemetryService = {
   withContext: () => noopTelemetryService,
   setContext: () => {},
   getContext: () => EMPTY_CONTEXT,
+  setIdentity: () => undefined,
   addAppender: () => ({ dispose: () => {} }),
   removeAppender: () => {},
   setEnabled: () => {},

@@ -384,6 +384,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       notifyIdentityChanged: () => {},
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };

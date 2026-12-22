@@ -24,6 +24,9 @@ interface ToolkitStub {
   logout: (...args: readonly unknown[]) => Promise<unknown>;
   switchWorkspace: (...args: readonly unknown[]) => Promise<unknown>;
   getCachedAccessToken: (...args: readonly unknown[]) => Promise<string | undefined>;
+  getCachedIdentity: (
+    ...args: readonly unknown[]
+  ) => Promise<{ userId?: string; businessId?: string } | null>;
 }
 
 describe('KimiAuthFacade identity notifications', () => {
@@ -291,5 +294,54 @@ describe('KimiAuthFacade telemetry', () => {
       outcome: 'error',
       error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
     }));
+  });
+
+  it('syncs telemetry business identity before login and switch events and clears it after logout flush', async () => {
+    const steps: string[] = [];
+    const trackedTelemetry = {
+      track: mock((event: string) => {
+        steps.push(`track:${event}`);
+      }),
+      setIdentity: (identity: { businessId?: string } | null) => {
+        steps.push(`identity:${identity === null ? 'null' : (identity.businessId ?? '')}`);
+      },
+      flush: mock(async () => {
+        steps.push('flush');
+      }),
+    };
+    const trackedFacade = new KimiAuthFacade({
+      homeDir,
+      configPath,
+      telemetry: trackedTelemetry,
+    });
+    const trackedToolkit = Reflect.get(trackedFacade, 'toolkit') as ToolkitStub;
+    let identity: { userId: string; businessId?: string } = { userId: 'u_biz_1', businessId: 'biz_1' };
+    spyOn(trackedToolkit, 'getCachedIdentity').mockImplementation(async () => identity);
+    spyOn(trackedToolkit, 'login').mockImplementation(async () => ({
+      providerName: KIMI_CODE_PROVIDER_NAME,
+      ok: true,
+      provision: { providerName: KIMI_CODE_PROVIDER_NAME, defaultModel: 'model', models: [] },
+    }));
+    spyOn(trackedToolkit, 'switchWorkspace').mockImplementation(async (target: unknown) => {
+      const next = target as { kind: 'personal' } | { kind: 'business'; businessId: string };
+      identity = next.kind === 'business'
+        ? { userId: `u_${next.businessId}`, businessId: next.businessId }
+        : { userId: 'u_personal', businessId: '' };
+      return { providerName: KIMI_CODE_PROVIDER_NAME, ok: true, target: next };
+    });
+    spyOn(trackedToolkit, 'logout').mockImplementation(async () => ({ providerName: KIMI_CODE_PROVIDER_NAME, ok: true }));
+    spyOn(trackedToolkit, 'getCachedAccessToken').mockResolvedValue('cached-token');
+
+    await trackedFacade.login();
+    await trackedFacade.switchWorkspace({ kind: 'business', businessId: 'biz_2' });
+    await trackedFacade.switchWorkspace({ kind: 'personal' });
+    await trackedFacade.logout();
+
+    const idSteps = steps.filter((entry) => entry.startsWith('identity:'));
+    expect(idSteps).toEqual(['identity:biz_1', 'identity:biz_2', 'identity:', 'identity:null']);
+    const loginTrack = steps.indexOf('track:oauth_login_finished');
+    expect(steps.indexOf('identity:biz_1')).toBeLessThan(loginTrack);
+    expect(steps.indexOf('track:logout')).toBeLessThan(steps.indexOf('flush'));
+    expect(steps.indexOf('flush')).toBeLessThan(steps.lastIndexOf('identity:null'));
   });
 });

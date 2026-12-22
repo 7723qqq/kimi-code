@@ -32,6 +32,7 @@ import {
   IEventBus,
   IEventDispatcher,
   IHostFileSystem,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectInstanceManager,
@@ -262,15 +263,18 @@ export async function runV2Print(
     // sink must be attached before the run can crash.
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      telemetryService.addAppender(
-        createCloudAppender(services, {
-          deviceId,
-          appName: CLI_USER_AGENT_PRODUCT,
-          uiMode: PROMPT_UI_MODE,
-          model: opts.model ?? defaultModel,
-          getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-        }),
-      );
+      const oauth = services.get(IOAuthService);
+      const getIdentity = () => oauth.getTelemetryIdentity();
+      const appender = createCloudAppender(services, {
+        deviceId,
+        appName: CLI_USER_AGENT_PRODUCT,
+        uiMode: PROMPT_UI_MODE,
+        model: opts.model ?? defaultModel,
+        getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+        getIdentity,
+      });
+      telemetryService.addAppender(appender);
+      void appender.refreshIdentity();
       // `first_launch` is tracked once by `telemetryService.track2` below, so
       // tracking it here as well would double-send.
       const regionResolution = currentKimiRegionResolution();
@@ -287,6 +291,7 @@ export async function runV2Print(
         endpoint: () => currentKimiProfile().telemetryEndpoint,
         getAccessToken: async () =>
           (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+        getIdentity,
         onUnexpectedError: (error) => console.error('[unexpected]', error),
       });
     }

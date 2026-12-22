@@ -24,6 +24,8 @@ import {
   IEventService,
   IFlagService,
   IModelService,
+  ILogService,
+  IOAuthService,
   IProjectAliases,
   IProjectService,
   IProjectSessions,
@@ -414,6 +416,7 @@ function makeFakeHarness() {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: jest.fn(async () => {}) }],
+    [IOAuthService, { getTelemetryIdentity: jest.fn(async () => null) }],
     [
       IRegionService,
       {
@@ -1057,6 +1060,7 @@ describe('runV2Print', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     // The resolved session id is synced onto the v1 client so crash events and

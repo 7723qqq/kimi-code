@@ -55,7 +55,7 @@ const panelApi = inject(panelApiKey);
 
 const { t } = useI18n();
 
-const streaming = computed(() => props.live && !props.parked);
+const streaming = computed(() => props.live);
 const visibleItems = computed(() => props.items.filter(block => block.kind !== 'text' || block.text));
 
 const phase = computed<'live' | 'parked' | 'settled'>(() => {
@@ -128,7 +128,7 @@ watch(
     } else {
       stopTick();
     }
-    if (prev === 'live' && now !== 'live') {
+    if (prev !== undefined && prev !== 'settled' && now === 'settled') {
       open.value = false;
     }
   },

@@ -9,6 +9,7 @@ import type {
   KimiRegion,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
+  KimiTokenIdentity,
   ManagedAccountProfileResult,
   ManagedWorkspacesResult,
   WorkspaceTarget,
@@ -20,6 +21,7 @@ import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
 import { CONFIG_INVALID_ERROR_CODE } from '#/llm-adapter/contract/errors';
 import type { OAuthRef } from '#/llm-adapter/provider/provider';
+import type { TelemetryIdentity } from '#/app/telemetry/context';
 
 import { AuthErrors } from './errors';
 import type {
@@ -70,6 +72,7 @@ export interface IOAuthService {
   ): Promise<OAuthWorkspaceSwitchResponse>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
+  getTelemetryIdentity(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
   getRegion(): KimiRegion;
   getRegionAsync(): Promise<KimiRegion>;
 }
@@ -86,6 +89,14 @@ export interface IOAuthToolkit {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined>;
+  getCachedIdentity(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<KimiTokenIdentity | null>;
+  ensureIdentity(
+    providerName?: string,
+    options?: KimiOAuthWorkspaceOptions,
+  ): Promise<KimiTokenIdentity | null>;
   tokenProvider(providerName?: string, oauthRef?: KimiOAuthTokenRef): BearerTokenProvider;
   getManagedUsage(
     providerName?: string,

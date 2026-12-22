@@ -54,8 +54,14 @@ export async function shutdownTelemetry(
   }
 }
 
-export { initializeTelemetry, isTelemetryDisabledByEnv, shouldEnableTelemetry } from './bootstrap';
+export {
+  initializeTelemetry,
+  isTelemetryDisabledByEnv,
+  setTelemetryIdentity,
+  shouldEnableTelemetry,
+} from './bootstrap';
 export type { TelemetryBootstrapOptions } from './bootstrap';
+export type { TelemetryIdentity } from './types';
 
 export { installCrashHandlers, setCrashPhase } from './crash';
 export type { CrashPhase } from './crash';

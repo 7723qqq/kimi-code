@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, vi } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -162,6 +162,7 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   flushTelemetry: mocks.flushTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: jest.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
 }));
 
@@ -415,6 +416,7 @@ describe('runShell', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     // The endpoint resolver defers to the active region profile at flush time.

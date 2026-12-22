@@ -12,6 +12,7 @@ import {
   applyManagedKimiCodeConfig,
   clearManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
+  isCompleteIdentity,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
@@ -93,6 +94,7 @@ import type {
   RefreshOAuthProviderModelsResponse,
 } from './oauthProtocol';
 
+import type { TelemetryIdentity } from '#/app/telemetry/context';
 const TERMINAL_RETENTION_MS = 5 * 60 * 1000;
 const DEFAULT_DEVICE_EXPIRES_IN_SEC = 15 * 60;
 const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
@@ -295,6 +297,9 @@ export class OAuthService extends Disposable implements IOAuthService {
       }
     }
     const result = await this.toolkit.logout(provider, oauthRef);
+    if (provider === KIMI_CODE_PROVIDER_NAME) {
+      this.telemetry.setIdentity?.(null);
+    }
     this.abortExisting(provider);
     this.notifyIdentityChanged({ provider, kind: 'logged_out' });
     await this.deprovisionProvider(provider);
@@ -326,6 +331,33 @@ export class OAuthService extends Disposable implements IOAuthService {
       provider,
       this.resolveRuntimeOAuthRef(provider, oauthRef),
     );
+  }
+
+  async getTelemetryIdentity(
+    provider = KIMI_CODE_PROVIDER_NAME,
+    waitForResolution = false,
+  ): Promise<TelemetryIdentity | null> {
+    if (provider !== KIMI_CODE_PROVIDER_NAME) return null;
+    const configured = this.providerService.get(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const cached = await this.toolkit.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
+    if (cached === null || isCompleteIdentity(cached)) return cached;
+    const resolving = this.toolkit
+      .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
+      .catch(() => null);
+    if (waitForResolution) return (await resolving) ?? cached;
+    void resolving.then((resolved) => {
+      if (resolved !== null) this.telemetry.setIdentity?.(resolved);
+    });
+    return cached;
+  }
+
+  private async syncTelemetryIdentity(provider: string, waitForResolution = false): Promise<void> {
+    if (provider !== KIMI_CODE_PROVIDER_NAME) return;
+    this.telemetry.setIdentity?.(await this.getTelemetryIdentity(provider, waitForResolution));
   }
 
   getManagedUsage(provider = KIMI_CODE_PROVIDER_NAME): Promise<AuthManagedUsageResult> {
@@ -410,6 +442,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         provisionConfig: false,
       });
       if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
+        if (provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(null);
         trackSwitch('error', 'not_logged_in');
         return {
           kind: 'error',
@@ -455,6 +488,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         );
       }
       const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+      await this.syncTelemetryIdentity(provider);
       trackSwitch('ok');
       return {
         kind: 'ok',
@@ -712,7 +746,11 @@ export class OAuthService extends Disposable implements IOAuthService {
       });
     } finally {
       if (state.status === 'pending') {
-        this.setTerminal(state, 'authenticated');
+        const identity = await this.getTelemetryIdentity(state.provider, true);
+        if (state.status === 'pending' && this.flows.get(state.provider) === state) {
+          if (state.provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(identity);
+          this.setTerminal(state, 'authenticated');
+        }
       }
     }
   }
@@ -975,7 +1013,7 @@ function ensureReadyFailureReason(
 
 function oauthErrorType(err: unknown): string {
   if (err instanceof Error && 'code' in err && typeof err.code === 'string') return err.code;
-  return err instanceof Error ? err.name : 'unknown';
+  return describeManagedOAuthFailure(err).errorCode ?? (err instanceof Error ? err.name : 'unknown');
 }
 
 function classifyFailure(err: unknown): TerminalOAuthFlowStatus {

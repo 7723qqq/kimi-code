@@ -5,7 +5,7 @@
  * error reporting, and delegation to the session export implementation.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, vi } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -101,6 +101,7 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   flushTelemetry: mocks.flushTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: jest.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
 }));
 
@@ -463,6 +464,7 @@ describe('kimi export', () => {
           track: mocks.telemetryTrack,
           setContext: mocks.setTelemetryContext,
           withContext: mocks.withTelemetryContext,
+          setIdentity: expect.any(Function),
           flush: expect.any(Function),
         },
       }),
@@ -487,6 +489,7 @@ describe('kimi export', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     // The endpoint resolver defers to the active region profile at flush time.

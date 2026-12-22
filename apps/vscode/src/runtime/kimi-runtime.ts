@@ -13,6 +13,7 @@ import {
 import {
   flushTelemetry,
   setTelemetryContext,
+  setTelemetryIdentity,
   track,
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
@@ -113,6 +114,7 @@ export class KimiRuntime {
           track,
           withContext: withTelemetryContext,
           setContext: setTelemetryContext,
+          setIdentity: setTelemetryIdentity,
           flush: () => flushTelemetry(),
         },
       });

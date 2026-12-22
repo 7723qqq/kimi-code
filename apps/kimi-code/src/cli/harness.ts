@@ -7,6 +7,7 @@ import {
 import {
   flushTelemetry,
   setTelemetryContext,
+  setTelemetryIdentity,
   shutdownTelemetry,
   track,
   withTelemetryContext,
@@ -48,6 +49,7 @@ export function createTelemetryHarness(options: TelemetryHarnessOptions = {}): T
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
   const harness = createCliHarness({

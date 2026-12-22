@@ -32,6 +32,7 @@ const realSdk = { ...(await import('@moonshot-ai/kimi-code-sdk/lite')) };
 void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   setTelemetryContext: jest.fn(),
+  setTelemetryIdentity: jest.fn(),
   track: jest.fn(),
   withTelemetryContext: jest.fn(),
   flushTelemetry: jest.fn(async () => {}),
@@ -49,7 +50,10 @@ void mock.module('@moonshot-ai/kimi-code-sdk/lite', () => ({
   resolveConfigPath: mocks.resolveConfigPath,
   loadRuntimeConfigSafe: mocks.loadRuntimeConfigSafe,
   KimiAuthFacade: jest.fn(function () {
-    return { getCachedAccessToken: mocks.getCachedAccessToken };
+    return {
+      getCachedAccessToken: mocks.getCachedAccessToken,
+      getTelemetryIdentity: jest.fn(async () => null),
+    };
   }),
 }));
 

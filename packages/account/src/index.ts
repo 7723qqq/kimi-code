@@ -28,12 +28,14 @@ export type {
   DeviceAuthorization,
   FetchLike,
   DeviceHeaders,
+  KimiTokenIdentity,
   OAuthFlowConfig,
   OAuthStorageBackend,
   TokenInfo,
   TokenInfoWire,
 } from './types';
 export { tokenFromWire, tokenToWire } from './types';
+export { isCompleteIdentity } from './token-identity';
 
 export type { TokenStorage } from './storage';
 export { FileTokenStorage } from './storage';

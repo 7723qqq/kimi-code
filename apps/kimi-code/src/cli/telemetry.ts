@@ -12,6 +12,7 @@ import {
   flushTelemetry,
   initializeTelemetry,
   setTelemetryContext,
+  setTelemetryIdentity,
   track,
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
@@ -71,6 +72,7 @@ export function initializeCliTelemetry(options: InitializeCliTelemetryOptions): 
     endpoint: () => currentKimiProfile().telemetryEndpoint,
     getAccessToken: async () =>
       (await options.harness.auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+    getIdentity: () => options.harness.auth.getTelemetryIdentity(KIMI_CODE_PROVIDER_NAME),
     onUnexpectedError: (error) => log.warn('telemetry property dropped', { error: String(error) }),
   });
   if (options.bootstrap.firstLaunch) {
@@ -124,6 +126,7 @@ export function initializeServerTelemetry(
     resolveRegion: () => currentKimiRegionResolution(),
     endpoint: () => freshKimiProfile().telemetryEndpoint,
     getAccessToken: async () => (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+    getIdentity: () => auth.getTelemetryIdentity(KIMI_CODE_PROVIDER_NAME),
     onUnexpectedError: (error) => log.warn('telemetry property dropped', { error: String(error) }),
   });
 
@@ -131,6 +134,7 @@ export function initializeServerTelemetry(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
 }

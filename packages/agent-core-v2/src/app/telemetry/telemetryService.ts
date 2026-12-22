@@ -3,7 +3,12 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { LifecycleScope } from '#/app/scopes';
 
-import type { TelemetryContextPatch, TelemetryPrimitive, TelemetryProperties } from './context';
+import type {
+  TelemetryContextPatch,
+  TelemetryIdentity,
+  TelemetryPrimitive,
+  TelemetryProperties,
+} from './context';
 import {
   type StrictPropertyCheck,
   type TelemetryEventName,
@@ -110,6 +115,16 @@ export class TelemetryService
     return this.ambient();
   }
 
+  setIdentity(identity: TelemetryIdentity | null): void {
+    for (const appender of this.appenders) {
+      try {
+        appender.setIdentity?.(identity);
+      } catch (error) {
+        onUnexpectedError(error);
+      }
+    }
+  }
+
   createScopeBinding(seed: TelemetryContextPatch): TelemetryScopeBinding {
     const bound = new BoundTelemetryService(this, this, applyPatch({}, seed));
     return { telemetry: bound, dispose: () => bound.dispose() };
@@ -171,18 +186,58 @@ export class TelemetryService
   }
 }
 
-class BoundTelemetryService
-  implements ITelemetryService, ITelemetryScopeBindingHost, TelemetryAmbientSource
-{
+abstract class RootTelemetryView implements ITelemetryService {
   declare readonly _serviceBrand: undefined;
 
+  constructor(protected readonly root: TelemetryService) {}
+
+  abstract track(event: string, properties?: TelemetryProperties): void;
+  abstract track2<K extends TelemetryEventName, E extends TelemetryEventPayload<K> = never>(
+    event: K,
+    properties?: StrictPropertyCheck<TelemetryEventPayload<K>, E>,
+  ): void;
+  abstract withContext(patch: TelemetryContextPatch): ITelemetryService;
+  abstract setContext(patch: TelemetryContextPatch): void;
+  abstract getContext(): Readonly<TelemetryContextPatch>;
+
+  setIdentity(identity: TelemetryIdentity | null): void {
+    this.root.setIdentity(identity);
+  }
+
+  addAppender(appender: ITelemetryAppender): IDisposable {
+    return this.root.addAppender(appender);
+  }
+
+  removeAppender(appender: ITelemetryAppender): void {
+    this.root.removeAppender(appender);
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.root.setEnabled(enabled);
+  }
+
+  flush(): Promise<void> {
+    return this.root.flush();
+  }
+
+  shutdown(): Promise<void> {
+    return this.root.shutdown();
+  }
+}
+
+class BoundTelemetryService
+  extends RootTelemetryView
+  implements ITelemetryScopeBindingHost, TelemetryAmbientSource
+{
   private disposed = false;
 
   constructor(
-    private readonly root: TelemetryService,
+    root: TelemetryService,
     private readonly parent: TelemetryAmbientSource,
     private readonly fragment: MutableContext,
-  ) {}
+  ) {
+    super(root);
+  }
 
   ambient(): TelemetryProperties {
     const inherited = this.parent.ambient();
@@ -222,39 +277,19 @@ class BoundTelemetryService
     return { telemetry: bound, dispose: () => bound.dispose() };
   }
 
-  addAppender(appender: ITelemetryAppender): IDisposable {
-    return this.root.addAppender(appender);
-  }
-
-  removeAppender(appender: ITelemetryAppender): void {
-    this.root.removeAppender(appender);
-  }
-
-  setEnabled(enabled: boolean): void {
-    this.root.setEnabled(enabled);
-  }
-
-  flush(): Promise<void> {
-    return this.root.flush();
-  }
-
-  shutdown(): Promise<void> {
-    return this.root.shutdown();
-  }
-
   dispose(): void {
     this.disposed = true;
   }
 }
 
-class TelemetrySnapshotView implements ITelemetryService {
-  declare readonly _serviceBrand: undefined;
+class TelemetrySnapshotView extends RootTelemetryView {
   private context: MutableContext;
 
   constructor(
-    private readonly root: TelemetryService,
+    root: TelemetryService,
     context: TelemetryProperties,
   ) {
+    super(root);
     this.context = { ...context };
   }
 
@@ -279,26 +314,6 @@ class TelemetrySnapshotView implements ITelemetryService {
 
   getContext(): Readonly<TelemetryContextPatch> {
     return { ...this.context };
-  }
-
-  addAppender(appender: ITelemetryAppender): IDisposable {
-    return this.root.addAppender(appender);
-  }
-
-  removeAppender(appender: ITelemetryAppender): void {
-    this.root.removeAppender(appender);
-  }
-
-  setEnabled(enabled: boolean): void {
-    this.root.setEnabled(enabled);
-  }
-
-  flush(): Promise<void> {
-    return this.root.flush();
-  }
-
-  shutdown(): Promise<void> {
-    return this.root.shutdown();
   }
 }
 

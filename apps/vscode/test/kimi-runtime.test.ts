@@ -290,6 +290,7 @@ describe('Kimi runtime (owns shared SDK sessions for Webviews)', () => {
         track,
         withContext: withTelemetryContext,
         setContext: setTelemetryContext,
+        setIdentity: expect.any(Function),
         flush: expect.any(Function),
       },
     });

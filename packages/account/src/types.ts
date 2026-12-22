@@ -30,6 +30,11 @@ export interface TokenInfo {
   readonly revokedReasonCode?: string;
 }
 
+export interface KimiTokenIdentity {
+  readonly userId?: string;
+  readonly businessId?: string;
+}
+
 /** RFC 8628 §3.2 device authorization response. */
 export interface DeviceAuthorization {
   readonly userCode: string;

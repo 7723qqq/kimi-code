@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, type Mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, type Mock, vi } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +106,8 @@ interface FakeToolkit {
   readonly tokenProvider: ReturnType<typeof jest.fn>;
   readonly getManagedUsage: ReturnType<typeof jest.fn>;
   readonly getManagedUserInfo: ReturnType<typeof jest.fn>;
+  readonly getCachedIdentity: ReturnType<typeof jest.fn>;
+  readonly ensureIdentity: ReturnType<typeof jest.fn>;
 }
 
 describe('OAuthService', () => {
@@ -181,6 +183,8 @@ describe('OAuthService', () => {
       tokenProvider: jest.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: jest.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: jest.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      getCachedIdentity: jest.fn().mockResolvedValue(null),
+      ensureIdentity: jest.fn().mockResolvedValue(null),
     };
     ix = createServices(disposables, {
       base: [registerBootstrapServices, registerTelemetryServices],
@@ -227,6 +231,7 @@ describe('OAuthService', () => {
         reg.definePartialInstance(ITelemetryService, {
           track2: jest.fn(),
           flush: jest.fn().mockResolvedValue(undefined),
+          setIdentity: jest.fn(),
         });
         reg.define(IRegionService, RegionService);
         reg.define(IOAuthService, OAuthService);
@@ -1359,6 +1364,25 @@ describe('OAuthService', () => {
     });
   });
 
+  it('reports oauth_login_finished error_type with reasonCode for BusinessMembershipRevokedError', async () => {
+    const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
+    const svc = createService();
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.reject(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'));
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() =>
+      expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
+        provider: OAUTH_PROVIDER,
+        status: 'denied',
+        duration_ms: expect.any(Number),
+        already_logged_in: false,
+        error_type: 'REASON_BUSINESS_MEMBER_REMOVED',
+      }),
+    );
+  });
+
   it('reports oauth_login_finished error_type for membership revocation and omits it on cancel', async () => {
     const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
     const svc = createService();
@@ -1540,7 +1564,139 @@ describe('OAuthService', () => {
     });
   });
 
-  it('reports oauth_workspace_switch_finished for ok and error outcomes', async () => {
+  it('distinguishes device-code sign-in from cached credential refresh in oauth_login_finished', async () => {
+    stubManagedModelsFetch();
+    const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
+    const svc = createService();
+
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+    expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: false,
+    });
+
+    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    await svc.startLogin(OAUTH_PROVIDER);
+    expect(track2).toHaveBeenLastCalledWith('oauth_login_finished', {
+      provider: OAUTH_PROVIDER,
+      status: 'authenticated',
+      duration_ms: expect.any(Number),
+      already_logged_in: true,
+    });
+  });
+
+  it('keeps a login cancelled when it is cancelled while telemetry identity is resolving', async () => {
+    stubManagedModelsFetch();
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as AnyMock;
+    const setIdentity = telemetry.setIdentity as unknown as AnyMock;
+    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: undefined });
+    let releaseIdentity!: (identity: { userId?: string; businessId?: string } | null) => void;
+    const identityLookup = new Promise<{ userId?: string; businessId?: string } | null>((resolve) => {
+      releaseIdentity = resolve;
+    });
+    toolkit.ensureIdentity.mockReturnValue(identityLookup);
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    const svc = createService();
+
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(toolkit.ensureIdentity).toHaveBeenCalledOnce());
+    await svc.cancelLogin(OAUTH_PROVIDER);
+    releaseIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+
+    expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('cancelled');
+    const finished = track2.mock.calls.filter(([event]) => event === 'oauth_login_finished');
+    expect(finished.map(([, payload]) => (payload as { status: string }).status)).toEqual([
+      'cancelled',
+    ]);
+    expect(setIdentity).not.toHaveBeenCalled();
+  });
+
+  it('tracks and flushes logout before local credentials are removed', async () => {
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as AnyMock;
+    const telemetryFlush = telemetry.flush as unknown as AnyMock;
+    telemetryFlush.mockImplementation(async () => {
+      expect(toolkit.logout).not.toHaveBeenCalled();
+    });
+    const svc = createService();
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(track2).toHaveBeenCalledWith('logout', {
+      provider: OAUTH_PROVIDER,
+      trigger: 'user',
+    });
+    expect(telemetryFlush).toHaveBeenCalledOnce();
+    expect(toolkit.logout).toHaveBeenCalledOnce();
+  });
+
+  it('keeps business identity on logout until credentials are removed', async () => {
+    const telemetry = ix.get(ITelemetryService);
+    const setIdentity = telemetry.setIdentity as unknown as Mock<(identity: { businessId?: string } | null) => void>;
+    const telemetryFlush = telemetry.flush as unknown as AnyMock;
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
+    const svc = createService();
+    await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
+    setIdentity.mockClear();
+
+    const steps: string[] = [];
+    setIdentity.mockImplementation((identity) => {
+      steps.push(`identity:${identity?.businessId ?? 'null'}`);
+    });
+    telemetryFlush.mockImplementation(() => {
+      steps.push('flush');
+      expect(setIdentity).not.toHaveBeenCalled();
+      return Promise.resolve();
+    });
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(steps).toEqual(['flush', 'identity:null']);
+    expect(telemetryFlush.mock.invocationCallOrder[0]).toBeLessThan(
+      toolkit.logout.mock.invocationCallOrder[0]!,
+    );
+    expect(toolkit.logout.mock.invocationCallOrder[0]).toBeLessThan(
+      setIdentity.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('marks revocation-triggered logout and skips logout telemetry when no token is cached', async () => {
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as AnyMock;
+    const telemetryFlush = telemetry.flush as unknown as AnyMock;
+    const svc = createService();
+
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    await svc.logout(OAUTH_PROVIDER, { reason: 'revoked' });
+    expect(track2).toHaveBeenCalledWith('logout', {
+      provider: OAUTH_PROVIDER,
+      trigger: 'revoked',
+    });
+
+    track2.mockClear();
+    telemetryFlush.mockClear();
+    toolkit.getCachedAccessToken.mockResolvedValue(undefined);
+    await svc.logout(OAUTH_PROVIDER);
+    expect(track2).not.toHaveBeenCalledWith('logout', expect.anything());
+    expect(telemetryFlush).not.toHaveBeenCalled();
+    expect(toolkit.logout).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports oauth_workspace_switch_finished outcomes with the target business id', async () => {
     stubManagedModelsFetch();
     const track2 = ix.get(ITelemetryService).track2 as unknown as AnyMock;
     toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
