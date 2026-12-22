@@ -58,4 +58,5 @@ function readBusinessIds(homeDir: string): Record<string, string> {
   } catch {
     return {};
   }
+  return {};
 }

@@ -22,6 +22,7 @@ import type { FetchLike } from '#/_base/utils/fetchLike';
 
 export interface EnrichedCloudEvent extends CloudEvent {
   readonly context: CloudContext;
+  user_id?: string;
 }
 
 export interface CloudPayload {
@@ -98,6 +99,20 @@ export class CloudTransport {
   }
 
   async send(events: readonly EnrichedCloudEvent[], signal?: AbortSignal): Promise<void> {
+    const byUser = new Map<string, EnrichedCloudEvent[]>();
+    for (const event of events) {
+      const key = event.user_id ?? buildUserId(this.deviceId);
+      byUser.set(key, [...(byUser.get(key) ?? []), event]);
+    }
+    for (const group of byUser.values()) {
+      await this.sendGroup(group, signal);
+    }
+  }
+
+  private async sendGroup(
+    events: readonly EnrichedCloudEvent[],
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (events.length === 0) return;
     const endpoint = this.currentEndpoint();
     if (endpoint === undefined) return;
@@ -325,8 +340,12 @@ export function buildPayload(
   deviceId: string,
 ): CloudPayload {
   return {
-    user_id: buildUserId(deviceId),
-    events: events.map((event) => flattenEvent(applyServerPrefix(event))),
+    user_id: events.find((event) => event.user_id)?.user_id ?? buildUserId(deviceId),
+    events: events.map((event) => {
+      const flat = flattenEvent(applyServerPrefix(event));
+      delete flat['user_id'];
+      return flat;
+    }),
   };
 }
 
