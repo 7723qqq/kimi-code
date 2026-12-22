@@ -2662,6 +2662,6 @@ describe('server-v2 /api/v1 prompts', () => {
     const envelope = (await res.json()) as Envelope<null>;
 
     expect(envelope.code).toBe(ErrorCode.REQUEST_BODY_TOO_LARGE);
-    expect(envelope.details).toEqual({ limit_bytes: 8 * 1024 * 1024 });
+    expect(envelope.details as unknown).toEqual({ limit_bytes: 8 * 1024 * 1024 });
   });
 });

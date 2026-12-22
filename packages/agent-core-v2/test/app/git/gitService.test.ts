@@ -167,7 +167,7 @@ describe('GitService', () => {
       try {
         const scoped = await service.status(repo, { scopeToCwd: true, includePullRequest: false });
         expect(scoped.entries).toEqual({ 'a.txt': 'modified' });
-        const statusCall = spawn.mock.calls.find(([, args]) => args[0] === 'status');
+        const statusCall = spawn.mock.calls.find(([, args]) => args?.[0] === 'status');
         expect(statusCall?.[1]).not.toContain('--');
       } finally {
         spawn.mockRestore();

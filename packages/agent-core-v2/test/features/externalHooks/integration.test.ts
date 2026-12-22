@@ -1935,7 +1935,7 @@ describe('IExternalHooksRunnerService integration', () => {
       await ix.get(IExternalHooksRunnerService).settled();
 
       await loop.hooks.onBeforeSubmitPrompt.run({
-        promptMessage: { role: 'user', content: [{ type: 'text', text: 'sub task' }] },
+        promptMessage: { role: 'user', content: [{ type: 'text', text: 'sub task' }], toolCalls: [] },
         isSteer: false,
         hookParts: [],
         signal: new AbortController().signal,

@@ -64,7 +64,7 @@ describe('subagent resume', () => {
       expect(childCache).toHaveLength(2);
       expect(childCache[1]?.baseline).toBe(first.index);
       expect(childCache[1]?.break).toBeUndefined();
-      expect(next.view.messages.slice(0, first.view.messages.length)).toEqual(first.view.messages);
+      expect(next.view.messages.slice(0, first.view.messages.length)).toEqual([...first.view.messages]);
 
       model.script(delegate({ description: 'Start a new check', prompt: 'Check the docs' }), say('Finished.'));
       model.lane('subagent').script(say('Docs are current.'));
