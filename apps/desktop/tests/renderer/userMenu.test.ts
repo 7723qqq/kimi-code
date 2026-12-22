@@ -110,11 +110,11 @@ const businessWorkspace: ManagedWorkspace = {
   roles: ['ROLE_MEMBER'],
 };
 
-function mountUserMenu(locale: 'zh' | 'en' = 'zh'): { el: HTMLDivElement } {
+function mountUserMenu(locale: 'zh' | 'en' = 'zh', props: Record<string, unknown> = {}): { el: HTMLDivElement } {
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
-    render: () => h(UserMenu),
+    render: () => h(UserMenu, props),
   });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name: string) =>
@@ -170,6 +170,38 @@ afterEach(() => {
   host = undefined;
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
+});
+
+describe('UserMenu sign-in state', () => {
+  it('stays open and offers sign in when the session expires while the menu is open', async () => {
+    const onLogin = vi.fn();
+    const { el } = mountUserMenu('en', { onLogin });
+    await openMenu(el);
+
+    mockManagedProviderStatus.value = null;
+    await nextTick();
+    await nextTick();
+
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('true');
+    const login = document.body.querySelector<HTMLElement>('.user-menu .user-menu-login');
+    if (!login) throw new Error('Expected a sign in menu item');
+
+    login.click();
+    await nextTick();
+
+    expect(onLogin).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes the menu when the membership revoked dialog opens', async () => {
+    const { el } = mountUserMenu('en');
+    await openMenu(el);
+
+    mockBusinessMembershipRevokedOpen.value = true;
+    await nextTick();
+
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  });
 });
 
 describe('UserMenu enterprise workspace behavior', () => {
