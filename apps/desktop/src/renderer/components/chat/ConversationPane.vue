@@ -1395,6 +1395,11 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
   flex-direction: column;
   position: relative;
 }
+@container (width < 320px) {
+  .con:not(.mobile):not(:has(> .conversation-toc)) .chat-main {
+    --transcript-gutter: 0px;
+  }
+}
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;

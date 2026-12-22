@@ -120,6 +120,7 @@ const chevronLabel = computed(() =>
   flex: 1;
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--tl-gap);
@@ -127,6 +128,7 @@ const chevronLabel = computed(() =>
 
 .tl-lead {
   display: flex;
+  flex: 1 1 8em;
   align-items: center;
   gap: var(--tl-gap);
   min-width: 0;
@@ -137,6 +139,10 @@ const chevronLabel = computed(() =>
   align-items: center;
   gap: var(--space-2);
   flex: none;
+  margin-inline-start: auto;
+}
+.tl-tail:empty {
+  display: none;
 }
 .tl-status {
   display: inline-flex;
