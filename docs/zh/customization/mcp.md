@@ -81,6 +81,8 @@ MCP server 配置写在 `mcp.json` 中，分三层：
 
 HTTP/SSE server 启动时连不上，以及任意 server 在已建立连接后意外断连时，会自动按指数退避（每次尝试后等待时间翻倍）重连：首次重试等待 `[mcp] reconnect_initial_delay_ms`（默认 `5000`），等待上限为 `[mcp] reconnect_max_delay_ms`（默认 `300000`），可在 `config.toml` 或环境变量 `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` 调整。连接保持 60 秒以上再断开，等待时间才从首次等待重新算起，连上后很快又断开会继续翻倍。在 macOS 和 Linux 上，断开的 stdio server 进程及其同一进程组里的子进程会先被结束，再拉起新进程。stdio server 首次启动失败（含启动超时）会保持 `failed`，不做后台自动重试，因为每次尝试都会重新拉起一个全新的子进程；排除故障后请新建会话或重启 kimi-code 重试。命令不存在、配置非法、缺少 runtime 或进程能力、静态凭据被拒绝等永久性失败同样不会自动重试。会话级临时 server 同样不重试。
 
+如果 MCP server 返回的工具结果未通过格式校验，Kimi Code CLI 会报告调用失败，不会因此自动重试。工具可能已经完成了写入。再次发起同一操作前，请先到目标系统确认结果。如果连接在返回结果前断开，自动重试仍可能造成重复写入。
+
 HTTP 与 SSE server 支持通过 `headers` 或 `bearerTokenEnvVar` 提供静态凭证。需要 OAuth 时，运行 `/mcp-config login <server-name>` 完成浏览器授权。
 
 在本机聊天中，如果 Agent 调用 MCP 授权工具，允许执行工具后，还需要在服务商的网页上确认授权。桌面端会尝试打开系统浏览器；网页端可点击聊天卡片上的「打开授权页」。如果浏览器没有打开或被误关，点击同一按钮即可继续，不用重新发送消息。
