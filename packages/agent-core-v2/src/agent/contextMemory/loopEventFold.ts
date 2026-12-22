@@ -115,12 +115,13 @@ export function placeToolCall(placed: number[], callIndex: number): number {
 export function recordedToolCall(
   event: Extract<LoopRecordedEvent, { type: 'tool.call' }>,
 ): ToolCall {
+  const legacyArgs = event.args === '' ? {} : event.args;
   return {
     type: 'function',
     id: event.toolCallId,
     rawId: event.rawId,
     name: event.name,
-    arguments: event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+    arguments: event.argsRaw ?? (legacyArgs === undefined ? null : JSON.stringify(legacyArgs)),
     ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
     ...(event.extras !== undefined ? { extras: event.extras } : {}),
     ...(event.blockIndex !== undefined ? { blockIndex: event.blockIndex } : {}),
