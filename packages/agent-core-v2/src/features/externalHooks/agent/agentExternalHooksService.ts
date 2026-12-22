@@ -181,6 +181,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         : undefined;
     return {
       sessionTitle: this.sessionTitle,
+      agentId: this.scopeContext.agentId,
       ...(activeModes !== undefined && activeModes.length > 0 ? { activeModes } : {}),
       ...inputData,
     };
