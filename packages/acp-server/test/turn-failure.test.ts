@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
@@ -18,7 +18,7 @@ import {
   type ModelFixtures,
 } from '@moonshot-ai/testkit/bun';
 import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, createGoal, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal } from '@moonshot-ai/testkit/model';
+import { agent, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan } from '@moonshot-ai/testkit/model';
 
 import { retryingToSessionUpdate } from '../src/events-map';
 import { AcpSession } from '../src/session';
@@ -96,6 +96,25 @@ function agentText(client: TestClient, sessionId: string): string {
     .join('');
 }
 
+function updatesOf(client: TestClient, sessionId: string, kind: string): Array<{
+  readonly sessionUpdate: string;
+  readonly status?: string;
+  readonly rawOutput?: string;
+}> {
+  return client
+    .sessionUpdates()
+    .map(
+      (message) =>
+        message.params as {
+          sessionId: string;
+          update: { sessionUpdate: string; status?: string; rawOutput?: string };
+        },
+    )
+    .filter((params) => params.sessionId === sessionId)
+    .map((params) => params.update)
+    .filter((update) => update.sessionUpdate === kind);
+}
+
 describe('how session/prompt answers a turn that ended', () => {
   test('answers with the error when a model request fails, and takes the next prompt', async ({ model, testHome }) => {
     model.script(
@@ -154,6 +173,66 @@ describe('how session/prompt answers a turn that ended', () => {
       });
     });
   });
+});
+
+describe('when the editor cannot return a permission decision', () => {
+  const ended = { result: { stopReason: 'end_turn' } };
+  const failures = [
+    { name: 'RPC error', answer: () => { throw new Error('private client detail'); } },
+    { name: 'unknown option', answer: () => ({ outcome: { outcome: 'selected', optionId: 'private-option' } }) },
+  ];
+
+  for (const { name, answer } of failures) {
+    test(`${name} leaves the file untouched and asks again on the next attempt`, async ({ model, testHome }) => {
+      const file = { path: 'notes.txt', content: 'Reviewed.' };
+      const path = join(testHome.workspace, file.path);
+      model.script(write(file), say('Checking.'));
+      await inAcpSession({ model, testHome }, { defaultPermissionMode: 'manual' }, async (client, sessionId) => {
+        let permissionCalls = 0;
+        client.onRequest('session/request_permission', () => {
+          permissionCalls += 1;
+          return answer();
+        });
+        expect(await promptAnswer(client, sessionId, 'Write the notes.')).toEqual(ended);
+        expect(permissionCalls).toBe(1);
+        await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+        const result = model.requests('main')[1]!.texts('tool').at(-1)!;
+        expect(result).toContain('approval failed');
+        expect(result).not.toMatch(/user rejected|private/);
+        expect(updatesOf(client, sessionId, 'tool_call_update')).toContainEqual(
+          expect.objectContaining({ status: 'failed', rawOutput: expect.stringContaining('approval failed') }),
+        );
+        model.script(write(file), say('Finished.'));
+        let approveCalls = 0;
+        client.onRequest('session/request_permission', () => {
+          approveCalls += 1;
+          return { outcome: { outcome: 'selected', optionId: 'approve_once' } };
+        });
+        expect(await promptAnswer(client, sessionId, 'Try again.')).toEqual(ended);
+        expect(approveCalls).toBe(1);
+        expect(await readFile(path, 'utf8')).toBe(file.content);
+        expect(model.requests('main')).toHaveLength(4);
+        expect(model.requests('main')[2]!.texts('tool')).toContain(result);
+      });
+    });
+
+    test(`${name} ends plan review without reporting a rejection or leaving Plan mode`, async ({ model, testHome }) => {
+      model.script(writePlan('# Check fares\n- Compare ticket prices'), exitPlanMode(), say('Still planning.'));
+      model.lane('subagent').script(
+        say(JSON.stringify({ ok: true, summary: 'Ready.', findings: [], checked: ['plan draft'] })),
+      );
+      await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+        await client.send('session/set_mode', { sessionId, modeId: 'plan' });
+        client.onRequest('session/request_permission', answer);
+        expect(await promptAnswer(client, sessionId, 'Plan the fare check.')).toEqual(ended);
+        expect(model.requests('main')).toHaveLength(2);
+        expect(await promptAnswer(client, sessionId, 'What happened?')).toEqual(ended);
+        const followUp = model.requests('main')[2]!;
+        expect(followUp.texts('tool').at(-1)).toContain('Plan approval failed. Plan mode remains active.');
+        expect(followUp.remindersSinceReply.join(' ')).toContain('Plan mode is active');
+      });
+    });
+  }
 });
 
 test('delivers each goal outcome once to its own session after both prompts end', async ({ model, testHome }) => {

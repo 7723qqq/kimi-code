@@ -21,6 +21,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AgentEvent2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { ApprovalResult } from '#/features/interaction/approval';
 import { interactions } from '#/human/interaction/facade';
 import {
   INTERACTION_TAG_AGENT_ID,
@@ -161,11 +162,11 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       [INTERACTION_TAG_TURN_ID]: context.turnId,
       [INTERACTION_TAG_TOOL_CALL_ID]: context.toolCall.id,
     };
-    let response: ApprovalResponse;
+    let response: ApprovalResult;
     void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext)).catch(onUnexpectedError);
     try {
       response = await abortable(
-        interactions.request<typeof approvalRequest, ApprovalResponse>({
+        interactions.request<typeof approvalRequest, ApprovalResult>({
           id: approvalRequest.id,
           kind: 'approval',
           payload: approvalRequest,
@@ -205,6 +206,33 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         return this.resolvePermissionResolution(resolved, context, origin);
       }
       throw error;
+    }
+
+    if (response.decision === 'error') {
+      this.telemetry.track2('permission_approval_result', {
+        turn_id: context.turnId,
+        tool_call_id: context.toolCall.id,
+        policy_name: origin,
+        tool_name: name,
+        permission_mode: this.modeService.mode,
+        result: 'error',
+        approval_surface: display.kind,
+        duration_ms: Date.now() - startedAt,
+        session_cache_written: false,
+        has_feedback: false,
+        trace_id: context.trace?.requestId,
+      });
+      void this.dispatcher.dispatch(
+        new PermissionApprovalResolved({
+          ...approvalContext,
+          decision: 'error',
+          error: response.error,
+        }),
+      ).catch(onUnexpectedError);
+      const custom = result.resolveApprovalError?.();
+      if (custom !== undefined) return { veto: custom };
+      const message = `Tool "${name}" was not run because approval failed.`;
+      return { veto: denyToolExecution(this.formatDenyMessage(message)) };
     }
 
     const sessionApprovalRule =

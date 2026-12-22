@@ -4,7 +4,7 @@ import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { TestInstantiationService } from '#/_base/di/test';
 import { UserCancellationError } from '#/_base/utils/abort';
-import { type ApprovalRequest, type ApprovalResponse } from '#/features/interaction/approval';
+import { type ApprovalRequest, type ApprovalResponse, type ApprovalResult } from '#/features/interaction/approval';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import {
@@ -154,8 +154,8 @@ describe('AgentToolApprovalService', () => {
   }
 
   function useBroker(
-    request: (approval: ApprovalRequest) => Promise<ApprovalResponse>,
-  ): ReturnType<typeof mock<(approval: ApprovalRequest) => Promise<ApprovalResponse>>> {
+    request: (approval: ApprovalRequest) => Promise<ApprovalResult>,
+  ): ReturnType<typeof mock<(approval: ApprovalRequest) => Promise<ApprovalResult>>> {
     const requestSpy = mock(request);
     const seen = new Set<string>();
     disposables.add(
@@ -524,6 +524,29 @@ describe('AgentToolApprovalService', () => {
         });
       },
     );
+
+    it('reports an unavailable approval to hooks without recording a decision or consulting approval rules', async () => {
+      const events = subscribeApprovalEvents();
+      const failure = { decision: 'error', error: 'request_failed' } as const;
+      useBroker(async () => failure);
+      const resolveApproval = mock(() => ({ kind: 'approve' } as const));
+      const result = await make().requestToolApproval(
+        makeContext('Write', {}, { approvalRule: 'Write' }),
+        { ...ask(), resolveApproval },
+        'fallback-ask',
+      );
+      expect(result).toMatchObject({
+        veto: { isError: true, output: expect.stringContaining('approval failed') },
+      });
+      expect(resolveApproval).not.toHaveBeenCalled();
+      expect(recorded).toEqual([]);
+      expect(events.resolved).toHaveBeenCalledTimes(1);
+      expect(events.resolved.mock.calls[0]?.[0]).toMatchObject(failure);
+      expect(records).toContainEqual({
+        event: 'permission_approval_result',
+        properties: expect.objectContaining({ result: 'error', session_cache_written: false }),
+      });
+    });
 
     it('tracks approval transport errors before rethrowing', async () => {
       const events = subscribeApprovalEvents();
