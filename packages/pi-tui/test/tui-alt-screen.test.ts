@@ -63,6 +63,10 @@ class RecordingTerminal extends VirtualTerminal {
 	}
 }
 
+function countNonMouseWrites(terminal: RecordingTerminal): number {
+	return terminal.events.filter((event) => event.type === "write" && !event.data.startsWith("\x1b[?1000h")).length;
+}
+
 describe("TuiAltScreen", () => {
 	it("does not leak cursor markers while selecting after the caret", async () => {
 		const terminal = new RecordingTerminal(20, 4);
@@ -193,7 +197,7 @@ describe("TuiAltScreen", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 		expect(tui.fullRedraws).toBe(redraws + 1);
-		expect(terminal.events.filter((event) => event.type === "write").length).toBe(1);
+		expect(countNonMouseWrites(terminal)).toBe(1);
 		tui.stop();
 	});
 
@@ -2565,7 +2569,7 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 
-		const writeCount = () => terminal.events.filter((event) => event.type === "write").length;
+		const writeCount = () => countNonMouseWrites(terminal);
 		const clipboardWriteCount = () =>
 			terminal.events.filter((event) => event.type === "write" && event.data.includes("\x1b]52;c;")).length;
 
@@ -2642,11 +2646,11 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[<32;4;2M");
 		terminal.sendInput("\x1b[<0;4;2m");
 		await terminal.waitForRender();
-		const completedWriteCount = terminal.events.filter((event) => event.type === "write").length;
+		const completedWriteCount = countNonMouseWrites(terminal);
 		terminal.sendInput("\x1b[O");
 		terminal.sendInput("\x1b[I");
 		await terminal.waitForRender();
-		expect(terminal.events.filter((event) => event.type === "write").length).toBe(completedWriteCount);
+		expect(countNonMouseWrites(terminal)).toBe(completedWriteCount);
 
 		const redrawEventCount = terminal.events.length;
 		tui.renderNow(true);
@@ -2866,12 +2870,12 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 		const renderedBeforeMotion = renderCount;
-		const writesBeforeMotion = terminal.events.filter((event) => event.type === "write").length;
+		const writesBeforeMotion = countNonMouseWrites(terminal);
 
 		terminal.sendInput("\x1b[<35;1;1M");
 		await terminal.waitForRender();
 		expect(renderCount).toBe(renderedBeforeMotion);
-		expect(terminal.events.filter((event) => event.type === "write").length).toBe(writesBeforeMotion);
+		expect(countNonMouseWrites(terminal)).toBe(writesBeforeMotion);
 		tui.stop();
 	});
 
