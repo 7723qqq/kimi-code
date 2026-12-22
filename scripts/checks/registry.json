@@ -1,38 +1,43 @@
 {
   "invocations": [
     {
-      "run": "bun scripts/checks/cli-dependencies.mjs",
+      "run": "bun scripts/checks/run-all.mjs lint:checks",
       "in": "package.json#scripts.lint",
+      "why": "It runs every check in lint:checks even after one fails, so one run reports every problem, and fails when any check failed. Without it `bun run lint` checks nothing."
+    },
+    {
+      "run": "bun scripts/checks/cli-dependencies.mjs",
+      "in": "package.json#scripts.lint:checks",
       "why": "The npm CLI bundles its required packages; declaring dependencies would make users install them separately."
     },
     {
       "run": "bun scripts/check-no-comments.mjs",
-      "in": "package.json#scripts.lint",
+      "in": "package.json#scripts.lint:checks",
       "why": "AGENTS.md forbids comments in JS/TS code, and this check is what enforces it."
     },
     {
       "run": "bun scripts/checks/ratchet.mjs",
-      "in": "package.json#scripts.lint",
+      "in": "package.json#scripts.lint:checks",
       "why": "This is the lint gate itself: the only oxlint run over the whole repository. It fails on findings from rules .oxlintrc.json enforces, freezes rules that already have findings at their current count per file, and reports suppressions that no longer suppress anything. Without it nothing in .oxlintrc.json is enforced, and new code could add to the frozen debt unnoticed."
     },
     {
       "run": "bun packages/agent-core-v2/scripts/check-import-boundaries.mjs",
-      "in": "package.json#scripts.lint",
+      "in": "package.json#scripts.lint:checks",
       "why": "AGENTS.md states that the agent-core-v2 layering, including the light remote executor, is enforced by this check."
     },
     {
       "run": "bun scripts/checks/guards.mjs",
-      "in": "package.json#scripts.lint",
+      "in": "package.json#scripts.lint:checks",
       "why": "The guards keep the oxlint config and the wiring of these checks from changing unnoticed."
     },
     {
       "run": "bun scripts/checks/cache-check-optouts.mjs",
-      "in": "package.json#scripts.lint",
+      "in": "package.json#scripts.lint:checks",
       "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume or restart that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
     },
     {
       "run": "bun scripts/checks/instructions.mjs",
-      "in": "package.json#scripts.lint",
+      "in": "package.json#scripts.lint:checks",
       "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on any dead reference."
     },
     {
