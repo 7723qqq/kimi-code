@@ -42,6 +42,8 @@ export interface TurnStartedPayload {
   readonly origin: PromptOrigin;
   readonly prompt?: string;
   readonly promptAttachments?: readonly TurnPromptAttachment[];
+  readonly trigger?: 'normal' | 'notify' | 'continue';
+  readonly messageEmpty?: boolean;
 }
 
 export function turnPromptText(
