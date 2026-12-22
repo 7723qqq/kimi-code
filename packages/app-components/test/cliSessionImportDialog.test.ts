@@ -48,13 +48,15 @@ function finishObsoleteLoad(
   obsolete.reject(new Error('load more failed'));
 }
 
-const { selectSession } = vi.hoisted(() => ({
+const { selectSession, toastSpy } = vi.hoisted(() => ({
   selectSession: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+  toastSpy: vi.fn(),
 }));
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
   ...(await importOriginal<typeof AppClient>()),
   useKimiWebClient: () => ({ selectSession }),
+  toast: toastSpy,
 }));
 
 function minutesAgo(minutes: number): string {
@@ -342,6 +344,37 @@ describe('CliSessionImportDialog', () => {
       event: 'completed',
       payload: { candidateCount: 3, selectedCount: 3, succeeded: 3, failed: 0 },
     });
+  });
+
+  it('shows a danger toast when every import fails and a warning toast on partial failure', async () => {
+    toastSpy.mockClear();
+    const items = [
+      candidate('s1', '会话一', '/Users/test/dev/kimi-code', 10),
+      candidate('s2', '会话二', '/Users/test/dev/kimi-code', 20),
+    ];
+    let failAll = true;
+    const importSessions = vi.fn(async (ids: string[]) => ({
+      results: ids.map((id, index) => (failAll || index > 0 ? { id, ok: false as const, error: 'boom' } : { id, ok: true as const })),
+      succeeded: failAll ? 0 : 1,
+      failed: failAll ? ids.length : ids.length - 1,
+    }));
+    mountDialog(items, { importSessions });
+    await store.openDialog();
+    await vi.waitFor(() => expect(sessionRows()).toHaveLength(2));
+
+    sessionRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    submitButton().click();
+    await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1));
+    expect(toastSpy.mock.calls[0]![0]).toMatchObject({ variant: 'danger' });
+
+    failAll = false;
+    expect(store.dialogOpen).toBe(true);
+    sessionRows()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await nextTick();
+    submitButton().click();
+    await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(2));
+    expect(toastSpy.mock.calls[1]![0]).toMatchObject({ variant: 'warning' });
   });
 
   it('imports sessions selected before a search even while the search hides them', async () => {

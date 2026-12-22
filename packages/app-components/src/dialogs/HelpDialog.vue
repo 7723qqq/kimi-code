@@ -73,12 +73,12 @@ const entries = computed(() => {
 
 <style scoped>
 .help-dialog { display: flex; flex-direction: column; gap: var(--space-3); min-width: 480px; }
-.help-dialog__shortcuts { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.help-dialog__shortcuts { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); }
 .help-dialog__shortcuts h4 { margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .help-dialog__shortcuts ul { margin: 0; padding-left: var(--space-4); font-size: var(--text-xs); color: var(--color-text-muted); }
 .help-dialog__list { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow-y: auto; }
 .help-dialog__row { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; text-align: left; }
-.help-dialog__row:hover { background: var(--color-surface-elevated); }
+.help-dialog__row:hover { background: var(--color-surface-raised); }
 .help-dialog__cmd { display: flex; align-items: center; gap: var(--space-1); flex-shrink: 0; font-weight: var(--weight-medium); }
 .help-dialog__desc { font-size: var(--text-xs); color: var(--color-text-muted); text-align: right; }
 </style>

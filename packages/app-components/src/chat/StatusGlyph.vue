@@ -46,7 +46,7 @@ const props = defineProps<{ status: StatusGlyphStatus }>();
   stroke-width: 1.8;
 }
 .status-glyph.s-run,
-.status-glyph.s-current { color: var(--color-text); }
+.status-glyph.s-current { color: var(--color-accent); }
 .status-glyph.s-done { color: var(--color-fill-4); }
 .status-glyph.s-fail { color: var(--color-danger); }
 .status-glyph.s-pending { color: var(--color-fill-4); }

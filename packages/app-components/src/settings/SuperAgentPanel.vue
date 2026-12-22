@@ -624,8 +624,8 @@ onUnmounted(() => {
 .sa-panel__block-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .sa-panel__setup-list { display: flex; flex-direction: column; gap: var(--space-1); }
 .sa-panel__setup-item { font-size: var(--text-xs); }
-.sa-panel__row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); flex-wrap: wrap; }
-.sa-panel__ticket { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.sa-panel__row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); flex-wrap: wrap; }
+.sa-panel__ticket { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); }
 .sa-panel__ticket-summary { margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
 .sa-panel__attention { display: flex; flex-direction: column; gap: var(--space-1); }
 .sa-panel__answer-row { display: flex; gap: var(--space-2); }

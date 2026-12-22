@@ -434,7 +434,7 @@ async function submit(): Promise<void> {
   line-height: 1.5;
   user-select: none;
 }
-.feedback-count.is-over { color: #ff3849; }
+.feedback-count.is-over { color: var(--color-danger); }
 .feedback-inputs {
   display: flex;
   flex-direction: column;

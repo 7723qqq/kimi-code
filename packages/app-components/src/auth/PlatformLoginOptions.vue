@@ -365,7 +365,7 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text);

@@ -138,8 +138,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .undo-selector__row.is-in-range { color: var(--color-text-muted); }
 .undo-selector__row.is-selected {
-  border-color: var(--color-border);
-  background: var(--color-surface-hover, transparent);
+  border-color: var(--color-line);
+  background: var(--color-hover, transparent);
   color: var(--color-text);
   font-weight: var(--weight-medium);
 }

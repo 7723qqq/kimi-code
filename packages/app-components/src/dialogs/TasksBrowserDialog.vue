@@ -217,8 +217,8 @@ function activityLabel(item: ConversationItem): string {
 .tasks-dialog { display: flex; flex-direction: column; gap: var(--space-3); min-width: 440px; }
 .tasks-dialog__body { display: flex; gap: var(--space-3); align-items: flex-start; flex-wrap: wrap; }
 .tasks-dialog__list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 360px; overflow-y: auto; flex: 1 1 0; min-width: 0; }
-.tasks-dialog__row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); flex-wrap: wrap; cursor: pointer; }
-.tasks-dialog__row.is-selected { border-color: var(--color-primary, var(--color-border)); background: var(--color-surface-hover, transparent); }
+.tasks-dialog__row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); flex-wrap: wrap; cursor: pointer; }
+.tasks-dialog__row.is-selected { border-color: var(--color-accent, var(--color-line)); background: var(--color-hover, transparent); }
 .tasks-dialog__info { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 auto; }
 .tasks-dialog__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .tasks-dialog__desc { font-size: var(--text-sm); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
@@ -228,7 +228,7 @@ function activityLabel(item: ConversationItem): string {
 .tasks-dialog__section { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .tasks-dialog__section-title { margin: 0; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-muted); }
 .tasks-dialog__status { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
-.tasks-dialog__output { margin: 0; padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-muted, transparent); font-family: var(--font-mono, monospace); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
+.tasks-dialog__output { margin: 0; padding: var(--space-2); border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-well, transparent); font-family: var(--font-mono, monospace); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
 .tasks-dialog__activity { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .tasks-dialog__activity-row { font-size: var(--text-xs); color: var(--color-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 .tasks-dialog__activity-row.is-reasoning { color: var(--color-text-muted); }

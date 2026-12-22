@@ -767,7 +767,7 @@ onUpdated(updateScrollSeams);
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-attention);
+  background: var(--color-warning-soft);
 }
 .appr.minimized .ah { padding-bottom: var(--space-3); }
 .appr.minimized .ah.clickable { cursor: pointer; }

@@ -1,28 +1,32 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, type ComputedRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge } from '@moonshot-ai/app-ui';
-import { pullRequestStateKey } from './sessionDirectoryDisplay';
+import { pullRequestStateKey, pullRequestStateLabel } from './sessionDirectoryDisplay';
 
 const props = defineProps<{
   state: string;
 }>();
 
-const { t } = useI18n();
 const key = computed(() => pullRequestStateKey(props.state));
-const label = computed(() => t(`worktreeSession.prState.${key.value}`));
-const variant = computed(() => {
-  if (key.value === 'open') return 'success';
-  if (key.value === 'closed') return 'danger';
-  return 'neutral';
-});
+let label: ComputedRef<string>;
+try {
+  const { t } = useI18n();
+  label = computed(() => t(`worktreeSession.prState.${key.value}`));
+} catch {
+  label = computed(() => pullRequestStateLabel(props.state));
+}
 </script>
 
 <template>
-  <Badge class="spr-state" :class="`pr-${key}`" size="sm" :variant="variant">{{ label }}</Badge>
+  <Badge size="sm" variant="neutral" :class="['spr-state', `pr-${key}`]">{{ label }}</Badge>
 </template>
 
 <style scoped>
 .spr-state { flex: none; }
-.spr-state.pr-merged { color: var(--color-done); background: var(--color-done-soft); border-color: var(--color-done-bd); }
+.spr-state.pr-open { color: var(--color-pr-open); background: var(--color-pr-open-soft); border-color: var(--color-pr-open-bd); }
+.spr-state.pr-merged { color: var(--color-pr-merged); background: var(--color-pr-merged-soft); border-color: var(--color-pr-merged-bd); }
+.spr-state.pr-closed { color: var(--color-pr-closed); background: var(--color-pr-closed-soft); border-color: var(--color-pr-closed-bd); }
+.spr-state.pr-draft,
+.spr-state.pr-unknown { color: var(--color-pr-draft); background: var(--color-pr-draft-soft); border-color: var(--color-pr-draft-bd); }
 </style>

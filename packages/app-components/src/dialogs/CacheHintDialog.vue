@@ -78,7 +78,7 @@ const options = computed<Array<{ value: Action; label: string; description?: str
 <style scoped>
 .cache-hint__expired {
   margin: 0 0 14px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -94,9 +94,9 @@ const options = computed<Array<{ value: Action; label: string; description?: str
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: 8px;
-  background: var(--color-bg-secondary);
+  background: var(--color-surface-raised);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -104,7 +104,7 @@ const options = computed<Array<{ value: Action; label: string; description?: str
 
 .cache-hint__option:hover,
 .cache-hint__option:focus-visible {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-line-strong);
 }
 
 .cache-hint__label {
@@ -113,7 +113,7 @@ const options = computed<Array<{ value: Action; label: string; description?: str
 }
 
 .cache-hint__description {
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.4;
 }

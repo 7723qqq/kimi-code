@@ -77,7 +77,7 @@ watch([() => store.loadError, () => store.loadMoreError], ([failed, moreFailed])
       layout: 'bar',
       mode: 'replace',
       title: t('cliSessionImport.loadFailed'),
-      variant: 'info',
+      variant: 'danger',
       duration: 4000,
     },
     nextToastKey(),
@@ -160,7 +160,7 @@ async function submit(): Promise<void> {
           layout: 'bar',
           mode: 'replace',
           title: t('cliSessionImport.importFailedToast'),
-          variant: 'info',
+          variant: 'danger',
           duration: 4000,
         },
         nextToastKey(),
@@ -179,7 +179,7 @@ async function submit(): Promise<void> {
             succeeded: result.succeeded,
             failed: result.failed,
           }),
-          variant: 'info',
+          variant: 'warning',
           duration: 5000,
         },
         nextToastKey(),
@@ -203,7 +203,7 @@ async function submit(): Promise<void> {
         layout: 'bar',
         mode: 'replace',
         title: t('cliSessionImport.importFailedToast'),
-        variant: 'info',
+        variant: 'danger',
         duration: 4000,
       },
       nextToastKey(),
@@ -394,7 +394,7 @@ async function submit(): Promise<void> {
 }
 .cli-import-dialog__dir-row:hover,
 .cli-import-dialog__session-row:hover {
-  background: var(--color-surface-hover);
+  background: var(--color-hover);
 }
 .cli-import-dialog__session-row {
   padding-left: var(--space-6);

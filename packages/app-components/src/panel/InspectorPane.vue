@@ -449,7 +449,7 @@ function clearAll(): void {
 .b-out { background: var(--color-hover); color: var(--color-orange); }
 .b-life { background: var(--color-hover); color: var(--color-text-faint); }
 .b-app { background: var(--color-hover); color: var(--color-text-muted); }
-.b-err { background: var(--color-danger); color: var(--color-bg); }
+.b-err { background: var(--color-danger-soft); color: var(--color-danger); }
 .insp-label {
   flex: 1;
   min-width: 0;

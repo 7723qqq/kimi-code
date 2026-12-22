@@ -534,7 +534,7 @@ watch(
   transition: filter var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
 }
 .dbg--test .dbg-pill {
-  --dbg-pill-bg: #ea580c;
+  --dbg-pill-bg: var(--color-orange);
 }
 .dbg--pr-outdated .dbg-pill {
   background: var(--color-warning-soft);
@@ -601,7 +601,7 @@ watch(
 
 .dbg--test ~ .dbg-menu .dbg-test-icon,
 :global(.dbg-menu) .ui-menu-item.is-selected .dbg-test-icon {
-  color: #ea580c;
+  color: var(--color-orange);
 }
 
 .dbg-env-item-body {

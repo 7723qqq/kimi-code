@@ -167,7 +167,7 @@ onMounted(() => {
 
 <style scoped>
 .usage-dialog { display: flex; flex-direction: column; gap: var(--space-3); min-width: 380px; }
-.usage-dialog__card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.usage-dialog__card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); }
 .usage-dialog__card h4 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .usage-dialog__kv { display: flex; justify-content: space-between; font-size: var(--text-sm); }
 .usage-dialog__loading { display: flex; justify-content: center; padding: var(--space-4); }

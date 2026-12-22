@@ -156,7 +156,7 @@ watch(
 .imp-dialog__loading { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-4); }
 .imp-dialog__stats { margin: 0; font-size: var(--text-xs); color: var(--color-text-muted); }
 .imp-dialog__list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 320px; overflow-y: auto; }
-.imp-dialog__row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.imp-dialog__row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-line); border-radius: var(--radius-md); }
 .imp-dialog__info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .imp-dialog__head { display: flex; align-items: center; gap: var(--space-2); }
 .imp-dialog__id { font-size: var(--text-sm); font-weight: var(--weight-medium); }

@@ -169,6 +169,6 @@ watch(
 }
 
 .hello-world-status__evidence {
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
 }
 </style>

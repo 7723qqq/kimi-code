@@ -248,7 +248,7 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  color: var(--color-text-secondary, #666);
+  color: var(--color-text-muted, #666);
   font-size: 12px;
 }
 .worktree-dialog__list {
@@ -286,11 +286,11 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--color-fill, #f2f2f2);
+  background: var(--color-fill-2, #f2f2f2);
 }
 .worktree-dialog__badge.is-warning,
 .is-warning {
-  color: var(--color-warning, #b45309);
+  color: var(--color-warning, var(--color-warning));
 }
 .worktree-dialog__actions {
   display: flex;

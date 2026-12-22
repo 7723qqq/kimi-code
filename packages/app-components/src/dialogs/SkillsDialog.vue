@@ -122,7 +122,7 @@ const entries = computed(() => {
 }
 
 .skills-dialog__row:hover {
-  background: var(--color-surface-elevated);
+  background: var(--color-surface-raised);
 }
 
 .skills-dialog__select {

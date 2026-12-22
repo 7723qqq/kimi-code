@@ -72,7 +72,7 @@ const options = computed<Array<{ value: Choice; label: string; description: stri
 <style scoped>
 .start-permission__notice {
   margin: 0 0 14px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -88,9 +88,9 @@ const options = computed<Array<{ value: Choice; label: string; description: stri
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: 8px;
-  background: var(--color-bg-secondary);
+  background: var(--color-surface-raised);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -98,7 +98,7 @@ const options = computed<Array<{ value: Choice; label: string; description: stri
 
 .start-permission__option:hover,
 .start-permission__option:focus-visible {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-line-strong);
 }
 
 .start-permission__option.is-current {
@@ -111,7 +111,7 @@ const options = computed<Array<{ value: Choice; label: string; description: stri
 }
 
 .start-permission__description {
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   font-size: 12px;
   line-height: 1.4;
 }

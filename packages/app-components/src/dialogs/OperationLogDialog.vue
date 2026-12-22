@@ -148,7 +148,7 @@ onMounted(() => {
 .op-dialog__actions { display: flex; gap: var(--space-2); }
 .op-dialog__loading { display: flex; justify-content: center; padding: var(--space-6); }
 .op-dialog__list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 380px; overflow-y: auto; }
-.op-dialog__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.op-dialog__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line); border-radius: var(--radius-md); }
 .op-dialog__info { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .op-dialog__head { display: flex; align-items: center; gap: var(--space-2); }
 .op-dialog__desc { font-size: var(--text-sm); font-weight: var(--weight-medium); overflow-wrap: anywhere; }

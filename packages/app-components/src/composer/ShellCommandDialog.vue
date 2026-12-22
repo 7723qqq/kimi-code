@@ -113,7 +113,7 @@ function onClose(): void {
 }
 
 .shell-dialog__output--error {
-  color: var(--color-danger, #c0392b);
+  color: var(--color-danger, var(--color-danger));
 }
 
 .shell-dialog__note {
