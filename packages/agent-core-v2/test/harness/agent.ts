@@ -523,6 +523,7 @@ export interface TestAgentOptions {
   readonly model?: TestModelConfig | TestModelEndpoint | undefined;
   readonly telemetry?: ITelemetryService | undefined;
   readonly persistence?: WireRecordPersistence | undefined;
+  readonly storage?: IFileSystemStorageService | undefined;
   readonly hookEngine?:
     | (Pick<IExternalHooksRunnerService, 'trigger' | 'triggerBlock' | 'fireAndForgetTrigger'> &
       Partial<Pick<IExternalHooksRunnerService, 'hasHooksFor'>>)
@@ -1050,7 +1051,14 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     private readonly persistence: WireRecordPersistence,
     private readonly onAppend: (event: WireRecord) => void,
     private readonly onRead: (event: WireRecord) => void,
-  ) {}
+    source?: IAppendLogStore,
+  ) {
+    if (source instanceof PersistenceAppendLogStore) {
+      for (const [id, log] of source.extraLogs) {
+        this.extraLogs.set(id, new InMemoryWireRecordPersistence(log.records));
+      }
+    }
+  }
 
   private seedHistory(): void {
     if (this.historySeeded) return;
@@ -1265,6 +1273,7 @@ class ConfigBackedModelCatalog extends ModelCatalog {
 export class AgentTestContext {
   private readonly serviceOverrides: readonly TestAgentScopedServiceOverride[];
   private readonly options: TestAgentOptions;
+  private readonly storage: IFileSystemStorageService;
   private readonly scriptedGenerate = createScriptedGenerate();
   private readonly testkitModel: boolean;
   private readonly endpointModel: TestModelEndpoint | undefined;
@@ -1333,6 +1342,7 @@ export class AgentTestContext {
 
   constructor(overrides: readonly TestAgentServiceOverride[] = [], options: TestAgentOptions = {}) {
     this.options = options;
+    this.storage = options.storage ?? new InMemoryStorageService();
     this.testkitModel = options.model !== undefined;
     this.endpointModel = isTestModelEndpoint(options.model) ? options.model : undefined;
     this.requestLog = new SentRequestLog(this.endpointModel ?? noModelEndpoint);
@@ -1357,9 +1367,7 @@ export class AgentTestContext {
           })) {
             reg.defineInstance(id, value);
           }
-          const memoryStorage = (): SyncDescriptor<IFileSystemStorageService> =>
-            new SyncDescriptor(InMemoryStorageService, []);
-          reg.defineDescriptor(IFileSystemStorageService, memoryStorage());
+          reg.defineInstance(IFileSystemStorageService, this.storage);
           const sessionLocks = new InMemorySessionLockService();
           reg.defineInstance(ISessionLockService, sessionLocks);
           reg.defineInstance(ISessionRunGate, stubSessionRunGate(sessionLocks));
@@ -2427,22 +2435,18 @@ export class AgentTestContext {
     model: TestAgentOptions,
     internal: boolean,
     beforeRestore?: (agent: AgentTestContext) => void,
-    recordsOf: (records: readonly WireRecord[]) => readonly WireRecord[] = (records) => records,
+    forkRecords?: (records: readonly WireRecord[]) => readonly WireRecord[],
   ): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
+    const records = await this.mainRecords();
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, initialConfig: configSnapshot, ...model },
+      { autoConfigure: false, cwd: this.cwd, storage: this.storage, initialConfig: configSnapshot, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      appService(IAppendLogStore, new PersistenceAppendLogStore(
-        new InMemoryWireRecordPersistence(withMetadata(records)),
-        (event) => recorder.agent?.captureRecord(event),
-        () => {},
-      )),
+      this.replayLogs(records, (event) => recorder.agent?.captureRecord(event), forkRecords),
     );
     recorder.agent = resumed;
     if (internal) internalAgents.add(resumed);
@@ -2477,11 +2481,11 @@ export class AgentTestContext {
     let wireHistory = (await this.wireHistory()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, initialConfig: configSnapshot },
+      { autoConfigure: false, cwd: this.cwd, storage: this.storage, initialConfig: configSnapshot },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       llmGenerateServices(failOnResumeRequester),
-      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(withMetadata(wireHistory))),
+      this.replayLogs(wireHistory),
     );
 
     try {
@@ -2501,6 +2505,24 @@ export class AgentTestContext {
       await resumed.waitForSessionMetadata();
       await resumed.dispose();
     }
+  }
+
+  private async mainRecords(): Promise<WireRecord[]> {
+    return (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+  }
+
+  private replayLogs(
+    records: readonly WireRecord[],
+    onAppend: (event: WireRecord) => void = () => {},
+    forkRecords?: (records: readonly WireRecord[]) => readonly WireRecord[],
+  ): TestAgentServiceOverride {
+    const main = forkRecords === undefined ? records : forkRecords(records);
+    return appService(IAppendLogStore, new PersistenceAppendLogStore(
+      new InMemoryWireRecordPersistence(withMetadata(main)),
+      onAppend,
+      () => {},
+      forkRecords === undefined ? this.get(IAppendLogStore) : undefined,
+    ));
   }
 
   private async checkResume(): Promise<void> {
