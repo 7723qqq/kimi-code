@@ -2783,3 +2783,22 @@ describe('AgentToolSelectService loadable-tools announcements', () => {
     expect(first).not.toContain(MCP_ALPHA);
   });
 });
+
+describe('description-only tool update reminders', () => {
+  it('does not remind on description-only updates but still reminds on parameter updates', async () => {
+    const h = createHarness();
+    const reminderService = h.ix.get(IAgentReminderService);
+    const notifySpy = spyOn(reminderService, 'notify');
+    registerMcp(h, new StubMcpTool(MCP_ALPHA), 'inline');
+    await h.sut.prepareForRequest();
+    notifySpy.mockClear();
+
+    registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', undefined, 'Updated alpha description only'), 'inline');
+    await h.sut.prepareForRequest();
+    expect(notifySpy.mock.calls.filter(([, opts]) => (opts as { variant?: string } | undefined)?.variant === 'tool_update_pending')).toHaveLength(0);
+
+    registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, 'Updated alpha description only'), 'inline');
+    await h.sut.prepareForRequest();
+    expect(notifySpy.mock.calls.filter(([, opts]) => (opts as { variant?: string } | undefined)?.variant === 'tool_update_pending')).toHaveLength(1);
+  });
+});
