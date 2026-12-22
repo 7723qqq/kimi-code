@@ -94,7 +94,7 @@ interface PromptRouteHost {
   ): unknown;
   post(
     path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
+    options: { preHandler: unknown[]; schema?: Record<string, unknown>; bodyLimit?: number },
     handler: (
       req: { id: string; body: unknown; params: unknown },
       reply: { send(payload: unknown): unknown },
