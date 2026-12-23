@@ -42,6 +42,7 @@ export interface ReminderRegistration extends IDisposable {}
 
 export interface ReminderNotification {
   readonly variant: string;
+  readonly disclosure?: unknown;
   readonly ownerPromptId?: string;
   readonly deliver?: 'now';
 }

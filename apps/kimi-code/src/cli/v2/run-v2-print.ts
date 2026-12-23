@@ -339,12 +339,6 @@ export async function runV2Print(
       defaultModel,
       stderr,
     );
-    const { previousPermissionMode } = resolved;
-    if (previousPermissionMode !== undefined) {
-      restorePermission = async () => {
-        resolved.agent.accessor.get(IAgentPermissionModeService).setMode(previousPermissionMode);
-      };
-    }
     quiesceAgents = async () => {
       releaseQuiescence = await quiesceSessionAgents(resolved.session, resolved.agent);
     };
@@ -384,6 +378,13 @@ export async function runV2Print(
         resolved.session.id,
         async () => {
           resolved.session.accessor.get(ISessionRunGate).begin();
+          if (resolved.resumed && opts.model !== undefined) {
+            await resolved.agent.accessor.get(IAgentLoopService).setModel(opts.model);
+          }
+          const permission = resolved.agent.accessor.get(IAgentPermissionModeService);
+          const previous = permission.mode;
+          permission.setMode('auto');
+          if (resolved.resumed) restorePermission = async () => permission.setMode(previous);
           await runTurnOnce();
         },
         {
@@ -394,13 +395,9 @@ export async function runV2Print(
               }) + '\n',
             );
             const agentContext = await ensureMainAgent(session);
-            const agent = session.accessor
-              .get(IAgentLifecycleService)
-              .handleOf(agentContext.agentId)!;
-            if (opts.model !== undefined)
-              await agent.accessor.get(IAgentProfileService).setModel(opts.model);
-            agent.accessor.get(IAgentPermissionModeService).setMode('auto');
-            resolved = { ...resolved, session, agent };
+            const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
+            restorePermission = async () => {};
+            resolved = { ...resolved, session, agent, resumed: true };
           },
         },
       );
@@ -436,7 +433,7 @@ async function canResumeAcrossDirs(
 interface ResolvedNativeSession {
   readonly session: ISessionScopeHandle;
   readonly agent: IAgentScopeHandle;
-  readonly previousPermissionMode?: PermissionMode;
+  readonly resumed: boolean;
   readonly telemetryModel: string | undefined;
   readonly goalModel: string | undefined;
 }
@@ -491,16 +488,6 @@ async function resolveNativeSession(
     }
   }
 
-  // `--agent` / `--agent-file` are creation-only: validateOptions rejects them
-  // together with --session/--continue, so resume paths only apply an
-  // explicitly requested model — the bound profile is restored by the engine.
-  const applyModelOverride = async (
-    profile: IAgentProfileService,
-    model: string | undefined,
-  ): Promise<void> => {
-    if (model !== undefined) await profile.setModel(model);
-  };
-
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
     const session = await resumeSessionById(services, id);
     if (session === undefined) {
@@ -517,11 +504,19 @@ async function resolveNativeSession(
     stderr.write(t('tui.statusMessages.planModeNotReviewableInPrint', { sessionId }) + '\n');
   };
 
-  const forceAuto = (agent: IAgentScopeHandle): PermissionMode => {
-    const permissionMode = agent.accessor.get(IAgentPermissionModeService);
-    const previous = permissionMode.mode;
-    permissionMode.setMode('auto');
-    return previous;
+  const resume = async (sessionId: string): Promise<ResolvedNativeSession> => {
+    const session = await resumeById(sessionId);
+    const agentContext = await ensureMainAgent(session);
+    const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
+    await notePlanMode(agent, sessionId);
+    const currentModel = opts.model ?? agent.accessor.get(IAgentLoopService).getModel();
+    return {
+      session,
+      agent,
+      resumed: true,
+      telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
+      goalModel: configuredModel(opts.model, currentModel),
+    };
   };
 
   if (opts.session !== undefined) {
@@ -546,21 +541,7 @@ async function resolveNativeSession(
         throw new Error(hint.summary);
       }
     }
-    const session = await resumeById(opts.session);
-    const agentContext = await ensureMainAgent(session);
-    const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-    await notePlanMode(agent, opts.session);
-    const profile = agent.accessor.get(IAgentProfileService);
-    await applyModelOverride(profile, opts.model);
-    const currentModel = profile.getModel();
-    const previousPermissionMode = forceAuto(agent);
-    return {
-      session,
-      agent,
-      previousPermissionMode,
-      telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
-      goalModel: configuredModel(opts.model, currentModel),
-    };
+    return resume(opts.session);
   }
 
   if (opts.continue) {
@@ -573,23 +554,7 @@ async function resolveNativeSession(
       if (previous !== undefined || page.nextCursor === undefined) break;
       before = page.nextCursor;
     }
-    if (previous !== undefined) {
-      const session = await resumeById(previous.id);
-      const agentContext = await ensureMainAgent(session);
-      const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-      await notePlanMode(agent, previous.id);
-      const profile = agent.accessor.get(IAgentProfileService);
-      await applyModelOverride(profile, opts.model);
-      const currentModel = profile.getModel();
-      const previousPermissionMode = forceAuto(agent);
-      return {
-        session,
-        agent,
-        previousPermissionMode,
-        telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
-        goalModel: configuredModel(opts.model, currentModel),
-      };
-    }
+    if (previous !== undefined) return resume(previous.id);
     stderr.write(`${t('tui.statusMessages.noSessionsToContinue', { workDir })}\n`);
   }
 
@@ -615,10 +580,10 @@ async function resolveNativeSession(
     plan.cancel();
     stderr.write(t('tui.statusMessages.defaultPlanModeNotAppliedInPrint') + '\n');
   }
-  agent.accessor.get(IAgentPermissionModeService).setMode('auto');
   return {
     session,
     agent,
+    resumed: false,
     telemetryModel: model,
     goalModel: model,
   };

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
@@ -44,6 +44,7 @@ import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
   type ChangeNotifierSnapshotState,
+  type PendingChange,
 } from './changeNotifierOps';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { formatModelSkill } from '#/features/skill/catalog/registry';
@@ -139,6 +140,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     this._register(
       this.dispatcher.afterRestore('changeNotifier', () => {
         this.armRestoredChangesCheck();
+        for (const change of this.snapshot.pendingChanges ?? []) this.deliver(change);
       }),
     );
     this._register(
@@ -243,7 +245,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       const snapshot = this.snapshot;
       if (snapshot.agentsMdHash === hash || this.muted) return;
       const currentFiles = hashAgentsMdContents(contents);
-      await this.recordSnapshot({ agentsMdHash: hash, agentsMdFiles: currentFiles });
       const changes =
         snapshot.agentsMdFiles !== undefined
           ? classifyAgainstBeliefs(snapshot.agentsMdFiles, fresh.paths, currentFiles)
@@ -253,8 +254,11 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
               fresh.paths,
               contents,
             );
-      if (changes.modified.length + changes.deleted.length + changes.added.length === 0) return;
-      this.reminder.notify(agentsMdChangeText(changes), { variant: AGENTS_MD_CHANGE_VARIANT });
+      const changed = changes.modified.length + changes.deleted.length + changes.added.length > 0;
+      await this.recordSnapshot(
+        { agentsMdHash: hash, agentsMdFiles: currentFiles },
+        changed ? { id: randomUUID(), variant: AGENTS_MD_CHANGE_VARIANT, content: agentsMdChangeText(changes) } : undefined,
+      );
     } catch (error) {
       this.log.warn('agents.md change notification failed', { error });
     }
@@ -376,23 +380,14 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         allowlist === undefined
           ? profilesRemoved
           : profilesRemoved.filter((name) => allowlist.includes(name));
-      await this.recordSnapshot({ subagentNames: currentProfiles });
-      if (visibleAdded.length + visibleRemoved.length === 0) {
-        return;
-      }
-      if (
-        !this.toolActiveForBoundProfile(profileData, 'Agent') &&
-        !this.toolActiveForBoundProfile(profileData, 'AgentSwarm')
-      ) {
-        return;
-      }
-      this.reminder.notify(
-        subagentsChangeText({
-          profilesAdded: visibleAdded,
-          profilesRemoved: visibleRemoved,
-        }),
-        { variant: SUBAGENTS_CHANGE_VARIANT },
-      );
+      const visible = visibleAdded.length + visibleRemoved.length > 0 &&
+        (this.toolActiveForBoundProfile(profileData, 'Agent') ||
+          this.toolActiveForBoundProfile(profileData, 'AgentSwarm'));
+      await this.recordSnapshot({ subagentNames: currentProfiles }, visible ? {
+        id: randomUUID(),
+        variant: SUBAGENTS_CHANGE_VARIANT,
+        content: subagentsChangeText({ profilesAdded: visibleAdded, profilesRemoved: visibleRemoved }),
+      } : undefined);
     } catch (error) {
       this.log.warn('subagent change notification failed', { error });
     }
@@ -441,22 +436,15 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         return;
       }
       if (this.muted) return;
-      await this.recordSnapshot({
+      const patch = {
         workspacePrimaryByWorkspace: ISessionProjectInfo,
         workspaceAdditionalDirs: additionalDirs,
-      });
-      if (this.muted) {
-        await this.recordSnapshot({
-          workspacePrimaryByWorkspace: snapshot.workspacePrimaryByWorkspace,
-          workspaceAdditionalDirs: snapshot.workspaceAdditionalDirs,
-        });
-        return;
-      }
+      };
       if (
         snapshot.workspacePrimaryByWorkspace === undefined &&
         snapshot.workspaceAdditionalDirs === undefined
       ) {
-        return;
+        return await this.recordSnapshot(patch);
       }
       const changes = diffProjectDirs(
         snapshot.workspacePrimaryByWorkspace ?? {},
@@ -464,7 +452,9 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         ISessionProjectInfo,
         additionalDirs,
       );
-      if (changes.primary.length + changes.added.length + changes.removed.length === 0) return;
+      if (changes.primary.length + changes.added.length + changes.removed.length === 0) {
+        return await this.recordSnapshot(patch);
+      }
       let host;
       try {
         host = this.environment.inspect().host;
@@ -478,10 +468,11 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         this.workspaceInfo,
         host,
       );
-      this.reminder.notify(
-        workspaceDirsChangeText(changes, roots, this.sessionContext.workspaceId, binding.cwd !== undefined),
-        { variant: WORKSPACE_DIRS_CHANGE_VARIANT },
-      );
+      await this.recordSnapshot(patch, {
+        id: randomUUID(),
+        content: workspaceDirsChangeText(changes, roots, this.sessionContext.workspaceId, binding.cwd !== undefined),
+        variant: WORKSPACE_DIRS_CHANGE_VARIANT,
+      });
     } catch (error) {
       this.log.warn('workspace directory change notification failed', { error });
     }
@@ -510,11 +501,22 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     await this.recordSnapshot({ agentsMdHash: undefined, agentsMdFiles });
   }
 
-  private async recordSnapshot(patch: Partial<ChangeNotifierSnapshotState>): Promise<void> {
-    const next = { ...this.snapshot, ...patch };
+  private deliver(change: PendingChange): void {
+    this.reminder.notify(change.content, { variant: change.variant, disclosure: change.id });
+  }
+
+  private async recordSnapshot(
+    patch: Partial<ChangeNotifierSnapshotState>,
+    pendingChange?: PendingChange,
+    cancelChangeId?: string,
+  ): Promise<void> {
+    const previous = this.snapshot;
+    const next = { ...previous, ...patch };
     await this.dispatcher.dispatch(
       new ChangeNotifierSnapshotEvent({
         agentId: this.scopeContext.agentId,
+        pendingChange,
+        cancelChangeId,
         agentsMdHash: next.agentsMdHash ?? null,
         agentsMdFiles: next.agentsMdFiles !== undefined ? { ...next.agentsMdFiles } : null,
         skillsHash: next.skillsHash ?? null,
@@ -531,6 +533,15 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
           next.workspaceAdditionalDirs !== undefined ? [...next.workspaceAdditionalDirs] : null,
       }),
     );
+    if (pendingChange === undefined) return;
+    if (this.muted && pendingChange.variant === WORKSPACE_DIRS_CHANGE_VARIANT) {
+      await this.recordSnapshot({
+        workspacePrimaryByWorkspace: previous.workspacePrimaryByWorkspace,
+        workspaceAdditionalDirs: previous.workspaceAdditionalDirs,
+      }, undefined, pendingChange.id);
+      return;
+    }
+    this.deliver(pendingChange);
   }
 }
 

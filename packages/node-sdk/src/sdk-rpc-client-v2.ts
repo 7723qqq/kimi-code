@@ -142,7 +142,10 @@ import { SessionMcpService } from '@moonshot-ai/agent-core-v2';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2';
 import { IProjectLocalConfigService, WorkspaceFsService } from '@moonshot-ai/agent-core-v2';
 import { ILogService } from '@moonshot-ai/agent-core-v2';
+import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
+import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
+import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import type { IProjectFsService, Scope, ProjectInstance } from '@moonshot-ai/agent-core-v2';
 import {
   bootstrap,
@@ -2466,10 +2469,23 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /** The target agent's live scope handle (see the section header). */
-  private async agentScope(sessionId: string): Promise<IAgentScopeHandle> {
+  private async agentScope(sessionId: string, access?: 'inspect'): Promise<IAgentScopeHandle> {
     const session = this.requireLiveSession(sessionId);
     const agentId = this.interactiveAgentId;
-    if (agentId === MAIN_AGENT_ID) return this.materializeMainAgent(session);
+    if (agentId === MAIN_AGENT_ID) {
+      const initializing = access === 'inspect' &&
+        session.accessor.get(IAgentLifecycleService).handleOf(agentId) === undefined;
+      const agent = await this.materializeMainAgent(session);
+      if (initializing) {
+        const locks = this.engineAccessor.get(ISessionLockService);
+        const activity = session.accessor.get(ISessionActivityView);
+        if (locks.held(sessionId) && !activity.state().busy) {
+          await agent.accessor.get(IEventDispatcher).flush();
+          if (this.liveSession(sessionId) === session && !activity.state().busy) locks.release(sessionId);
+        }
+      }
+      return agent;
+    }
     const agent = await getOrRestoreAgent(session, agentId);
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, `Agent "${agentId}" was not found`);
@@ -2483,9 +2499,39 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * the facade call crosses the channel (the channel's own materialization
    * leaves the profile unbound).
    */
-  private async agentFacade(sessionId: string): Promise<AgentHandle> {
-    await this.agentScope(sessionId);
+  private async agentFacade(sessionId: string, access?: 'inspect'): Promise<AgentHandle> {
+    await this.agentScope(sessionId, access);
     return this.klient.session(sessionId).agent(this.interactiveAgentId);
+  }
+
+  private async withAgentWrite<T>(
+    sessionId: string,
+    write: (agent: IAgentScopeHandle) => T | Promise<T>,
+  ): Promise<T> {
+    const { agent, lease } = await this.withStaleReload(sessionId, async () => {
+      const agent = await this.agentScope(sessionId);
+      const gate = this.requireLiveSession(sessionId).accessor.get(ISessionRunGate);
+      return { agent, lease: gate.acquire() };
+    });
+    try {
+      const result = await write(agent);
+      const wire = agent.accessor.get(IWireService);
+      await wire.flush();
+      if (wire.readOnly || wire.externallyModified() || !this.engineAccessor.get(ISessionLockService).held(sessionId)) {
+        throw new KimiError(ErrorCodes.SESSION_STALE, 'The session changed while saving. Reload and check the result.', {
+          details: { sessionId },
+        });
+      }
+      return result;
+    } finally {
+      lease.release();
+    }
+  }
+
+  private writeAgentFacade<T>(sessionId: string, write: (agent: AgentHandle) => Promise<T>): Promise<T> {
+    return this.withAgentWrite(sessionId, (agent) =>
+      write(this.klient.session(sessionId).agent(agent.id)),
+    );
   }
 
   /**
@@ -2498,8 +2544,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * trailing message wording differs).
    */
   override async setModel(input: SetSessionModelRpcInput): Promise<SetSessionModelRpcResult> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentLoopService).setModel(input.model);
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentLoopService).setModel(input.model),
+    );
   }
 
   /**
@@ -2510,18 +2557,19 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * engines; anything else normalizes through the same resolution.
    */
   override async setThinking(input: SetSessionThinkingRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    agent.accessor.get(IAgentProfileService).setThinking(input.effort);
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentProfileService).setThinking(input.effort),
+    );
   }
 
   override async setPersistent(input: SetSessionPersistentRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    agent.accessor.get(IAgentProfileService).setPersistent(input.persistent);
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentProfileService).setPersistent(input.persistent),
+    );
   }
 
   override async setPermission(input: SetSessionPermissionRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.setPermission(input.mode);
+    return this.writeAgentFacade(input.sessionId, (agent) => agent.setPermission(input.mode));
   }
 
   /**
@@ -2529,10 +2577,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * Routed through the mode mutex so entering plan evicts spec/tower first.
    */
   override async setPlanMode(input: SetSessionPlanModeRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    const mutex = agent.accessor.get(IAgentModeMutexService);
-    if (!input.enabled) return mutex.leave('plan');
-    return mutex.switchTo('plan');
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      const mutex = agent.accessor.get(IAgentModeMutexService);
+      if (!input.enabled) return mutex.leave('plan');
+      return mutex.switchTo('plan');
+    });
   }
 
   /**
@@ -2541,24 +2590,27 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * Routed through the mode mutex so entering spec evicts plan/swarm/tower.
    */
   override async setSpecMode(input: SetSessionSpecModeRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    const mutex = agent.accessor.get(IAgentModeMutexService);
-    if (!input.enabled) return mutex.leave('spec');
-    return mutex.switchTo('spec');
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      const mutex = agent.accessor.get(IAgentModeMutexService);
+      if (!input.enabled) return mutex.leave('spec');
+      return mutex.switchTo('spec');
+    });
   }
 
   override async resumeSpec(input: SessionIdRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    await agent.accessor.get(IAgentSpecService).resume();
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      await agent.accessor.get(IAgentSpecService).resume();
+    });
   }
 
   override async discardSpec(input: SessionIdRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    await agent.accessor.get(IAgentSpecService).discard();
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      await agent.accessor.get(IAgentSpecService).discard();
+    });
   }
 
   override async getPlan(input: SessionIdRpcInput): Promise<SessionPlan> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getPlan();
   }
 
@@ -2582,20 +2634,20 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   override async clearPlan(input: SessionIdRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.clearPlan();
+    return this.writeAgentFacade(input.sessionId, (agent) => agent.clearPlan());
   }
 
   /** Facade (`agentCommandService.list`) — the v2-only contributed-command seam. */
   override async listCommands(input: SessionIdRpcInput): Promise<readonly AgentCommandInfo[]> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.listCommands();
   }
 
   /** Facade (`agentCommandService.run`) — runs the contribution engine-side. */
   override async runCommand(input: RunCommandRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.runCommand({ name: input.name, args: input.args });
+    return this.writeAgentFacade(input.sessionId, (agent) =>
+      agent.runCommand({ name: input.name, args: input.args }),
+    );
   }
 
   override async resolveSessionEnvironment(options: Pick<CreateSessionOptions, 'workDir' | 'environmentId' | 'environmentCwd'>): Promise<AgentEnvironmentBinding> {
@@ -2609,7 +2661,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   override async getEnvironment(input: SessionIdRpcInput): Promise<AgentEnvironmentBinding> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getEnvironment();
   }
 
@@ -2618,7 +2670,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * with the resolved declaration (type).
    */
   override async getEnvironmentState(input: SessionIdRpcInput): Promise<SessionEnvironmentState> {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     const { binding, environment } = snapshotAgentEnvironmentBinding(
       agent.accessor.get(IAgentEnvironmentBindingService),
       agent.accessor.get(IAgentEnvironmentService),
@@ -2659,12 +2711,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * in the parity KNOWN_DIFFS.
    */
   override async getContext(input: SessionIdRpcInput): Promise<AgentContextData> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getContext() as Promise<AgentContextData>;
   }
 
   override async getUsage(input: SessionIdRpcInput): Promise<SessionUsage> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getUsage();
   }
 
@@ -2677,7 +2729,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * facade's context/plan/usage, and the permission-mode and swarm services.
    */
   override async getStatus(input: SessionIdRpcInput): Promise<SessionStatus> {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     const facade = this.klient.session(input.sessionId).agent(this.interactiveAgentId);
     const [context, plan, usage] = await Promise.all([
       facade.getContext(),
@@ -2854,7 +2906,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * (the prompt service's own `clear` would additionally abort prompts).
    */
   override async clearContext(input: SessionIdRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
+    return this.withAgentWrite(input.sessionId, (agent) => this.clearAgentContext(agent));
+  }
+
+  private async clearAgentContext(agent: IAgentScopeHandle): Promise<void> {
     const loop = agent.accessor.get(IAgentLoopService);
     if (loop.history().length === 0) return;
     const accepted = loop.replaceHistory([], 'clear', () => {
@@ -2880,7 +2935,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * `getContext().tokenCount` diverges (pinned in the parity KNOWN_DIFFS).
    */
   override async importContext(input: ImportContextRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
+    return this.withAgentWrite(input.sessionId, (agent) => this.importAgentContext(agent, input));
+  }
+
+  private async importAgentContext(agent: IAgentScopeHandle, input: ImportContextRpcInput): Promise<void> {
     if (
       agent.accessor.get(IAgentLoopService).snapshot().state === 'running' ||
       agent.accessor.get(IAgentFullCompactionService).compacting !== null
@@ -2976,8 +3034,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     command: string;
     commandId?: string;
   }): Promise<{ stdout: string; stderr: string; isError?: boolean; backgrounded?: boolean }> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.runShellCommand({ command: input.command, commandId: input.commandId });
+    return this.writeAgentFacade(input.sessionId, (agent) =>
+      agent.runShellCommand({ command: input.command, commandId: input.commandId }),
+    );
   }
 
   /** Facade (`agentShellCommandService.cancel`) — an unknown id is a silent no-op on both engines. */
@@ -3054,7 +3113,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * `warning`) mirrors v1's assembly.
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     const profile = agent.accessor.get(IAgentProfileService);
     let warning = profile.getAgentsMdWarning();
     if (warning === undefined) {
@@ -3138,15 +3197,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * replaced wholesale; `swarm()` below recomposes it over this override.
    */
   override async setSwarmMode(input: SetSessionSwarmModeRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    const swarm = agent.accessor.get(IAgentSwarmService);
-    const mutex = agent.accessor.get(IAgentModeMutexService);
-    if (input.enabled) {
-      // Evict spec/tower before entering; plan+swarm is the one legal pair.
-      await mutex.switchTo('swarm');
-    } else {
-      swarm.exit();
-    }
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      const swarm = agent.accessor.get(IAgentSwarmService);
+      const mutex = agent.accessor.get(IAgentModeMutexService);
+      if (input.enabled) {
+        await mutex.switchTo('swarm');
+      } else {
+        swarm.exit();
+      }
+    });
   }
 
   /**
@@ -3190,13 +3249,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   /** Through the agent scope (`IAgentTowerService.enter` / `.exit`) — no klient facade exists. */
   override async setTowerMode(input: SetSessionTowerModeRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    const tower = agent.accessor.get(IAgentTowerService);
-    const mutex = agent.accessor.get(IAgentModeMutexService);
-    if (input.enabled) {
-      // Evict plan/spec/swarm before entering. `tower.enter` returns a result
-      // rather than throwing, so the mutex cannot drive it directly: this
-      // leaves the conflicting modes first and only then reports the failure.
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      const tower = agent.accessor.get(IAgentTowerService);
+      if (!input.enabled) return tower.exit();
+      const mutex = agent.accessor.get(IAgentModeMutexService);
       for (const conflicting of ['plan', 'spec', 'swarm'] as const) {
         if (mutex.activeMode() === conflicting) await mutex.leave(conflicting);
       }
@@ -3207,9 +3263,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           towerEnterFailureMessage(result),
         );
       }
-    } else {
-      await tower.exit();
-    }
+    });
   }
 
   override async setSuperAgentMode(
@@ -3258,43 +3312,44 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * (tracked in the migration tracker).
    */
   override async createGoal(input: SessionIdRpcInput & CreateGoalInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).createGoal({
-      objective: input.objective,
-      completionCriterion: input.completionCriterion,
-      replace: input.replace,
-    });
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentGoalService).createGoal({
+        objective: input.objective,
+        completionCriterion: input.completionCriterion,
+        replace: input.replace,
+      }),
+    );
   }
 
   override async getGoal(input: SessionIdRpcInput): Promise<GoalToolResult> {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     return agent.accessor.get(IAgentGoalService).getGoal();
   }
 
   override async editGoalObjective(
     input: SessionIdRpcInput & EditGoalObjectiveInput,
   ): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).editGoalObjective({ objective: input.objective });
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentGoalService).editGoalObjective({ objective: input.objective }),
+    );
   }
 
   override async pauseGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).pauseGoal();
+    return this.withAgentWrite(input.sessionId, (agent) => agent.accessor.get(IAgentGoalService).pauseGoal());
   }
 
   override async resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).resumeGoal({
-      reason: input.reason,
-      continueIfPaused: input.continueIfPaused,
-      continueIfBlocked: input.continueIfBlocked,
-    });
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentGoalService).resumeGoal({
+        reason: input.reason,
+        continueIfPaused: input.continueIfPaused,
+        continueIfBlocked: input.continueIfBlocked,
+      }),
+    );
   }
 
   override async cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).cancelGoal();
+    return this.withAgentWrite(input.sessionId, (agent) => agent.accessor.get(IAgentGoalService).cancelGoal());
   }
 
   /**

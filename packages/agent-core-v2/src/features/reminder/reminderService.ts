@@ -105,6 +105,7 @@ function appendReminder(
     origin: {
       kind: 'injection',
       variant: notification.variant,
+      disclosure: notification.disclosure,
       ownerPromptId: notification.ownerPromptId,
     },
   };

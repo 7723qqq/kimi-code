@@ -123,6 +123,12 @@
 interface ChangeNotifierSnapshotPayload {
   _name: 'changeNotifier.snapshot';
   agentId: string;
+  pendingChange?: {
+    id: string;
+    variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
+    content: string;
+  };
+  cancelChangeId?: string;
   agentsMdHash: string | null;
   agentsMdFiles?: Record<string, string> | null;
   skillsHash: string | null;
@@ -166,7 +172,7 @@ interface ContextAppendLoopEventPayload {
 }
 
 /**
- * states: contextMemory, task.notificationDelivery
+ * states: changeNotifier.snapshot, contextMemory, task.notificationDelivery
  * owner: src/agent/contextMemory/contextEvents.ts
  */
 interface ContextAppendMessagePayload {
