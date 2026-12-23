@@ -1,10 +1,10 @@
-//! Port of `packages/app-client/src/stores/sessionList.ts` (1247 lines).
+//! Port of `packages/app-client/src/stores/sessionList.ts` (1264 lines).
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
 use crate::prelude::*;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/stores/sessionList.ts";
-pub const TS_LINES: usize = 1247;
+pub const TS_LINES: usize = 1264;
 
 pub const TS_FUNCTIONS: &[&str] = &["setSessionListHooks", "sessionListStore"];
 

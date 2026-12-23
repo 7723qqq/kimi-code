@@ -215,7 +215,7 @@ pub struct DropConsumption {
 /// (and stop propagation for the element-targeted drop).
 pub fn drop_consumption(folder_paths: usize, consumes_files: bool, window_level: bool) -> DropConsumption {
     let prevent_default = folder_paths > 0 || consumes_files;
-    DropConsumption { prevent_default, stop_propagation: window_level && prevent_default }
+    DropConsumption { prevent_default, stop_propagation: !window_level && prevent_default }
 }
 
 #[cfg(test)]
@@ -307,8 +307,8 @@ mod tests {
         assert!(!should_adopt_stored_drafts(Some("s1"), Some("s2")));
         assert!(!should_adopt_stored_drafts(None, Some("s1")));
 
-        assert_eq!(drop_consumption(1, false, false), DropConsumption { prevent_default: true, stop_propagation: false });
-        assert_eq!(drop_consumption(0, true, true), DropConsumption { prevent_default: true, stop_propagation: true });
+        assert_eq!(drop_consumption(1, false, false), DropConsumption { prevent_default: true, stop_propagation: true });
+        assert_eq!(drop_consumption(0, true, true), DropConsumption { prevent_default: true, stop_propagation: false });
         assert_eq!(drop_consumption(0, false, true), DropConsumption::default());
     }
 }

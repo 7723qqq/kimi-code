@@ -586,18 +586,23 @@ fn scan_escaped_block_links(text: &str) -> Vec<InlineLinkMatch> {
             continue;
         }
         let raw_dest: String = chars[start..destination_end].iter().collect();
+        let end_byte = if destination_end + 1 < len {
+            byte_at[destination_end + 1]
+        } else {
+            text.len()
+        };
         if escaped && base == PASTED_TEXT_LINK_BASE {
             matches.push(InlineLinkMatch::PastedText {
-                start: i,
-                end: destination_end + 1,
+                start: byte_at[i],
+                end: end_byte,
                 attrs: json!({ "text": decode_uri_component_or_raw(&raw_dest[base.len()..]) }),
                 raw_dest,
             });
         } else if escaped {
             let (text_value, comment, source) = decode_quote_attrs(&raw_dest[QUOTE_LINK_BASE.len()..]);
             matches.push(InlineLinkMatch::Quote {
-                start: i.saturating_sub(1),
-                end: destination_end + 1,
+                start: byte_at[i.saturating_sub(1)],
+                end: end_byte,
                 attrs: json!({ "text": text_value, "comment": comment, "source": source }),
                 raw_dest,
             });
@@ -698,7 +703,7 @@ fn attachment_quote_match(
         return None;
     }
     let candidate = &candidates[0];
-    if candidate.start != 0 || candidate.end != text.chars().count() {
+    if candidate.start != 0 || candidate.end != text.len() {
         return None;
     }
     let attachment = classify_link_candidate(candidate, attachment_kind_for)?;

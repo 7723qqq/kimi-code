@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/client/promptPrediction.ts";
-pub const TS_LINES: usize = 181;
+pub const TS_LINES: usize = 259;
 
 pub const TS_FUNCTIONS: &[&str] = &["createPromptPrediction"];
 

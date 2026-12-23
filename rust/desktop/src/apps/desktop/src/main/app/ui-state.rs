@@ -3,8 +3,6 @@
 
 use crate::prelude::*;
 
-use crate::prelude::*;
-
 
 pub fn initial_locale() -> Locale {
     let path = kimi_home().join("desktop-ui-state.json");

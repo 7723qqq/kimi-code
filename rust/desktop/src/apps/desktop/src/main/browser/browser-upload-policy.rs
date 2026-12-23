@@ -128,7 +128,7 @@ pub fn upload_policy_self_checks() -> Result<(), String> {
         other => return Err(format!("workspace file: {other:?}")),
     }
     match file_upload_needs_approval(&outside.to_string_lossy(), &context) {
-        BrowserUploadDecision::Ok { needs_approval, .. } if needs_approval => {}
+        BrowserUploadDecision::Ok { needs_approval, .. } if !needs_approval => {}
         other => return Err(format!("downloads file: {other:?}")),
     }
     let auto = BrowserUploadContext {

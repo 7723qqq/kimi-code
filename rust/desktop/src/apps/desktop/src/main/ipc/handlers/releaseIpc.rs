@@ -12,7 +12,7 @@ use crate::apps::desktop::src::shared::runtime_environment::{
 };
 
 pub const TS_SOURCE: &str = "apps/desktop/src/main/ipc/handlers/releaseIpc.ts";
-pub const TS_LINES: usize = 180;
+pub const TS_LINES: usize = 202;
 
 pub const TS_FUNCTIONS: &[&str] = &["registerReleaseIpc"];
 
@@ -89,6 +89,7 @@ pub fn unavailable_pr_preview_state(host_version: &str) -> Value {
         "hostVersion": host_version,
         "active": null,
         "lastRollback": null,
+        "update": null,
     })
 }
 

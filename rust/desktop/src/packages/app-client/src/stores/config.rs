@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/stores/config.ts";
-pub const TS_LINES: usize = 555;
+pub const TS_LINES: usize = 583;
 
 pub const TS_FUNCTIONS: &[&str] = &["setConfigHooks", "useConfigStore"];
 

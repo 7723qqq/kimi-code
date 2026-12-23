@@ -95,14 +95,24 @@ fn host_matches(host: &str, domain: &str) -> bool {
 }
 
 fn is_google_host(host: &str) -> bool {
-    let Some(rest) = host.strip_prefix("google.") else {
-        return host
-            .split_once('.')
-            .and_then(|(before, after)| if before.is_empty() { None } else { Some(after) })
-            .map(|after| after.starts_with("google."))
-            .unwrap_or(false);
-    };
-    !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_lowercase() || ch == '.')
+    let bytes = host.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() {
+        if let Some(rest) = host[start..].strip_prefix("google.") {
+            if !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'.')
+            {
+                return true;
+            }
+        }
+        match host[start..].find('.') {
+            Some(dot) => start += dot + 1,
+            None => break,
+        }
+    }
+    false
 }
 
 pub fn bound_link_label(label: &str) -> String {
@@ -162,20 +172,44 @@ pub fn parse_http_url(raw: &str) -> Option<ParsedHttpUrl> {
     }
     let (hostname, port) = if hostport.starts_with('[') {
         let end = hostport.find(']')?;
-        let host = hostport[..=end].to_string();
-        let port = hostport[end + 1..].strip_prefix(':').unwrap_or("").to_string();
+        let host = hostport[..=end].to_ascii_lowercase();
+        let rest_port = &hostport[end + 1..];
+        let port = if rest_port.is_empty() {
+            String::new()
+        } else {
+            let p = rest_port.strip_prefix(':')?;
+            if !p.is_empty()
+                && (!p.bytes().all(|b| b.is_ascii_digit())
+                    || p.parse::<u32>().map_or(true, |n| n > 65535))
+            {
+                return None;
+            }
+            p.to_string()
+        };
         (host, port)
     } else {
         match hostport.rfind(':') {
             Some(idx) if !hostport[idx + 1..].contains(':') => {
-                (hostport[..idx].to_string(), hostport[idx + 1..].to_string())
+                let p = &hostport[idx + 1..];
+                if !p.is_empty()
+                    && (!p.bytes().all(|b| b.is_ascii_digit())
+                        || p.parse::<u32>().map_or(true, |n| n > 65535))
+                {
+                    return None;
+                }
+                (hostport[..idx].to_ascii_lowercase(), p.to_string())
             }
-            _ => (hostport.to_string(), String::new()),
+            _ => (hostport.to_ascii_lowercase(), String::new()),
         }
     };
     if hostname.is_empty() {
         return None;
     }
+    let port = if (protocol == "http:" && port == "80") || (protocol == "https:" && port == "443") {
+        String::new()
+    } else {
+        port
+    };
     let tail = &rest[authority_end..];
     let hash_at = tail.find('#');
     let (before_hash, hash) = match hash_at {
@@ -341,59 +375,80 @@ fn collapse_ws(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn match_github_pr_or_issue_tail(tail: &str) -> bool {
+    let lower = tail.to_ascii_lowercase();
+    let after_kind = if let Some(rest) = lower.strip_prefix("pull request") {
+        rest
+    } else if let Some(rest) = lower.strip_prefix("issue") {
+        rest
+    } else {
+        return false;
+    };
+    let trimmed_after_kind = after_kind.trim_start();
+    if trimmed_after_kind.len() == after_kind.len() {
+        return false;
+    }
+    let Some(after_hash) = trimmed_after_kind.strip_prefix('#') else {
+        return false;
+    };
+    let digits = after_hash
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if digits == 0 {
+        return false;
+    }
+    let after_digits = after_hash[digits..].trim_start();
+    let Some(after_dot) = after_digits.strip_prefix('·') else {
+        return false;
+    };
+    let repo = after_dot.trim_start();
+    !repo.is_empty() && !repo.contains('·')
+}
+
 fn strip_github_byline(value: &str) -> String {
-    let words: Vec<&str> = value.split_whitespace().collect();
-    for (index, word) in words.iter().enumerate() {
-        if *word != "by" || index == 0 || index + 1 >= words.len() {
+    let lower = value.to_ascii_lowercase();
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find("by") {
+        let idx = search + rel;
+        search = idx + 2;
+        let before = &value[..idx];
+        if before.is_empty() || !before.chars().last().is_some_and(char::is_whitespace) {
             continue;
         }
-        let rest = words[index + 2..].join(" ");
-        let Some(after) = rest.strip_prefix("· ") else {
+        let after_by = &value[idx + 2..];
+        let after_ws = after_by.trim_start();
+        if after_ws.len() == after_by.len() {
+            continue;
+        }
+        let author_len = after_ws
+            .chars()
+            .take_while(|ch| !ch.is_whitespace() && *ch != '·')
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if author_len == 0 {
+            continue;
+        }
+        let after_author = after_ws[author_len..].trim_start();
+        let Some(after_dot) = after_author.strip_prefix('·') else {
             continue;
         };
-        let lower = after.to_ascii_lowercase();
-        for kind in ["pull request", "issue"] {
-            let Some(kind_tail) = lower.strip_prefix(kind) else {
-                continue;
-            };
-            let kind_tail = kind_tail.trim_start();
-            let Some(number_tail) = kind_tail.strip_prefix('#') else {
-                continue;
-            };
-            let digits = number_tail.chars().take_while(|ch| ch.is_ascii_digit()).count();
-            if digits == 0 {
-                continue;
-            }
-            let after_number = number_tail[digits..].trim_start();
-            let Some(tail) = after_number.strip_prefix('·') else {
-                continue;
-            };
-            let tail = tail.trim();
-            if !tail.is_empty() && !tail.contains('·') {
-                return words[..index].join(" ");
-            }
+        if match_github_pr_or_issue_tail(after_dot.trim_start()) {
+            return before.trim_end().to_string();
         }
     }
     value.to_string()
 }
 
 fn strip_github_pr_suffix(value: &str) -> String {
-    let lower = value.to_ascii_lowercase();
-    for marker in ["· pull request #", "· issue #"] {
-        if let Some(idx) = lower.rfind(marker) {
-            let after = &value[idx + marker.len()..];
-            let digits: String = after.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-            if digits.is_empty() {
-                continue;
-            }
-            let rest = after[digits.len()..].trim_start();
-            if let Some(tail) = rest.strip_prefix('·') {
-                let tail = tail.trim();
-                if !tail.is_empty() && !tail.contains('·') {
-                    return value[..idx].to_string();
-                }
-            }
+    let mut search = 0;
+    while let Some(rel) = value[search..].find('·') {
+        let idx = search + rel;
+        let after_dot = value[idx + '·'.len_utf8()..].trim_start();
+        if match_github_pr_or_issue_tail(after_dot) {
+            return value[..idx].trim_end().to_string();
         }
+        search = idx + '·'.len_utf8();
     }
     value.to_string()
 }

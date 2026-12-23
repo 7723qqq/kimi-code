@@ -32,7 +32,12 @@ pub fn is_within_plugin_root(candidate: &str, root: &str) -> bool {
     if normalized_candidate == normalized_root {
         return true;
     }
-    match normalized_candidate.strip_prefix(&format!("{normalized_root}/")) {
+    let prefix = if normalized_root.ends_with('/') {
+        normalized_root.clone()
+    } else {
+        format!("{normalized_root}/")
+    };
+    match normalized_candidate.strip_prefix(&prefix) {
         Some(rest) => !rest.is_empty() && !rest.starts_with("..") && !is_absolute_path(rest),
         None => false,
     }

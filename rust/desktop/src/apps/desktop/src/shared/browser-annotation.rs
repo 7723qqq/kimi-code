@@ -152,11 +152,83 @@ pub fn as_browser_annotation_pick_request(value: &Value) -> Option<BrowserAnnota
 }
 
 // ---------- browserAnnotationCrop ----------
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrowserAnnotationCropResult {
+    pub crop: BrowserCaptureRect,
+    pub pixels: BrowserCaptureRect,
+}
+
+pub fn browser_annotation_crop(
+    bounds: BrowserCaptureRect,
+    viewport_width: f64,
+    viewport_height: f64,
+    image_width: f64,
+    image_height: f64,
+) -> Option<BrowserAnnotationCropResult> {
+    if ![
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+        viewport_width,
+        viewport_height,
+        image_width,
+        image_height,
+    ]
+    .iter()
+    .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    if viewport_width <= 0.0
+        || viewport_height <= 0.0
+        || image_width <= 0.0
+        || image_height <= 0.0
+        || bounds.width <= 0.0
+        || bounds.height <= 0.0
+    {
+        return None;
+    }
+    let x = bounds.x.max(0.0);
+    let y = bounds.y.max(0.0);
+    let right = viewport_width.min(bounds.x + bounds.width);
+    let bottom = viewport_height.min(bounds.y + bounds.height);
+    if right <= x || bottom <= y {
+        return None;
+    }
+    let pixel_x = (x * image_width / viewport_width).floor();
+    let pixel_y = (y * image_height / viewport_height).floor();
+    let pixel_right = image_width.min((right * image_width / viewport_width).ceil());
+    let pixel_bottom = image_height.min((bottom * image_height / viewport_height).ceil());
+    Some(BrowserAnnotationCropResult {
+        crop: BrowserCaptureRect {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        },
+        pixels: BrowserCaptureRect {
+            x: pixel_x,
+            y: pixel_y,
+            width: pixel_right - pixel_x,
+            height: pixel_bottom - pixel_y,
+        },
+    })
+}
 
 // ---------- browserValidators object (as functions) ----------
 pub mod browser_validators {
     use crate::prelude::*;
-    pub fn context(_value: &Value) -> bool { true } // ContextRequest check
+    pub fn context(value: &Value) -> bool {
+        let obj = match value.as_object() {
+            Some(o) => o,
+            None => return false,
+        };
+        let browser_id = obj.get("browserId").and_then(|v| v.as_str());
+        let target_id = obj.get("targetId").and_then(|v| v.as_str());
+        matches!(browser_id, Some(b) if super::is_browser_id(b))
+            && matches!(target_id, Some(t) if super::is_context_target_id(t))
+    }
     pub fn reference_id(value: &str) -> bool {
         !value.is_empty() && value.len() <= 128
             && value.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)

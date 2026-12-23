@@ -215,13 +215,18 @@ pub fn rebind_composer_snapshot_media(
         return result;
     }
     for (entry, current) in original_media.into_iter().zip(current_media) {
+        if current.fileId.is_empty() {
+            continue;
+        }
         if let Some(target) = result.attachments.iter_mut().find(|candidate| candidate.att_id == entry.att_id) {
             target.file_id = Some(current.fileId.clone());
             target.session_id = if current.sessionId.is_empty() { None } else { Some(current.sessionId.clone()) };
             if !current.mediaType.is_empty() {
                 target.media_type = Some(current.mediaType.clone());
             }
-            target.size = current.size;
+            if current.size.is_some() {
+                target.size = current.size;
+            }
         }
     }
     result

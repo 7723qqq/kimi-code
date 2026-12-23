@@ -70,15 +70,15 @@ pub fn valid_output_payload(value: &Value) -> bool {
         .is_some_and(|comment| comment.encode_utf16().count() <= MAX_SHOT_COMMENT_LEN)
 }
 
-fn hex_value(byte: u8) -> Option<u32> {
-    (byte as char).to_digit(16)
+fn is_upper_hex(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'A'..=b'F')
 }
 
-/// TS `validColor`: `#RRGGBB` or `rgba(r,g,b,a)` with channels <= 255.
+/// TS `validColor`: uppercase `#RRGGBB` or `rgba(r,g,b,a)` with no extra spaces and channels <= 255.
 pub fn valid_color(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() == 7 && bytes[0] == b'#' {
-        return bytes[1..].iter().all(|byte| hex_value(*byte).is_some());
+        return bytes[1..].iter().all(|byte| is_upper_hex(*byte));
     }
     let Some(rest) = value.strip_prefix("rgba(").and_then(|rest| rest.strip_suffix(')')) else {
         return false;
@@ -88,10 +88,9 @@ pub fn valid_color(value: &str) -> bool {
         return false;
     }
     let channel_ok = |part: &str| {
-        let digits = part.trim();
-        (1..=3).contains(&digits.len())
-            && digits.bytes().all(|byte| byte.is_ascii_digit())
-            && digits.parse::<u32>().map(|n| n <= 255).unwrap_or(false)
+        (1..=3).contains(&part.len())
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && part.parse::<u32>().map(|n| n <= 255).unwrap_or(false)
     };
     if !parts[..3].iter().all(|part| channel_ok(part)) {
         return false;
@@ -161,10 +160,12 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn validates_colors_and_edit_commands() {
-        assert!(valid_color("#0A1b2C"));
+        assert!(valid_color("#0A1B2C"));
+        assert!(!valid_color("#0A1b2C"));
         assert!(!valid_color("#0A1b2"));
         assert!(!valid_color("#GGGGGG"));
         assert!(valid_color("rgba(0,12,255,0.5)"));
+        assert!(!valid_color("rgba(0, 12, 255, 0.5)"));
         assert!(valid_color("rgba(255,255,255,1)"));
         assert!(valid_color("rgba(1,2,3,1.00)"));
         assert!(!valid_color("rgba(256,0,0,1)"));

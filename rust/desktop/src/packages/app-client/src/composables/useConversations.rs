@@ -16,7 +16,7 @@ use crate::packages::app_core::src::conversation::reducer::{
 };
 
 pub const TS_SOURCE: &str = "packages/app-client/src/composables/useConversations.ts";
-pub const TS_LINES: usize = 280;
+pub const TS_LINES: usize = 408;
 
 pub const TS_FUNCTIONS: &[&str] = &["createConversationPool"];
 

@@ -101,7 +101,9 @@ impl ParsedUrl {
                 Some((key, value)) => (key, value),
                 None => (pair, ""),
             };
-            map.entry(percent_decode(key)).or_default().push(percent_decode(value).replace('+', " "));
+            map.entry(percent_decode(&key.replace('+', " ")))
+                .or_default()
+                .push(percent_decode(&value.replace('+', " ")));
         }
         map
     }
@@ -436,13 +438,13 @@ pub fn parse_launch_args(argv: &[String]) -> (bool, Option<String>) {
 
 pub fn parse_deep_link(raw: &str) -> Option<DeepLinkAction> {
     let scheme_ok = raw
-        .get(..11)
+        .get(..12)
         .map(|prefix| prefix.eq_ignore_ascii_case("kimi-code://"))
         .unwrap_or(false);
     if !scheme_ok {
         return None;
     }
-    let rest = &raw[11..];
+    let rest = &raw[12..];
     if rest.contains('#') {
         return None;
     }

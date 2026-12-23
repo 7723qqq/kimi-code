@@ -8,7 +8,7 @@
 use serde_json::{json, Map, Value};
 
 pub const TS_SOURCE: &str = "packages/app-core/src/client/conversationToTurns.ts";
-pub const TS_LINES: usize = 690;
+pub const TS_LINES: usize = 750;
 
 pub const TS_FUNCTIONS: &[&str] = &[
     "createConversationProjector",
@@ -36,14 +36,16 @@ pub struct ProjectionOptions {
     pub getFileUrl: Option<String>,
     pub getSessionMediaUrl: Option<String>,
     pub swarmMode: Option<bool>,
+    pub debugContext: Option<bool>,
 }
 
-/// `sameOptions`: identity of the four option fields.
+/// `sameOptions`: identity of the five option fields.
 pub fn same_options(a: &ProjectionOptions, b: &ProjectionOptions) -> bool {
     a.sessionId == b.sessionId
         && a.getFileUrl == b.getFileUrl
         && a.getSessionMediaUrl == b.getSessionMediaUrl
         && a.swarmMode == b.swarmMode
+        && a.debugContext == b.debugContext
 }
 
 fn first_item_is_opener(turn: &Value) -> bool {
@@ -79,10 +81,10 @@ pub fn streaming(status: &str) -> Value {
     }
 }
 
-/// `debugOf`: wrap a single debug entry in an array.
+/// `debugOf`: wrap a single debug entry in `{ debug: [entry] }`.
 pub fn debug_of(debug: Option<Value>) -> Value {
     match debug {
-        Some(debug) => json!([debug]),
+        Some(debug) => json!({ "debug": [debug] }),
         None => json!({}),
     }
 }
@@ -223,6 +225,7 @@ mod tests {
         let a = ProjectionOptions { sessionId: "s1".into(), swarmMode: Some(true), ..Default::default() };
         assert!(same_options(&a, &a.clone()));
         assert!(!same_options(&a, &ProjectionOptions { swarmMode: None, ..a.clone() }));
+        assert!(!same_options(&a, &ProjectionOptions { debugContext: Some(true), ..a.clone() }));
         let segments = split_segments(&[turn(true, "t1"), turn(false, "t2"), turn(true, "t3"), turn(false, "t4")]);
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].len(), 2);
@@ -235,7 +238,7 @@ mod tests {
     fn builds_streaming_and_debug_metadata() {
         assert_eq!(streaming("running"), json!({ "streaming": true }));
         assert_eq!(streaming("completed"), json!({}));
-        assert_eq!(debug_of(Some(json!({ "a": 1 }))), json!([{ "a": 1 }]));
+        assert_eq!(debug_of(Some(json!({ "a": 1 }))), json!({ "debug": [{ "a": 1 }] }));
         assert_eq!(debug_of(None), json!({}));
         let a = json!({ "debug": [{ "x": 1 }] });
         let b = json!({ "debug": [{ "y": 2 }] });

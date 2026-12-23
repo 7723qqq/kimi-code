@@ -118,7 +118,7 @@ mod tests {
             "crop": {"data": "base64", "sourceSnapshotId": "s1"},
             "elements": {"elements": [
                 {"ref": "e1", "role": "button", "name": "Save", "value": null, "checked": true, "inViewport": true},
-                {"ref": "e2", "role": "textbox", "name": "Name", "text": "Name", "text": "other", "value": "x", "disabled": true, "expanded": false, "inViewport": false}
+                {"ref": "e2", "role": "textbox", "name": "Name", "text": "other", "value": "x", "disabled": true, "expanded": false, "inViewport": false}
             ], "truncated": false}
         });
         let projected = without_undefined(&project_browser_tool_result(&result));

@@ -328,11 +328,11 @@ pub fn parse_diff(diff: &str) -> Vec<DiffViewLine> {
         };
         match marker {
             '+' => {
-                push(&mut lines, "add", &text, old_no, new_no);
+                push(&mut lines, "add", &text, 0, new_no);
                 new_no += 1;
             }
             '-' => {
-                push(&mut lines, "del", &text, old_no, new_no);
+                push(&mut lines, "del", &text, old_no, 0);
                 old_no += 1;
             }
             ' ' => {
@@ -398,9 +398,9 @@ index 111..222
         let kinds: Vec<&str> = rows.iter().map(|row| row.r#type.as_str()).collect();
         assert_eq!(kinds, vec!["hunk", "context", "del", "add", "add", "hunk", "context"]);
         assert_eq!((rows[1].oldNo, rows[1].newNo), (1.0, 1.0));
-        assert_eq!((rows[2].oldNo, rows[2].newNo), (2.0, 2.0));
-        assert_eq!((rows[3].oldNo, rows[3].newNo), (3.0, 2.0));
-        assert_eq!((rows[4].oldNo, rows[4].newNo), (3.0, 3.0));
+        assert_eq!((rows[2].oldNo, rows[2].newNo), (2.0, 0.0));
+        assert_eq!((rows[3].oldNo, rows[3].newNo), (0.0, 2.0));
+        assert_eq!((rows[4].oldNo, rows[4].newNo), (0.0, 3.0));
         assert_eq!((rows[6].oldNo, rows[6].newNo), (10.0, 11.0));
         assert_eq!(rows[3].text, "added");
     }

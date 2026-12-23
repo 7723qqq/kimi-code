@@ -420,8 +420,8 @@ pub fn wait_for_browser_condition(
     let mut evidence = BrowserWaitEvidence {
         kind: condition_kind(&request.condition),
         value: "Not observed yet.".to_string(),
-        count: Some(0.0),
-        scanTruncated: Some(false),
+        count: None,
+        scanTruncated: None,
     };
 
     let on_abort: Rc<dyn Fn()> = {
@@ -481,8 +481,8 @@ pub fn wait_for_browser_condition(
                         evidence = BrowserWaitEvidence {
                             kind: condition_kind(&request.condition),
                             value: "Page is unavailable.".to_string(),
-                            count: Some(0.0),
-                            scanTruncated: Some(false),
+                            count: None,
+                            scanTruncated: None,
                         };
                     }
                     Some(page) if request.condition.get("kind").and_then(Value::as_str) == Some("url") => {
@@ -501,8 +501,8 @@ pub fn wait_for_browser_condition(
                         evidence = BrowserWaitEvidence {
                             kind: Value::String("url".to_string()),
                             value: js_slice_prefix(&url, EVIDENCE_MAX_CHARS),
-                            count: Some(0.0),
-                            scanTruncated: Some(false),
+                            count: None,
+                            scanTruncated: None,
                         };
                     }
                     Some(page) => {
@@ -519,8 +519,8 @@ pub fn wait_for_browser_condition(
                                     evidence = BrowserWaitEvidence {
                                         kind: condition_kind(&request.condition),
                                         value: "Document changed during observation.".to_string(),
-                                        count: Some(0.0),
-                                        scanTruncated: Some(false),
+                                        count: None,
+                                        scanTruncated: None,
                                     };
                                 }
                             }
@@ -536,8 +536,8 @@ pub fn wait_for_browser_condition(
                                 evidence = BrowserWaitEvidence {
                                     kind: condition_kind(&request.condition),
                                     value: "Document changed during observation.".to_string(),
-                                    count: Some(0.0),
-                                    scanTruncated: Some(false),
+                                    count: None,
+                                    scanTruncated: None,
                                 };
                             }
                         }
@@ -556,7 +556,11 @@ pub fn wait_for_browser_condition(
                     });
                 }
             }
-            let delay_ms = POLL_CAP_MS.min(timeout).max(0.0);
+            let delay_ms = if timeout.is_nan() {
+                0.0
+            } else {
+                POLL_CAP_MS.min(timeout).max(0.0)
+            };
             host.delay(delay_ms, signal, deadline);
             if !controller.aborted() && host.now_ms() >= deadline {
                 controller.abort(BrowserWaitFailure::Timeout(BrowserWaitError::new(

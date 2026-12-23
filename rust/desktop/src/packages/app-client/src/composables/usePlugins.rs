@@ -677,9 +677,9 @@ fn parse_iso_millis(value: &str) -> Option<f64> {
         if time_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
             return None;
         }
-        if let Some(zone) = zone.strip_prefix(['+', '-']) {
+        if zone.starts_with('+') || zone.starts_with('-') {
             let sign = if zone.starts_with('-') { -1 } else { 1 };
-            let (hours, minutes) = zone.split_once(':').unwrap_or((zone, "0"));
+            let (hours, minutes) = zone[1..].split_once(':').unwrap_or((&zone[1..], "0"));
             offset_minutes = sign * (hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?);
         }
     }

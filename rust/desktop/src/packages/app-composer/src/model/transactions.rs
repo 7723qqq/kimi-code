@@ -226,6 +226,9 @@ pub fn build_link_insertion(
     let to = options.and_then(|o| o.2).unwrap_or(state.selection.to());
     let selected = if to > from {
         paragraph_text_between(&state.doc, from, to)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
     } else {
         String::new()
     };

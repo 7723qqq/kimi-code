@@ -184,10 +184,10 @@ pub fn jump_list_self_checks() -> Result<(), String> {
     if quote_windows_command_line_arg("a\\b") != "\"a\\b\"" {
         return Err("path".into());
     }
-    if quote_windows_command_line_arg("a\"b") != "\"a\\\\\"b\"" {
+    if quote_windows_command_line_arg("a\"b") != "\"a\\\"b\"" {
         return Err(format!("quote: {}", quote_windows_command_line_arg("a\"b")));
     }
-    if quote_windows_command_line_arg("a\\") != "\"a\\\\\\\\\"" {
+    if quote_windows_command_line_arg("a\\") != "\"a\\\\\"" {
         return Err(format!("trailing: {}", quote_windows_command_line_arg("a\\")));
     }
     let workspaces = vec![

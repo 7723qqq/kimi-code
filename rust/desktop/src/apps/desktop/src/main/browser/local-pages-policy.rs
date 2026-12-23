@@ -41,12 +41,10 @@ pub fn file_protocol_privileges_disabled(binary: &[u8]) -> bool {
             break;
         }
         if binary[wire] != FUSE_WIRE_VERSION || binary[wire + 1] <= GRANT_FILE_PROTOCOL_EXTRA_PRIVILEGES {
-            index = start + 1;
-            continue;
+            return false;
         }
         if binary[wire + 2 + GRANT_FILE_PROTOCOL_EXTRA_PRIVILEGES as usize] != FUSE_DISABLED {
-            index = start + 1;
-            continue;
+            return false;
         }
         found = true;
         index = start + 1;

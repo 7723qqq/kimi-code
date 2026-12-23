@@ -66,7 +66,7 @@ pub fn goal_error_message_default(translate: impl Fn(&str) -> String, error: Opt
 /// `editGoalObjective` validation: trimmed text within the KAP limit.
 pub fn valid_goal_objective(objective: &str) -> Option<String> {
     let trimmed = objective.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > GOAL_OBJECTIVE_MAX_LENGTH {
+    if trimmed.is_empty() || trimmed.encode_utf16().count() > GOAL_OBJECTIVE_MAX_LENGTH {
         return None;
     }
     Some(trimmed.to_string())

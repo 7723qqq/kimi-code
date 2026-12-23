@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/stores/auth.ts";
-pub const TS_LINES: usize = 576;
+pub const TS_LINES: usize = 594;
 
 pub const TS_FUNCTIONS: &[&str] = &["setAuthHooks", "useAuthStore"];
 

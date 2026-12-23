@@ -227,7 +227,8 @@ mod stability_tests {
         assert_eq!(classify_sample(&bottom, false, true, 10.0, 100.0, 1.0), StabilityVerdict::None);
         // At the bottom, a shift needs both movement and a gap.
         assert_eq!(classify_sample(&bottom, true, true, 10.0, 100.0, 1.0), StabilityVerdict::Shift);
-        assert_eq!(classify_sample(&bottom, true, true, 10.0, 0.5, 1.0), StabilityVerdict::FollowLag);
+        assert_eq!(classify_sample(&bottom, true, true, 10.0, 0.5, 1.0), StabilityVerdict::None);
+        assert_eq!(classify_sample(&bottom, true, true, 0.5, 5.0, 1.0), StabilityVerdict::FollowLag);
         assert_eq!(classify_sample(&bottom, true, true, 0.5, 0.5, 1.0), StabilityVerdict::None);
         // Reading position: any movement counts.
         assert_eq!(classify_sample(&reading, true, true, 5.0, 0.0, 1.0), StabilityVerdict::Shift);

@@ -98,9 +98,9 @@ pub fn sanitize_renderer_log_message(message: &str) -> String {
         let rest: String = chars[i..].iter().take(8).collect();
         let lower = rest.to_ascii_lowercase();
         let scheme_len = if lower.starts_with("bearer ") {
-            Some(6)
+            Some(7)
         } else if lower.starts_with("basic ") {
-            Some(5)
+            Some(6)
         } else {
             None
         };
@@ -116,7 +116,7 @@ pub fn sanitize_renderer_log_message(message: &str) -> String {
             continue;
         }
         // key=value where the key looks secret and the match is at a boundary
-        let boundary = i == 0 || matches!(chars[i], '?' | '#' | '&' | ' ') || chars[i].is_whitespace();
+        let boundary = i == 0 || matches!(chars[i - 1], '?' | '#' | '&' | ' ') || chars[i - 1].is_whitespace();
         if boundary {
             let mut key_end = i;
             while key_end < chars.len() && (chars[key_end].is_alphanumeric() || chars[key_end] == '_' || chars[key_end] == '-') {

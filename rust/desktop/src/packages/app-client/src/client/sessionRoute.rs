@@ -8,7 +8,7 @@
 use serde_json::{Map, Value};
 
 pub const TS_SOURCE: &str = "packages/app-client/src/client/sessionRoute.ts";
-pub const TS_LINES: usize = 257;
+pub const TS_LINES: usize = 270;
 
 pub const TS_FUNCTIONS: &[&str] = &["routeLocation", "createSessionRoute"];
 

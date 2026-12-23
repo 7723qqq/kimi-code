@@ -91,15 +91,17 @@ impl<'a> UseFileDiffs<'a> {
         Self { store, host }
     }
 
-    pub fn read_file_content(&mut self, path: &str) -> Option<FileContent> {
-        let sid = self.host.active_session_id()?;
+    pub fn read_file_content(&mut self, path: &str) -> Result<Option<FileContent>, DiffError> {
+        let Some(sid) = self.host.active_session_id() else {
+            return Ok(None);
+        };
         let request = FileDiffRead {
             path: path.to_string(),
             length: WORKSPACE_READ_MAX_BYTES,
             allow_external_symlinks: true,
         };
         match self.host.read_file(&sid, &request) {
-            Ok(result) => Some(FileContent {
+            Ok(result) => Ok(Some(FileContent {
                 path: result.path,
                 content: result.content,
                 encoding: result.encoding,
@@ -109,16 +111,16 @@ impl<'a> UseFileDiffs<'a> {
                 size: result.size,
                 lineCount: result.lineCount,
                 truncated: result.truncated,
-            }),
+            })),
             Err(error) => {
                 self.host.log_warn(&format!(
                     "[kimi-code] readFileContent failed for {path} {}",
                     error.message
                 ));
                 if error.code == FS_PATH_NOT_FOUND_CODE || error.code == FS_TOO_LARGE_CODE {
-                    // Re-thrown in TS; the Rust caller sees it through the diff error path.
+                    return Err(error);
                 }
-                None
+                Ok(None)
             }
         }
     }
@@ -145,7 +147,7 @@ impl<'a> UseFileDiffs<'a> {
                 }
                 let rows = self.host.parse_diff(&result.diff);
                 if rows.is_empty() {
-                    let file = self.read_file_content(&read_path);
+                    let file = self.read_file_content(&read_path).ok().flatten();
                     if !current(self.store, self.host) {
                         self.store.finish_load(begin.requestSeq);
                         return;

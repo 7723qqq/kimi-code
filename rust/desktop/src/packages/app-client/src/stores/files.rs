@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub const TS_SOURCE: &str = "packages/app-client/src/stores/files.ts";
-pub const TS_LINES: usize = 319;
+pub const TS_LINES: usize = 321;
 
 pub const TS_FUNCTIONS: &[&str] = &["filesStore"];
 

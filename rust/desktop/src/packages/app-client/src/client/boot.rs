@@ -8,7 +8,7 @@
 use serde_json::{Map, Value};
 
 pub const TS_SOURCE: &str = "packages/app-client/src/client/boot.ts";
-pub const TS_LINES: usize = 339;
+pub const TS_LINES: usize = 338;
 
 pub const TS_FUNCTIONS: &[&str] = &["createWorkspaceBoot"];
 

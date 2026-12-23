@@ -100,7 +100,7 @@ pub fn window_lifecycle_self_checks() -> Result<(), String> {
         return Err("duration only after shown".into());
     }
     finalize_window_lifecycle(2500, |v| events.push(v.clone()));
-    if events.len() != 4 {
+    if events.len() != 3 {
         return Err("finalize after closed".into());
     }
     Ok(())

@@ -2,8 +2,6 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
 
 pub const BROWSER_OVERLAY_GUTTER: f32 = 12.0;
 pub const BROWSER_OVERLAY_VIEWPORT_MARGIN: f32 = 8.0;
@@ -585,6 +583,80 @@ pub fn is_browser_request_id(value: &Value) -> bool {
         .is_some_and(|number| number.is_finite() && number.fract() == 0.0 && number >= 1.0 && number <= 9_007_199_254_740_991.0)
 }
 
+fn is_valid_overlay_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'.' | b'-'))
+}
+
+fn is_valid_model_action(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    let Some(action_type) = obj.get("type").and_then(Value::as_str) else {
+        return false;
+    };
+    match action_type {
+        "select-model" => {
+            if !obj.keys().all(|k| matches!(k.as_str(), "type" | "modelId" | "effort" | "fromSearch")) {
+                return false;
+            }
+            let Some(model_id) = obj.get("modelId").and_then(Value::as_str) else {
+                return false;
+            };
+            if model_id.is_empty() || model_id.encode_utf16().count() > 512 {
+                return false;
+            }
+            if let Some(effort) = obj.get("effort") {
+                if !effort.as_str().is_some_and(|s| s.encode_utf16().count() <= 32) {
+                    return false;
+                }
+            }
+            if let Some(from_search) = obj.get("fromSearch") {
+                if !from_search.is_boolean() {
+                    return false;
+                }
+            }
+            true
+        }
+        "select-effort" => {
+            if !obj.keys().all(|k| matches!(k.as_str(), "type" | "effort")) {
+                return false;
+            }
+            obj.get("effort")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 32)
+        }
+        "select-provider" => {
+            if !obj.keys().all(|k| matches!(k.as_str(), "type" | "providerId")) {
+                return false;
+            }
+            obj.get("providerId")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 256)
+        }
+        "select-option" => {
+            if !obj.keys().all(|k| matches!(k.as_str(), "type" | "optionId")) {
+                return false;
+            }
+            obj.get("optionId")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 256)
+        }
+        "set-default-model" => {
+            if !obj.keys().all(|k| matches!(k.as_str(), "type" | "modelId")) {
+                return false;
+            }
+            obj.get("modelId")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 512)
+        }
+        _ => false,
+    }
+}
+
 pub fn as_browser_overlay_visibility_request(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
     let request_id = record.get("requestId")?;
@@ -596,6 +668,9 @@ pub fn as_browser_overlay_visibility_request(value: &Value) -> Option<Value> {
 
 pub fn as_browser_overlay_dismiss_request(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
+    if !record.keys().all(|k| matches!(k.as_str(), "requestId" | "reason")) {
+        return None;
+    }
     let base = as_browser_overlay_visibility_request(value)?;
     let reason = record.get("reason")?.as_str()?;
     if reason != "dismiss" && reason != "escape" {
@@ -610,6 +685,9 @@ pub fn is_browser_overlay_dismiss_request(value: &Value) -> bool {
 
 pub fn as_browser_overlay_host_confirm_result(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
+    if !record.keys().all(|k| matches!(k.as_str(), "requestId" | "confirmed")) {
+        return None;
+    }
     let base = as_browser_overlay_visibility_request(value)?;
     let confirmed = record.get("confirmed")?.as_bool()?;
     Some(json!({ "requestId": base["requestId"], "confirmed": confirmed }))
@@ -617,23 +695,41 @@ pub fn as_browser_overlay_host_confirm_result(value: &Value) -> Option<Value> {
 
 pub fn as_browser_overlay_rendered(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
+    if !record.keys().all(|k| matches!(k.as_str(), "requestId" | "width" | "height")) {
+        return None;
+    }
     let request_id = record.get("requestId")?;
     if !is_browser_request_id(request_id) {
         return None;
     }
-    let width = record.get("width")?.as_f64().filter(|n| n.is_finite())?;
-    let height = record.get("height")?.as_f64().filter(|n| n.is_finite())?;
+    let width = record
+        .get("width")?
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 1.0 && *n <= 16384.0)?;
+    let height = record
+        .get("height")?
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 1.0 && *n <= 16384.0)?;
     Some(json!({ "requestId": request_id, "width": width.ceil(), "height": height.ceil() }))
 }
 
 pub fn as_browser_overlay_activate_request(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
+    if !record.keys().all(|k| matches!(k.as_str(), "requestId" | "itemId" | "modelAction")) {
+        return None;
+    }
     let base = as_browser_overlay_visibility_request(value)?;
     let item_id = record.get("itemId")?.as_str()?;
+    if !is_valid_overlay_id(item_id) {
+        return None;
+    }
     let mut out = serde_json::Map::new();
     out.insert("requestId".into(), base["requestId"].clone());
     out.insert("itemId".into(), json!(item_id));
     if let Some(model_action) = record.get("modelAction") {
+        if !is_valid_model_action(model_action) {
+            return None;
+        }
         out.insert("modelAction".into(), model_action.clone());
     }
     Some(Value::Object(out))
@@ -655,22 +751,30 @@ mod overlay_validator_tests {
             as_browser_overlay_dismiss_request(&json!({ "requestId": 2, "reason": "escape" })),
             Some(json!({ "requestId": 2, "reason": "escape" }))
         );
+        assert_eq!(as_browser_overlay_dismiss_request(&json!({ "requestId": 2, "reason": "escape", "extra": true })), None);
         assert_eq!(as_browser_overlay_dismiss_request(&json!({ "requestId": 2, "reason": "other" })), None);
         assert!(is_browser_overlay_dismiss_request(&json!({ "requestId": 2, "reason": "dismiss" })));
         assert_eq!(
             as_browser_overlay_host_confirm_result(&json!({ "requestId": 1, "confirmed": true })),
             Some(json!({ "requestId": 1, "confirmed": true }))
         );
+        assert_eq!(as_browser_overlay_host_confirm_result(&json!({ "requestId": 1, "confirmed": true, "extra": 1 })), None);
         assert_eq!(as_browser_overlay_host_confirm_result(&json!({ "requestId": 1 })), None);
         assert_eq!(
             as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 10.2, "height": 20 })),
             Some(json!({ "requestId": 4, "width": 11.0, "height": 20.0 }))
         );
+        assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 0, "height": 20 })), None);
+        assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 10, "height": 20000 })), None);
+        assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4, "width": 10, "height": 20, "extra": true })), None);
         assert_eq!(as_browser_overlay_rendered(&json!({ "requestId": 4 })), None);
         assert_eq!(
-            as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "modelAction": { "kind": "pick" } })),
-            Some(json!({ "requestId": 5, "itemId": "a", "modelAction": { "kind": "pick" } }))
+            as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "modelAction": { "type": "select-effort", "effort": "high" } })),
+            Some(json!({ "requestId": 5, "itemId": "a", "modelAction": { "type": "select-effort", "effort": "high" } }))
         );
+        assert_eq!(as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "bad id!" })), None);
+        assert_eq!(as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "modelAction": { "kind": "pick" } })), None);
+        assert_eq!(as_browser_overlay_activate_request(&json!({ "requestId": 5, "itemId": "a", "extra": true })), None);
     }
 }
 

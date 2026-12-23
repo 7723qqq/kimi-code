@@ -366,10 +366,11 @@ pub fn build_prompt_content(snapshot: Option<&ComposerDocumentSnapshot>, text: &
             .as_ref()
             .and_then(|id| image_refs.iter().find(|(att, _)| att == id).map(|(_, aliases)| aliases.clone()))
         {
-            let _alias_text = format!(
+            let alias_text = format!(
                 "Browser screenshot image_ref={}\nThis identifier labels the following image; it is not a file path. Inspect the attached image, or use the real media path supplied with it.",
                 aliases.join(",")
             );
+            parts.push(SkillAttachmentContent::Text { text: alias_text });
         }
         parts.extend(attachments_to_content(Some(std::slice::from_ref(attachment))));
     }

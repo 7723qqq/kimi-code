@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::fmt;
 
 pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/host.ts";
-pub const TS_LINES: usize = 42;
+pub const TS_LINES: usize = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserDialogStopHeader {

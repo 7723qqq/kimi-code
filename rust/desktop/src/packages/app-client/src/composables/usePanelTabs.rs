@@ -95,7 +95,7 @@ pub struct TabIdCounter {
 impl TabIdCounter {
     pub fn next_id(&mut self) -> String {
         self.next += 1;
-        format!("tab-{}", self.next)
+        format!("panel-tab-{}", self.next)
     }
 }
 
@@ -107,12 +107,15 @@ pub fn session_browser_tabs<'a>(tabs: &'a [PanelTab], session_id: &str) -> Vec<&
         .collect()
 }
 
-/// `openedTabIndex`: the opener's tab index, or -1 when it is gone.
+/// `openedTabIndex`: right after the opener, or at the end when the opener is absent or gone.
 pub fn opened_tab_index(tabs: &[PanelTab], opener_id: Option<&str>) -> i64 {
     let Some(opener_id) = opener_id else {
-        return -1;
+        return tabs.len() as i64;
     };
-    tabs.iter().position(|tab| tab.id == opener_id).map(|index| index as i64).unwrap_or(-1)
+    tabs.iter()
+        .position(|tab| tab.id == opener_id)
+        .map(|index| (index + 1) as i64)
+        .unwrap_or(tabs.len() as i64)
 }
 
 /// `moveTabAfter`: remove the tab and insert it right after the target.
@@ -120,13 +123,12 @@ pub fn move_tab_after(tabs: &mut Vec<PanelTab>, id: &str, after_id: &str) {
     let Some(index) = tabs.iter().position(|tab| tab.id == id) else {
         return;
     };
-    if id == after_id {
+    if id == after_id || !tabs.iter().any(|candidate| candidate.id == after_id) {
         return;
     }
     let tab = tabs.remove(index);
-    match tabs.iter().position(|candidate| candidate.id == after_id) {
-        Some(target) => tabs.insert(target + 1, tab),
-        None => tabs.push(tab),
+    if let Some(target) = tabs.iter().position(|candidate| candidate.id == after_id) {
+        tabs.insert(target + 1, tab);
     }
 }
 
@@ -206,8 +208,8 @@ mod tests {
     #[core::prelude::v1::test]
     fn tracks_tab_ids_keys_and_browser_buckets() {
         let mut counter = TabIdCounter::default();
-        assert_eq!(counter.next_id(), "tab-1");
-        assert_eq!(counter.next_id(), "tab-2");
+        assert_eq!(counter.next_id(), "panel-tab-1");
+        assert_eq!(counter.next_id(), "panel-tab-2");
         let tabs = vec![
             tab("t1", "browser", Some("s1:b1")),
             tab("t2", "browser", Some("s2:b2")),
@@ -216,9 +218,9 @@ mod tests {
         ];
         let in_s1 = session_browser_tabs(&tabs, "s1");
         assert_eq!(in_s1.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), vec!["t1"]);
-        assert_eq!(opened_tab_index(&tabs, Some("t2")), 1);
-        assert_eq!(opened_tab_index(&tabs, Some("gone")), -1);
-        assert_eq!(opened_tab_index(&tabs, None), -1);
+        assert_eq!(opened_tab_index(&tabs, Some("t2")), 2);
+        assert_eq!(opened_tab_index(&tabs, Some("gone")), 4);
+        assert_eq!(opened_tab_index(&tabs, None), 4);
         assert_eq!(tab_key(&tabs[0]), Some("browser:s1:b1".to_string()));
         assert_eq!(tab_key(&tabs[3]), None);
     }
@@ -229,9 +231,9 @@ mod tests {
         move_tab_after(&mut tabs, "a", "c");
         assert_eq!(tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), vec!["b", "c", "a"]);
         move_tab_after(&mut tabs, "b", "missing");
-        assert_eq!(tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), vec!["c", "a", "b"]);
+        assert_eq!(tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>(), vec!["b", "c", "a"]);
         move_tab_after(&mut tabs, "b", "b");
-        assert_eq!(tabs.last().unwrap().id, "b");
+        assert_eq!(tabs[0].id, "b");
         move_tab_after(&mut tabs, "missing", "a");
     }
 

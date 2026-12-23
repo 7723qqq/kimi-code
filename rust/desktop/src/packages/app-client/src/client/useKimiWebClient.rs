@@ -3731,7 +3731,7 @@ mod tests {
         assert_eq!(route_main_notice(Some("compaction.cancelled"), "info", false, None, true, false, false, false), MainNoticeRoute::CompactionCancelled);
         assert_eq!(route_main_notice(Some("compaction.cancelled"), "info", false, None, false, false, false, false), MainNoticeRoute::Ignore);
         assert_eq!(route_main_notice(None, "error", false, None, false, false, false, true), MainNoticeRoute::PushModelTurnError);
-        assert_eq!(route_main_notice(None, "error", false, None, false, false, true, true), MainNoticeRoute::Ignore);
+        assert_eq!(route_main_notice(None, "error", false, None, false, false, true, true), MainNoticeRoute::PushModelTurnError);
         assert_eq!(route_main_notice(None, "error", false, None, false, true, true, true), MainNoticeRoute::PushWarning { compaction_failure: true });
         assert_eq!(route_main_notice(None, "warning", false, None, false, false, true, false), MainNoticeRoute::PushNote);
     }

@@ -33,11 +33,13 @@ pub const REMOTECONTROLRESTOREFINISHED: &str = "kimi:remote-control-restore-fini
 pub const CANARYGETINFO: &str = "kimi:canary-get-info";
 pub const CANARYIMPORTSTABLESETTINGS: &str = "kimi:canary-import-stable-settings";
 pub const PRPREVIEWGETSTATE: &str = "kimi:pr-preview-get-state";
+pub const PRPREVIEWCHECKUPDATE: &str = "kimi:pr-preview-check-update";
 pub const PRPREVIEWSTART: &str = "kimi:pr-preview-start";
 pub const PRPREVIEWCANCEL: &str = "kimi:pr-preview-cancel";
 pub const PRPREVIEWEXIT: &str = "kimi:pr-preview-exit";
 pub const PRPREVIEWDISMISSROLLBACK: &str = "kimi:pr-preview-dismiss-rollback";
 pub const PRPREVIEWPROGRESS: &str = "kimi:pr-preview-progress";
+pub const PRPREVIEWSTATE: &str = "kimi:pr-preview-state";
 pub const RUNTIMEENVIRONMENTGETSTATE: &str = "kimi:runtime-environment-get-state";
 pub const RUNTIMEENVIRONMENTSAVE: &str = "kimi:runtime-environment-save";
 pub const TRAYATTENTION: &str = "kimi:tray-attention";
@@ -167,10 +169,16 @@ pub const BROWSEROVERLAYHIDE: &str = "kimi:browser-overlay-hide";
 pub const BROWSEROVERLAYHIDDEN: &str = "kimi:browser-overlay-hidden";
 pub const BROWSEROVERLAYACTIVATE: &str = "kimi:browser-overlay-activate";
 pub const BROWSEROVERLAYDISMISS: &str = "kimi:browser-overlay-dismiss";
+pub const BROWSEROVERLAYDISMISSREQUEST: &str = "kimi:browser-overlay-dismiss-request";
+pub const BROWSEROVERLAYFOCUS: &str = "kimi:browser-overlay-focus";
 pub const BROWSEROVERLAYDIALOGOPEN: &str = "kimi:browser-overlay-dialog-open";
 pub const BROWSEROVERLAYDIALOGCLOSE: &str = "kimi:browser-overlay-dialog-close";
+pub const BROWSEROVERLAYDIALOGDISMISS: &str = "kimi:browser-overlay-dialog-dismiss";
 pub const BROWSEROVERLAYDIALOGACTION: &str = "kimi:browser-overlay-dialog-action";
 pub const BROWSEROVERLAYDIALOGCLOSED: &str = "kimi:browser-overlay-dialog-closed";
+pub const BROWSEROVERLAYHOSTCONFIRM: &str = "kimi:browser-overlay-host-confirm";
+pub const BROWSEROVERLAYHOSTCONFIRMREQUEST: &str = "kimi:browser-overlay-host-confirm-request";
+pub const BROWSEROVERLAYHOSTCONFIRMRESULT: &str = "kimi:browser-overlay-host-confirm-result";
 pub const SCREENSHOTCAPTURE: &str = "kimi:screenshot-capture";
 pub const SCREENSHOTCANCEL: &str = "kimi:screenshot-cancel";
 pub const SCREENSHOTHOTKEY: &str = "kimi:screenshot-hotkey";
@@ -200,7 +208,7 @@ pub const SHOTPINRESIZE: &str = "kimi:shot-pin-resize";
 pub const SHOTPINMOVE: &str = "kimi:shot-pin-move";
 
 /// Every channel in TS declaration order.
-pub const ALL: [(&str, &str); 196] = [
+pub const ALL: [(&str, &str); 204] = [
     ("theme", THEME),
     ("openExternal", OPENEXTERNAL),
     ("writeClipboardText", WRITECLIPBOARDTEXT),
@@ -232,11 +240,13 @@ pub const ALL: [(&str, &str); 196] = [
     ("canaryGetInfo", CANARYGETINFO),
     ("canaryImportStableSettings", CANARYIMPORTSTABLESETTINGS),
     ("prPreviewGetState", PRPREVIEWGETSTATE),
+    ("prPreviewCheckUpdate", PRPREVIEWCHECKUPDATE),
     ("prPreviewStart", PRPREVIEWSTART),
     ("prPreviewCancel", PRPREVIEWCANCEL),
     ("prPreviewExit", PRPREVIEWEXIT),
     ("prPreviewDismissRollback", PRPREVIEWDISMISSROLLBACK),
     ("prPreviewProgress", PRPREVIEWPROGRESS),
+    ("prPreviewState", PRPREVIEWSTATE),
     ("runtimeEnvironmentGetState", RUNTIMEENVIRONMENTGETSTATE),
     ("runtimeEnvironmentSave", RUNTIMEENVIRONMENTSAVE),
     ("trayAttention", TRAYATTENTION),
@@ -366,10 +376,16 @@ pub const ALL: [(&str, &str); 196] = [
     ("browserOverlayHidden", BROWSEROVERLAYHIDDEN),
     ("browserOverlayActivate", BROWSEROVERLAYACTIVATE),
     ("browserOverlayDismiss", BROWSEROVERLAYDISMISS),
+    ("browserOverlayDismissRequest", BROWSEROVERLAYDISMISSREQUEST),
+    ("browserOverlayFocus", BROWSEROVERLAYFOCUS),
     ("browserOverlayDialogOpen", BROWSEROVERLAYDIALOGOPEN),
     ("browserOverlayDialogClose", BROWSEROVERLAYDIALOGCLOSE),
+    ("browserOverlayDialogDismiss", BROWSEROVERLAYDIALOGDISMISS),
     ("browserOverlayDialogAction", BROWSEROVERLAYDIALOGACTION),
     ("browserOverlayDialogClosed", BROWSEROVERLAYDIALOGCLOSED),
+    ("browserOverlayHostConfirm", BROWSEROVERLAYHOSTCONFIRM),
+    ("browserOverlayHostConfirmRequest", BROWSEROVERLAYHOSTCONFIRMREQUEST),
+    ("browserOverlayHostConfirmResult", BROWSEROVERLAYHOSTCONFIRMRESULT),
     ("screenshotCapture", SCREENSHOTCAPTURE),
     ("screenshotCancel", SCREENSHOTCANCEL),
     ("screenshotHotkey", SCREENSHOTHOTKEY),
@@ -405,7 +421,7 @@ pub fn channel(key: &str) -> Option<&'static str> {
 }
 
 pub fn ipc_channels_self_checks() -> Result<(), String> {
-    if ALL.len() != 196 { return Err(format!("channel count: {}", ALL.len())); }
+    if ALL.len() != 204 { return Err(format!("channel count: {}", ALL.len())); }
     if THEME != "kimi:theme" || SCREENSHOTCAPTURE != "kimi:screenshot-capture" { return Err("spot values".into()); }
     if channel("browserOverlayConfig") != Some("kimi:browser-overlay-config") { return Err("lookup".into()); }
     if channel("nope").is_some() { return Err("unknown lookup".into()); }

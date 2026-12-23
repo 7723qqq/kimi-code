@@ -13,7 +13,7 @@ use crate::apps::desktop::src::shared::runtime_environment::{
 };
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/composables/useRuntimeEnvironment.ts";
-pub const TS_LINES: usize = 167;
+pub const TS_LINES: usize = 170;
 
 pub const TS_FUNCTIONS: &[&str] = &[
     "formatRuntimeEnvironmentOverrides",

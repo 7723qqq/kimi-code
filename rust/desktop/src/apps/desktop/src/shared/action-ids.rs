@@ -25,6 +25,7 @@ pub const APP_ACTION_IDS: &[&str] = &[
     "navigateBack",
     "navigateForward",
     "captureScreenshot",
+    "toggleDebugContext",
 ];
 
 pub const SHORTCUT_ACTION_IDS: &[&str] = &[
@@ -52,6 +53,7 @@ pub const SHORTCUT_ACTION_IDS: &[&str] = &[
     "navigateBack",
     "navigateForward",
     "captureScreenshot",
+    "toggleDebugContext",
     "composer.send",
     "composer.newline",
 ];
@@ -81,6 +83,7 @@ pub const ACTION_INVOKED_IDS: &[&str] = &[
     "navigateBack",
     "navigateForward",
     "captureScreenshot",
+    "toggleDebugContext",
     "select-all",
     "retry-connection",
     "open-feedback",

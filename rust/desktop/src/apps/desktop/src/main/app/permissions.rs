@@ -13,12 +13,25 @@ pub fn is_trusted_permission_origin(page_url: &str) -> bool {
     };
     let scheme = scheme.to_ascii_lowercase();
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit('@').next().unwrap_or(authority).to_ascii_lowercase();
+    let host_port = authority.rsplit('@').next().unwrap_or(authority).to_ascii_lowercase();
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        match after_open.split_once(']') {
+            Some((ipv6, port_part)) if port_part.is_empty() || port_part.starts_with(':') => ipv6,
+            _ => return false,
+        }
+    } else if let Some((h, port)) = host_port.rsplit_once(':') {
+        if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            h
+        } else {
+            return false;
+        }
+    } else {
+        host_port.as_str()
+    };
     if scheme == "app" {
         return host == "renderer";
     }
     if scheme == "http" || scheme == "https" {
-        let host = host.trim_start_matches('[').trim_end_matches(']');
         return host == "127.0.0.1" || host == "localhost" || host == "::1";
     }
     false

@@ -56,7 +56,11 @@ pub struct UndoChoice {
 
 /// TS `editRefillAttachments`: inline attachments win when the turn carries them.
 pub fn edit_refill_attachments(turn: &ChatTurn) -> Vec<TurnAttachment> {
-    turn.inlineAttachments.clone()
+    if !turn.inlineAttachments.is_empty() {
+        turn.inlineAttachments.clone()
+    } else {
+        turn.attachments.clone()
+    }
 }
 
 fn skill_activation_ref(value: &serde_json::Value) -> Option<SkillActivationRef> {

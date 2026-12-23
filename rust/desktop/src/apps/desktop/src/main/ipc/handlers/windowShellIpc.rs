@@ -99,8 +99,8 @@ pub fn parse_global_shortcut(payload: &Value) -> Option<GlobalShortcutRequest> {
     }
     let binding = match record.get("binding") {
         Some(Value::String(text)) => Some(text.clone()),
-        Some(Value::Null) | None => None,
-        Some(_) => return None,
+        Some(Value::Null) => None,
+        Some(_) | None => return None,
     };
     Some(GlobalShortcutRequest { action: action.to_string(), binding })
 }

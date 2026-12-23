@@ -118,9 +118,9 @@ fn normalize_error_message(message: &str) -> String {
                     continue;
                 }
             }
-            b'h' if message[i..].to_ascii_lowercase().starts_with("http") => {
+            b'h' if message[i..].starts_with("http") => {
                 let tail = &message[i + 4..];
-                if tail.starts_with('s') || tail.starts_with("://") || tail.starts_with("://") {
+                if tail.starts_with("://") || tail.starts_with("s://") {
                     // consume the URL run up to whitespace
                     let mut end = i;
                     while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
@@ -148,6 +148,7 @@ fn regex_any(haystack: &str, needles: &[&str]) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebAssetsPoll {
     Appeared,
+    Timeout,
     Aborted,
     KeepWaiting,
 }
@@ -160,7 +161,7 @@ pub fn web_assets_poll(ready: bool, close_requested: bool, window_destroyed: boo
         return WebAssetsPoll::Appeared;
     }
     if waited_ms >= WEB_ASSETS_WAIT_TIMEOUT_MS {
-        return WebAssetsPoll::Aborted;
+        return WebAssetsPoll::Timeout;
     }
     WebAssetsPoll::KeepWaiting
 }
@@ -204,7 +205,7 @@ mod connect_pure {
         assert_eq!(web_assets_poll(true, false, false, 0), WebAssetsPoll::Appeared);
         assert_eq!(web_assets_poll(false, true, false, 0), WebAssetsPoll::Aborted);
         assert_eq!(web_assets_poll(false, false, true, 0), WebAssetsPoll::Aborted);
-        assert_eq!(web_assets_poll(false, false, false, WEB_ASSETS_WAIT_TIMEOUT_MS), WebAssetsPoll::Aborted);
+        assert_eq!(web_assets_poll(false, false, false, WEB_ASSETS_WAIT_TIMEOUT_MS), WebAssetsPoll::Timeout);
         assert_eq!(web_assets_poll(false, false, false, 10), WebAssetsPoll::KeepWaiting);
     }
 }

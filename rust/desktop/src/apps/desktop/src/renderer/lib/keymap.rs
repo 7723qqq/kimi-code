@@ -445,9 +445,11 @@ pub fn normalize_event_key(key: &str) -> Option<String> {
         return Some(lowered);
     }
     if let Some(rest) = lowered.strip_prefix('f') {
-        if let Ok(n) = rest.parse::<u32>() {
-            if (1..=12).contains(&n) && !rest.starts_with('0') {
-                return Some(lowered);
+        if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(n) = rest.parse::<u32>() {
+                if (1..=12).contains(&n) && !rest.starts_with('0') {
+                    return Some(lowered);
+                }
             }
         }
     }
@@ -457,7 +459,7 @@ pub fn normalize_event_key(key: &str) -> Option<String> {
 /// `keyNameFromCode`: letters, digits, punctuation, then the key aliases.
 pub fn key_name_from_code(code: &str) -> Option<String> {
     let bytes = code.as_bytes();
-    if bytes.len() == 4 && code.starts_with("Key") {
+    if bytes.len() == 4 && code.starts_with("Key") && bytes[3].is_ascii_uppercase() {
         return Some((bytes[3] as char).to_lowercase().to_string());
     }
     if let Some(digit) = code.strip_prefix("Digit").or_else(|| code.strip_prefix("Numpad")) {

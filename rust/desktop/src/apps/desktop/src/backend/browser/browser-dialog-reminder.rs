@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-dialog-reminder.ts";
-pub const TS_LINES: usize = 39;
+pub const TS_LINES: usize = 41;
 
 pub fn answerer_label(answerer: &str) -> Option<&'static str> {
     match answerer {

@@ -60,7 +60,7 @@ pub fn proxy_chain_from_pac_result(pac: &str) -> Vec<Option<String>> {
         let scheme = match kind.as_str() {
             "PROXY" => "http",
             "HTTPS" => "https",
-            "SOCKS5" | "SOCKS" => "socks5",
+            "SOCKS5" => "socks5",
             _ => "socks4",
         };
         let candidate = format!("{scheme}://{authority}");
@@ -143,13 +143,10 @@ pub fn feedback_proxy_self_checks() -> Result<(), String> {
     if resolve_feedback_proxy_delegate("x", || Err("boom".into())).is_ok() {
         return Err("resolver error".into());
     }
-    if resolve_feedback_proxy_delegate("x", || Err("TimeoutError".to_string()))
-        .map_err(|e| e.message)
-        .ok()
-        .flatten()
-        .as_deref()
-        != Some("TimeoutError")
-    {
+    if !matches!(
+        resolve_feedback_proxy_delegate("x", || Err("TimeoutError".to_string())),
+        Err(ref e) if e.message == "TimeoutError"
+    ) {
         return Err("timeout passthrough".into());
     }
     if resolve_feedback_proxy_delegate("x", || Ok("".into())).is_ok() {

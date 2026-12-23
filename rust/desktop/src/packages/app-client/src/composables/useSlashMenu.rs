@@ -6,7 +6,7 @@
 #![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
 
 pub const TS_SOURCE: &str = "packages/app-client/src/composables/useSlashMenu.ts";
-pub const TS_LINES: usize = 274;
+pub const TS_LINES: usize = 337;
 
 pub const TS_FUNCTIONS: &[&str] = &["resolveSlashMenuToken", "useSlashMenu"];
 

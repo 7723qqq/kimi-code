@@ -103,10 +103,25 @@ pub struct CaptureStreamManager {
 }
 
 /// `captureHostUrl`: the dev server only when unpackaged and configured.
+/// Mirrors `new URL('capture-host/index.html', dev).toString()`.
 pub fn capture_host_url(packaged: bool, dev_url: Option<&str>) -> String {
     if !packaged {
-        if let Some(dev) = dev_url.filter(|url| !url.trim().is_empty()) {
-            let trimmed = dev.trim_end_matches('/');
+        if let Some(dev) = dev_url.map(str::trim).filter(|url| !url.is_empty()) {
+            let without_frag = dev.split('#').next().unwrap_or(dev);
+            let without_query = without_frag.split('?').next().unwrap_or(without_frag);
+            if let Some(scheme_end) = without_query.find("://") {
+                let rest = &without_query[scheme_end + 3..];
+                if let Some(path_rel) = rest.find('/') {
+                    let path_start = scheme_end + 3 + path_rel;
+                    let base_dir = match without_query[path_start..].rfind('/') {
+                        Some(last_slash) => &without_query[..path_start + last_slash + 1],
+                        None => &without_query[..path_start + 1],
+                    };
+                    return format!("{base_dir}capture-host/index.html");
+                }
+                return format!("{without_query}/capture-host/index.html");
+            }
+            let trimmed = without_query.trim_end_matches('/');
             return format!("{trimmed}/capture-host/index.html");
         }
     }

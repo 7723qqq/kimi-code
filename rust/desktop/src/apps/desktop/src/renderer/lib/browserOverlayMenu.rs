@@ -197,8 +197,17 @@ pub fn build_open_menu_request(menu_id: &str, input: &OverlayOpenInput) -> Value
         out.insert("footerStart".into(), json!(footer_start));
     }
     if let Some(query) = &input.highlight_query {
-        let capped: String = query.chars().take(MAX_HIGHLIGHT_QUERY).collect();
-        out.insert("query".into(), json!(capped));
+        let mut units = 0usize;
+        let mut end = 0usize;
+        for ch in query.chars() {
+            let next = units + ch.len_utf16();
+            if next > MAX_HIGHLIGHT_QUERY {
+                break;
+            }
+            units = next;
+            end += ch.len_utf8();
+        }
+        out.insert("query".into(), json!(&query[..end]));
     }
     Value::Object(out)
 }

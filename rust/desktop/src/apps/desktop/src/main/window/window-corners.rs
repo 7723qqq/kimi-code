@@ -26,7 +26,15 @@ pub fn window_corner_radius(platform: &str, release: &str, state: WindowCornerSt
         return 0.0;
     }
     if platform == "darwin" {
-        let darwin = release.trim().parse::<i32>().unwrap_or(0);
+        let trimmed = release.trim_start();
+        let end = trimmed
+            .bytes()
+            .take_while(|b| b.is_ascii_digit() || *b == b'-' || *b == b'+')
+            .count();
+        let darwin = trimmed
+            .get(..end)
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(0);
         return DARWIN_RADII
             .iter()
             .find(|(min, _)| darwin >= *min)

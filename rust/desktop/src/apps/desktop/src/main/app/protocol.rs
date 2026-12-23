@@ -128,6 +128,7 @@ pub fn report_asset_failure(status: u16, request_url: &str, mut report: impl FnM
     let path = request_url
         .split_once("://")
         .and_then(|(_, rest)| rest.find('/').map(|idx| &rest[idx..]))
+        .map(|p| p.split(['?', '#']).next().unwrap_or(p))
         .unwrap_or("?")
         .to_string();
     let key = format!("{status} {path}");

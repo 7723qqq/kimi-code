@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use super::host_client::BrowserAbortSignal;
 
 pub const TS_SOURCE: &str = "apps/desktop/src/backend/browser/browser-host-contract.ts";
-pub const TS_LINES: usize = 86;
+pub const TS_LINES: usize = 88;
 
 pub const TS_FUNCTIONS: &[&str] = &[];
 
@@ -82,6 +82,7 @@ pub trait HostBrowserSubagent {
 pub struct HostBrowserRunRequest {
     pub session_id: String,
     pub args: Value,
+    pub main_turn_number: Option<u64>,
     pub run: Option<HostBrowserRun>,
     pub signal: Option<std::sync::Arc<BrowserAbortSignal>>,
     pub image_max_edge_px: f64,
@@ -91,6 +92,7 @@ impl PartialEq for HostBrowserRunRequest {
     fn eq(&self, other: &Self) -> bool {
         self.session_id == other.session_id
             && self.args == other.args
+            && self.main_turn_number == other.main_turn_number
             && self.run == other.run
             && self.image_max_edge_px == other.image_max_edge_px
             && match (&self.signal, &other.signal) {
@@ -106,6 +108,7 @@ impl std::fmt::Debug for HostBrowserRunRequest {
         f.debug_struct("HostBrowserRunRequest")
             .field("session_id", &self.session_id)
             .field("args", &self.args)
+            .field("main_turn_number", &self.main_turn_number)
             .field("run", &self.run)
             .field(
                 "signal",
@@ -131,6 +134,7 @@ pub trait IHostBrowser {
     fn on_did_change_availability(&self, listener: Rc<dyn Fn()>) -> Box<dyn Fn()>;
     fn allows(&self, session_id: &str) -> bool;
     fn keep_session(&self, session_id: &str);
+    fn observe_main_turn(&self, session_id: &str, turn_id: u64);
     fn run(&self, request: HostBrowserRunRequest) -> Result<HostBrowserRunResult, String>;
     fn attach_subagent(&self, session_id: &str, agent: Rc<dyn HostBrowserSubagent>);
     fn describe_subagent(
@@ -222,6 +226,7 @@ mod tests {
         let request = HostBrowserRunRequest {
             session_id: "s1".to_string(),
             args: serde_json::json!({"operation": "snapshot"}),
+            main_turn_number: None,
             run: Some(HostBrowserRun {
                 agent_id: "a1".to_string(),
                 generation: 2,

@@ -166,6 +166,19 @@ impl PendingThinking {
     }
 }
 
+/// `foldDaemonThinkingLevel`: ignores daemon updates while a write is pending.
+pub fn fold_daemon_thinking_level(
+    thinking_by_session: &mut std::collections::BTreeMap<String, String>,
+    pending: &PendingThinking,
+    session_id: &str,
+    daemon_level: &str,
+) {
+    if pending.token(session_id).is_some() {
+        return;
+    }
+    thinking_by_session.insert(session_id.to_string(), daemon_level.to_string());
+}
+
 pub fn effort_label(effort: &str) -> String {
     let mut chars = effort.chars();
     match chars.next() {

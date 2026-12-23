@@ -98,7 +98,9 @@ pub fn power_save_blocker_self_checks() -> Result<(), String> {
     if stopped != first || blocker.blocker_id == first {
         return Err("switch".into());
     }
-    if blocker.set_mode(SleepPreventionMode::AllowSleep) != blocker.blocker_id {
+    let second = blocker.blocker_id;
+    let stopped = blocker.set_mode(SleepPreventionMode::AllowSleep);
+    if stopped != second {
         return Err("stop".into());
     }
     if blocker.is_enabled() || blocker.get_mode() != SleepPreventionMode::AllowSleep {

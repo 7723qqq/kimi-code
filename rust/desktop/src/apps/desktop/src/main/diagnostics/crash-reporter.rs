@@ -2,8 +2,8 @@
 #![allow(dead_code, unused_imports, non_snake_case, non_upper_case_globals)]
 
 pub const TS_SOURCE: &str = "apps/desktop/src/main/diagnostics/crash-reporter.ts";
-pub const TS_LINES: usize = 21;
-pub const CRASH_DUMPS_DIR: &str = "crash-dumps";
+pub const TS_LINES: usize = 22;
+pub const CRASH_DUMPS_DIR: &str = "desktop-crashes";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrashReporterStatus {
@@ -82,12 +82,12 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn starts_and_logs_errors() {
-        assert_eq!(join_path("/a", "crash-dumps", "stable"), "/a/crash-dumps/stable");
+        assert_eq!(join_path("/a", "desktop-crashes", "stable"), "/a/desktop-crashes/stable");
         assert_eq!(release_channel_name("1.0.0", true), "stable");
         let host = Host { fail: false, logs: RefCell::new(Vec::new()) };
         let status = start_crash_reporter(&host);
         assert!(status.started);
-        assert_eq!(status.dir.as_deref(), Some("/home/u/logs/crash-dumps/stable"));
+        assert_eq!(status.dir.as_deref(), Some("/home/u/logs/desktop-crashes/stable"));
         assert!(host.logs.borrow()[0].starts_with("I:[crash] reporter started (local only) dir=~/logs"));
         let failing = Host { fail: true, logs: RefCell::new(Vec::new()) };
         let status = start_crash_reporter(&failing);

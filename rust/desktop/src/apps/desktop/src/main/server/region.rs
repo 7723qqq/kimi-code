@@ -165,7 +165,7 @@ pub fn region_self_checks() -> Result<(), String> {
     }
     set_server_region_source("http://user:pass@127.0.0.1:8787/v1/?x=1#h", Some("tok".into()));
     let target = server_request_target().ok_or_else(|| "target missing".to_string())?;
-    if target.base_url != "http://127.0.0.1:8787/v1/" {
+    if target.base_url != "http://127.0.0.1:8787/v1" {
         return Err(format!("sanitized origin: {}", target.base_url));
     }
     if target.authorization.as_deref() != Some("Bearer tok") {

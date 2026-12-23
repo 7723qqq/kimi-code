@@ -52,11 +52,20 @@ pub fn sync_contents_user_agent(contents: &mut dyn WebContentsLike, source: &dyn
     if contents.is_destroyed() {
         return Ok(());
     }
-    contents.set_user_agent(&base_browser_user_agent(source));
+    let base = base_browser_user_agent(source);
+    contents.set_user_agent(&base);
     let (_, metadata) = source.active();
     if let Some(metadata) = metadata {
         let held = contents.debugger_has_consumer("user-agent");
-        let result = contents.set_user_agent_override(metadata);
+        let payload = if metadata.is_object() {
+            let mut obj = metadata.as_object().cloned().unwrap_or_default();
+            obj.entry("userAgent".to_string())
+                .or_insert_with(|| serde_json::Value::String(base));
+            serde_json::Value::Object(obj)
+        } else {
+            serde_json::json!({ "userAgent": base, "userAgentMetadata": metadata })
+        };
+        let result = contents.set_user_agent_override(payload);
         if let Err(error) = result {
             if !held {
                 contents.release_debugger("user-agent");
@@ -69,9 +78,9 @@ pub fn sync_contents_user_agent(contents: &mut dyn WebContentsLike, source: &dyn
     if !active_override {
         return Ok(());
     }
-    let result = contents.set_user_agent_override(serde_json::json!({ "userAgent": "" }));
+    contents.set_user_agent_override(serde_json::json!({ "userAgent": "" }))?;
     contents.release_debugger("user-agent");
-    result
+    Ok(())
 }
 
 struct SyncInner {
@@ -175,7 +184,6 @@ impl BrowserUserAgentSync {
                 let label = inner.label.clone();
                 drop(inner);
                 self.warnings.borrow_mut().push(format!("[kimi-desktop] {label} user agent update failed: {error}"));
-                return;
             }
         }
     }

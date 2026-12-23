@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 pub const TS_SOURCE: &str = "packages/app-client/src/composables/useWorkspaceFiles.ts";
-pub const TS_LINES: usize = 431;
+pub const TS_LINES: usize = 460;
 
 pub const TS_FUNCTIONS: &[&str] = &["useWorkspaceFiles"];
 

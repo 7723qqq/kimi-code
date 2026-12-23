@@ -153,7 +153,7 @@ impl<'a> WorkspaceTrustActions<'a> {
         }
         if let Some(existing) = self.store.trust_request(workspace_id) {
             let signal = options.and_then(|opts| opts.signal_generation);
-            let same_signal = signal.is_none() || existing.signal_generation == signal.unwrap_or(u64::MAX) || existing.signal_generation == signal.unwrap_or(0);
+            let same_signal = existing.signal_generation == 0 || signal == Some(existing.signal_generation);
             if !existing.aborted && same_signal {
                 // The in-flight request is reused; its result is already resolved.
                 return match self.resolved.get(workspace_id) {

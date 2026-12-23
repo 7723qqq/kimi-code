@@ -4,7 +4,7 @@
 use crate::prelude::*;
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/main.ts";
-pub const TS_LINES: usize = 134;
+pub const TS_LINES: usize = 135;
 
 pub const TS_FUNCTIONS: &[&str] = &[];
 

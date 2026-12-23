@@ -17,7 +17,10 @@ pub const TS_EXPORTS: &[(&str, &str)] = &[
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NativeScreenshotFrame {
-    pub displayId: Value,
+    pub displayId: String,
+    pub png: Vec<u8>,
+    pub width: f64,
+    pub height: f64,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowsOverlayPlacement {

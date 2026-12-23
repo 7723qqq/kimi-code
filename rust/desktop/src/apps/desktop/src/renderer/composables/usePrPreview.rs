@@ -11,7 +11,7 @@ use crate::apps::desktop::src::shared::pr_preview::{
 };
 
 pub const TS_SOURCE: &str = "apps/desktop/src/renderer/composables/usePrPreview.ts";
-pub const TS_LINES: usize = 166;
+pub const TS_LINES: usize = 218;
 
 pub const TS_FUNCTIONS: &[&str] = &["createPrPreviewController", "usePrPreview"];
 

@@ -91,7 +91,7 @@ pub fn parse_terminal_inspect_ids(ids: &Value) -> Result<Vec<String>, &'static s
         let Some(id) = item.as_str() else {
             return Err("terminal-inspect: invalid terminal ids");
         };
-        if id.is_empty() || id.len() > MAX_TERMINAL_ID_LENGTH {
+        if id.is_empty() || id.encode_utf16().count() > MAX_TERMINAL_ID_LENGTH {
             return Err("terminal-inspect: invalid terminal ids");
         }
         if !out.iter().any(|existing| existing == id) {

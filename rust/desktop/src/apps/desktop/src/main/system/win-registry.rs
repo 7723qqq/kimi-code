@@ -7,20 +7,26 @@ use std::sync::Mutex;
 
 pub const QUERY_TIMEOUT_MS: u64 = 2_000;
 
-/// `buildRegQueryCommand`: quote args containing spaces and prefix the UTF-8
-/// code page switch the TS uses.
-pub fn build_reg_query_command(args: &[String]) -> String {
-    let quoted: Vec<String> = args
-        .iter()
-        .map(|arg| {
-            if arg.contains(' ') {
-                format!("\"{arg}\"")
-            } else {
-                arg.clone()
-            }
-        })
-        .collect();
-    format!("chcp 65001>nul & reg.exe {}", quoted.join(" "))
+fn is_unsafe_cmd_arg(arg: &str) -> bool {
+    arg.chars()
+        .any(|c| matches!(c, '\r' | '\n' | '\0' | '"' | '&' | '|' | '<' | '>' | '^' | '%' | '!'))
+}
+
+/// `buildRegQueryCommand`: reject unsafe cmd metacharacters, quote args
+/// containing spaces, and prefix the UTF-8 code page switch the TS uses.
+pub fn build_reg_query_command(args: &[String]) -> Result<String, String> {
+    let mut quoted: Vec<String> = Vec::with_capacity(args.len());
+    for arg in args {
+        if is_unsafe_cmd_arg(arg) {
+            return Err(format!("Unsafe registry query argument: {arg}"));
+        }
+        if arg.contains(' ') {
+            quoted.push(format!("\"{arg}\""));
+        } else {
+            quoted.push(arg.clone());
+        }
+    }
+    Ok(format!("chcp 65001>nul & reg.exe {}", quoted.join(" ")))
 }
 
 /// `parseRegOutput`: the first `REG_SZ` / `REG_EXPAND_SZ` value on any line.
@@ -46,7 +52,7 @@ pub fn parse_reg_output(output: &str) -> Option<String> {
 }
 
 fn run_reg_query(args: &[String]) -> Option<String> {
-    let script = build_reg_query_command(args);
+    let script = build_reg_query_command(args).ok()?;
     let mut out = Command::new("cmd.exe")
         .args(["/c", &script])
         .stdin(Stdio::null())
@@ -124,9 +130,12 @@ impl Default for RegQuery {
 }
 
 pub fn reg_query_self_checks() -> Result<(), String> {
-    let cmd = build_reg_query_command(&["query".into(), "HKCU\\Software".into(), "/v".into(), "x".into()]);
+    let cmd = build_reg_query_command(&["query".into(), "HKCU\\Software".into(), "/v".into(), "x".into()])?;
     if !cmd.starts_with("chcp 65001>nul & reg.exe ") || !cmd.contains(r"HKCU\Software") {
         return Err(format!("build_reg_query_command wrong: {cmd}"));
+    }
+    if build_reg_query_command(&["query".into(), "HKCU\\Software&calc".into()]).is_ok() {
+        return Err("build_reg_query_command must reject unsafe chars".into());
     }
     if parse_reg_output("    REG_SZ    hello").as_deref() != Some("hello") {
         return Err("parse_reg_output lost REG_SZ".into());
