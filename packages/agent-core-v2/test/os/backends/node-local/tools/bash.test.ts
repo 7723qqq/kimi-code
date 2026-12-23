@@ -1497,7 +1497,7 @@ describe('BashTool', () => {
     expect(spill!.totalChars).toBe(fullOutput.length);
     expect(spill!.suffix).toContain(`task_id: ${taskId}`);
     expect(spill!.suffix).toContain('output_size_bytes:');
-    expect(spill!.suffix).toContain(`TaskOutput(task_id="${taskId}")`);
+    expect(spill!.suffix).not.toContain('TaskOutput');
   });
 
   it('leaves the result for generic pipeline spill when task-log persistence is unavailable', async () => {
@@ -1555,7 +1555,7 @@ describe('BashTool', () => {
     expect(result.spill?.suffix).toContain('Command failed with exit code: 1.');
   });
 
-  it('includes the TaskOutput hint in the spill suffix when output is persisted', async () => {
+  it('keeps foreground task metadata without advertising a released task', async () => {
     const fullOutput = 'short line\n'.repeat(6_000);
     const { runner } = createTestRunner(processWithOutput({ stdout: fullOutput }));
     const { service } = createFakeTaskService();
@@ -1565,7 +1565,7 @@ describe('BashTool', () => {
 
     expect(result.spill?.outputPath).toContain('/fake/tasks/');
     expect(result.spill?.suffix).toContain('task_id:');
-    expect(result.spill?.suffix).toContain('TaskOutput(task_id=');
+    expect(result.spill?.suffix).not.toContain('TaskOutput');
   });
 
   it('rejects empty-string commands at the schema layer', () => {
@@ -1989,7 +1989,10 @@ describe('BashTool background mode', () => {
     expect(result.output).not.toContain('TAIL-BEFORE-TIMEOUT');
     const taskId = /^task_id: (\S+)/m.exec(result.output as string)?.[1];
     expect(taskId).toBeDefined();
-    expect(result.output).toContain(`TaskOutput(task_id="${taskId!}")`);
+    expect(result.output).toContain(
+      'wait for the completion notification (and Read output_path after completion for the full output)',
+    );
+    expect(result.output).not.toContain(`TaskOutput(task_id="${taskId!}")`);
     expect(service.getTask(taskId!)).toMatchObject({ status: 'running', detached: true });
 
     (proc.stdout as PassThrough).write('after timeout\n');
@@ -2062,7 +2065,10 @@ describe('BashTool background mode', () => {
     );
     expect(output).toContain('only the first 50000 are shown');
     expect(output).toContain('The task is still running');
-    expect(output).toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(
+      'wait for the completion notification (and Read output_path after completion for the full output)',
+    );
+    expect(output).not.toContain(`TaskOutput(task_id="${task.taskId}")`);
     expect(output.indexOf(`task_id: ${task.taskId}`)).toBeLessThan(
       output.indexOf('foreground_output:'),
     );
@@ -2104,7 +2110,10 @@ describe('BashTool background mode', () => {
     expect(output).not.toContain('after detach');
     expect(output).toContain('foreground output truncated: 50019 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(
+      'wait for the completion notification (and Read output_path after completion for the full output)',
+    );
+    expect(output).not.toContain(`TaskOutput(task_id="${task.taskId}")`);
 
     await waitForAssertion(async () => {
       const fullOutput = await service.readOutput(task.taskId);
@@ -2145,7 +2154,7 @@ describe('BashTool background mode', () => {
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
   });
 
-  it('includes the TaskOutput hint in the truncation notice when detached output is truncated', async () => {
+  it('guides the model to wait for completion instead of polling when detached output is truncated', async () => {
     const { proc, finish } = pendingProcess();
     const { runner } = createTestRunner(proc);
     const { service } = createFakeTaskService();
@@ -2168,7 +2177,10 @@ describe('BashTool background mode', () => {
     const output = result.output as string;
     expect(output).toContain('foreground output truncated: 60000 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain(`use TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(
+      'wait for the completion notification (and Read output_path after completion for the full output)',
+    );
+    expect(output).not.toContain(`TaskOutput(task_id="${task.taskId}")`);
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });

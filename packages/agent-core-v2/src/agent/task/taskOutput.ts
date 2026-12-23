@@ -25,6 +25,7 @@ import type { AgentTaskInfo } from './types';
 import { formatTaskWallTime } from './wallTime';
 
 const QUESTION_ANSWER_INLINE_BYTES = 16_000;
+const INLINE_OUTPUT_BYTES = 2_048;
 
 export interface AgentTaskNotification extends Record<string, unknown> {
   readonly id: string;
@@ -169,9 +170,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
         ? emptyOutputSnapshot()
         : ({ ...output, fullOutputAvailable: true } as AgentTaskOutputSnapshot);
     }
-    const persisted = (await this.readTaskOutputSnapshot(info.taskId, 0)) as
-      | Record<string, unknown>
-      | undefined;
+    const persisted = (await this.readTaskOutputSnapshot(
+      info.taskId,
+      INLINE_OUTPUT_BYTES,
+    )) as Record<string, unknown> | undefined;
     if (persisted !== undefined)
       return { ...persisted, fullOutputAvailable: true } as AgentTaskOutputSnapshot;
     return emptyOutputSnapshot();
@@ -274,6 +276,9 @@ function agentTaskNotificationChildren(
     }
     return blocks;
   }
+  if (output.preview.length > 0 && !output.truncated && output.previewBytes <= INLINE_OUTPUT_BYTES) {
+    return [renderInlineOutputBlock(output)];
+  }
   if (output.fullOutputAvailable && output.outputPath !== undefined) {
     return [renderOutputFileBlock(output.outputPath, output.outputSizeBytes)];
   }
@@ -329,6 +334,15 @@ function renderOutputFileBlock(outputPath: string, outputSizeBytes: number): str
     `<output-file path="${escapeXmlAttr(outputPath)}" bytes="${String(outputSizeBytes)}">`,
     `Read the output file to retrieve the result: ${escapeXml(outputPath)}`,
     '</output-file>',
+  ].join('\n');
+}
+
+function renderInlineOutputBlock(output: AgentTaskOutputSnapshot): string {
+  return [
+    `<output-preview bytes="${String(output.previewBytes)}" total_bytes="${String(output.outputSizeBytes)}" truncated="false">`,
+    'Complete task output:',
+    escapeXml(output.preview),
+    '</output-preview>',
   ].join('\n');
 }
 

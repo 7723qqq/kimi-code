@@ -196,6 +196,7 @@ const SIGTERM_GRACE_MS = 5_000;
 const TASK_ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
 const SESSION_CLOSED_REASON = 'Session closed';
 const NOTIFICATION_FALLBACK_PREVIEW_BYTES = 3_000;
+const INLINE_OUTPUT_BYTES = 2_048;
 const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 const ACTIVE_BACKGROUND_TASK_INJECTION_VARIANT = 'background_task_status';
 const TASK_RESUME_TERMINATION_VARIANT = 'task_resume_termination';
@@ -1682,8 +1683,8 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     if (info.kind === 'question') {
       return this.getOutputSnapshot(info.taskId, QUESTION_ANSWER_INLINE_BYTES);
     }
-    const persisted = await this.getOutputSnapshot(info.taskId, 0);
-    if (persisted.fullOutputAvailable) return persisted;
+    const persisted = await this.getOutputSnapshot(info.taskId, INLINE_OUTPUT_BYTES);
+    if (persisted.fullOutputAvailable || persisted.preview.length > 0) return persisted;
     return this.getOutputSnapshot(info.taskId, NOTIFICATION_FALLBACK_PREVIEW_BYTES);
   }
 
@@ -1815,6 +1816,9 @@ function agentTaskNotificationChildren(
     }
     return blocks;
   }
+  if (output.preview.length > 0 && !output.truncated && output.previewBytes <= INLINE_OUTPUT_BYTES) {
+    return [renderInlineOutputBlock(output)];
+  }
   if (output.fullOutputAvailable && output.outputPath !== undefined) {
     return [renderOutputFileBlock(output.outputPath, output.outputSizeBytes)];
   }
@@ -1871,6 +1875,15 @@ function renderOutputFileBlock(outputPath: string, outputSizeBytes: number): str
     `<output-file path="${escapeXmlAttr(outputPath)}" bytes="${String(outputSizeBytes)}">`,
     `Read the output file to retrieve the result: ${escapeXml(outputPath)}`,
     '</output-file>',
+  ].join('\n');
+}
+
+function renderInlineOutputBlock(output: AgentTaskOutputSnapshot): string {
+  return [
+    `<output-preview bytes="${String(output.previewBytes)}" total_bytes="${String(output.outputSizeBytes)}" truncated="false">`,
+    'Complete task output:',
+    escapeXml(output.preview),
+    '</output-preview>',
   ].join('\n');
 }
 

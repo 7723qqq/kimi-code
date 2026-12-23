@@ -76,7 +76,7 @@ export class PowerShellTool implements IPowerShellTool {
     private readonly overrides: PowerShellToolOverrides = {},
     @IFlagService private readonly flags?: IFlagService,
   ) {
-    this.results = new ShellToolResults(this.tasks, () => this.allowBackground());
+    this.results = new ShellToolResults(this.tasks, () => this.allowBackground(), this.name);
   }
 
   private readonly results: ShellToolResults;

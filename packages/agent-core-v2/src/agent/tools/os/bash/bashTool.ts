@@ -77,6 +77,7 @@ interface BashExecutionState {
   builder?: ToolOutputAccumulator;
   detached: boolean;
   origin?: ToolExecutionOrigin;
+  taskId?: string;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -96,7 +97,7 @@ export class BashTool implements IBashTool {
     @IFlagService private readonly flags?: IFlagService,
     @IBashParserService private readonly bashParser?: IBashParserService,
   ) {
-    this.results = new ShellToolResults(this.tasks, () => this.allowBackground());
+    this.results = new ShellToolResults(this.tasks, () => this.allowBackground(), this.name);
   }
 
   private readonly results: ShellToolResults;
@@ -195,17 +196,30 @@ export class BashTool implements IBashTool {
             return;
           }
           const message = abortedToolOutput(this.name, reason);
+          const separateNotice = state.origin === 'shellCommand' ? undefined : message;
           if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
             abandon(builder.error(message));
             return;
           }
-          abandon({
-            ...builder.error(''),
-            spill: {
-              totalChars: builder.totalChars,
-              separateNotice: state.origin === 'shellCommand' ? undefined : message,
+          const deliver = (outputPath?: string): void => {
+            abandon({
+              ...builder.error(''),
+              spill: { totalChars: builder.totalChars, outputPath, separateNotice },
+            });
+          };
+          const taskId = state.taskId;
+          if (taskId === undefined || typeof this.tasks.getOutputSnapshot !== 'function') {
+            deliver();
+            return;
+          }
+          void this.tasks.getOutputSnapshot(taskId, 0).then(
+            (snapshot) => {
+              deliver(snapshot.fullOutputAvailable ? snapshot.outputPath : undefined);
             },
-          });
+            () => {
+              deliver();
+            },
+          );
         }, graceMs);
         state.timer.unref?.();
       },
@@ -389,6 +403,7 @@ export class BashTool implements IBashTool {
         },
       );
       foregroundTaskId = startsInBackground ? undefined : taskId;
+      if (stopState !== undefined) stopState.taskId = taskId;
     } catch (error) {
       collectForegroundOutput = false;
       await killSpawnedProcess(proc);

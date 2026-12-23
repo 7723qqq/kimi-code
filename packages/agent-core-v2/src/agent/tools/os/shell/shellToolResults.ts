@@ -1,10 +1,10 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
-import { userCancellationReason } from '#/_base/utils/abort';
+import { abortedToolOutput, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentTaskService } from '#/agent/task/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { type ToolOutputAccumulatorResult, ToolOutputAccumulator } from '#/tool/output-accumulator';
-import { outputNextStep, outputSizeLine } from '#/tool/outputPointer';
+import { outputSizeLine } from '#/tool/outputPointer';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   type ExecutableToolResult,
@@ -79,6 +79,7 @@ export class ShellToolResults {
   constructor(
     private readonly tasks: IAgentTaskService,
     private readonly allowBackground: () => boolean,
+    private readonly toolName: string,
   ) {}
 
   validateRunRequest(
@@ -124,10 +125,22 @@ export class ShellToolResults {
         brief: `Killed by timeout (${timeoutLabel})`,
       });
     } else if (stopReason === userCancellationReason().message && !externalStop) {
-      result =
-        origin === 'shellCommand' && builder.totalChars > DEFAULT_TOOL_RESULT_MAX_CHARS
-          ? builder.error('')
-          : builder.error(BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
+      if (builder.totalChars > DEFAULT_TOOL_RESULT_MAX_CHARS) {
+        const base = builder.error('');
+        result =
+          origin === 'shellCommand'
+            ? base
+            : {
+                ...base,
+                spill: {
+                  ...base.spill,
+                  totalChars: builder.totalChars,
+                  separateNotice: abortedToolOutput(this.toolName, userCancellationReason()),
+                },
+              };
+      } else {
+        result = builder.error(BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
+      }
     } else if (externalStop && stopReason !== userCancellationReason().message) {
       result = { isError: true, output: stopReason };
     } else if (stopReason !== undefined) {
@@ -172,10 +185,7 @@ export class ShellToolResults {
       return result;
     }
 
-    const taskOutputHint = this.allowBackground()
-      ? `\n${outputNextStep('task-output', taskId)}`
-      : '';
-    const taskInfo = `task_id: ${taskId}\n${outputSizeLine('bytes', output.outputSizeBytes)}${taskOutputHint}`;
+    const taskInfo = `task_id: ${taskId}\n${outputSizeLine('bytes', output.outputSizeBytes)}`;
     const existingSuffix = result.spill?.suffix;
     return {
       ...result,
