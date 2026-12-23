@@ -94,6 +94,18 @@ export {
   type StartTestProcessOptions,
 } from '#/fixtures/process';
 export {
+  childProcessTree,
+  describeProcess,
+  listProcesses,
+  processesLeftBehind,
+  processTree,
+  stopLeftoverProcesses,
+  stopProcesses,
+  trackProcesses,
+  type LeftoverOptions,
+  type ProcessEntry,
+} from '#/fixtures/process-tree';
+export {
   describeDifferences,
   expectGolden,
   expectTextGolden,

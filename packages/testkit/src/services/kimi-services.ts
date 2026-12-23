@@ -52,6 +52,19 @@ export interface ServiceHold {
   release(): void;
 }
 
+export type HoldOutcome = 'released' | 'abandoned';
+
+export interface HeldRequest {
+  readonly request: ServiceRequest;
+  readonly outcome?: HoldOutcome;
+}
+
+export interface ServiceHoldAll {
+  readonly endpoint: HoldableEndpoint;
+  held(): readonly HeldRequest[];
+  release(): void;
+}
+
 export interface KimiServicesOptions {
   readonly accessToken?: string;
 }
@@ -65,6 +78,7 @@ export interface KimiServices {
   resourceConfig(name: string, config: unknown): void;
   uploadMethod(method: string): void;
   holdNext(endpoint: HoldableEndpoint): ServiceHold;
+  holdAll(endpoint: HoldableEndpoint): ServiceHoldAll;
   feedback(): readonly FeedbackRecord[];
   requests(endpoint?: KimiEndpoint): readonly ServiceRequest[];
   problems(): readonly string[];
@@ -95,6 +109,12 @@ interface HoldState {
   readonly releaseListeners: Array<() => void>;
 }
 
+interface StandingHold {
+  readonly endpoint: HoldableEndpoint;
+  readonly held: Array<{ readonly request: ServiceRequest; readonly state: HoldState }>;
+  released: boolean;
+}
+
 interface MutableUpload {
   readonly id: number;
   readonly feedbackId: number;
@@ -118,6 +138,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly titles: TitleReply[] = [];
   private readonly resourceConfigs = new Map<string, unknown>();
   private readonly holds: HoldState[] = [];
+  private readonly standingHolds: StandingHold[] = [];
   private readonly feedbacks: MutableFeedback[] = [];
   private readonly uploads: MutableUpload[] = [];
   private nextUploadMethod = 'PUT';
@@ -152,6 +173,9 @@ class KimiServicesImpl implements KimiServices {
   }
 
   holdNext(endpoint: HoldableEndpoint): ServiceHold {
+    if (this.activeStandingHold(endpoint) !== undefined) {
+      throw new TestkitError(`holdNext('${endpoint}') would hold a request that holdAll('${endpoint}') already holds; release that hold first`);
+    }
     const state: HoldState = { endpoint, released: false, abandoned: false, reachedListeners: [], releaseListeners: [] };
     this.holds.push(state);
     return {
@@ -164,6 +188,19 @@ class KimiServicesImpl implements KimiServices {
           ? new Promise<ServiceRequest>((resolve) => state.reachedListeners.push(resolve))
           : Promise.resolve(state.request),
       release: () => release(state),
+    };
+  }
+
+  holdAll(endpoint: HoldableEndpoint): ServiceHoldAll {
+    if (this.activeStandingHold(endpoint) !== undefined || this.holds.some((state) => state.endpoint === endpoint && state.request === undefined)) {
+      throw new TestkitError(`holdAll('${endpoint}') would overlap a hold the test already placed on that endpoint; release it or let it be reached first`);
+    }
+    const standing: StandingHold = { endpoint, held: [], released: false };
+    this.standingHolds.push(standing);
+    return {
+      endpoint,
+      held: () => standing.held.map(({ request, state }) => ({ request, outcome: outcomeOf(state) })),
+      release: () => releaseStanding(standing),
     };
   }
 
@@ -198,13 +235,14 @@ class KimiServicesImpl implements KimiServices {
 
   async close(): Promise<void> {
     for (const state of this.holds) release(state);
+    for (const standing of this.standingHolds) releaseStanding(standing);
     await this.endpoint?.close();
   }
 
   private async handle(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
     const path = incoming.path.split('?')[0] ?? incoming.path;
     const request = this.record(incoming, path);
-    const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.request === undefined);
+    const hold = this.holds.find((state) => state.endpoint === request.endpoint && state.request === undefined) ?? this.standingState(request);
     const answer = this.answer(request, path);
     if (hold !== undefined) {
       hold.request = request;
@@ -213,6 +251,18 @@ class KimiServicesImpl implements KimiServices {
       if (sink.gone) return;
     }
     answer(sink);
+  }
+
+  private activeStandingHold(endpoint: KimiEndpoint): StandingHold | undefined {
+    return this.standingHolds.find((state) => state.endpoint === endpoint && !state.released);
+  }
+
+  private standingState(request: ServiceRequest): HoldState | undefined {
+    const standing = this.activeStandingHold(request.endpoint);
+    if (standing === undefined) return undefined;
+    const state: HoldState = { endpoint: standing.endpoint, released: false, abandoned: false, reachedListeners: [], releaseListeners: [] };
+    standing.held.push({ request, state });
+    return state;
   }
 
   private answer(request: ServiceRequest, path: string): (sink: PlaybackSink) => void {
@@ -403,4 +453,15 @@ function respond(sink: PlaybackSink, status: number, body: unknown): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function outcomeOf(state: HoldState): HoldOutcome | undefined {
+  if (state.abandoned) return 'abandoned';
+  if (state.released) return 'released';
+  return undefined;
+}
+
+function releaseStanding(standing: StandingHold): void {
+  standing.released = true;
+  for (const { state } of standing.held) release(state);
 }
