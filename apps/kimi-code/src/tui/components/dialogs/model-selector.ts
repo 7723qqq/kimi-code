@@ -8,7 +8,6 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  wrapTextWithAnsi,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -16,7 +15,12 @@ import {
 
 import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '#/constant/app';
 import { t } from '#/i18n';
-import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
+import {
+  DockSection,
+  warningLines,
+  type DockLayout,
+  type DockPart,
+} from '#/tui/components/chrome/dock-section';
 import { getCurrentMark, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import {
@@ -488,13 +492,9 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
         this.opts.title ?? ` ${t('tui.dialogs.modelSelector.title')}`,
       ) + titleSuffix,
       currentTheme.fg('textMuted', ' ' + hintParts.join(' · ')),
+      ...warningLines(this.opts.warning, width),
+      '',
     ];
-    if (this.opts.warning !== undefined) {
-      for (const line of wrapTextWithAnsi(this.opts.warning, Math.max(1, width - 1))) {
-        lines.push(currentTheme.fg('warning', ` ${line}`));
-      }
-    }
-    lines.push('');
     if (extraBelowHeader !== undefined) {
       lines.push(...extraBelowHeader);
     }

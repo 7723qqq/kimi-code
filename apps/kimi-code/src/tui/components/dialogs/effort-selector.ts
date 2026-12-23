@@ -4,14 +4,14 @@ import {
   Key,
   matchesKey,
   visibleWidth,
-  wrapTextWithAnsi,
-  type Focusable,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { t } from '#/i18n';
+import { warningLines } from '#/tui/components/chrome/dock-section';
 import { currentTheme } from '#/tui/theme';
 import {
   DialogMouse,
@@ -21,6 +21,17 @@ import {
   type ListRowRegion,
 } from '#/tui/utils/mouse';
 
+import {
+  blankRow,
+  ElementDialog,
+  fadeUnlessFocused,
+  indented,
+  ruledFrame,
+  showText,
+  singleLine,
+  span,
+  wrappedText,
+} from './dialog-elements';
 import { effortLabel } from './model-selector';
 
 export interface EffortSelectorOptions {
@@ -34,8 +45,20 @@ export interface EffortSelectorOptions {
   readonly descriptions?: Readonly<Record<string, string>>;
 }
 
-export class EffortSelectorComponent extends Container implements Focusable {
-  focused = false;
+interface Segment {
+  readonly whole: Span;
+  readonly open: Span;
+  readonly close: Span;
+}
+
+interface EffortElements {
+  readonly root: Box;
+  readonly row: TextBlock;
+  readonly segments: readonly Segment[];
+  readonly description: TextBlock | undefined;
+}
+
+export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   private readonly opts: EffortSelectorOptions;
   private activeIndex: number;
   /** Columns each segment occupied in the last render, for pointer hits. */
@@ -49,7 +72,7 @@ export class EffortSelectorComponent extends Container implements Focusable {
     this.activeIndex = Math.max(idx, 0);
   }
 
-  handleInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -72,8 +95,10 @@ export class EffortSelectorComponent extends Container implements Focusable {
     }
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    return mouseDispatch(this, event, this.mouseEvent(event));
+  handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    const result = mouseDispatch(this, event, this.mouseEvent(event));
+    this.updateElements();
+    return result;
   }
 
   private mouseEvent(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -112,29 +137,14 @@ export class EffortSelectorComponent extends Container implements Focusable {
     });
   }
 
-  override render(width: number): string[] {
-    const hintParts = [
-      t('tui.dialogs.effortSelector.hintSwitch'),
-      t('tui.dialogs.effortSelector.hintSelect'),
-    ];
-    if (this.opts.onSessionOnlySelect !== undefined)
-      hintParts.push(t('tui.dialogs.effortSelector.hintSessionOnly'));
-    hintParts.push(t('tui.dialogs.effortSelector.hintCancel'));
-
+  render(width: number): string[] {
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
-      currentTheme.boldFg(
-        'primary',
-        ` ${this.opts.title ?? t('tui.dialogs.effortSelector.title')}`,
-      ),
-      currentTheme.fg('textMuted', ` ${hintParts.join(' · ')}`),
+      currentTheme.boldFg('primary', ` ${this.title()}`),
+      currentTheme.fg('textMuted', ` ${this.hint()}`),
+      ...warningLines(this.opts.warning, width),
+      '',
     ];
-    if (this.opts.warning !== undefined) {
-      for (const line of wrapTextWithAnsi(this.opts.warning, Math.max(1, width - 1))) {
-        lines.push(currentTheme.fg('warning', ` ${line}`));
-      }
-    }
-    lines.push('');
 
     const segments = this.opts.efforts.map((effort, index) => {
       const label = effortLabel(effort);
@@ -157,19 +167,88 @@ export class EffortSelectorComponent extends Container implements Focusable {
       column += segmentWidth + 2;
     }
     lines.push(`  ${segments.join('  ')}`);
-    if (this.opts.descriptions !== undefined && Object.keys(this.opts.descriptions).length > 0) {
-      const description = this.opts.descriptions[this.opts.efforts[this.activeIndex]!];
-      // The row is reserved even without a description so the dialog height
-      // does not jump as the pointer crosses segments.
-      lines.push(
-        description !== undefined && description.length > 0
-          ? currentTheme.fg('textMuted', ` ${description}`)
-          : '',
-      );
+    if (this.hasDescriptions()) {
+      const description = this.description();
+      lines.push(description.length > 0 ? currentTheme.fg('textMuted', ` ${description}`) : '');
     }
 
     lines.push('');
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return finishDialogLines(lines, width, this.focused);
   }
+
+  private title(): string {
+    return this.opts.title ?? t('tui.dialogs.effortSelector.title');
+  }
+
+  private hint(): string {
+    const hintParts = [
+      t('tui.dialogs.effortSelector.hintSwitch'),
+      t('tui.dialogs.effortSelector.hintSelect'),
+    ];
+    if (this.opts.onSessionOnlySelect !== undefined)
+      hintParts.push(t('tui.dialogs.effortSelector.hintSessionOnly'));
+    hintParts.push(t('tui.dialogs.effortSelector.hintCancel'));
+    return hintParts.join(' · ');
+  }
+
+  private hasDescriptions(): boolean {
+    return this.opts.descriptions !== undefined && Object.keys(this.opts.descriptions).length > 0;
+  }
+
+  private description(): string {
+    return this.opts.descriptions?.[this.opts.efforts[this.activeIndex]!] ?? '';
+  }
+
+  protected createElements(): EffortElements {
+    const segments = this.opts.efforts.map((effort) => {
+      const open = span('', { userSelect: 'none' });
+      const close = span('', { userSelect: 'none' });
+      const whole = new Span();
+      whole.append(open, effortLabel(effort), close);
+      return { whole, open, close };
+    });
+    const row = singleLine('');
+    segments.forEach((segment, index) => {
+      if (index > 0) row.append('  ');
+      row.append(segment.whole);
+    });
+    const description = this.hasDescriptions()
+      ? singleLine('', { color: themeColor('textMuted'), height: 1 })
+      : undefined;
+    const root = ruledFrame();
+    root.append(
+      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),
+      ...wrappedText(1, this.opts.warning ?? '', 'warning'),
+      blankRow(),
+      indented(2, row),
+      ...(description === undefined ? [] : [indented(1, description)]),
+      blankRow(),
+    );
+    return { root, row, segments, description };
+  }
+
+  protected syncElements(elements: EffortElements): void {
+    elements.segments.forEach((segment, index) => {
+      const active = index === this.activeIndex;
+      showText(segment.open, active ? '[ ' : '  ');
+      showText(segment.close, active ? ' ]' : '  ');
+      Object.assign(segment.whole.style, { color: themeColor(active ? 'primary' : 'text'), bold: active });
+    });
+    if (elements.description !== undefined) showText(elements.description, this.description());
+    fadeUnlessFocused(elements.root, this.focused);
+  }
+}
+
+function laidOutRow({ root, row }: EffortElements): number {
+  return row.getBoundingClientRect().y - root.getBoundingClientRect().y;
+}
+
+function laidOutRegions({ root, segments }: EffortElements): MouseColRegion[] {
+  const left = root.getBoundingClientRect().x;
+  return segments.map(({ whole }, index) => {
+    const rect = whole.getBoundingClientRect();
+    return { start: rect.x - left, end: rect.x + rect.width - left, index };
+  });
 }

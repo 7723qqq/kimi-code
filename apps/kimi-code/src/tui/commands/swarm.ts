@@ -1,4 +1,5 @@
 import type { PermissionMode } from '@moonshot-ai/kimi-code-sdk';
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 
@@ -11,6 +12,7 @@ import {
   type SwarmModeMarkerState,
 } from '../components/messages/swarm-markers';
 import { getLlmNotSetMessage, getNoActiveSessionMessage } from '../constant/kimi-tui';
+import { DOCK_APPROVAL_ROWS } from '../constant/rendering';
 import { formatErrorMessage } from '../utils/event-payload';
 import { permissionModeDescription, permissionModeDisplayName } from '../utils/permission-mode';
 import { nextTranscriptId } from '../utils/transcript-id';
@@ -69,6 +71,7 @@ function showSwarmStartPermissionPrompt(
         void onSelect(choice);
       },
       onCancel: cancelStart,
+      layout: host.state.ui instanceof TuiDomScreen ? { maxBodyRows: DOCK_APPROVAL_ROWS } : undefined,
     }),
   );
 }

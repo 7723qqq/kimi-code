@@ -13,6 +13,7 @@
 import {
   ScrollView,
   VStack,
+  wrapTextWithAnsi,
   type Component,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
@@ -396,4 +397,19 @@ function padded(component: Component): GutterContainer {
       : new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   gutter.addChild(component);
   return gutter;
+}
+export function finishDialogLines(
+  lines: readonly string[],
+  width: number,
+  focused: boolean,
+): string[] {
+  const rendered = lines.map((line) => truncateToWidth(line, width));
+  return focused ? rendered : rendered.map((line) => currentTheme.fade(line));
+}
+
+export function warningLines(warning: string | undefined, width: number): string[] {
+  if (warning === undefined) return [];
+  return wrapTextWithAnsi(warning, Math.max(1, width - 1)).map((line) =>
+    currentTheme.fg('warning', ` ${line}`),
+  );
 }

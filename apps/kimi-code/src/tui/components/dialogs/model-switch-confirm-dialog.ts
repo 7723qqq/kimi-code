@@ -13,10 +13,14 @@
  */
 
 import { t } from '#/i18n';
-import { currentTheme } from '#/tui/theme';
 import type { ModelSwitchAction } from '#/utils/model-switch-confirm-config';
 
-import { AlignedChoiceDialogComponent, type AlignedChoiceItem } from './aligned-choice-dialog';
+import {
+  AlignedChoiceDialogComponent,
+  noteLines,
+  type AlignedChoiceHeader,
+  type AlignedChoiceItem,
+} from './aligned-choice-dialog';
 
 /**
  * Labels resolve at call time rather than at module load: a `t()` captured in a
@@ -69,19 +73,11 @@ export class ModelSwitchConfirmDialogComponent extends AlignedChoiceDialogCompon
     this.opts = opts;
   }
 
-  protected renderHeaderLines(): string[] {
-    const modelSuffix = `${this.opts.fromModel} → ${this.opts.toModel}`;
-    const lines: string[] = [
-      currentTheme.boldFg('primary', ` ${t('tui.dialogs.modelSwitchConfirm.title')}`) +
-        currentTheme.fg('textMuted', `  ${modelSuffix}`),
-      currentTheme.fg('textMuted', ` ${t('tui.dialogs.modelSwitchConfirm.keyboardHint')}`),
-      '',
-    ];
-    if (this.opts.hint !== undefined) {
-      for (const hintLine of this.opts.hint.split(/\r\n|\r|\n/)) {
-        lines.push(currentTheme.fg('text', ` ${hintLine}`));
-      }
-    }
-    return lines;
+  protected header(): AlignedChoiceHeader {
+    return {
+      title: t('tui.dialogs.modelSwitchConfirm.title'),
+      titleNote: `${this.opts.fromModel} → ${this.opts.toModel}`,
+      notes: noteLines(this.opts.hint, 'text'),
+    };
   }
 }

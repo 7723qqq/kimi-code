@@ -1,3 +1,25 @@
+import type { TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
+
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  indentedLine,
+  rowRegions,
+  ruledFrame,
+  showChoice,
+  showSpinner,
+  showText,
+  singleLine,
+  span,
+  spinnerLine,
+  type ChoiceLine,
+  type SpinnerLine,
+} from '#/tui/components/dialogs/dialog-elements';
+import { type ColorToken } from '#/tui/theme';
+import { handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
 import {
   resolveMigrationScope,
   runMigration as realRunMigration,
@@ -86,8 +108,27 @@ interface StepDef {
   readonly options: ReadonlyArray<{ readonly label: string; readonly value: AnyChoice }>;
 }
 
-export class MigrationScreenComponent extends Container implements Focusable {
-  focused = false;
+type ScreenRow = { readonly text: string; readonly tone: ColorToken; readonly bold?: boolean } | undefined;
+
+interface AskElements {
+  readonly kind: 'ask';
+  readonly options: readonly ChoiceLine[];
+}
+
+interface ProgressElements {
+  readonly kind: 'progress';
+  readonly counterRows: Box;
+  readonly counter: SpinnerLine;
+  readonly marks: ReadonlyMap<string, Span>;
+}
+
+interface ScreenElements {
+  readonly root: Box;
+  phase: Phase | undefined;
+  body: AskElements | ProgressElements | undefined;
+}
+
+export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   private readonly opts: MigrationScreenOptions;
   private phase: Phase = 'ask1';
   private selectedIndex = 0;
@@ -105,6 +146,7 @@ export class MigrationScreenComponent extends Container implements Focusable {
   private report: MigrationReport | undefined;
   private migrationFailed = false;
   private migrationFailureReason: string | undefined;
+  private readonly shownAt = Date.now();
 
   constructor(opts: MigrationScreenOptions) {
     super();
@@ -122,6 +164,7 @@ export class MigrationScreenComponent extends Container implements Focusable {
     this.report = report;
     this.phase = 'result';
     this.stopSpinner();
+    this.rebuildElements();
   }
 
   /** Host calls this if runMigration threw. */
@@ -130,11 +173,13 @@ export class MigrationScreenComponent extends Container implements Focusable {
     this.migrationFailureReason = formatMigrationFailureReason(error);
     this.phase = 'result';
     this.stopSpinner();
+    this.rebuildElements();
   }
 
   /** Host calls this when migration starts. */
   enterProgress(): void {
     this.phase = 'progress';
+    this.updateElements();
   }
 
   /** Host wires this to runMigration's onProgress (step-level messages). */
@@ -142,12 +187,14 @@ export class MigrationScreenComponent extends Container implements Focusable {
     // msg is like 'config done', 'mcp done', 'sessions done'
     const key = msg.replace(/ done$/, '');
     if (this.stepStatus.has(key)) this.stepStatus.set(key, 'done');
+    this.updateElements();
   }
 
   /** Host wires this to runMigration's onSessionProgress. */
   reportSessionProgress(done: number, total: number): void {
     this.progressDone = done;
     this.progressTotal = total;
+    this.updateElements();
   }
 
   // The braille spinner advances on its own timer so the progress screen stays
@@ -159,6 +206,7 @@ export class MigrationScreenComponent extends Container implements Focusable {
     const clock = this.opts.clock ?? SYSTEM_RENDER_CLOCK;
     this.spinnerTimer = clock.setInterval(() => {
       this.spinnerFrame = (this.spinnerFrame + 1) % SPINNER_FRAMES.length;
+      this.updateElements();
       this.opts.requestRender?.();
     }, SPINNER_INTERVAL_MS);
     // A decorative timer must never keep the process alive on its own.
@@ -186,7 +234,34 @@ export class MigrationScreenComponent extends Container implements Focusable {
     this.showResult(report);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const body = this.elements?.body;
+    if (this.elements?.root.isConnected !== true || body?.kind !== 'ask') return undefined;
+    if (event.type === 'drag' || event.type === 'release') return undefined;
+    const result = handleSelectableListMouse({
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: rowRegions(
+        body.options.map((option) => option.line),
+        this.elements.root,
+        0,
+      ),
+      select: (index) => {
+        const changed = this.selectedIndex !== index;
+        this.selectedIndex = index;
+        return changed;
+      },
+      activate: (index) => {
+        const chosen = this.currentStep().options[index];
+        if (chosen !== undefined) this.advance(chosen.value);
+      },
+    });
+    this.updateElements();
+    return result;
+  }
+
+  protected applyInput(data: string): void {
     if (this.phase === 'ask1' || this.phase === 'ask2') {
       this.handleAskInput(data);
       return;
@@ -281,7 +356,7 @@ export class MigrationScreenComponent extends Container implements Focusable {
     );
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     if (this.phase === 'ask1' || this.phase === 'ask2') {
       return this.renderAsk(width);
     }
@@ -291,42 +366,49 @@ export class MigrationScreenComponent extends Container implements Focusable {
 
   private renderResult(width: number): string[] {
     const colors = this.opts.colors ?? currentTheme.palette;
-    const lines: string[] = [chalk.hex(colors.primary)('─'.repeat(width))];
+    const rule = chalk.hex(colors.primary)('─'.repeat(width));
+    return [rule, ...this.resultRows().map((row) => paintRow(row, colors)), rule].map((l) =>
+      truncateToWidth(l, width),
+    );
+  }
+
+  private resultRows(): ScreenRow[] {
     if (this.migrationFailed) {
-      lines.push(chalk.hex(colors.error).bold(t('tui.migration.failed')));
-      if (this.migrationFailureReason !== undefined) {
-        lines.push('');
-        lines.push(
-          chalk.hex(colors.text)(
-            t('tui.migration.reason', { reason: this.migrationFailureReason }),
-          ),
-        );
-      }
-      lines.push('');
-      lines.push(chalk.hex(colors.text)(t('tui.migration.retryHint')));
-      lines.push('');
-      lines.push(chalk.hex(colors.textMuted)(t('tui.migration.continueHint')));
-      lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
-      return lines.map((l) => truncateToWidth(l, width));
+      return [
+        { text: t('tui.migration.failed'), tone: 'error', bold: true },
+        ...(this.migrationFailureReason === undefined
+          ? []
+          : [
+              undefined,
+              {
+                text: t('tui.migration.reason', { reason: this.migrationFailureReason }),
+                tone: 'text',
+              } as const,
+            ]),
+        undefined,
+        { text: t('tui.migration.retryHint'), tone: 'text' },
+        undefined,
+        { text: t('tui.migration.continueHint'), tone: 'textMuted' },
+      ];
     }
     const r = this.report;
-    lines.push(chalk.hex(colors.primary).bold(t('tui.migration.complete')));
-    lines.push('');
+    const lines: ScreenRow[] = [
+      { text: t('tui.migration.complete'), tone: 'primary', bold: true },
+      undefined,
+    ];
     if (r !== undefined) {
       const sum = r.summary;
       if (sum.sessions.sessionsMigrated > 0) {
-        lines.push(
-          chalk.hex(colors.success)(
-            t('tui.migration.sessionsMigrated', { count: String(sum.sessions.sessionsMigrated) }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.sessionsMigrated', { count: String(sum.sessions.sessionsMigrated) }),
+          tone: 'success',
+        });
       }
       if (sum.plans.copied > 0) {
-        lines.push(
-          chalk.hex(colors.success)(
-            t('tui.migration.plansMigrated', { count: String(sum.plans.copied) }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.plansMigrated', { count: String(sum.plans.copied) }),
+          tone: 'success',
+        });
       }
       // Only claim a data class was migrated when the summary says it was —
       // a skipped/failed step (e.g. malformed config.toml) must not show ✓.
@@ -337,58 +419,53 @@ export class MigrationScreenComponent extends Container implements Focusable {
       if (sum.userHistory.copied > 0) migratedKinds.push(t('tui.migration.stepLabelReplHistory'));
       if (sum.skills.copied > 0) migratedKinds.push('skills');
       if (migratedKinds.length > 0) {
-        lines.push(
-          chalk.hex(colors.success)(
-            t('tui.migration.kindsMigrated', { kinds: migratedKinds.join(' · ') }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.kindsMigrated', { kinds: migratedKinds.join(' · ') }),
+          tone: 'success',
+        });
       }
       if (
         sum.sessions.sessionsMigrated === 0 &&
         sum.plans.copied === 0 &&
         migratedKinds.length === 0
       ) {
-        lines.push(chalk.hex(colors.textMuted)(t('tui.migration.skipped')));
+        lines.push({ text: t('tui.migration.skipped'), tone: 'textMuted' });
       }
       if (r.notices.detectedPlugins.length > 0) {
-        lines.push(
-          chalk.hex(colors.warning)(
-            t('tui.migration.pluginsNotSupported', {
-              count: String(r.notices.detectedPlugins.length),
-            }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.pluginsNotSupported', {
+            count: String(r.notices.detectedPlugins.length),
+          }),
+          tone: 'warning',
+        });
       }
       if (r.notices.plansCopied !== null) {
         const { count, directory } = r.notices.plansCopied;
-        lines.push(
-          chalk.hex(colors.textMuted)(
-            t(count === 1 ? 'tui.migration.plansCopied_one' : 'tui.migration.plansCopied_other', {
-              count: String(count),
-              path: directory,
-            }),
-          ),
-        );
+        lines.push({
+          text: t(count === 1 ? 'tui.migration.plansCopied_one' : 'tui.migration.plansCopied_other', {
+            count: String(count),
+            path: directory,
+          }),
+          tone: 'textMuted',
+        });
       }
       if (sum.config.droppedHooks > 0) {
-        lines.push(
-          chalk.hex(colors.warning)(
-            t('tui.migration.hooksDropped', { count: String(sum.config.droppedHooks) }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.hooksDropped', { count: String(sum.config.droppedHooks) }),
+          tone: 'warning',
+        });
       }
       if (sum.config.configConflicts.length > 0) {
-        lines.push(
-          chalk.hex(colors.warning)(
-            t('tui.migration.configConflicts', {
-              count: String(sum.config.configConflicts.length),
-              keys: sum.config.configConflicts.join(' · '),
-            }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.configConflicts', {
+            count: String(sum.config.configConflicts.length),
+            keys: sum.config.configConflicts.join(' · '),
+          }),
+          tone: 'warning',
+        });
       }
       if (sum.config.wroteSiblingDueToConflict) {
-        lines.push(chalk.hex(colors.warning)(t('tui.migration.configParseError')));
+        lines.push({ text: t('tui.migration.configParseError'), tone: 'warning' });
         const sc = sum.config.siblingContents;
         const items: string[] = [];
         if (sc.providers.length > 0) {
@@ -422,68 +499,61 @@ export class MigrationScreenComponent extends Container implements Focusable {
           );
         }
         if (items.length > 0) {
-          lines.push(
-            chalk.hex(colors.warning)(
-              t('tui.migration.contains', {
-                items: items.join(t('tui.migration.listSeparator')),
-              }),
-            ),
-          );
+          lines.push({
+            text: t('tui.migration.contains', {
+              items: items.join(t('tui.migration.listSeparator')),
+            }),
+            tone: 'warning',
+          });
         }
       }
       if (sum.config.wroteTuiSibling) {
-        lines.push(chalk.hex(colors.warning)(t('tui.migration.tuiConflict')));
+        lines.push({ text: t('tui.migration.tuiConflict'), tone: 'warning' });
       }
       if (sum.mcp.wroteSiblingDueToConflict) {
-        lines.push(chalk.hex(colors.warning)(t('tui.migration.mcpUnreadable')));
+        lines.push({ text: t('tui.migration.mcpUnreadable'), tone: 'warning' });
       }
       if (r.notices.mcpOauthServersRequiringReauth.length > 0) {
-        lines.push(
-          chalk.hex(colors.warning)(
-            t('tui.migration.mcpNeedsAuth', {
-              count: String(r.notices.mcpOauthServersRequiringReauth.length),
-            }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.mcpNeedsAuth', {
+            count: String(r.notices.mcpOauthServersRequiringReauth.length),
+          }),
+          tone: 'warning',
+        });
       }
       if (sum.sessions.sessionsFailed.length > 0) {
-        lines.push(
-          chalk.hex(colors.warning)(
-            t('tui.migration.sessionsFailed', {
-              count: String(sum.sessions.sessionsFailed.length),
-            }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.sessionsFailed', {
+            count: String(sum.sessions.sessionsFailed.length),
+          }),
+          tone: 'warning',
+        });
       }
       if (sum.sessions.sessionsConflicts.length > 0) {
-        lines.push(
-          chalk.hex(colors.warning)(
-            t('tui.migration.sessionsSkipped', {
-              count: String(sum.sessions.sessionsConflicts.length),
-            }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.sessionsSkipped', {
+            count: String(sum.sessions.sessionsConflicts.length),
+          }),
+          tone: 'warning',
+        });
       }
       // Empty / user-cleared sessions carry no conversation — neutral info,
       // not a failure, so it is shown muted rather than as a ⚠ warning.
       if (sum.sessions.sessionsSkippedEmpty > 0) {
-        lines.push(
-          chalk.hex(colors.textMuted)(
-            t('tui.migration.emptySessionsSkipped', {
-              count: String(sum.sessions.sessionsSkippedEmpty),
-            }),
-          ),
-        );
+        lines.push({
+          text: t('tui.migration.emptySessionsSkipped', {
+            count: String(sum.sessions.sessionsSkippedEmpty),
+          }),
+          tone: 'textMuted',
+        });
       }
-      lines.push('');
-      lines.push(
-        chalk.hex(colors.textMuted)(t('tui.migration.oldDataKept', { path: this.opts.sourceHome })),
-      );
+      lines.push(undefined, {
+        text: t('tui.migration.oldDataKept', { path: this.opts.sourceHome }),
+        tone: 'textMuted',
+      });
     }
-    lines.push('');
-    lines.push(chalk.hex(colors.textMuted)(t('tui.migration.continueHint')));
-    lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
-    return lines.map((l) => truncateToWidth(l, width));
+    lines.push(undefined, { text: t('tui.migration.continueHint'), tone: 'textMuted' });
+    return lines;
   }
 
   private renderProgress(width: number): string[] {
@@ -542,16 +612,105 @@ export class MigrationScreenComponent extends Container implements Focusable {
       );
     }
     lines.push('');
-    lines.push(
-      chalk.hex(colors.textMuted)(
-        t('tui.migration.navHintAsk', {
-          action: this.opts.skipDecisionStep === true ? 'cancel' : 'later',
-        }),
-      ),
-    );
+    lines.push(chalk.hex(colors.textMuted)(` ${this.askHint()}`));
     lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
     return lines.map((l) => truncateToWidth(l, width));
   }
+
+  private askHint(): string {
+    return `↑/↓ move · ⏎ select · esc ${this.opts.skipDecisionStep === true ? 'cancel' : 'later'}`;
+  }
+
+  protected createElements(): ScreenElements {
+    return { root: ruledFrame(), phase: undefined, body: undefined };
+  }
+
+  private rebuildElements(): void {
+    if (this.elements !== undefined) this.elements.phase = undefined;
+    this.updateElements();
+  }
+
+  protected syncElements(elements: ScreenElements): void {
+    if (elements.phase !== this.phase) {
+      elements.phase = this.phase;
+      elements.body = this.buildPhase(elements.root);
+    }
+    const body = elements.body;
+    if (body?.kind === 'ask') {
+      body.options.forEach(({ pointer, label }, index) => {
+        showChoice(pointer, label, index === this.selectedIndex);
+      });
+    } else if (body?.kind === 'progress') {
+      body.counterRows.hidden = this.progressTotal <= 0;
+      showSpinner(
+        body.counter,
+        SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0],
+        `Translating sessions…  ${this.progressDone} / ${this.progressTotal}`,
+      );
+      for (const [key, mark] of body.marks) {
+        const done = this.stepStatus.get(key) === 'done';
+        showText(mark, done ? '✓ ' : '◐ ');
+        mark.style.color = themeColor(done ? 'success' : 'textDim');
+      }
+    }
+  }
+
+  private buildPhase(root: Box): AskElements | ProgressElements | undefined {
+    if (this.phase === 'ask1' || this.phase === 'ask2') {
+      const step = this.currentStep();
+      const options = step.options.map((option) => choiceLine(option.label));
+      root.replaceChildren(
+        titleRow('Migrate from kimi-cli', 'primary'),
+        blankRow(),
+        ...(this.phase === 'ask1'
+          ? [
+              indented(1, singleLine('Found an existing kimi-cli installation:', { color: themeColor('text') })),
+              indented(3, singleLine(summarizePlan(this.opts.plan), { color: themeColor('textMuted') })),
+              blankRow(),
+            ]
+          : []),
+        indented(1, singleLine(step.title, { color: themeColor('text') })),
+        blankRow(),
+        ...options.map((option) => option.line),
+        blankRow(),
+        indented(1, singleLine(this.askHint(), { color: themeColor('textMuted') })),
+      );
+      return { kind: 'ask', options };
+    }
+    if (this.phase === 'progress') {
+      const counter = spinnerLine();
+      const counterRows = new Box();
+      counterRows.append(counter.line, blankRow());
+      const marks = new Map<string, Span>();
+      const steps = STEP_LABELS.map(([key, label]) => {
+        const mark = span('', { userSelect: 'none' });
+        marks.set(key, mark);
+        const line = singleLine('');
+        line.append(mark, span(label, { color: themeColor('text') }));
+        return indented(2, line);
+      });
+      root.replaceChildren(titleRow('Migrating from kimi-cli', 'primary'), blankRow(), counterRows, ...steps, blankRow());
+      return { kind: 'progress', counterRows, counter, marks };
+    }
+    root.replaceChildren(
+      ...this.resultRows().map((row) =>
+        row === undefined
+          ? blankRow()
+          : indentedLine(row.text, { color: themeColor(row.tone), bold: row.bold === true }),
+      ),
+    );
+    return undefined;
+  }
+}
+
+function titleRow(text: string, tone: ColorToken): Box {
+  return indented(1, singleLine(text, { color: themeColor(tone), bold: true }));
+}
+
+function paintRow(row: ScreenRow, colors: ColorPalette): string {
+  if (row === undefined) return '';
+  const style = chalk.hex(colors[row.tone]);
+  return row.bold === true ? style.bold(row.text) : style(row.text);
 }
 
 function formatMigrationFailureReason(error: unknown): string | undefined {

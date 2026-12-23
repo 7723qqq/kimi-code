@@ -1,13 +1,12 @@
 import type { ExperimentalFeatureState } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
-  Container,
   Key,
   matchesKey,
   truncateToWidth,
-  type Focusable,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -22,6 +21,19 @@ import { centeredWindowByLines } from '#/tui/utils/paging';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { wrapText } from '#/tui/utils/wrap-text';
+
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  ruledFrame,
+  showChoice,
+  singleLine,
+  span,
+  wrapped,
+} from './dialog-elements';
+import { ElementButtons } from './element-button';
 
 const ELLIPSIS = '…';
 
@@ -44,13 +56,12 @@ export interface ExperimentsSelectorOptions {
   readonly terminalRows?: () => number;
 }
 
-export class ExperimentsSelectorComponent extends Container implements Focusable {
-  focused = false;
-
+export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly opts: ExperimentsSelectorOptions;
   private readonly list: SearchableList<ExperimentalFeatureState>;
   private readonly mouse: ListMouseRouter<ExperimentalFeatureState>;
   private readonly draft = new Map<ExperimentalFeatureState['id'], boolean>();
+  private readonly buttons = new ElementButtons();
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -70,15 +81,14 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     );
   }
 
-  handleInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) return;
       this.opts.onCancel();
       return;
     }
     if (matchesKey(data, Key.enter)) {
-      const changes = this.draftChanges();
-      if (changes.length > 0) this.opts.onApply(changes);
+      this.apply();
       return;
     }
     const decoded = printableChar(data);
@@ -99,7 +109,14 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
   }
 
   override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    return mouseDispatch(this, event, this.mouse.handleMouse(event));
+    const btnResult = this.buttons.handleMouse(event);
+    if (btnResult !== undefined) {
+      this.updateElements();
+      return btnResult;
+    }
+    const result = mouseDispatch(this, event, this.mouse.handleMouse(event));
+    this.updateElements();
+    return result;
   }
 
   override render(width: number): string[] {
@@ -193,6 +210,148 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
 
+  private apply(): void {
+    const changes = this.draftChanges();
+    if (changes.length > 0) this.opts.onApply(changes);
+  }
+
+  protected createElements(): LabElements {
+    const searchHint = span(`  ${t('tui.dialogs.modelSelector.searchHint')}`, {
+      color: themeColor('textMuted'),
+    });
+    const title = singleLine('');
+    title.append(
+      span(t('tui.dialogs.experimentsSelector.title'), {
+        color: themeColor('primary'),
+        bold: true,
+      }),
+      searchHint,
+    );
+    const query = span('', { color: themeColor('text') });
+    const search = singleLine('');
+    search.append(
+      span(t('tui.dialogs.modelSelector.searchLabel'), { color: themeColor('primary') }),
+      query,
+    );
+    const applyButton = singleLine(t('tui.dialogs.experimentsSelector.applyButton'), {
+      flexShrink: 0,
+      userSelect: 'none',
+    });
+    const applyRow = new Box();
+    Object.assign(applyRow.style, { flexDirection: 'row', paddingLeft: 1 });
+    const summary = span('', {});
+    const summaryLine = singleLine('');
+    summaryLine.append(span('  ', { userSelect: 'none' }), summary);
+    applyRow.append(applyButton, summaryLine);
+    const elements: LabElements = {
+      root: ruledFrame(),
+      searchHint,
+      hint: singleLine('', { color: themeColor('textMuted') }),
+      search,
+      query,
+      noMatches: singleLine(t('tui.dialogs.modelSelector.noMatches'), {
+        color: themeColor('textMuted'),
+      }),
+      rows: new Box(),
+      tally: singleLine('', { color: themeColor('textMuted') }),
+      applyButton,
+      summary,
+      items: [],
+      firstItem: 0,
+    };
+    elements.root.append(
+      indented(1, title),
+      indented(1, elements.hint),
+      blankRow(),
+      indented(1, search),
+      indented(3, elements.noMatches),
+      elements.rows,
+      blankRow(),
+      indented(1, elements.tally),
+      applyRow,
+    );
+    this.buttons.set('apply', applyButton, () => {
+      this.apply();
+    });
+    return elements;
+  }
+
+  protected syncElements(elements: LabElements): void {
+    const view = this.list.view();
+    const hintParts = [t('tui.dialogs.experimentsSelector.hintNavigate')];
+    if (view.page.pageCount > 1) hintParts.push(t('tui.dialogs.experimentsSelector.hintPage'));
+    hintParts.push(
+      t('tui.dialogs.experimentsSelector.hintSpace'),
+      t('tui.dialogs.experimentsSelector.hintEnter'),
+      t('tui.dialogs.experimentsSelector.hintCancel'),
+    );
+    if (view.query.length > 0) hintParts.push(t('tui.dialogs.experimentsSelector.hintBackspace'));
+    elements.hint.textContent = hintParts.join(' · ');
+    elements.searchHint.hidden = view.query.length > 0;
+    elements.search.hidden = view.query.length === 0;
+    elements.query.textContent = view.query;
+    elements.noMatches.hidden = view.items.length > 0;
+    const shown = view.items.slice(view.page.start, view.page.end);
+    if (
+      elements.items.length !== shown.length ||
+      elements.items.some((row, offset) => row.item !== shown[offset])
+    ) {
+      elements.items = shown.map((item) => this.itemRow(item));
+      elements.rows.replaceChildren(...elements.items.map((row) => row.element));
+    }
+    elements.firstItem = view.page.start;
+    elements.items.forEach((row, offset) => {
+      this.showItem(row, view.page.start + offset === view.selectedIndex);
+    });
+    const more = view.items.length - view.page.end;
+    elements.tally.hidden = view.query.length === 0 && more <= 0;
+    elements.tally.textContent =
+      view.query.length > 0
+        ? `${String(view.items.length)} / ${String(this.opts.features.length)}`
+        : t('tui.dialogs.experimentsSelector.more', { count: more });
+    const count = this.draftChanges().length;
+    Object.assign(elements.applyButton.style, {
+      color: themeColor(count === 0 ? 'textDim' : 'primary'),
+      bold: count > 0,
+    });
+    this.buttons.get('apply')!.disabled = count === 0;
+    elements.summary.textContent =
+      count === 0
+        ? t('tui.dialogs.experimentsSelector.noChanges')
+        : t(
+            count === 1
+              ? 'tui.dialogs.experimentsSelector.changeCount_one'
+              : 'tui.dialogs.experimentsSelector.changeCount_other',
+            { count },
+          );
+    elements.summary.style.color = themeColor(count === 0 ? 'textMuted' : 'success');
+  }
+
+  private itemRow(feature: ExperimentalFeatureState): LabItemRow {
+    const { line, pointer, label: title } = choiceLine(featureTitle(feature));
+    const status = new Span('');
+    line.append('  ', status);
+    const detail = singleLine('', { color: themeColor('textMuted') });
+    const element = new Box();
+    element.append(line, indented(4, detail));
+    const description = wrapped(featureDescription(feature), 'textMuted');
+    if (description !== undefined) element.append(indented(4, description));
+    return { element, item: feature, pointer, title, status, detail };
+  }
+
+  private showItem(row: LabItemRow, selected: boolean): void {
+    showChoice(row.pointer, row.title, selected);
+    const enabled = this.effectiveEnabled(row.item);
+    row.status.textContent = enabled
+      ? t('tui.dialogs.experimentsSelector.statusEnabled')
+      : t('tui.dialogs.experimentsSelector.statusDisabled');
+    row.status.style.color = themeColor(enabled ? 'success' : 'textDim');
+    const detail = featureDetail(row.item);
+    row.detail.textContent = this.isDraftChanged(row.item)
+      ? `${detail}${t('tui.dialogs.experimentsSelector.modifiedSuffix')}`
+      : detail;
+  }
+
   private toggleDraft(feature: ExperimentalFeatureState): void {
     if (isLocked(feature)) return;
 
@@ -280,6 +439,30 @@ function isLocked(feature: ExperimentalFeatureState): boolean {
     feature.source === 'master-env' ||
     feature.source === 'beta-config'
   );
+}
+
+interface LabElements {
+  readonly root: Box;
+  readonly searchHint: Span;
+  readonly hint: TextBlock;
+  readonly search: TextBlock;
+  readonly query: Span;
+  readonly noMatches: TextBlock;
+  readonly rows: Box;
+  readonly tally: TextBlock;
+  readonly applyButton: TextBlock;
+  readonly summary: Span;
+  items: LabItemRow[];
+  firstItem: number;
+}
+
+interface LabItemRow {
+  readonly element: Box;
+  readonly item: ExperimentalFeatureState;
+  readonly pointer: Span;
+  readonly title: Span;
+  readonly status: Span;
+  readonly detail: TextBlock;
 }
 
 function featureDetail(feature: ExperimentalFeatureState): string {

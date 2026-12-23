@@ -4,17 +4,29 @@ import {
   matchesKey,
   truncateToWidth,
   wrapTextWithAnsi,
-  type Component,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { ListMouseRouter, type ListCursor } from '#/tui/utils/mouse';
-import { pageView } from '#/tui/utils/paging';
+import { pageView, type PageView } from '#/tui/utils/paging';
+
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  ruledFrame,
+  showChoice,
+  showText,
+  singleLine,
+  wrappedText,
+  type ChoiceLine,
+} from './dialog-elements';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -32,8 +44,33 @@ function getOptions(): readonly { value: TrustPromptChoice; label: string }[] {
   ];
 }
 
-export class TrustPromptComponent implements Component, Focusable {
-  focused = false;
+const HEADER_ROWS = 4;
+
+type DisclosureRow =
+  | { readonly text: string; readonly indent: number; readonly tone: ColorToken }
+  | undefined;
+
+interface Paging {
+  readonly canConfirm: boolean;
+  readonly bodyRows: number;
+  readonly pageSize: number;
+  readonly page: PageView;
+}
+
+interface PromptElements {
+  readonly root: Box;
+  readonly title: Box;
+  readonly enlarge: Box;
+  readonly full: Box;
+  readonly body: ScrollView;
+  readonly content: Box;
+  readonly spacer: Box;
+  readonly pageRow: Box;
+  readonly pageNote: TextBlock;
+  readonly options: readonly ChoiceLine[];
+}
+
+export class TrustPromptComponent extends ElementDialog<PromptElements> {
   // Pages its own disclosure text with PageUp/PageDown and Home/End.
   readonly ownsViewportKeys = true;
   readonly ownsViewportSearchKey = true;
@@ -42,8 +79,10 @@ export class TrustPromptComponent implements Component, Focusable {
   private disclosurePageSize = 1;
   private canConfirm = true;
   private readonly mouse: ListMouseRouter<{ value: TrustPromptChoice; label: string }>;
+  private laidOut: { readonly width: number; readonly rows: number; readonly bodyRows: number } | undefined;
 
   constructor(private readonly opts: TrustPromptOptions) {
+    super();
     this.mouse = new ListMouseRouter(this.cursor(), (option) => this.opts.onSelect(option.value), {
       isFocused: () => this.focused,
     });
@@ -62,9 +101,25 @@ export class TrustPromptComponent implements Component, Focusable {
     };
   }
 
-  invalidate(): void {}
+  consumeLayoutChange(): boolean {
+    const elements = this.elements;
+    if (elements?.root.isConnected !== true) return false;
+    const previous = this.laidOut;
+    const width = elements.root.getBoundingClientRect().width;
+    const rows = this.availableRows();
+    const bodyRows =
+      previous !== undefined && elements.full.hidden
+        ? previous.bodyRows
+        : elements.content.getBoundingClientRect().height;
+    if (width === previous?.width && rows === previous.rows && bodyRows === previous.bodyRows) {
+      return false;
+    }
+    this.laidOut = { width, rows, bodyRows };
+    this.updateElements();
+    return true;
+  }
 
-  handleInput(data: string): void {
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onSelect('distrust');
       return;
@@ -86,30 +141,28 @@ export class TrustPromptComponent implements Component, Focusable {
       );
       return;
     }
-    if (this.canConfirm && (matchesKey(data, Key.enter) || matchesKey(data, Key.space))) {
+    if (this.confirmable() && (matchesKey(data, Key.enter) || matchesKey(data, Key.space))) {
       this.opts.onSelect(getOptions()[this.selectedIndex]!.value);
     }
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (!this.canConfirm) return undefined;
-    return this.mouse.handleMouse(event);
+    if (!this.confirmable()) return undefined;
+    const result = this.mouse.handleMouse(event);
+    this.updateElements();
+    return result;
   }
 
   render(width: number): string[] {
     const rule = currentTheme.fg('primary', '─'.repeat(width));
-    const availableRows = Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
+    const availableRows = this.availableRows();
     const header = [
       rule,
       currentTheme.boldFg('primary', t('tui.dialogs.trustPrompt.title')),
       currentTheme.fg('textMuted', t('tui.dialogs.trustPrompt.navHint')),
       '',
     ];
-    const body = [
-      ...wrap(this.opts.workDir, 1, width, 'textStrong'),
-      '',
-      ...this.renderDisclosure(width),
-    ];
+    const body = this.bodyLines(width);
     const options = getOptions();
     const optionLines = options.map((option, i) => {
       const selected = i === this.selectedIndex;
@@ -122,22 +175,20 @@ export class TrustPromptComponent implements Component, Focusable {
     const remembered = wrap(t('tui.dialogs.trustPrompt.remembered'), 1, width, 'textMuted');
     const approvals = wrap(t('tui.dialogs.trustPrompt.approvals'), 1, width, 'textMuted');
     const footer = [...remembered, ...approvals, '', ...optionLines, rule];
-    this.canConfirm = header.length + footer.length + 2 <= availableRows;
+    const paging = this.pagingFor(body.length, footer.length);
+    this.canConfirm = paging.canConfirm;
     if (!this.canConfirm) {
       this.mouse.setRegions([]);
       return [header[1]!, ` ${t('tui.dialogs.trustPrompt.enlargeTerminal')}`]
         .slice(0, availableRows)
         .map((line) => truncateToWidth(line, width));
     }
-    const needsPaging = header.length + body.length + footer.length > availableRows;
-    this.disclosurePageSize = needsPaging
-      ? availableRows - header.length - footer.length - 1
-      : body.length;
-    const page = pageView(body.length, this.disclosureIndex, this.disclosurePageSize);
+    this.disclosurePageSize = paging.pageSize;
+    const { page } = paging;
     this.disclosureIndex = page.start;
     const lines = [...header, ...body.slice(page.start, page.end)];
     while (lines.length < header.length + this.disclosurePageSize) lines.push('');
-    if (page.pageCount > 1)
+    if (page.pageCount > 1) {
       lines.push(
         currentTheme.fg(
           'textMuted',
@@ -147,6 +198,7 @@ export class TrustPromptComponent implements Component, Focusable {
           }),
         ),
       );
+    }
     lines.push(...footer);
     // The choices sit at the bottom of the panel, below the paged disclosure.
     const optionsStart = lines.length - footer.length + remembered.length + approvals.length + 1;
@@ -160,7 +212,50 @@ export class TrustPromptComponent implements Component, Focusable {
     return lines.map((line) => truncateToWidth(line, width));
   }
 
-  private renderDisclosure(width: number): string[] {
+  private availableRows(): number {
+    return Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
+  }
+
+  private pagingFor(bodyRows: number, footerRows: number): Paging {
+    const availableRows = this.availableRows();
+    const needsPaging = HEADER_ROWS + bodyRows + footerRows > availableRows;
+    const pageSize = needsPaging ? availableRows - HEADER_ROWS - footerRows - 1 : bodyRows;
+    return {
+      canConfirm: HEADER_ROWS + footerRows + 2 <= availableRows,
+      bodyRows,
+      pageSize,
+      page: pageView(bodyRows, this.disclosureIndex, pageSize),
+    };
+  }
+
+  private shownPaging(): Paging | undefined {
+    if (this.elements?.root.isConnected !== true || this.laidOut === undefined) return undefined;
+    const { width, bodyRows } = this.laidOut;
+    return this.pagingFor(bodyRows, this.footerNoteLines(width).length + 1 + getOptions().length + 1);
+  }
+
+  private confirmable(): boolean {
+    return this.shownPaging()?.canConfirm ?? this.canConfirm;
+  }
+
+  private bodyLines(width: number): string[] {
+    return [
+      ...wrap(this.opts.workDir, 1, width, 'textStrong'),
+      '',
+      ...this.disclosure().flatMap((row) =>
+        row === undefined ? [''] : wrap(row.text, row.indent, width, row.tone),
+      ),
+    ];
+  }
+
+  private footerNoteLines(width: number): string[] {
+    return [
+      t('tui.dialogs.trustPrompt.remembered'),
+      t('tui.dialogs.trustPrompt.approvals'),
+    ].flatMap((note) => wrap(note, 1, width, 'textMuted'));
+  }
+
+  private disclosure(): DisclosureRow[] {
     const {
       gatedMcpServers,
       gatedAdditionalDirs,
@@ -168,63 +263,51 @@ export class TrustPromptComponent implements Component, Focusable {
       instructionSources,
       warnings,
     } = this.opts.info;
-    const lines: string[] = [];
+    const rows: DisclosureRow[] = [];
     if (gatedMcpServers.length > 0) {
-      lines.push(
-        ...wrap(
-          t(
+      const origins = [...new Set(gatedMcpServers.map((server) => server.origin))];
+      rows.push(
+        {
+          text: t(
             gatedMcpServers.length === 1
               ? 'tui.dialogs.trustPrompt.startMcpServers_one'
               : 'tui.dialogs.trustPrompt.startMcpServers_other',
             { count: gatedMcpServers.length },
           ),
-          1,
-          width,
-          'warning',
-        ),
-      );
-      const origins = [...new Set(gatedMcpServers.map((server) => server.origin))];
-      lines.push(
-        ...wrap(
-          t('tui.dialogs.trustPrompt.configSources', {
+          indent: 1,
+          tone: 'warning',
+        },
+        {
+          text: t('tui.dialogs.trustPrompt.configSources', {
             paths: origins.map((path) => relativize(this.opts.workDir, path)).join(', '),
           }),
-          3,
-          width,
-          'textMuted',
-        ),
-        '',
+          indent: 3,
+          tone: 'textMuted',
+        },
+        undefined,
       );
     }
     if (gatedAdditionalDirs.length > 0) {
-      lines.push(
-        ...wrap(
-          t(
-            gatedAdditionalDirs.length === 1
-              ? 'tui.dialogs.trustPrompt.accessFolders_one'
-              : 'tui.dialogs.trustPrompt.accessFolders_other',
-            { count: gatedAdditionalDirs.length },
-          ),
-          1,
-          width,
-          'warning',
+      rows.push({
+        text: t(
+          gatedAdditionalDirs.length === 1
+            ? 'tui.dialogs.trustPrompt.accessFolders_one'
+            : 'tui.dialogs.trustPrompt.accessFolders_other',
+          { count: gatedAdditionalDirs.length },
         ),
-      );
+        indent: 1,
+        tone: 'warning',
+      });
       if (additionalDirSources.length > 0) {
-        lines.push(
-          ...wrap(
-            t('tui.dialogs.trustPrompt.configSources', {
-              paths: additionalDirSources
-                .map((path) => relativize(this.opts.workDir, path))
-                .join(', '),
-            }),
-            3,
-            width,
-            'textMuted',
-          ),
-        );
+        rows.push({
+          text: t('tui.dialogs.trustPrompt.configSources', {
+            paths: additionalDirSources.map((path) => relativize(this.opts.workDir, path)).join(', '),
+          }),
+          indent: 3,
+          tone: 'textMuted',
+        });
       }
-      lines.push('');
+      rows.push(undefined);
     }
     if (instructionSources.paths.length > 0) {
       const hasInstructions =
@@ -234,27 +317,112 @@ export class TrustPromptComponent implements Component, Focusable {
           ? t('tui.dialogs.trustPrompt.subjectInstructionsAndProfiles')
           : t('tui.dialogs.trustPrompt.subjectInstructions')
         : t('tui.dialogs.trustPrompt.subjectAgentProfiles');
-      lines.push(
-        ...wrap(t('tui.dialogs.trustPrompt.loadProjectSources', { subject }), 1, width, 'text'),
-      );
-      lines.push(
-        ...wrap(
-          t('tui.dialogs.trustPrompt.checkSources', {
+      rows.push(
+        {
+          text: t('tui.dialogs.trustPrompt.loadProjectSources', { subject }),
+          indent: 1,
+          tone: 'text',
+        },
+        {
+          text: t('tui.dialogs.trustPrompt.checkSources', {
             paths: instructionSources.paths
               .map((path) => relativize(this.opts.workDir, path))
               .join(' · '),
           }),
-          3,
-          width,
-          'textMuted',
-        ),
-        '',
+          indent: 3,
+          tone: 'textMuted',
+        },
+        undefined,
       );
     }
-    for (const warning of warnings) lines.push(...wrap(warning, 1, width, 'warning'));
-    if (lines.length === 0)
-      lines.push(...wrap(t('tui.dialogs.trustPrompt.noProjectSources'), 1, width, 'textMuted'), '');
-    return lines;
+    for (const warning of warnings) rows.push({ text: warning, indent: 1, tone: 'warning' });
+    if (rows.length === 0) {
+      rows.push(
+        { text: t('tui.dialogs.trustPrompt.noProjectSources'), indent: 1, tone: 'textMuted' },
+        undefined,
+      );
+    }
+    return rows;
+  }
+
+  protected createElements(): PromptElements {
+    const content = new Box();
+    content.append(
+      paragraph(1, this.opts.workDir, 'textStrong'),
+      blankRow(),
+      ...this.disclosure().map((row) =>
+        row === undefined ? blankRow() : paragraph(row.indent, row.text, row.tone),
+      ),
+    );
+    const spacer = new Box();
+    const body = new ScrollView();
+    body.style.scrollbarWidth = 'none';
+    body.append(content, spacer);
+    const pageNote = singleLine('', { color: themeColor('textMuted') });
+    const options = getOptions().map(({ label }) => choiceLine(label));
+    const full = new Box();
+    const pageRow = indented(1, pageNote);
+    full.append(
+      indented(1, singleLine(t('tui.dialogs.trustPrompt.navHint'), { color: themeColor('textMuted') })),
+      blankRow(),
+      body,
+      pageRow,
+      ...[
+        t('tui.dialogs.trustPrompt.remembered'),
+        t('tui.dialogs.trustPrompt.approvals'),
+      ].flatMap((note) => wrappedText(1, note, 'textMuted')),
+      blankRow(),
+      ...options.map(({ line }) => line),
+    );
+    const elements: PromptElements = {
+      root: ruledFrame(),
+      title: indented(
+        1,
+        singleLine(t('tui.dialogs.trustPrompt.title'), { color: themeColor('primary'), bold: true }),
+      ),
+      enlarge: indented(1, singleLine(t('tui.dialogs.trustPrompt.enlargeTerminal'))),
+      full,
+      body,
+      content,
+      spacer,
+      pageRow,
+      pageNote,
+      options,
+    };
+    elements.root.append(elements.title, elements.enlarge, full);
+    return elements;
+  }
+
+  protected syncElements(elements: PromptElements): void {
+    const paging = this.shownPaging();
+    const canConfirm = paging?.canConfirm ?? true;
+    const availableRows = this.availableRows();
+    const ruled = canConfirm ? 'solid' : 'none';
+    Object.assign(elements.root.style, { borderTopStyle: ruled, borderBottomStyle: ruled });
+    elements.title.hidden = !canConfirm && availableRows < 1;
+    elements.enlarge.hidden = canConfirm || availableRows < 2;
+    elements.full.hidden = !canConfirm;
+    const paged = paging !== undefined && paging.page.pageCount > 1;
+    if (paging !== undefined && canConfirm) {
+      this.disclosureIndex = paging.page.start;
+      this.disclosurePageSize = paging.pageSize;
+    }
+    elements.pageRow.hidden = !paged;
+    elements.body.style.height = paged ? paging.pageSize : undefined;
+    elements.spacer.style.height = paged ? paging.pageSize * paging.page.pageCount - paging.bodyRows : 0;
+    elements.body.scrollTop = paged ? paging.page.start : 0;
+    showText(
+      elements.pageNote,
+      paged
+        ? t('tui.dialogs.trustPrompt.pageIndicator', {
+            page: paging.page.page + 1,
+            total: paging.page.pageCount,
+          })
+        : '',
+    );
+    elements.options.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === this.selectedIndex);
+    });
   }
 }
 
@@ -262,6 +430,14 @@ function wrap(text: string, indent: number, width: number, color: ColorToken): s
   return wrapTextWithAnsi(sanitizeForDisplay(text), Math.max(1, width - indent)).map(
     (line) => `${' '.repeat(indent)}${currentTheme.fg(color, line)}`,
   );
+}
+
+function paragraph(indent: number, text: string, tone: ColorToken): Box {
+  const shown = sanitizeForDisplay(text);
+  if (shown === '') return blankRow();
+  const block = new TextBlock(shown);
+  block.style.color = themeColor(tone);
+  return indented(indent, block);
 }
 
 function relativize(workDir: string, path: string): string {

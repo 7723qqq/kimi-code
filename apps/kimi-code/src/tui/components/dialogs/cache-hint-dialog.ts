@@ -1,9 +1,12 @@
 import { t } from '#/i18n';
-import { currentTheme } from '#/tui/theme';
 import { formatIdleDuration } from '#/tui/utils/cache-hint';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
-import { AlignedChoiceDialogComponent, type AlignedChoiceItem } from './aligned-choice-dialog';
+import {
+  AlignedChoiceDialogComponent,
+  type AlignedChoiceHeader,
+  type AlignedChoiceItem,
+} from './aligned-choice-dialog';
 
 export type CacheHintAction = 'compact' | 'new' | 'continue' | 'never';
 
@@ -43,16 +46,18 @@ export class CacheHintDialogComponent extends AlignedChoiceDialogComponent<Cache
     this.opts = opts;
   }
 
-  protected renderHeaderLines(): string[] {
-    const title = t('tui.dialogs.cacheHint.title', {
-      idle: formatIdleDuration(this.opts.idleSeconds),
-      tokens: formatTokenCount(this.opts.totalTokens),
-    });
-    return [
-      currentTheme.boldFg('primary', ` ${title}`),
-      currentTheme.fg('textMuted', t('tui.dialogs.cacheHint.navHint')),
-      '',
-      currentTheme.fg('text', t('tui.dialogs.cacheHint.expired')),
-    ];
+  protected header(): AlignedChoiceHeader {
+    return {
+      title: t('tui.dialogs.cacheHint.title', {
+        idle: formatIdleDuration(this.opts.idleSeconds),
+        tokens: formatTokenCount(this.opts.totalTokens),
+      }),
+      notes: [
+        {
+          text: t('tui.dialogs.cacheHint.expired'),
+          tone: 'text',
+        },
+      ],
+    };
   }
 }

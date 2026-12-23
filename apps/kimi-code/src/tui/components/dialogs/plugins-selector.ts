@@ -16,11 +16,12 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { DialogMouse, mouseDispatch, regionAt, type ListRowRegion } from '#/tui/utils/mouse';
 import { centeredWindow, centeredWindowByLines } from '#/tui/utils/paging';
@@ -35,6 +36,18 @@ import {
 } from '#/utils/plugin-marketplace';
 
 import { ChoicePickerComponent } from './choice-picker';
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  rowRegions,
+  ruledFrame,
+  showChoice,
+  singleLine,
+  span,
+  wrappedText,
+} from './dialog-elements';
 
 const MCP_SERVER_PREFIX = 'mcp:';
 
@@ -43,6 +56,7 @@ const REMOVE_CONFIRM_REMOVE = 'remove';
 const INSTALL_TRUST_EXIT = 'exit';
 const INSTALL_TRUST_TRUST = 'trust';
 const ELLIPSIS = '…';
+const NO_MCP_SERVERS = 'No MCP servers declared.';
 
 // Hardcoded Web Bridge promotion: a built-in fallback shown only while the
 // marketplace catalog is loading, unreachable, or predates the real
@@ -113,12 +127,22 @@ export interface PluginMcpSelectorOptions {
   readonly terminalRows?: () => number;
 }
 
-export class PluginMcpSelectorComponent extends Container implements Focusable {
-  focused = false;
+interface McpItemRow {
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly label: Span;
+}
 
+interface McpSelectorElements {
+  readonly root: Box;
+  readonly rows: readonly McpItemRow[];
+}
+
+export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElements> {
   private readonly opts: PluginMcpSelectorOptions;
   private readonly items: readonly PluginsOverviewItem[];
   private selectedIndex = 0;
+  private readonly shownAt = Date.now();
 
   constructor(opts: PluginMcpSelectorOptions) {
     super();
@@ -130,7 +154,28 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     this.selectedIndex = Math.max(0, selectedIndex);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const elements = this.elements;
+    if (elements?.root.isConnected !== true || event.type === 'drag' || event.type === 'release') return undefined;
+    const result = handleSelectableListMouse({
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: rowRegions(elements.rows.map((row) => row.element), elements.root, 0),
+      select: (index) => {
+        const changed = this.selectedIndex !== index;
+        this.selectedIndex = index;
+        return changed;
+      },
+      activate: () => {
+        this.activateSelected();
+      },
+    });
+    this.updateElements();
+    return result;
+  }
+
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -144,27 +189,30 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
       return;
     }
     if (matchesKey(data, Key.enter) || matchesKey(data, Key.space) || printableChar(data) === ' ') {
-      const chosen = this.items[this.selectedIndex];
-      if (chosen === undefined) return;
-      if (chosen.value === 'back') {
-        this.opts.onSelect({ kind: 'back', pluginId: this.opts.info.id });
-        return;
-      }
-      const serverName = mcpItemServerName(chosen);
-      if (serverName === undefined) return;
-      const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
-      if (server === undefined || this.opts.info.managed === true) return;
-      this.opts.onSelect({
-        kind: 'toggle',
-        pluginId: this.opts.info.id,
-        server: server.name,
-        enabled: !server.enabled,
-      });
+      this.activateSelected();
     }
   }
 
-  override render(width: number): string[] {
-    const { info } = this.opts;
+  private activateSelected(): void {
+    const chosen = this.items[this.selectedIndex];
+    if (chosen === undefined) return;
+    if (chosen.value === 'back') {
+      this.opts.onSelect({ kind: 'back', pluginId: this.opts.info.id });
+      return;
+    }
+    const serverName = mcpItemServerName(chosen);
+    if (serverName === undefined) return;
+    const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
+    if (server === undefined || this.opts.info.managed === true) return;
+    this.opts.onSelect({
+      kind: 'toggle',
+      pluginId: this.opts.info.id,
+      server: server.name,
+      enabled: !server.enabled,
+    });
+  }
+
+  render(width: number): string[] {
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const hint =
@@ -275,9 +323,9 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     if (item.status !== undefined && item.statusLabel !== undefined) {
       line += '  ' + statusStyle(item, colors)(item.statusLabel);
     }
-    const serverName = mcpItemServerName(item);
-    if (serverName !== undefined && this.opts.serverHint?.server === serverName) {
-      line += '  ' + chalk.hex(colors.warning)(this.opts.serverHint.text);
+    const hint = this.serverHint(item);
+    if (hint !== undefined) {
+      line += '  ' + chalk.hex(colors.warning)(hint);
     }
     const descriptionWidth = Math.max(1, width - 4);
     const lines = [line];
@@ -286,6 +334,74 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     }
     return lines;
   }
+
+  private title(): string {
+    return `MCP servers · ${this.opts.info.displayName}`;
+  }
+
+  private hint(): string {
+    return this.opts.info.managed === true
+      ? '↑↓ navigate · Managed by organization (read-only) · Esc cancel'
+      : '↑↓ navigate · Enter/Space enable/disable · Esc cancel';
+  }
+
+  private serversLabel(): string {
+    const { info } = this.opts;
+    return `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`;
+  }
+
+  private serverHint(item: PluginsOverviewItem): string | undefined {
+    const serverName = mcpItemServerName(item);
+    const hint = this.opts.serverHint;
+    return serverName !== undefined && hint?.server === serverName ? hint.text : undefined;
+  }
+
+  protected createElements(): McpSelectorElements {
+    const rows = this.items.map((item) => this.itemRow(item));
+    const servers = rows.filter((_, index) => this.items[index]!.kind === 'plugin');
+    const actions = rows.filter((_, index) => this.items[index]!.kind === 'action');
+    const root = ruledFrame();
+    root.append(
+      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),
+      blankRow(),
+      sectionElement(this.serversLabel()),
+      ...(servers.length === 0
+        ? [indented(2, singleLine(NO_MCP_SERVERS, { color: themeColor('textMuted') }))]
+        : servers.map((row) => row.element)),
+      blankRow(),
+      sectionElement('Actions'),
+      ...actions.map((row) => row.element),
+      blankRow(),
+    );
+    return { root, rows };
+  }
+
+  private itemRow(item: PluginsOverviewItem): McpItemRow {
+    const { line: head, pointer, label } = choiceLine(item.label);
+    if (item.status !== undefined) {
+      head.append(span(`  ${item.status}`, { color: themeColor(itemStatusTone(item)) }));
+    }
+    const hint = this.serverHint(item);
+    if (hint !== undefined) head.append(span(`  ${hint}`, { color: themeColor('warning') }));
+    const element = new Box();
+    element.append(head, ...wrappedText(4, item.description, 'textMuted'));
+    return { element, pointer, label };
+  }
+
+  protected syncElements(elements: McpSelectorElements): void {
+    elements.rows.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === this.selectedIndex);
+    });
+  }
+}
+
+function sectionElement(label: string): Box {
+  return indented(1, singleLine(label, { color: themeColor('textDim'), bold: true }));
+}
+
+function itemStatusTone(item: PluginsOverviewItem): ColorToken {
+  return item.kind === 'plugin' && item.status === 'enabled' ? 'success' : 'textDim';
 }
 
 export type PluginRemoveConfirmResult = { readonly kind: 'confirm' } | { readonly kind: 'cancel' };

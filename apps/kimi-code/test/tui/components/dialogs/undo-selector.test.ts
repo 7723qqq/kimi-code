@@ -4,6 +4,8 @@ import {
   UndoSelectorComponent,
   type UndoChoice,
 } from '#/tui/components/dialogs/undo-selector';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 const strip = (text: string): string => text.replaceAll(/\u001B\[[0-9;]*m/g, '');
 

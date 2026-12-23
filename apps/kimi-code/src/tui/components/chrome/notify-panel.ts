@@ -1056,3 +1056,36 @@ export class NotifyPanelComponent extends DockSection implements Component {
     return channel.unreadIds.size > 0 ? chalk.hex(c.primary)(label) : chalk.hex(c.textDim)(label);
   }
 }
+
+function hitTargetsOf(segments: readonly HeadSegment[], width: number): HitTarget[] {
+  const targets: HitTarget[] = [];
+  let x = 0;
+  for (const segment of segments) {
+    const segmentWidth = visibleWidth(segment.text);
+    if (segment.action !== undefined) targets.push({ from: x, to: x + segmentWidth, action: segment.action });
+    x += segmentWidth;
+  }
+  return targets.filter((target) => target.to <= width);
+}
+
+function actionKey(action: HeadAction | undefined): string {
+  if (action === undefined) return '';
+  return action.kind === 'channel' ? `channel ${action.key}` : action.kind;
+}
+
+function runsOf(segments: readonly HeadSegment[]): HeadSegment[][] {
+  const runs: HeadSegment[][] = [];
+  for (const segment of segments) {
+    const last = runs.at(-1);
+    if (last !== undefined && actionKey(last[0]!.action) === actionKey(segment.action)) last.push(segment);
+    else runs.push([segment]);
+  }
+  return runs;
+}
+
+function segmentSpans(segment: HeadSegment): Span[] {
+  const style = { color: themeColor(segment.color), bold: segment.bold === true };
+  const reset = segment.text.indexOf('\u001B[0m');
+  if (reset < 0) return [span(segment.text, style)];
+  return [span(segment.text.slice(0, reset), style), new Span(stripVTControlCharacters(segment.text.slice(reset)))];
+}
