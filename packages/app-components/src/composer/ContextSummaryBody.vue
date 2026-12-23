@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Skeleton } from '@moonshot-ai/app-ui';
+import { Button, Skeleton, Spinner } from '@moonshot-ai/app-ui';
 import type { SessionContextSummary } from '@moonshot-ai/app-core/api';
 import ContextComposition from './ContextComposition.vue';
 import type { CompactPhase } from './compactPhase';
@@ -82,11 +82,12 @@ const compactLabel = computed(() => {
           'is-compacting': compactPhase === 'compacting',
           'is-queued': compactPhase === 'queued',
         }"
-        :loading="compactPhase === 'compacting'"
         :icon="compactPhase === 'queued' ? 'clock' : ''"
         :disabled="compactPhase !== 'idle' || !canCompact || (loading && !snapshot)"
+        :aria-busy="compactPhase === 'compacting' || undefined"
         @click="emit('compact')"
       >
+        <Spinner v-if="compactPhase === 'compacting'" size="xs" />
         {{ compactLabel }}
       </Button>
     </div>
@@ -161,7 +162,7 @@ const compactLabel = computed(() => {
   cursor: progress;
 }
 .ctx-summary-btn.is-compacting :deep(.ui-button__content) {
-  opacity: 1;
+  gap: var(--space-1);
 }
 .ctx-summary-btn.is-queued:disabled {
   opacity: 1;

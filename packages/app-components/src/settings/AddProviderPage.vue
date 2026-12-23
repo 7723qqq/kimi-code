@@ -359,7 +359,7 @@ async function submitRegistry(): Promise<void> {
       <div v-else-if="catalogState === 'error'" class="ap-error">
         <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
         <div>
-          <Button variant="secondary" size="sm" @click="loadCatalog">
+          <Button variant="secondary" @click="loadCatalog">
             {{ t('providers.catalog.retry') }}
           </Button>
         </div>
@@ -456,10 +456,10 @@ async function submitRegistry(): Promise<void> {
             <Banner variant="danger">{{ importError }}</Banner>
           </div>
           <div class="ap-foot">
-            <Button variant="ghost" size="sm" @click="backToCatalogList">
+            <Button variant="secondary" @click="backToCatalogList">
               {{ t('providers.catalog.backToList') }}
             </Button>
-            <Button variant="primary" size="sm" :disabled="importing" @click="submitImport">
+            <Button variant="primary" :disabled="importing" @click="submitImport">
               {{ t('providers.catalog.importAction') }}
             </Button>
           </div>
@@ -506,7 +506,7 @@ async function submitRegistry(): Promise<void> {
       </div>
       <div class="ap-foot">
         <span class="spacer" />
-        <Button variant="primary" size="sm" :disabled="importingRegistry" @click="submitRegistry">
+        <Button variant="primary" :disabled="importingRegistry" @click="submitRegistry">
           {{ t('providers.catalog.importAction') }}
         </Button>
       </div>

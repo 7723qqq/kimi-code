@@ -422,8 +422,8 @@ const protocolOptions = computed(() => [
               </Checkbox>
               <Button
                 v-if="row.supportEfforts.length === 0 && hasThinking(row)"
-                variant="ghost"
-                size="sm"
+                variant="outline"
+                size="xs"
                 @click="useSuggestedEfforts(row)"
               >
                 {{ t('providers.useSuggestedEfforts') }}
@@ -470,7 +470,7 @@ const protocolOptions = computed(() => [
       </details>
     </div>
     <div v-if="!managed">
-      <Button variant="ghost" size="sm" @click="addRow">
+      <Button variant="outline" size="xs" @click="addRow">
         <Icon name="plus" size="sm" />
         {{ t('providers.addModel') }}
       </Button>

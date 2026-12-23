@@ -6,7 +6,7 @@ import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, isImeKeyEvent, Spinner, Textarea, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, Spinner, Textarea, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
 import {
   browserApprovalPresentation,
   HighlightedCode,
@@ -655,7 +655,7 @@ onUpdated(updateScrollSeams);
         <div v-else-if="block.kind === 'browser'" class="body-generic browser-approval">
           <div class="browser-approval-action"><Icon name="browser" size="sm" /><span>{{ browserApproval?.label }}</span></div>
           <div v-if="browserApproval?.detail" class="chip-detail">{{ browserApproval.detail }}</div>
-          <Button variant="text" size="sm" :aria-expanded="showBrowserDetails" @click="showBrowserDetails = !showBrowserDetails">{{ t('approval.browserDetails') }}</Button>
+          <Link :aria-expanded="showBrowserDetails" @click="showBrowserDetails = !showBrowserDetails">{{ t('approval.browserDetails') }}</Link>
           <HighlightedCode v-if="showBrowserDetails" :code="JSON.stringify(block.input, null, 2)" path="browser-action.json" wrap />
         </div>
 

@@ -84,7 +84,8 @@
       "test/todoStaticGlyph.test.ts",
       "test/highlightedCodeCopy.test.ts",
       "test/toolCardState.test.ts",
-      "test/waitForTool.test.ts"
+      "test/waitForTool.test.ts",
+      "test/buttonCallSiteStyles.test.ts"
     ]
   }
 }

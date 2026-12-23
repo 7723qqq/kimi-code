@@ -1442,7 +1442,6 @@ defineExpose({ confirmDiscard });
                     </span>
                     <Button
                       variant="secondary"
-                      size="sm"
                       :disabled="preventSleepBusy"
                       @click="onPreventLidSleepRepair"
                     >
@@ -1591,15 +1590,14 @@ defineExpose({ confirmDiscard });
                   </span>
                   <Button
                     v-if="signedIn && !rcMode"
-                    variant="danger"
-                    size="sm"
+                    variant="secondary"
+                    danger
                     @click="emit('logout')"
                     >{{ t('sidebar.signOut') }}</Button
                   >
                   <Button
                     v-else-if="!signedIn"
                     variant="primary"
-                    size="sm"
                     @click="emit('login')"
                     >{{ t('sidebar.signIn') }}</Button
                   >
@@ -2064,7 +2062,6 @@ defineExpose({ confirmDiscard });
                   </span>
                   <Button
                     variant="secondary"
-                    size="sm"
                     :disabled="checkingUpdate"
                     @click="onCheckUpdate"
                   >
@@ -2106,7 +2103,6 @@ defineExpose({ confirmDiscard });
                     />
                     <Button
                       variant="secondary"
-                      size="sm"
                       :disabled="githubSaving || githubToken.trim() === ''"
                       @click="saveGitHubToken"
                     >
@@ -2134,7 +2130,7 @@ defineExpose({ confirmDiscard });
                     {{ t('settings.exportLog') }}
                     <span class="hint">{{ t('settings.exportLogHint') }}</span>
                   </span>
-                  <Button variant="secondary" size="sm" @click="exportLog">{{
+                  <Button variant="secondary" @click="exportLog">{{
                     t('settings.exportLogBtn')
                   }}</Button>
                 </div>
@@ -2397,7 +2393,6 @@ defineExpose({ confirmDiscard });
                   <span class="rlabel"></span>
                   <Button
                     variant="primary"
-                    size="sm"
                     :disabled="savingOptimizer"
                     @click="onSaveOptimizer"
                   >
@@ -2486,11 +2481,11 @@ defineExpose({ confirmDiscard });
                           }}
                         </div>
                       </div>
-                      <Button variant="secondary" size="sm" @click="onRestore(s.id)">
+                      <Button variant="secondary" @click="onRestore(s.id)">
                         <Icon name="undo" size="sm" />
                         <span>{{ t('settings.archivedRestore') }}</span>
                       </Button>
-                      <Button variant="danger" size="sm" @click="onDeleteArchived(s)">
+                      <Button variant="secondary" danger @click="onDeleteArchived(s)">
                         <Icon name="trash" size="sm" />
                         <span>{{ t('admin.delete') }}</span>
                       </Button>

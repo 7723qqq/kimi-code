@@ -692,7 +692,7 @@ const persistedModelCount = computed(() => {
         @input="contentTouched = true"
       />
       <div v-if="!managed && officialBaseUrl !== '' && form.baseUrl.trim() === ''" class="pf-base-url-actions">
-        <Button variant="ghost" size="sm" @click="useOfficialBaseUrl">
+        <Button variant="outline" size="xs" @click="useOfficialBaseUrl">
           {{ t('providers.useOfficialBaseUrl') }}
         </Button>
       </div>
@@ -742,8 +742,8 @@ const persistedModelCount = computed(() => {
         <span class="spacer" />
         <Button
           v-if="!registryLocked"
-          variant="secondary"
-          size="sm"
+          variant="outline"
+          size="xs"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
@@ -759,8 +759,8 @@ const persistedModelCount = computed(() => {
       <div v-if="isModelListEmpty && !managed && props.mode !== 'preset'" class="pf-models-empty">
         <span>{{ t('providers.fetchModels.emptyState') }}</span>
         <Button
-          variant="secondary"
-          size="sm"
+          variant="outline"
+          size="xs"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           @click="runFetchModels"
@@ -774,7 +774,7 @@ const persistedModelCount = computed(() => {
       </div>
       <div v-else-if="props.mode === 'preset' && catalogState === 'error'" class="pf-pool-state">
         <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
-        <Button variant="secondary" size="sm" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
+        <Button variant="secondary" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
       </div>
       <ProviderModelTable
         v-else
@@ -791,30 +791,25 @@ const persistedModelCount = computed(() => {
           {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
         </span>
         <span class="spacer" />
-        <Button variant="secondary" size="sm" :disabled="deleting" @click="confirmingDelete = false">
+        <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
           {{ t('common.cancel') }}
         </Button>
-        <Button variant="danger" size="sm" :disabled="deleting" @click="confirmDelete">
+        <Button variant="primary" danger :disabled="deleting" @click="confirmDelete">
           {{ t('providers.deleteConfirmYes') }}
         </Button>
       </template>
-      <template v-else-if="props.mode === 'edit'">
-        <Button variant="danger" size="sm" :disabled="deleting" @click="requestDelete">
-          {{ t('providers.deleteProvider') }}
-        </Button>
-        <Button v-if="registry !== undefined" variant="danger" size="sm" :disabled="deleting" @click="confirmRemoveRegistry">
-          {{ t('providers.registry.remove') }}
-        </Button>
-        <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
-          {{ t('providers.save') }}
-        </Button>
-      </template>
       <template v-else>
+        <template v-if="props.mode === 'edit'">
+          <Button variant="secondary" danger :disabled="deleting" @click="requestDelete">
+            {{ t('providers.deleteProvider') }}
+          </Button>
+          <Button v-if="registry !== undefined" variant="secondary" danger :disabled="deleting" @click="confirmRemoveRegistry">
+            {{ t('providers.registry.remove') }}
+          </Button>
+        </template>
         <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
+        <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="submitting" @click="submit">
           {{ t('providers.save') }}
         </Button>
       </template>

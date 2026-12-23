@@ -283,8 +283,7 @@ async function closeDetails(): Promise<void> {
           </div>
           <Button
             v-if="activeView === 'marketplace'"
-            size="sm"
-            variant="ghost"
+            variant="outline"
             :disabled="state.loading"
             @click="openSourceDialog"
           >
@@ -293,8 +292,7 @@ async function closeDetails(): Promise<void> {
           </Button>
           <template v-else>
             <Button
-              size="sm"
-              variant="ghost"
+              variant="outline"
               :loading="state.checkingUpdates"
               :disabled="installedRows.length === 0 || state.loading || state.reloading"
               @click="runCheckUpdates"
@@ -303,8 +301,7 @@ async function closeDetails(): Promise<void> {
               {{ state.checkingUpdates ? t('settings.plugins.checkingUpdates') : t('settings.plugins.checkUpdates') }}
             </Button>
             <Button
-              size="sm"
-              variant="ghost"
+              variant="outline"
               :loading="state.reloading"
               :disabled="state.loading"
               @click="runReload"
@@ -313,7 +310,7 @@ async function closeDetails(): Promise<void> {
               {{ state.reloading ? t('settings.plugins.reloading') : t('settings.plugins.reload') }}
             </Button>
           </template>
-          <Button size="sm" variant="ghost" @click="openCustomDialog">
+          <Button variant="outline" @click="openCustomDialog">
             <Icon name="plus" size="md" />
             {{ t('settings.plugins.customInstall') }}
           </Button>
@@ -321,7 +318,7 @@ async function closeDetails(): Promise<void> {
       </div>
       <div v-if="activeView === 'marketplace' && state.marketplaceSource" class="pp-notice" role="status">
         <span class="pp-source-active">{{ t('settings.plugins.marketplaceSourceActive', { source: state.marketplaceSource }) }}</span>
-        <Button size="sm" variant="ghost" :disabled="state.loading" @click="resetSource">
+        <Button variant="secondary" :disabled="state.loading" @click="resetSource">
           {{ t('settings.plugins.marketplaceSourceReset') }}
         </Button>
       </div>
@@ -346,7 +343,6 @@ async function closeDetails(): Promise<void> {
             />
             <Button
               v-if="pickPluginPath"
-              size="sm"
               variant="secondary"
               :disabled="customBusy"
               @click="browseCustomFolder"
@@ -396,7 +392,6 @@ async function closeDetails(): Promise<void> {
             />
             <Button
               v-if="pickPluginPath"
-              size="sm"
               variant="secondary"
               :disabled="state.loading"
               @click="browseMarketplaceSource"
@@ -412,7 +407,7 @@ async function closeDetails(): Promise<void> {
           </Button>
           <Button
             v-if="state.marketplaceSource"
-            variant="ghost"
+            variant="secondary"
             :disabled="state.loading"
             @click="resetSource"
           >
@@ -430,7 +425,7 @@ async function closeDetails(): Promise<void> {
       </Dialog>
       <div v-if="state.catalogError || state.capabilitiesLoadFailed" class="pp-notice" role="status">
         <span>{{ t('settings.plugins.catalogUnavailable') }}</span>
-        <Button size="sm" variant="ghost" @click="refresh(true)">
+        <Button variant="secondary" @click="refresh(true)">
           {{ t('settings.plugins.retry') }}
         </Button>
       </div>
@@ -443,7 +438,7 @@ async function closeDetails(): Promise<void> {
 
     <div v-else-if="state.error" class="pp-load-error" role="alert">
       <span class="pp-load-error-text">{{ state.error }}</span>
-      <Button size="sm" variant="secondary" @click="refresh(true)">
+      <Button variant="secondary" @click="refresh(true)">
         {{ t('settings.plugins.retry') }}
       </Button>
     </div>

@@ -186,7 +186,7 @@ defineExpose({ confirmDiscard, reset });
         <p role="alert">{{ t('settings.globalAgentsMdLoadFailed') }}</p>
         <p class="global-agents-md-error-detail">{{ loadError }}</p>
       </div>
-      <Button variant="secondary" size="sm" @click="load">
+      <Button variant="secondary" @click="load">
         {{ t('settings.globalAgentsMdRetry') }}
       </Button>
     </div>
@@ -209,7 +209,7 @@ defineExpose({ confirmDiscard, reset });
       </div>
       <div class="global-agents-md-footer">
         <span class="global-agents-md-status" role="status">{{ statusText }}</span>
-        <Button variant="primary" size="sm" :disabled="!dirty || saving" @click="onSave">
+        <Button variant="primary" :disabled="!dirty || saving" @click="onSave">
           {{ t('settings.globalAgentsMdSave') }}
         </Button>
       </div>

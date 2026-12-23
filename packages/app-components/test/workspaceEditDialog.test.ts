@@ -359,7 +359,7 @@ describe('WorkspaceEditDialog shared behavior', () => {
   it('emits cancel from the footer button', async () => {
     const { cancel } = mountDialog({ initialDirs: ['/a/first'] });
     await nextTick();
-    document.querySelector<HTMLButtonElement>('.ui-dialog__foot .ui-button--ghost')!.click();
+    document.querySelector<HTMLButtonElement>('.ui-dialog__foot .ui-button--secondary')!.click();
     await nextTick();
     expect(cancel).toHaveBeenCalledTimes(1);
   });
