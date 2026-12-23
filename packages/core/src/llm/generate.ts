@@ -12,6 +12,7 @@ import type {
   LlmRemoteErrorMessage,
   LlmTiming,
 } from '@moonshot-ai/core/llm/response';
+import { onAbort } from '@moonshot-ai/core/utils/abort';
 import { clock } from '@moonshot-ai/core/utils/clock';
 import { log } from '@moonshot-ai/core/utils/log';
 
@@ -234,11 +235,7 @@ export async function generate(
   let streamStarted = false;
   let sink: EventSink | undefined;
   const attempt = new AbortController();
-  const abortAttempt = (): void => {
-    attempt.abort(signal.reason);
-  };
-  signal.addEventListener('abort', abortAttempt, { once: true });
-  if (signal.aborted) abortAttempt();
+  const abortListener = onAbort(signal, () => attempt.abort(signal.reason));
   return await runWithLlmTransportScope(async (transportState) => {
     const withTransportReset = (result: LlmGenerateFailure): LlmGenerateFailure =>
       transportState.warmPoolRejected ? { ...result, warmTransportReset: true } : result;
@@ -284,7 +281,7 @@ export async function generate(
       log.info({ ...failure, err: error }, 'llm transport failed');
       return failure;
     } finally {
-      signal.removeEventListener('abort', abortAttempt);
+      abortListener[Symbol.dispose]();
     }
   });
 }
