@@ -29,20 +29,25 @@ export function waitEvent<E>(listen: (handler: (event: E) => void) => () => void
     };
     if (opts?.signal !== undefined) abortListener = onAbort(opts.signal, handleAbort);
     if (settled) return;
-    unsubscribe = listen((event) => {
-      if (opts?.match !== undefined && !opts.match(event)) return;
-      cleanup();
-      resolve(event);
-    });
-    if (settled) {
-      unsubscribe();
-      return;
-    }
-    if (opts?.timeoutMs !== undefined) {
-      timer = setTimeout(() => {
+    try {
+      unsubscribe = listen((event) => {
+        if (opts?.match !== undefined && !opts.match(event)) return;
         cleanup();
-        reject(new Error(`wait timed out after ${opts.timeoutMs}ms`));
-      }, opts.timeoutMs);
+        resolve(event);
+      });
+      if (settled) {
+        unsubscribe();
+        return;
+      }
+      if (opts?.timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          cleanup();
+          reject(new Error(`wait timed out after ${opts.timeoutMs}ms`));
+        }, opts.timeoutMs);
+      }
+    } catch (error) {
+      cleanup();
+      throw error;
     }
   });
 }

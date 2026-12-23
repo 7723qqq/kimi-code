@@ -114,4 +114,19 @@ describe('waitEvent abort listener cleanup', () => {
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).toBe('sync-abort');
   });
+
+  it('detaches the abort listener when listen throws synchronously', async () => {
+    const controller = new AbortController();
+    let caught: unknown;
+    try {
+      await waitEvent<string>(() => {
+        throw new Error('listen-boom');
+      }, { signal: controller.signal });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe('listen-boom');
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+  });
 });

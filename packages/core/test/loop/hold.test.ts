@@ -562,4 +562,40 @@ describe('loop prompt queue', () => {
       await loop.close();
     }
   });
+
+  it('isolates throwing queue listeners and skips no-op moves', async () => {
+    const errors: unknown[] = [];
+    const emitted: string[] = [];
+    const snapshots: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester(() => done('ok')),
+      executor,
+      onListenerError: (error) => errors.push(error),
+    });
+    const ids = (): string[] => loop.state.inbox.normal.map((message) => message.attributes!.promptId!);
+    loop.subscribe((event) => {
+      if (event.type === 'prompt.submitted') emitted.push(event.message.attributes!.promptId!);
+    });
+    loop.onDidChangeQueue(() => {
+      throw new Error('queue-boom');
+    });
+    loop.onDidChangeQueue(() => snapshots.push(ids()));
+    try {
+      const gate = loop.acquireGate()!;
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      expect(emitted).toEqual(['p_a', 'p_b']);
+      expect(loop.moveQueued('p_a', 'p_b')).toBe(true);
+      expect(loop.moveQueued('p_b')).toBe(true);
+      expect(snapshots).toEqual([['p_a'], ['p_a', 'p_b']]);
+      expect(errors).toHaveLength(2);
+
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(ids()).toEqual([]);
+      expect(errors.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      await loop.close();
+    }
+  });
 });
