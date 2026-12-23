@@ -40,6 +40,7 @@ export interface HostBrowserSubagent {
 export interface HostBrowserRunRequest {
   readonly sessionId: string;
   readonly args: unknown;
+  readonly mainTurnNumber?: number;
   readonly run?: HostBrowserRun;
   readonly signal: AbortSignal;
   readonly imageMaxEdgePx: number;
@@ -57,6 +58,7 @@ export interface IHostBrowser {
   readonly onDidChangeAvailability: Event<void>;
   allows(sessionId: string): boolean;
   keepSession(sessionId: string): void;
+  observeMainTurn(sessionId: string, turnId: number): void;
   run(request: HostBrowserRunRequest): Promise<HostBrowserRunResult>;
   attachSubagent(sessionId: string, agent: HostBrowserSubagent): void;
   describeSubagent(sessionId: string, agentId: string, generation: number, description: string | undefined): void;

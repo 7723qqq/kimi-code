@@ -9,7 +9,7 @@ import { trySendDesktopEvent } from '../diagnostics/track';
 import { browserAgentControl, browserSubagentControl } from './browser-agent-control';
 import { agentLocalFilesEnabled } from './browser-view';
 import { collectBrowserDialogReminder, forgetSessionBrowserDialogs, runBrowserAutomation } from './browser-automation';
-import { restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
+import { observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
 import type { DesktopBrowserSubagentRun } from './browser-subagent-control';
 
 const BODY_LIMIT = 4 * 1024 * 1024;
@@ -23,6 +23,7 @@ export interface BrowserHostBridgeHandle {
 interface RunBody {
   input?: BrowserRunRequest;
   sessionId?: string;
+  mainTurnNumber?: unknown;
   run?: BrowserSubagentRun;
   imageMaxEdgePx?: unknown;
 }
@@ -101,15 +102,39 @@ export async function startBrowserHostBridge(): Promise<BrowserHostBridgeHandle>
       response.once('close', () => {
         if (!response.writableEnded) controller.abort();
       });
+      const hasMainTurn = fields.mainTurnNumber !== undefined;
+      const validMainTurn =
+        typeof fields.mainTurnNumber === 'number' &&
+        Number.isInteger(fields.mainTurnNumber) &&
+        fields.mainTurnNumber >= 0 &&
+        fields.mainTurnNumber <= Number.MAX_SAFE_INTEGER;
+      if (hasMainTurn && (!validMainTurn || fields.run !== undefined)) {
+        sendJson(response, 400, { error: 'invalid browser run caller identity' });
+        return;
+      }
       const subagent = isSubagentRun(fields.run)
         ? ({ run: fields.run, assertActive: () => {} } satisfies DesktopBrowserSubagentRun)
         : undefined;
+      const caller =
+        subagent ?? (validMainTurn ? { mainTurnNumber: fields.mainTurnNumber as number } : undefined);
       const imageMaxEdgePx =
         typeof fields.imageMaxEdgePx === 'number' && Number.isInteger(fields.imageMaxEdgePx) && fields.imageMaxEdgePx > 0
           ? fields.imageMaxEdgePx
           : undefined;
-      const result = await runBrowserAutomation(fields.input, controller.signal, fields.sessionId, subagent, imageMaxEdgePx);
+      const result = await runBrowserAutomation(fields.input, controller.signal, fields.sessionId, caller, imageMaxEdgePx);
       sendJson(response, 200, { result });
+      return;
+    }
+    if (url.pathname === '/observe-main-turn') {
+      const fields = (body ?? {}) as { sessionId?: unknown; turnId?: unknown };
+      if (
+        typeof fields.sessionId === 'string' &&
+        typeof fields.turnId === 'number' &&
+        Number.isInteger(fields.turnId)
+      ) {
+        observeBrowserMainTurn(fields.sessionId, fields.turnId);
+      }
+      sendJson(response, 200, { ok: true });
       return;
     }
     if (url.pathname === '/dialogs/forget') {

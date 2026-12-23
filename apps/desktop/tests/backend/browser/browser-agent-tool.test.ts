@@ -55,7 +55,7 @@ const PROTOCOL = 'kimi.browser/1.0.0';
 type Control = DesktopBrowserAgentControl & { set(enabled: boolean): void };
 
 const runBrowserAutomation = vi.fn<
-  (request: { operation: BrowserRunResult['operation'] }, signal?: AbortSignal, sessionId?: string, run?: BrowserSubagentRun) => Promise<BrowserRunResult>
+  (request: { operation: BrowserRunResult['operation'] }, signal?: AbortSignal, sessionId?: string, caller?: BrowserSubagentRun | { mainTurnNumber: number }, imageMaxEdgePx?: number) => Promise<BrowserRunResult>
 >((request) => Promise.resolve({
   ok: true,
   operation: request.operation,
@@ -67,6 +67,7 @@ const bridge: DesktopBrowserBridgeHost = {
   token: 'host-token',
   state: () => Promise.resolve({ agentControl: true, subagentControl: true, localFiles: false }),
   localFilesEnabled: () => false,
+  observeMainTurn: (sessionId, turnId) => { browserControlOwnership.observeTurn(sessionId, turnId); },
   run: runBrowserAutomation as unknown as DesktopBrowserBridgeHost['run'],
   collectDialogs: () => Promise.resolve(undefined),
   forgetSession: () => {},
@@ -792,6 +793,80 @@ it('applies the configured MCP tool timeout to browser calls and aborts the oper
     expect(result.isError).toBe(true);
     expect(result.output).toContain('Request timed out');
     expect(operationSignal?.aborted).toBe(true);
+  } finally {
+    await harness.dispose();
+  }
+}, 30000);
+
+it('hands back main browser control when the main agent starts a new turn, not when another agent does', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-main-turn-', createControl());
+  try {
+    browserControlOwnership.reset();
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const mainContext = lifecycle.get('main') ?? await lifecycle.create({ agentId: 'main' });
+    const main = await agentOf(session);
+    const workerContext = await lifecycle.create({ agentId: 'worker' });
+    const worker = await agentOf(session, 'worker');
+
+    browserControlOwnership.observeTurn(session.id, 1);
+    browserControlOwnership.sync([{ browserId: 'browser-1', sessionId: session.id, turnId: 'turn-1', status: 'running' }]);
+    browserControlOwnership.takeOver('browser-1');
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    worker.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
+      workerContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    main.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
+      mainContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(false);
+  } finally {
+    browserControlOwnership.reset();
+    await harness.dispose();
+  }
+}, 30000);
+
+it('binds main browser calls to the live engine turn, including turn zero, and retires old work', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-turn-binding-', createControl());
+  try {
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const main = await agentOf(session, 'main', false);
+    main.accessor.get(IAgentPermissionModeService).setMode('yolo');
+    const events = main.accessor.get(IEventBus);
+    const context = session.accessor.get(IAgentLifecycleService).get('main')!;
+    const start = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
+    );
+    const end = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome: { type: 'done' } } }), context,
+    );
+    const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
+    const before = vi.mocked(runBrowserAutomation).mock.calls.length;
+    start(0);
+    await call(main, 0, 'browser.get_state');
+    expect(runBrowserAutomation).toHaveBeenCalledTimes(before + 1);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 0 });
+    const first = latest()[1]!;
+    expect(first.aborted).toBe(false);
+    start(1);
+    expect(first.aborted).toBe(true);
+    await call(main, 1, 'browser.get_history');
+    expect(runBrowserAutomation).toHaveBeenCalledTimes(before + 2);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 1 });
+    const next = latest()[1]!;
+    end(0);
+    expect(next.aborted).toBe(false);
+    end(1);
+    expect(next.aborted).toBe(true);
+    await call(main, 1, 'browser.get_downloads');
+    expect(runBrowserAutomation).toHaveBeenCalledTimes(before + 3);
+    expect(latest()[3]).toBeUndefined();
+    expect(latest()[1]!.aborted).toBe(true);
   } finally {
     await harness.dispose();
   }

@@ -115,10 +115,30 @@ export function createDesktopBrowserHostClient(url: string, token: string, optio
       await refresh();
       return state;
     },
-    async run(input: BrowserRunRequest, signal: AbortSignal | undefined, sessionId: string | undefined, run: BrowserSubagentRun | undefined, imageMaxEdgePx?: number) {
+    observeMainTurn(sessionId: string, turnId: number): void {
+      void request('/observe-main-turn', { method: 'POST', body: JSON.stringify({ sessionId, turnId }) }, controlTimeoutMs).catch((error: unknown) => {
+        console.warn('[browser-host-client] failed to observe main turn', error);
+      });
+    },
+    async run(
+      input: BrowserRunRequest,
+      signal: AbortSignal | undefined,
+      sessionId: string | undefined,
+      caller: BrowserSubagentRun | { mainTurnNumber: number } | undefined,
+      imageMaxEdgePx?: number,
+    ) {
+      const identity =
+        caller !== undefined && 'mainTurnNumber' in caller
+          ? { mainTurnNumber: caller.mainTurnNumber }
+          : { run: caller };
       const response = await request('/run', {
         method: 'POST',
-        body: JSON.stringify({ input, sessionId, run, ...(imageMaxEdgePx === undefined ? {} : { imageMaxEdgePx }) }),
+        body: JSON.stringify({
+          input,
+          sessionId,
+          ...identity,
+          ...(imageMaxEdgePx === undefined ? {} : { imageMaxEdgePx }),
+        }),
         signal,
       });
       const payload = (await response.json()) as HostRunResponse;

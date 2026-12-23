@@ -131,6 +131,7 @@ it('injects undelivered dialogs once at the start of a main agent turn, per sess
     run: () => Promise.reject(new Error('unexpected browser run')),
     collectDialogs: source.collect,
     forgetSession: source.forgetSession,
+    observeMainTurn: () => {},
     restoreSubagentRuns: () => {},
     revokeSubagentRun: () => {},
     track: () => {},

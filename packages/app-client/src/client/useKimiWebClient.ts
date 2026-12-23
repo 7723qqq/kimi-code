@@ -1090,7 +1090,10 @@ function awaitedInteractionIds(turn: ConversationTurn | undefined): string[] {
   );
 }
 
-function sessionExecutionState(sessionId: string): SessionExecutionState {
+function sessionExecutionState(
+  sessionId: string,
+  expectedTurnNumber?: number,
+): SessionExecutionState {
   const entry = mainConversationOf(sessionId);
   void entry?.version.value;
   if (connection.value !== 'connected' || entry?.loaded !== true) {
@@ -1098,6 +1101,18 @@ function sessionExecutionState(sessionId: string): SessionExecutionState {
   }
   const turn = entry.view.turns.at(-1);
   const turnId = turn?.turn_id ?? null;
+  if (expectedTurnNumber !== undefined) {
+    if (turn?.turn_number === undefined || turn.turn_number < expectedTurnNumber) {
+      return { turnId: null, status: 'unknown' };
+    }
+    if (
+      turn.turn_number !== expectedTurnNumber ||
+      turn.kind !== 'agent' ||
+      turn.status !== 'running'
+    ) {
+      return { turnId: null, status: 'idle' };
+    }
+  }
   if (!mainTurnRunning(sessionId)) return { turnId, status: 'idle' };
   const awaited = awaitedInteractionIds(turn);
   if (awaited.length > 0) {
@@ -4153,17 +4168,24 @@ export function useKimiWebClient() {
       };
       return Object.assign(release, { ready: mainConversations.whenLoaded(entry) });
     },
-    getSessionExecutionState(sessionId: string): SessionExecutionState {
-      return sessionExecutionState(sessionId);
+    getSessionExecutionState(
+      sessionId: string,
+      expectedTurnNumber?: number,
+    ): SessionExecutionState {
+      return sessionExecutionState(sessionId, expectedTurnNumber);
     },
     awaitSessionExecutionState(
       sessionId: string,
       timeoutMs: number,
+      expectedTurnNumber?: number,
+      signal?: AbortSignal,
     ): Promise<SessionExecutionState> {
       return waitForSessionExecution({
-        read: () => sessionExecutionState(sessionId),
-        turnActive: () => sessionViewsStore().isMainTurnActive(sessionId),
+        read: () => sessionExecutionState(sessionId, expectedTurnNumber),
+        turnActive: () =>
+          expectedTurnNumber === undefined && sessionViewsStore().isMainTurnActive(sessionId),
         timeoutMs,
+        signal,
       });
     },
     connection,

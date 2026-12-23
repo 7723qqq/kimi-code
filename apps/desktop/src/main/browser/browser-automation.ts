@@ -112,6 +112,7 @@ export class BrowserAutomationError extends Error {
 interface RequestContext {
   sessionId?: string;
   run?: DesktopBrowserSubagentRun;
+  mainTurnNumber?: number;
   revision?: number;
   workspaceRoot?: string | null;
   permissionMode?: BrowserUploadPermissionMode;
@@ -215,7 +216,6 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
         try { context?.run?.assertActive(); }
         catch (error) { reject(error); return; }
         if (context?.sessionId) {
-          if (response.state !== undefined && context.run === undefined) browserControlOwnership.observeTurn(context.sessionId, response.state.turnId);
           if (!refreshing) {
             const allowRelease = context.run !== undefined && (command.action === 'release_tab' || command.action === 'close_tab');
             try { browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, allowRelease); }
@@ -236,6 +236,7 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
       requestId,
       command,
       sessionId: context?.sessionId,
+      ...(context?.mainTurnNumber === undefined ? {} : { mainTurnNumber: context.mainTurnNumber }),
       ...(controller === undefined ? {} : { controller: {
         run: controller.run,
         ...(controller.profile === undefined ? {} : { profile: controller.profile }),
@@ -438,10 +439,12 @@ export function runBrowserAutomation(
   request: BrowserRunRequest,
   signal?: AbortSignal,
   sessionId?: string,
-  run?: DesktopBrowserSubagentRun,
+  caller?: DesktopBrowserSubagentRun | { mainTurnNumber: number },
   imageMaxEdgePx?: number,
 ): Promise<BrowserRunResult> {
-  return requestSession.run({ sessionId, run, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
+  const identity =
+    caller && 'mainTurnNumber' in caller ? { mainTurnNumber: caller.mainTurnNumber } : { run: caller };
+  return requestSession.run({ sessionId, ...identity, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
 }
 
 export function fitPendingDialog(dialog: BrowserPendingDialog, room: number): BrowserPendingDialog | null {

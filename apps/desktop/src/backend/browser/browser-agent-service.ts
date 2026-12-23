@@ -29,7 +29,9 @@ import {
   legacyRejectedResult,
   mcpResultToExecutableOutput,
 } from '@moonshot-ai/agent-core-v2';
+import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 
+import { BrowserMainTurns } from './browser-main-turn';
 import { ISessionHostBrowserService, type IAgentHostBrowserService, type IHostBrowser } from './browser-host-contract';
 
 export const HOST_BROWSER_REMINDER_VARIANT = 'desktop_browser';
@@ -87,6 +89,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
   declare readonly _serviceBrand: undefined;
 
   private registration: IDisposable | undefined;
+  private readonly mainTurns = new BrowserMainTurns();
 
   constructor(
     @IInstantiationService private readonly instantiation: IInstantiationService,
@@ -125,6 +128,16 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         if (!context.isNewTurn) return Promise.resolve<string | undefined>(void 0);
         return host.dialogReminder(sessionId);
       }));
+      this._register(onCoreTurnLifecycle(eventBus, {
+        onStarted: (turnId) => {
+          this.mainTurns.start(turnId);
+          host.observeMainTurn(sessionId, turnId);
+        },
+        onEnded: (event) => {
+          this.mainTurns.finish(event.turnId);
+        },
+      }));
+      this._register({ dispose: (): void => { this.mainTurns.finish(); } });
     }
     if (this.isSubagent()) {
       const { agentId, generation } = scope.agentContext;
@@ -192,13 +205,14 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         approvalRule: name,
         execute: async (context) => {
           const imageMaxEdgePx = this.imageLimits.maxEdgePx();
-          const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => host.run({
-            sessionId,
-            args,
-            signal,
-            imageMaxEdgePx,
-            ...(subagent ? { run: { agentId, generation, turnId: context.turnId } } : {}),
-          }));
+          const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => {
+            const base = { sessionId, args, signal, imageMaxEdgePx };
+            if (subagent) {
+              return host.run({ ...base, run: { agentId, generation, turnId: context.turnId } });
+            }
+            if (this.scope.agentId !== MAIN_AGENT_ID) return host.run(base);
+            return host.run({ ...base, ...this.mainTurns.bind(context.turnId, signal) });
+          });
           return mcpResultToExecutableOutput(result, name, {
             signal: context.signal,
             attachmentStore: this.attachmentStore,

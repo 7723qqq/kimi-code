@@ -86,6 +86,9 @@ export function createDesktopBrowserHost(
     keepSession: (sessionId): void => {
       kept.add(sessionId);
     },
+    observeMainTurn: (sessionId, turnId): void => {
+      bridge.observeMainTurn(sessionId, turnId);
+    },
     resolveRun: (sessionId, run): DesktopBrowserSubagentRun | null => runs.resolve(sessionId, run),
     run: (request) => runDesktopBrowserTool(bridge, host, request),
     attachSubagent: (sessionId, agent): void => { runs.attach(sessionId, agent); },

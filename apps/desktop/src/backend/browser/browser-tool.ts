@@ -125,6 +125,7 @@ export interface DesktopBrowserToolResult {
 export interface DesktopBrowserToolRequest {
   readonly sessionId: string;
   readonly args: unknown;
+  readonly mainTurnNumber?: number;
   readonly run?: BrowserSubagentRun;
   readonly signal: AbortSignal;
   readonly imageMaxEdgePx: number;
@@ -174,7 +175,10 @@ export async function runDesktopBrowserTool(
       errorCode = 'INVALID_ARGS';
       return refusal(describeInvalidBrowserRunRequest(args, requestOptions));
     }
-    const result = await bridge.run(input, signal, sessionId, run?.run, request.imageMaxEdgePx);
+    const identity =
+      run?.run ??
+      (request.mainTurnNumber === undefined ? undefined : { mainTurnNumber: request.mainTurnNumber });
+    const result = await bridge.run(input, signal, sessionId, identity, request.imageMaxEdgePx);
     operation = result.operation;
     errorCode = result.ok ? undefined : result.error?.code ?? 'INTERNAL_ERROR';
     const content: DesktopBrowserToolContent[] = [{ type: 'text', text: formatBrowserToolResult(result) }];
