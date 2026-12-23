@@ -48,12 +48,7 @@ import {
   sessionWorktreeHoldsPrompts,
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
-import {
-  ackThinkingPending,
-  foldDaemonThinkingLevel,
-  thinkingLevelToConfig,
-  thinkingLevelToPersist,
-} from '@moonshot-ai/app-core/lib';
+import { thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import {
   computeSessionStats,
@@ -102,10 +97,18 @@ import {
   type ConversationEntry,
 } from '../composables/useConversations';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
+import { useMainAgentState } from '../composables/useMainAgentState';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useMainTranscript } from '../composables/useMainTranscript';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { useSessionActivity } from '../composables/useSessionActivity';
+import { useSessionHost } from '../composables/useSessionHost';
+import {
+  bumpExternalOwnerEpoch,
+  clearExternalOwnerEpoch,
+  useSessionMutations,
+} from '../composables/useSessionMutations';
+import { useSessionProfile } from '../composables/useSessionProfile';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { useExternalSessionSync } from '../composables/useExternalSessionSync';
@@ -192,7 +195,7 @@ import {
 import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
 import { createWorkspaceBoot } from './boot';
 import { getKimiWebApi, t, clientLocale } from './deps';
-import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
+import { getDraftPromotion } from './draftPromotion';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createPromptPrediction } from './promptPrediction';
 import { createSessionActions } from './sessionActions';
@@ -206,7 +209,7 @@ import { createSessionSelection } from './sessionSelection';
 import { dismissToastByKey, onToast, toast, toastReplaceRevision } from './toast';
 import { clearTurnFileHistorySession } from './turnFileHistory';
 import type { ExtendedState, ManagedMembership } from './types';
-import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
+import { useModelProviderState } from './useModelProviderState';
 import { usePromptPipeline } from './usePromptPipeline';
 import { useSessionAdmin } from './useSessionAdmin';
 import { useSideChat } from './useSideChat';
@@ -327,8 +330,18 @@ const rawState: ExtendedState = reactive({
   set warnings(next: AppWarning[]) {
     warningsStore().setWarnings(next);
   },
-  sessionStatusSettledBySession: {},
-  unavailableModelBySession: {},
+  get sessionStatusSettledBySession() {
+    return sessionRuntimeStore().sessionStatusSettledBySession;
+  },
+  set sessionStatusSettledBySession(next: Record<string, true>) {
+    sessionRuntimeStore().sessionStatusSettledBySession = next;
+  },
+  get unavailableModelBySession() {
+    return sessionRuntimeStore().unavailableModelBySession;
+  },
+  set unavailableModelBySession(next: Record<string, string>) {
+    sessionRuntimeStore().unavailableModelBySession = next;
+  },
   get serverVersion() {
     return configStore().serverVersion;
   },
@@ -507,21 +520,18 @@ const rawState: ExtendedState = reactive({
   mainView: 'chat',
 });
 
-function setSessions(next: AppSession[]): void {
-  rawState.sessions = next;
-}
-function updateSession(id: string, update: (session: AppSession) => AppSession): void {
-  rawState.sessions = rawState.sessions.map((s) => (s.id === id ? update(s) : s));
-}
-function upsertSessionSorted(session: AppSession): void {
-  rawState.sessions = insertSessionByRecency(rawState.sessions, session);
-}
-function appendSession(session: AppSession): void {
-  rawState.sessions = [...rawState.sessions, session];
-}
-function removeSession(id: string): void {
-  rawState.sessions = rawState.sessions.filter((s) => s.id !== id);
-}
+const { setSessions, updateSession, upsertSessionSorted, appendSession, removeSession } =
+  sessionsStore();
+const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
+const {
+  markSessionStatusSettled,
+  whenSessionStatusSettled,
+  applyMainAgentState,
+  applyMainAgentUsage,
+  observeNewSessionAgentState,
+} = useMainAgentState();
+const { chatHostId, isLocalManagedSession } = useSessionHost();
+const { persistSessionProfile, whenSessionProfileSettled } = useSessionProfile();
 
 function clearActiveUnread(): void {
   const active = rawState.activeSessionId;
@@ -573,17 +583,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pageshow', recoverConnection);
 }
 
-function setActiveSessionId(id: string | undefined): void {
-  sessionReadScope.activate(id);
-  consumeDraftPromotionOnSessionChange(id);
-  settleDraftInputHistory(id, {
-    workspaceId: workspacesStore().activeWorkspaceId ?? undefined,
-    starting: promptStore().isStartingFirstPrompt,
-  });
-  if (id === undefined) permissionsStore().enterDraft();
-  rawState.activeSessionId = id;
-}
-
 const {
   loadGitStatus,
   refreshFileTree,
@@ -612,7 +611,7 @@ const {
 
 function forgetSession(sessionId: string): void {
   pausedExternalSyncSessions.delete(sessionId);
-  externalOwnerEpochBySession.delete(sessionId);
+  clearExternalOwnerEpoch(sessionId);
   sessionReadScope.forget(sessionId);
   composerAttachmentStore.clear(sessionId);
   connectionStore().forgetSession(sessionId);
@@ -662,177 +661,7 @@ function forgetSession(sessionId: string): void {
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
-const MAIN_AGENT_STATE_WAIT_MS = 3000;
-
-function whenSessionStatusSettled(sessionId: string): Promise<void> {
-  if (rawState.sessionStatusSettledBySession[sessionId] === true) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = (): void => {
-      clearTimeout(timer);
-      stop();
-      resolve();
-    };
-    const timer = setTimeout(finish, MAIN_AGENT_STATE_WAIT_MS);
-    const stop = watch(
-      () => rawState.sessionStatusSettledBySession[sessionId] === true,
-      (settled) => {
-        if (settled) finish();
-      },
-    );
-  });
-}
-
-function applyMainAgentState(sessionId: string, state: AppAgentState): void {
-  if (
-    state.model !== undefined &&
-    state.model !== '' &&
-    rawState.unavailableModelBySession[sessionId] !== undefined
-  ) {
-    const nextUnavailable = { ...rawState.unavailableModelBySession };
-    delete nextUnavailable[sessionId];
-    rawState.unavailableModelBySession = nextUnavailable;
-  }
-  foldDaemonPlanMode(rawState, sessionId, state.planMode);
-  foldDaemonSwarmMode(rawState, sessionId, state.swarmMode);
-  foldDaemonTowerMode(rawState, sessionId, state.towerMode);
-  if (state.specMode !== undefined) {
-    modeStore().specModeBySession = {
-      ...modeStore().specModeBySession,
-      [sessionId]: state.specMode,
-    };
-  }
-  if (state.specGoal !== undefined) {
-    modeStore().specGoalBySession = {
-      ...modeStore().specGoalBySession,
-      [sessionId]: state.specGoal,
-    };
-  }
-  if (state.specMode === false) {
-    const next = { ...modeStore().specGoalBySession };
-    delete next[sessionId];
-    modeStore().specGoalBySession = next;
-  }
-  if (state.helloWorldMode !== undefined) {
-    modeStore().helloWorldModeBySession = {
-      ...modeStore().helloWorldModeBySession,
-      [sessionId]: state.helloWorldMode,
-    };
-  }
-  modeStore().saveTowerModeToStorage();
-  if (sessionRuntimeStore().peekRuntime(sessionId)?.pendingModel === undefined) {
-    const model = state.model ?? '';
-    updateSession(sessionId, (s) => (s.model === model ? s : { ...s, model }));
-  }
-  if (state.thinking !== undefined) {
-    foldDaemonThinkingLevel(rawState, sessionId, state.thinking as ThinkingLevel);
-  } else if (rawState.pendingThinkingBySession[sessionId] === undefined) {
-    delete rawState.thinkingBySession[sessionId];
-  }
-  if (state.permissionMode !== undefined) {
-    permissionsStore().foldDaemonMode(sessionId, state.permissionMode);
-  }
-  markSessionStatusSettled(sessionId);
-}
-
-function resyncMainAgentState(sessionId: string): void {
-  const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
-  if (state !== undefined) applyMainAgentState(sessionId, state);
-}
-
-function applyMainAgentUsage(sessionId: string, usage: AppAgentUsage): void {
-  const contextLimit = usage.contextLimit ?? 0;
-  updateSession(sessionId, (s) =>
-    s.usage.contextTokens === usage.contextTokens && s.usage.contextLimit === contextLimit
-      ? s
-      : { ...s, usage: { ...s.usage, contextTokens: usage.contextTokens, contextLimit } },
-  );
-}
-
-interface ProfileWriteTokens {
-  model: number | undefined;
-  thinking: number | undefined;
-  swarm: number | undefined;
-  tower: number | undefined;
-  plan: number | undefined;
-  permission: number | undefined;
-}
-
-function persistSessionProfile(
-  patch: PersistSessionProfilePatch,
-  sessionId?: string,
-  preserveDraftThinking = false,
-): Promise<boolean> {
-  const sid = sessionId ?? rawState.activeSessionId;
-  if (!sid) return Promise.resolve(false);
-  const tokens: ProfileWriteTokens = {
-    model:
-      patch.model !== undefined ? sessionRuntimeStore().peekRuntime(sid)?.pendingModel : undefined,
-    thinking: patch.thinking !== undefined ? rawState.pendingThinkingBySession[sid] : undefined,
-    swarm: patch.swarmMode !== undefined ? rawState.pendingSwarmBySession[sid] : undefined,
-    tower: patch.towerMode !== undefined ? rawState.pendingTowerBySession[sid] : undefined,
-    plan: patch.planMode !== undefined ? rawState.pendingPlanBySession[sid] : undefined,
-    permission:
-      patch.permissionMode !== undefined &&
-      permissionsStore().explicit[sid] === patch.permissionMode
-        ? permissionsStore().explicitSeqFor(sid)
-        : undefined,
-  };
-  const chainMap = sessionRuntimeStore().profileWriteChainBySid;
-  const prev = chainMap.get(sid) ?? Promise.resolve(true);
-  const teardownGen = permissionsStore().sessionTeardownGenFor(sid);
-  permissionsStore().noteSubmitPrepStart(sid);
-  const run = prev.then(async (prevOk) => {
-    if (permissionsStore().sessionTeardownGenFor(sid) !== teardownGen) return false;
-    return (await writeSessionProfile(sid, patch, tokens, preserveDraftThinking)) && prevOk;
-  });
-  chainMap.set(sid, run);
-  return run.then((ok) => {
-    if (chainMap.get(sid) === run) chainMap.delete(sid);
-    permissionsStore().noteSubmitPrepEnd(sid);
-    return ok;
-  });
-}
-
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
-
-async function writeSessionProfile(
-  sid: string,
-  patch: PersistSessionProfilePatch,
-  tokens: ProfileWriteTokens,
-  preserveDraftThinking: boolean,
-): Promise<boolean> {
-  let ok = true;
-  try {
-    const updated = await getKimiWebApi().updateSession(sid, patch);
-    if (updated.agent !== undefined)
-      agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
-  } catch (error) {
-    ok = false;
-    pushOperationFailure('persistSessionProfile', error, { sessionId: sid });
-  }
-  sessionRuntimeStore().ackModelPending(sid, tokens.model);
-  ackThinkingPending(rawState, sid, tokens.thinking);
-  ackSwarmPending(rawState, sid, tokens.swarm);
-  ackTowerPending(rawState, sid, tokens.tower);
-  ackPlanPending(rawState, sid, tokens.plan);
-  permissionsStore().settleExplicit(sid, tokens.permission, ok);
-  if (!ok || !preserveDraftThinking) resyncMainAgentState(sid);
-  return ok;
-}
-
-async function whenSessionProfileSettled(sid: string): Promise<boolean> {
-  if (chatHostId(sid) === undefined && authStore().switchingWorkspaceKey !== null) {
-    await authStore().waitForWorkspaceSwitch();
-    if (authStore().businessMembershipRevokedOpen) return false;
-  }
-  let ok = true;
-  for (;;) {
-    const tail = sessionRuntimeStore().profileWriteChainBySid.get(sid);
-    if (tail === undefined) return ok;
-    ok = (await tail) && ok;
-    if (sessionRuntimeStore().profileWriteChainBySid.get(sid) === tail) return ok;
-  }
-}
 
 function readInjectedOnboarded(): boolean {
   if (typeof window === 'undefined') return false;
@@ -1125,10 +954,7 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   const wasMainTurnActive = currentSession?.mainTurnActive === true;
   const hadExternalOwner = currentSession?.externalOwner !== undefined;
   if (appEvent.type === 'sessionWorkChanged' && appEvent.externalOwner !== undefined) {
-    externalOwnerEpochBySession.set(
-      meta.sessionId,
-      (externalOwnerEpochBySession.get(meta.sessionId) ?? 0) + 1,
-    );
+    bumpExternalOwnerEpoch(meta.sessionId);
   }
   applyEvent(appEvent, meta.sessionId);
 
@@ -1155,14 +981,6 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   ) {
     scheduleSessionRowRefresh(meta.sessionId);
   }
-}
-
-function markSessionStatusSettled(sid: string): void {
-  if (rawState.sessionStatusSettledBySession[sid] === true) return;
-  rawState.sessionStatusSettledBySession = {
-    ...rawState.sessionStatusSettledBySession,
-    [sid]: true,
-  };
 }
 
 function applySessionWorkBaseline(sessions: AppSession[], run: SessionWorkBaselineRun): void {
@@ -1626,63 +1444,6 @@ export function connectEventsIfNeeded(): void {
 
 observeDebugContext();
 
-const externalOwnerEpochBySession = new Map<string, number>();
-
-function mergeSessionRowDurable(
-  sessionId: string,
-  row: Partial<AppSession>,
-  ownerEpoch: number,
-): void {
-  updateSession(sessionId, (s) => {
-    const ownerCurrent = (externalOwnerEpochBySession.get(sessionId) ?? 0) === ownerEpoch;
-    const externalOwner = ownerCurrent ? row.externalOwner : s.externalOwner;
-    const followsExternal = externalOwner !== undefined || s.externalOwner !== undefined;
-    const adoptWork =
-      ownerCurrent && followsExternal && !(promptStore().inFlightBySession[sessionId] ?? false);
-    return {
-      ...s,
-      title: row.title ?? s.title,
-      archived: row.archived ?? s.archived,
-      archivedAt: row.archivedAt ?? s.archivedAt,
-      updatedAt:
-        row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-      lastPrompt: row.lastPrompt ?? s.lastPrompt,
-      messageCount: row.messageCount ?? s.messageCount,
-      externalOwner,
-      ...(adoptWork
-        ? {
-            busy: row.busy ?? s.busy,
-            mainTurnActive: row.mainTurnActive ?? s.mainTurnActive,
-            pendingInteraction: row.pendingInteraction ?? s.pendingInteraction,
-            lastTurnReason: row.lastTurnReason,
-          }
-        : {}),
-    };
-  });
-}
-
-const sessionRowRefreshBySession = new Map<string, Promise<void>>();
-const forcedSessionRowRefresh = new Set<string>();
-
-function scheduleSessionRowRefresh(sessionId: string, options: { force?: boolean } = {}): void {
-  if (sessionRowRefreshBySession.has(sessionId)) {
-    if (options.force === true) forcedSessionRowRefresh.add(sessionId);
-    return;
-  }
-  const ownerEpoch = externalOwnerEpochBySession.get(sessionId) ?? 0;
-  const task = (async () => {
-    try {
-      const row: Partial<AppSession> | undefined = await getKimiWebApi().getSession(sessionId);
-      if (row != null) mergeSessionRowDurable(sessionId, row, ownerEpoch);
-    } catch {
-    } finally {
-      sessionRowRefreshBySession.delete(sessionId);
-      if (forcedSessionRowRefresh.delete(sessionId)) scheduleSessionRowRefresh(sessionId);
-    }
-  })();
-  sessionRowRefreshBySession.set(sessionId, task);
-}
-
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     taskClock.dispose();
@@ -1906,7 +1667,7 @@ async function takeoverExternalSession(sessionId?: string): Promise<boolean> {
     });
     return false;
   }
-  externalOwnerEpochBySession.set(sid, (externalOwnerEpochBySession.get(sid) ?? 0) + 1);
+  bumpExternalOwnerEpoch(sid);
   updateSession(sid, (s) =>
     s.externalOwner === undefined ? s : { ...s, externalOwner: undefined },
   );
@@ -1989,18 +1750,7 @@ const sessionStats = computed<SessionStats>(() => {
 
 observeSessionBusyWindow();
 
-watch(
-  () => rawState.sessions.map((s) => s.id),
-  (ids, previous) => {
-    const known = new Set(previous);
-    for (const id of ids) {
-      if (known.has(id)) continue;
-      resyncMainAgentState(id);
-      const usage = agentStatesStore().usageOf(id, MAIN_AGENT_ID);
-      if (usage !== undefined) applyMainAgentUsage(id, usage);
-    }
-  },
-);
+observeNewSessionAgentState();
 
 observeActiveMainConversation((sid) => {
   enforceExternalSyncPause(sid);
@@ -2106,16 +1856,6 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     ratingTurnId: turn.turn_id,
     continuation: turn.continuation,
   });
-}
-
-function isLocalManagedSession(sessionId: string): boolean {
-  if (!authStore().signedIn || chatHostId(sessionId) !== undefined) return false;
-  const session = rawState.sessions.find((row) => row.id === sessionId);
-  const store = modelsStore();
-  const modelId = session?.model ?? store.defaultModel;
-  if (!modelId) return false;
-  const entry = store.models.find((m) => m.id === modelId || m.model === modelId);
-  return entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID;
 }
 
 function hasActiveLocalManagedWork(): boolean {
@@ -2486,19 +2226,6 @@ function resolveGateChatModel(
       ? undefined
       : store.activeModels.find((m) => m.id === chatModel || m.model === chatModel);
   return { chatModel, chatModelManaged: entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID };
-}
-
-function chatHostId(sessionId = rawState.activeSessionId): string | undefined {
-  const session = rawState.sessions.find((row) => row.id === sessionId);
-  const workspaces = workspacesStore();
-  const workspaceId =
-    session === undefined
-      ? workspaces.activeWorkspaceId
-      : workspaces.workspaceIdForSession(session);
-  return (
-    session?.hostId ??
-    (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.hostId)
-  );
 }
 
 function gateVerdictInput(): ChatGateInput {

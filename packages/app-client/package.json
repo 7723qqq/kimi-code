@@ -62,7 +62,11 @@
       "test/useMainConversation.test.ts",
       "test/useOptimisticPrompts.test.ts",
       "test/useMainTranscript.test.ts",
-      "test/useSessionActivity.test.ts"
+      "test/useSessionActivity.test.ts",
+      "test/useMainAgentState.test.ts",
+      "test/useSessionMutations.test.ts",
+      "test/useSessionHost.test.ts",
+      "test/useSessionProfile.test.ts"
     ]
   }
 }
