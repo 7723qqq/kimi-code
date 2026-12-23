@@ -207,6 +207,7 @@ export {
 	type ViewportTUI,
 } from "./tui.ts";
 export { TuiAltScreen, type TuiAltScreenOptions } from "./tui-alt-screen.ts";
+export { TuiDomScreen, type TuiDomScreenOptions } from "./tui-dom-screen.ts";
 export { TuiMainScreen, type TuiMainScreenRenderState } from "./tui-main-screen.ts";
 export type { WheelScrollLines } from "./wheel-scroll.ts";
 // Utilities

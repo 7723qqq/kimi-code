@@ -454,6 +454,16 @@ describe('runShell', () => {
     });
   });
 
+  it('tells the TUI whether the tui_dom experimental flag is on', async () => {
+    stubTuiStartup();
+    mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'tui_dom', enabled: true }]);
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    expect(mocks.kimiTuiConstructor.mock.calls.map(([, , startupInput]) => startupInput.tuiDom)).toEqual([true, false]);
+  });
+
   it('never runs stty on Windows, where it would resolve into the untrusted cwd', async () => {
     stubTuiStartup();
     const originalPlatform = process.platform;

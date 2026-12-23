@@ -203,6 +203,7 @@ kimi
 | `KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_TIMEOUT_MS` | 单次 embeddings 请求的超时时间（毫秒），默认 5000。本地服务首次请求需要编译模型时可调大 | 正整数；其他值回退为默认值 |
 | `KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_RERANKER` | 启用关联记忆召回时的第二级能量模型重排器。需要上面的 embeddings 端点，且模型名为 `bge-small-en-v1.5`（384 维）或 `bge-small-zh-v1.5`（512 维）；其他模型（包括同为 384 维的 Bekko a8m/a25m）会禁用重排器并记录一次警告。该实验性重排器只在较小基准上校准，在更大记忆池上可能降低词面召回；建议优先使用更强的编码器而不是它。默认关闭 | 设为 `ebm` 启用；其他值忽略 |
 | `KIMI_CODE_EXPERIMENTAL_TOWER` | 启用实验性 [Tower 多 Agent 协作](../guides/tower.md) 和 `/tower` 命令，需在启动前设置。持久配置等价于在 `config.toml` 中设置 `[experimental] tower = true`；在运行中的 CLI 里修改该配置后，需要重启 Kimi Code。`KIMI_CODE_EXPERIMENTAL_FLAG=1` 仅在未显式配置 `[experimental] tower` 时启用 Tower；`tower = false` 会优先于总开关，而本变量可覆盖该配置 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_CODE_EXPERIMENTAL_TUI_DOM` | 启用 Beta 阶段的新全屏渲染器，用新的渲染引擎绘制 TUI 全屏模式，需在启动前设置。持久配置等价于在 `config.toml` 的 `[experimental.cli]` 下设置 `tui_dom = true`；在运行中的进程里修改该配置后，需要重启 Kimi Code | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_SUPERAGENT` | 在 `kimi web` 中启用实验性 [SuperAgent 模式](../guides/superagent.md) 与 `/superagent` 命令，需在服务启动前设置。持久配置等价于在 `config.toml` 中设置 `[experimental] superagent = true`；`KIMI_CODE_EXPERIMENTAL_FLAG=1` 也会启用 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_SUPERAGENT_WORKSPACE_ID` | SuperAgent 运行时绑定的工作区；优先级高于 `[superagent] workspace_id` | 非空字符串 |
 | `KIMI_SUPERAGENT_ACCEPT_MODE` | SuperAgent 准入模式；优先级高于 `[superagent] accept_mode` | `off`、`observe` 或 `auto`；其他值被忽略 |

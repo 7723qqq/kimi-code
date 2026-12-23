@@ -1,9 +1,18 @@
-import type { Terminal as XtermTerminalType } from "@xterm/headless";
+import type { IUnicodeVersionProvider, Terminal as XtermTerminalType } from "@xterm/headless";
 import xterm from "@xterm/headless";
 import type { Terminal } from "../src/terminal.ts";
+import { getGraphemeSegmenter, visibleWidth } from "../src/utils.ts";
 
 // Extract Terminal class from the module
 const XtermTerminal = xterm.Terminal;
+
+export interface VirtualTerminalOptions {
+	/**
+	 * Put each grapheme in one cell group sized by visibleWidth(), as terminals with grapheme clustering do.
+	 * Without it xterm uses Unicode 6 widths: one cell per emoji and one cell group per code point.
+	 */
+	readonly matchVisibleWidth?: boolean;
+}
 
 /** What one cell shows. Color modes: 0 default, 1 16-color palette, 2 256-color palette, 3 RGB. */
 export interface VirtualTerminalCell {
@@ -33,7 +42,7 @@ export class VirtualTerminal implements Terminal {
 	private _columns: number;
 	private _rows: number;
 
-	constructor(columns = 80, rows = 24) {
+	constructor(columns = 80, rows = 24, options: VirtualTerminalOptions = {}) {
 		this._columns = columns;
 		this._rows = rows;
 
@@ -45,6 +54,11 @@ export class VirtualTerminal implements Terminal {
 			disableStdin: true,
 			allowProposedApi: true,
 		});
+		if (options.matchVisibleWidth) {
+			const provider = createVisibleWidthProvider();
+			this.xterm.unicode.register(provider);
+			this.xterm.unicode.activeVersion = provider.version;
+		}
 	}
 
 	start(onInput: (data: string) => void, onResize: () => void): void {
@@ -263,4 +277,30 @@ export class VirtualTerminal implements Terminal {
 		await new Promise<void>((resolve) => setTimeout(resolve, 20));
 		await this.flush();
 	}
+}
+
+function createVisibleWidthProvider(): IUnicodeVersionProvider {
+	const segmenter = getGraphemeSegmenter();
+	let cluster = "";
+	let clusterWidth = 0;
+	const properties = (width: number, joinsPreceding: boolean) =>
+		(Math.min(width, 2) << 1) | (joinsPreceding ? 1 : 0);
+	return {
+		version: "pi-tui-visible-width",
+		wcwidth: (codePoint) => Math.min(visibleWidth(String.fromCodePoint(codePoint)), 2) as 0 | 1 | 2,
+		// xterm calls this once per code point and resets `preceding` to 0 after control and escape sequences.
+		charProperties(codePoint, preceding) {
+			const char = String.fromCodePoint(codePoint);
+			const joined = cluster + char;
+			if (preceding !== 0 && segmenter.segment(joined).containing(0)?.segment === joined) {
+				cluster = joined;
+				// xterm cannot narrow a cell group, and a cluster can measure narrower midway, as ZWJ sequences do.
+				clusterWidth = Math.max(clusterWidth, visibleWidth(joined));
+				return properties(clusterWidth, true);
+			}
+			cluster = char;
+			clusterWidth = visibleWidth(char);
+			return properties(clusterWidth, clusterWidth === 0);
+		},
+	};
 }

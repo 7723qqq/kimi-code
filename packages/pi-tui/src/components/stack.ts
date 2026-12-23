@@ -94,13 +94,15 @@ export function visibleStackEntries(
 	return entries.filter((entry) => entry.visible?.(viewport) ?? true);
 }
 
-function resolveMaxSize(entry: StackLayoutEntry): number {
+export type StackSizing = Pick<StackLayoutEntry, "basis" | "grow" | "shrink" | "minSize" | "maxSize">;
+
+function resolveMaxSize(entry: StackSizing): number {
 	const value = entry.maxSize;
 	const resolved = typeof value === "function" ? value() : value;
 	return Math.max(0, Math.floor(resolved ?? Number.MAX_SAFE_INTEGER));
 }
 
-function clampSize(size: number, entry: StackLayoutEntry): number {
+function clampSize(size: number, entry: StackSizing): number {
 	const min = Math.max(0, Math.floor(entry.minSize ?? 0));
 	const max = Math.max(min, resolveMaxSize(entry));
 	return Math.max(min, Math.min(max, Math.max(0, Math.floor(size))));
@@ -108,7 +110,7 @@ function clampSize(size: number, entry: StackLayoutEntry): number {
 
 function distribute(
 	sizes: number[],
-	entries: readonly StackLayoutEntry[],
+	entries: readonly StackSizing[],
 	amount: number,
 	mode: "grow" | "shrink",
 ): void {
@@ -144,7 +146,7 @@ function distribute(
 }
 
 export function allocateStackSizes(
-	entries: readonly StackLayoutEntry[],
+	entries: readonly StackSizing[],
 	intrinsicSizes: readonly number[],
 	availableSize: number | undefined,
 	gap: number,

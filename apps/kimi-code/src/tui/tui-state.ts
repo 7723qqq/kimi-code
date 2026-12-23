@@ -1,4 +1,4 @@
-import { TuiAltScreen, VStack, type Component } from '@moonshot-ai/pi-tui';
+import { isViewportTUI, VStack, type Component } from '@moonshot-ai/pi-tui';
 
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
@@ -70,7 +70,7 @@ export class TuiLayoutShell {
     this.disposeLayoutEffect = undefined;
 
     const slotted = editorSlotComponent(state);
-    const fullscreen = state.ui instanceof TuiAltScreen;
+    const fullscreen = isViewportTUI(state.ui);
     setMarkdownAltScreenActive(fullscreen);
     state.footer.setRunningFullscreen(fullscreen);
     for (const child of state.btwPanelContainer.children) {
@@ -81,7 +81,7 @@ export class TuiLayoutShell {
       slot.setGutter(slotGutter);
     }
 
-    if (state.ui instanceof TuiAltScreen) {
+    if (isViewportTUI(state.ui)) {
       const ui = state.ui;
       const fullscreenView = new TranscriptView(state.transcriptContainer);
       const dockContainer = new VStack();
@@ -184,6 +184,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     copyOnSelect: (initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect) !== false,
     wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
     animationFrameRate: options.animationFrameRate,
+    tuiDom: options.tuiDom,
   });
   const ui = rendererSession.ui;
 

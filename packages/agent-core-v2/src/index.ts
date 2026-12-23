@@ -999,6 +999,7 @@ export * from '#/features/notify/tools/notify-user/notify-user';
 import '#/features/notify/notifyFeature';
 export * from '#/features/superAgent/index';
 import '#/features/superAgent/superAgentFeature';
+export * from '#/features/tuiDom/flag';
 export * from '#/tool/toolContract';
 export * from '#/agent/toolExecutor/toolHooks';
 export * from '#/agent/toolExecutor/toolExecutor';

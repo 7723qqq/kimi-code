@@ -38,10 +38,10 @@ import {
   type Component,
   type Focusable,
   getCapabilities,
+  isViewportTUI,
   Key,
   matchesKey,
   Spacer,
-  TuiAltScreen,
 } from '@moonshot-ai/pi-tui';
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
@@ -319,6 +319,7 @@ export interface KimiTUIStartupInput {
   readonly tuiConfig: TuiConfig;
   readonly resolvedTuiMode?: TuiMode;
   readonly animationFrameRate?: number;
+  readonly tuiDom?: boolean;
   readonly version: string;
   readonly workDir: string;
   readonly projectRoot?: string;
@@ -468,7 +469,7 @@ const QUEUED_COMPACT_RETRY_DELAY_MS = 1_000;
 function transcriptGroupingActiveIn(state: TUIState): boolean {
   return transcriptGroupingActive({
     ...state.appState.transcript,
-    fullscreen: state.ui.mode === 'fullscreen',
+    fullscreen: isViewportTUI(state.ui),
   });
 }
 
@@ -646,6 +647,7 @@ export class KimiTUI {
       initialAppState: createInitialAppState(startupInput),
       resolvedTuiMode: startupInput.resolvedTuiMode,
       animationFrameRate: startupInput.animationFrameRate,
+      tuiDom: startupInput.tuiDom,
       startup: {
         sessionFlag: startupInput.cliOptions.session,
         continueLast: startupInput.cliOptions.continue,
@@ -1524,7 +1526,7 @@ export class KimiTUI {
     setExperimentalFeatures(await this.harness.getExperimentalFeatures());
     applyTranscriptPresentation(this);
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
-    if (this.state.ui.mode === 'fullscreen') {
+    if (isViewportTUI(this.state.ui)) {
       this.track('transcript_display_settings', {
         tool_call_density: this.state.appState.transcript.toolCallDensity,
         thinking: this.state.appState.transcript.thinking,
@@ -6021,7 +6023,7 @@ export class KimiTUI {
           workDir,
           info,
           getAvailableRows: () =>
-            this.state.terminal.rows - (this.state.ui instanceof TuiAltScreen ? 1 : 0),
+            this.state.terminal.rows - (isViewportTUI(this.state.ui) ? 1 : 0),
           onSelect: (c) => {
             resolve(c);
           },

@@ -8,7 +8,7 @@ import {
   type Session,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { TuiAltScreen, isKittyProtocolActive } from '@moonshot-ai/pi-tui';
+import { isKittyProtocolActive, isViewportTUI } from '@moonshot-ai/pi-tui';
 
 import type { Locale } from '#/i18n';
 import { getLocale, setLocale, t } from '#/i18n';
@@ -1657,7 +1657,7 @@ export async function applyCopyOnSelectChoice(
   }
 
   host.setAppState({ copyOnSelect: enabled });
-  if (host.state.ui instanceof TuiAltScreen) host.state.ui.setCopyOnSelect(enabled);
+  if (isViewportTUI(host.state.ui)) host.state.ui.setCopyOnSelect(enabled);
   host.showStatus(
     t(
       enabled
@@ -1703,7 +1703,7 @@ export async function applyScrollSpeedChoice(
   }
 
   host.setAppState({ wheelScrollLines: lines });
-  if (host.state.ui instanceof TuiAltScreen) host.state.ui.setWheelScrollLines(lines);
+  if (isViewportTUI(host.state.ui)) host.state.ui.setWheelScrollLines(lines);
   host.showStatus(t('tui.messages.configScrollSpeedSet', { label }), 'success');
 }
 

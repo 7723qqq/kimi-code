@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk/lite';
-import { isKeyRelease, isKeyRepeat, Key, matchesKey, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isKeyRelease, isKeyRepeat, isViewportTUI, Key, matchesKey } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import {
@@ -630,7 +630,7 @@ export class EditorKeyboardController {
 
   private handleSelectionCopyKey(data: string): { consume: true } | undefined {
     const { ui } = this.host.state;
-    if (!(ui instanceof TuiAltScreen)) {
+    if (!isViewportTUI(ui)) {
       this.copyKeyHeld = false;
       return undefined;
     }

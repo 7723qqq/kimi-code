@@ -1,6 +1,6 @@
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
-import { TuiAltScreen, type Component, type Focusable } from '@moonshot-ai/pi-tui';
+import { isViewportTUI, type Component, type Focusable } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import type { ColorToken, ThemeName } from '#/tui/theme';
@@ -482,7 +482,7 @@ async function handleBuiltInSlashCommand(
       host.showHelpPanel();
       return;
     case 'find': {
-      if (host.state.ui instanceof TuiAltScreen) {
+      if (isViewportTUI(host.state.ui)) {
         const query = args.trim();
         host.state.ui.openSearch(query.length > 0 ? query : undefined);
       }

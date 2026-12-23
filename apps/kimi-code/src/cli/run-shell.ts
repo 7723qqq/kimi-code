@@ -18,6 +18,7 @@ import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigPars
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
 import { KimiTUI } from '#/tui/index';
+import { experimentalFeatureMap } from '#/utils/experimental-features';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
@@ -172,6 +173,7 @@ export async function runShell(
     ),
     animationFrameRateResolution.warning,
   );
+  const tuiDom = experimentalFeatureMap(await harness.getExperimentalFeatures())['tui_dom'] === true;
   tui = new KimiTUI(harness, {
     cliOptions:
       opts.worktree !== undefined
@@ -187,6 +189,7 @@ export async function runShell(
     tuiConfig,
     resolvedTuiMode: tuiModeResolution.mode,
     animationFrameRate: animationFrameRateResolution.fps,
+    tuiDom,
     version,
     workDir: workLocation.cwd,
     projectRoot: workLocation.projectRoot,
