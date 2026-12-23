@@ -236,15 +236,22 @@ export class WorkspaceDirsService extends Disposable implements IProjectDirs {
     const target = (await this.workspaces.get(workspaceId)) ?? (await this.workspaces.reviveImplicit(workspaceId, cwd));
     const dirKey = workspaceRootKey(dir);
     if (workspaceRootKey(target.root) === dirKey || workspaceRootKey(this.workspace.cwd) === dirKey) return this.sharesDir(dir);
-    const appended = await this.localConfig.appendAdditionalDir(this.primary, path);
-    this.projectRoot = appended.projectRoot;
-    this.configPath = appended.configPath;
-    if (!target.additionalDirs.some((kept) => workspaceRootKey(kept) === dirKey)) {
+    const registryChanged = !target.additionalDirs.some((kept) => workspaceRootKey(kept) === dirKey);
+    if (registryChanged) {
       await this.workspaces.update(target.id, {
         additionalDirs: [...target.additionalDirs, dir],
       });
     }
-    await this.reloadWorkspace(true);
+    const beforeLocal = await this.localConfig.readAdditionalDirs(target.root);
+    const appended = await this.localConfig.appendAdditionalDir(target.root, dir);
+    if (workspaceRootKey(target.root) === workspaceRootKey(this.primary)) {
+      this.projectRoot = appended.projectRoot;
+      this.configPath = appended.configPath;
+    }
+    const localChanged = beforeLocal.additionalDirs.length !== appended.additionalDirs.length;
+    if (registryChanged || localChanged) {
+      await this.reloadWorkspace(true);
+    }
     return true;
   }
 

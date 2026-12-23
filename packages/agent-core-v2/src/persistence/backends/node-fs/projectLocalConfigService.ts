@@ -261,7 +261,11 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
 
   private hasSameAdditionalDir(dirs: readonly string[], target: string): boolean {
     const normalizedTarget = normalize(target);
-    return dirs.some((dir) => normalize(dir) === normalizedTarget);
+    const targetKey = process.platform === 'win32' ? normalizedTarget.toLowerCase() : normalizedTarget;
+    return dirs.some((dir) => {
+      const normalizedDir = normalize(dir);
+      return (process.platform === 'win32' ? normalizedDir.toLowerCase() : normalizedDir) === targetKey;
+    });
   }
 
   private async assertDirectory(filePath: string): Promise<void> {

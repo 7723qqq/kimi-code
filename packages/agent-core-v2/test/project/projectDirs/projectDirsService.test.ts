@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
@@ -415,6 +415,9 @@ describe('WorkspaceDirsService (registry source)', () => {
       const added = await pinned.addDir({ path: dirD, persist: true });
       expect(added).toMatchObject({ persisted: true, additionalDirs: [dirD] });
       expect((await workspaces.get(project.id))?.additionalDirs).toEqual([dirB, dirD]);
+      expect(existsSync(join(dirC, '.kimi-code', 'local.toml'))).toBe(false);
+      const rootLocal = await readFile(join(dirA, '.kimi-code', 'local.toml'), 'utf8');
+      expect(rootLocal).toContain(dirD.replaceAll('\\', '\\\\'));
 
       const known = await pinned.addDir({ path: dirB, persist: true });
       expect(known).toMatchObject({ persisted: true, additionalDirs: [dirD, dirB] });
