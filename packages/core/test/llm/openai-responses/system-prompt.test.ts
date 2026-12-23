@@ -26,7 +26,7 @@ describe('OpenAI Responses system prompt placement', () => {
     it(`prefixes developer instructions for ${name}`, () => {
       const params = encode(name, 'Be helpful') as Record<string, unknown>;
       expect(params).not.toHaveProperty('instructions');
-      expect(params.input).toEqual([
+      expect(params['input']).toEqual([
         { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Be helpful' }] },
         ...historyFor(name),
       ]);
@@ -46,7 +46,7 @@ describe('OpenAI Responses system prompt placement', () => {
     it(`omits an empty system prompt (${String(prompt)})`, () => {
       const params = encode('gpt-6.2-sol', prompt) as Record<string, unknown>;
       expect(params).not.toHaveProperty('instructions');
-      expect(params.input).toEqual(historyFor('gpt-6.2-sol'));
+      expect(params['input']).toEqual(historyFor('gpt-6.2-sol'));
     });
   }
 });
