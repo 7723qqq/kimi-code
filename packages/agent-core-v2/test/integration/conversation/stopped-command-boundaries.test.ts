@@ -3,6 +3,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { describe, expect, jest, test } from 'bun:test';
 
 import { abortedToolOutput, userCancellationReason } from '#/_base/utils/abort';
+import { escapeXml } from '#/_base/utils/xml-escape';
 import type { RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
 import { ToolResultEvent, ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { ISessionEventBus } from '#/app/event/eventBus';
@@ -158,6 +159,19 @@ describe('stopped command boundaries', () => {
     expect(text).toContain('Session closed');
     expect(text).not.toContain('ready');
   }, 30_000);
+
+  for (const exit of ['timely', 'delayed'] as const) {
+    test(`an interrupted shell keeps the full ${exit} stream out of history`, async () => {
+      const output = 'build step\n'.repeat(6000) + 'ready\n';
+      const { text, shellResult } = await runStopped('shell', output, exit === 'timely');
+      expect(shellResult?.stdout).toBe(output);
+      expect(text.length).toBeLessThan(50_000);
+      expect(text).toContain('output_path: ');
+      const reason = escapeXml(shellResult!.stderr);
+      expect(text).toContain(`<bash-stderr>${reason}</bash-stderr>`);
+      expect(text.split(reason)).toHaveLength(2);
+    }, 30_000);
+  }
 
   test('a stopped task keeps the current notice after a long log that quotes a previous stop', async () => {
     const reason = userCancellationReason().message;

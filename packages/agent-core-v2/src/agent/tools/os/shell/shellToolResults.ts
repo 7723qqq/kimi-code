@@ -5,7 +5,11 @@ import type { IAgentTaskService } from '#/agent/task/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { type ToolOutputAccumulatorResult, ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { outputNextStep, outputSizeLine } from '#/tool/outputPointer';
-import { DEFAULT_TOOL_RESULT_MAX_CHARS, type ExecutableToolResult } from '#/tool/toolContract';
+import {
+  DEFAULT_TOOL_RESULT_MAX_CHARS,
+  type ExecutableToolResult,
+  type ToolExecutionOrigin,
+} from '#/tool/toolContract';
 
 import {
   BASH_INTERRUPTED_BY_USER,
@@ -105,6 +109,7 @@ export class ShellToolResults {
     builder: ToolOutputAccumulator,
     foregroundTimeoutMs: number,
     signalAborted = false,
+    origin?: ToolExecutionOrigin,
   ): Promise<ExecutableToolResult> {
     const current = this.tasks.getTask(taskId);
     const exitCode = current?.kind === 'process' ? current.exitCode : proc.exitCode;
@@ -119,7 +124,10 @@ export class ShellToolResults {
         brief: `Killed by timeout (${timeoutLabel})`,
       });
     } else if (stopReason === userCancellationReason().message && !externalStop) {
-      result = builder.error(BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
+      result =
+        origin === 'shellCommand' && builder.totalChars > DEFAULT_TOOL_RESULT_MAX_CHARS
+          ? builder.error('')
+          : builder.error(BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
     } else if (externalStop && stopReason !== userCancellationReason().message) {
       result = { isError: true, output: stopReason };
     } else if (stopReason !== undefined) {

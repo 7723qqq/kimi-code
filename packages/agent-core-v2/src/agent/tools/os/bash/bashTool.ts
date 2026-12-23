@@ -32,6 +32,7 @@ import {
   ToolSideEffects,
   type ExecutableToolResult,
   type ToolExecution,
+  type ToolExecutionOrigin,
   type ToolUpdate,
 } from '#/tool/toolContract';
 
@@ -75,6 +76,7 @@ const TIMEOUT_KILLS =
 interface BashExecutionState {
   builder?: ToolOutputAccumulator;
   detached: boolean;
+  origin?: ToolExecutionOrigin;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -156,8 +158,17 @@ export class BashTool implements IBashTool {
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
-      execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId, taskId, useOutputFile }) =>
-        this.execution(
+      execute: ({
+        signal,
+        onUpdate,
+        onForegroundTaskStart,
+        toolCallId,
+        taskId,
+        useOutputFile,
+        origin,
+      }) => {
+        state.origin = origin;
+        return this.execution(
           args,
           signal,
           toolCallId,
@@ -166,7 +177,8 @@ export class BashTool implements IBashTool {
           expectedGeneration,
           { taskId, useOutputFile },
           state,
-        ),
+        );
+      },
       stopping: ({ reason, abandon }) => {
         if (state.timer !== undefined) return;
         const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
@@ -189,7 +201,10 @@ export class BashTool implements IBashTool {
           }
           abandon({
             ...builder.error(''),
-            spill: { totalChars: builder.totalChars, separateNotice: message },
+            spill: {
+              totalChars: builder.totalChars,
+              separateNotice: state.origin === 'shellCommand' ? undefined : message,
+            },
           });
         }, graceMs);
         state.timer.unref?.();
@@ -447,6 +462,7 @@ export class BashTool implements IBashTool {
         builder,
         foregroundTimeoutMs,
         signal.aborted,
+        stopState?.origin,
       );
     } finally {
       collectForegroundOutput = false;

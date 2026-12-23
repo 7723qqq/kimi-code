@@ -102,6 +102,7 @@ export class ProcessTask implements AgentTask {
       command: this.command,
       pid: this.proc.pid,
       exitCode: this.exitCode,
+      ...(base.status === 'killed' && this.exitCode === null ? { outputMayGrow: true } : {}),
       parentToolCallId: this.parentToolCallId,
     };
   }

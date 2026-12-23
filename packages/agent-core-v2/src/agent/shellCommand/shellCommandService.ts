@@ -181,7 +181,9 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
           taskId: this.shellCommandTasks.get(input.commandId),
         }));
       }
-      this.appendShellOutput(stdout.length === 0 ? '' : isBashResult ? output : stdout, stderr, isError);
+      const useResult =
+        isBashResult || output.length < stdout.length || handler.fields()['truncated'] === true;
+      this.appendShellOutput(stdout.length === 0 ? '' : useResult ? output : stdout, stderr, isError);
       return { stdout, stderr, isError };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

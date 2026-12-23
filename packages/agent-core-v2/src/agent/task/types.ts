@@ -26,6 +26,7 @@ export interface ProcessTaskInfo extends AgentTaskInfoBase {
   readonly command: string;
   readonly pid: number;
   readonly exitCode: number | null;
+  readonly outputMayGrow?: boolean;
   readonly stopCode?: string;
   readonly parentToolCallId?: string;
 }

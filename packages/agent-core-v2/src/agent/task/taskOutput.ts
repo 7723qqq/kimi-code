@@ -262,6 +262,18 @@ function agentTaskNotificationChildren(
   if (inlinesQuestionAnswer(info, output)) {
     return output.preview.length === 0 ? undefined : [renderAnswerBlock(output.preview)];
   }
+  if (info.kind === 'process' && info.outputMayGrow) {
+    const blocks = ['Output captured at stop. The process may still be writing to the log.'];
+    if (output.preview.length > 0) {
+      blocks.push(
+        `<output-preview bytes="${String(output.previewBytes)}">\n${escapeXml(output.preview)}\n</output-preview>`,
+      );
+    }
+    if (output.fullOutputAvailable && output.outputPath !== undefined) {
+      blocks.push(renderOutputFileBlock(output.outputPath, output.outputSizeBytes));
+    }
+    return blocks;
+  }
   if (output.fullOutputAvailable && output.outputPath !== undefined) {
     return [renderOutputFileBlock(output.outputPath, output.outputSizeBytes)];
   }
