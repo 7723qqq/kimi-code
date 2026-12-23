@@ -2,11 +2,12 @@ import type { GenerateContentParameters } from '@google/genai';
 import { shake } from 'radashi';
 
 import type { Message, TextPart, ToolDescription } from '@moonshot-ai/core/llm/message';
-import type {
-  LlmModelSpec,
-  LlmSampling,
-  ResponseFormat,
-  ThinkingEffort,
+import {
+  stripSystemPromptBoundary,
+  type LlmModelSpec,
+  type LlmSampling,
+  type ResponseFormat,
+  type ThinkingEffort,
 } from '@moonshot-ai/core/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
@@ -353,7 +354,7 @@ function flatten(
 ): Request {
   const config = withExtras(
     {
-      systemInstruction: native.system ? native.system : undefined,
+      systemInstruction: native.system ? stripSystemPromptBoundary(native.system) || undefined : undefined,
       tools: native.tools.length === 0 ? undefined : native.tools,
       ...native.params,
     },

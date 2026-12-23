@@ -3,6 +3,7 @@ import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 
 import { getAnthropicModelCapability } from '#/llm/builtin/protocol/anthropic/capability';
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
+import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from '#/llm/request';
 
 import {
   runDecodeFixtures,
@@ -185,5 +186,30 @@ describe('Anthropic cache breakpoints', () => {
     const msgs = encoded.params.messages as Array<{ content: Array<{ type: string; cache_control?: unknown }> }>;
     expect(msgs[0]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
     expect(msgs[0]?.content[1]?.cache_control).toBeUndefined();
+  });
+
+  it('splits system prompts at SYSTEM_PROMPT_DYNAMIC_BOUNDARY and caches only the static prefix', () => {
+    const encoded = anthropicProtocol.encode(
+      testModule({
+        profile: {
+          systemPrompt: `static rules\n\n${SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n\n# Environment\ncwd=/repo`,
+          tools: [{ name: 'bash', description: 'run', parameters: { type: 'object', properties: {} } }],
+        },
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+        ],
+      }),
+    );
+    const params = encoded.params as {
+      system?: Array<{ type: string; text: string; cache_control?: unknown }>;
+      tools?: Array<{ cache_control?: unknown }>;
+      messages: Array<{ content: Array<{ cache_control?: unknown }> }>;
+    };
+    expect(params.system).toEqual([
+      { type: 'text', text: 'static rules', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: '# Environment\ncwd=/repo' },
+    ]);
+    expect(params.tools?.[0]?.cache_control).toEqual({ type: 'ephemeral' });
+    expect(params.messages[0]?.content[0]?.cache_control).toEqual({ type: 'ephemeral' });
   });
 });

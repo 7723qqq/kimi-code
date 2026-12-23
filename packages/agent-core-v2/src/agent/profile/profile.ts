@@ -86,10 +86,12 @@ export interface ProfileBindingSnapshot {
 
 export interface ProfileServiceOptions {
   readonly emitStatusUpdated?: () => void;
+  readonly excludeDynamicSections?: boolean;
 }
 
 export interface ApplyProfileOptions {
   readonly additionalDirs?: readonly string[];
+  readonly excludeDynamicSections?: boolean;
 }
 
 export interface ProfileModelContext {
@@ -114,6 +116,7 @@ export interface BindAgentInput {
   readonly thinking?: string;
   readonly persistent?: boolean;
   readonly strictThinking?: boolean;
+  readonly excludeDynamicSections?: boolean;
 }
 
 export interface IAgentProfileService {
@@ -147,6 +150,7 @@ export interface IAgentProfileService {
   isRunnable(snapshot?: ProfileBindingSnapshot): boolean;
   hasProvider(snapshot?: ProfileBindingSnapshot): boolean;
   getSystemPrompt(snapshot?: ProfileBindingSnapshot): string;
+  consumePendingDynamicContext(): string | undefined;
   getActiveToolNames(snapshot?: ProfileBindingSnapshot): readonly string[] | undefined;
   addActiveTool(name: string): void;
   removeActiveTool(name: string): void;

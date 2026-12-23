@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { createAssistantMessage, createUserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopToolExecutor } from '#/loop/create-loop';
+import { createLoopHookRegistry } from '#/hook/loop/registry';
 import { createLoop } from '#/loop/index';
 import type { LoopLlmRequester } from '#/loop/request';
 import type { TurnOutcome } from '#/loop/contract/outcome';
@@ -218,6 +219,93 @@ describe('loop reset', () => {
 
     expect(requests).toBe(requestsBeforeReset);
     expect(loop.state.status).not.toBe('running');
+    await loop.close();
+  });
+});
+
+describe('step.starting context refresh', () => {
+  it('passes refreshed messages to later hooks when an earlier hook calls setContext', async () => {
+    const seenBySecondHook: string[] = [];
+    const seenByRequest: string[] = [];
+    let loop!: ReturnType<typeof createLoop>;
+    const registry = createLoopHookRegistry({
+      readMessages: () => loop.state.messages,
+    });
+    registry.addLoopHook({
+      point: 'step.starting',
+      id: 'compact',
+      hook: () => {
+        loop.setContext([createUserMessage('compacted')], 'compaction');
+      },
+    });
+    registry.addLoopHook({
+      point: 'step.starting',
+      id: 'guard',
+      hook: (event) => {
+        seenBySecondHook.push(
+          event.messages.map((m) => (m.content[0]?.type === 'text' ? m.content[0].text : '')).join('|'),
+        );
+        return {
+          messages: [...event.messages, createUserMessage('ledger')],
+        };
+      },
+    });
+    loop = createLoop({
+      hook: registry.hook,
+      requester: {
+        generate: (request) => {
+          seenByRequest.push(
+            (request.content?.messages ?? []).map((m) => (m.content[0]?.type === 'text' ? m.content[0].text : '')).join('|'),
+          );
+          return Promise.resolve(textOutcome('ok'));
+        },
+      },
+      executor: throwingExecutor,
+    });
+
+    const outcome = await loop.runTurn(createUserMessage('original'));
+
+    expect(outcome.type).toBe('done');
+    expect(seenBySecondHook).toEqual(['compacted']);
+    expect(seenByRequest).toEqual(['compacted|ledger']);
+    await loop.close();
+  });
+
+  it('does not overwrite a compaction with a rewrite built from stale step.starting messages', async () => {
+    const seenByRequest: string[] = [];
+    let loop!: ReturnType<typeof createLoop>;
+    const registry = createLoopHookRegistry();
+    registry.addLoopHook({
+      point: 'step.starting',
+      id: 'compact',
+      hook: () => {
+        loop.setContext([createUserMessage('compacted')], 'compaction');
+      },
+    });
+    registry.addLoopHook({
+      point: 'step.starting',
+      id: 'stale-guard',
+      hook: (event) => ({
+        messages: [...event.messages, createUserMessage('stale-ledger')],
+      }),
+    });
+    loop = createLoop({
+      hook: registry.hook,
+      requester: {
+        generate: (request) => {
+          seenByRequest.push(
+            (request.content?.messages ?? []).map((m) => (m.content[0]?.type === 'text' ? m.content[0].text : '')).join('|'),
+          );
+          return Promise.resolve(textOutcome('ok'));
+        },
+      },
+      executor: throwingExecutor,
+    });
+
+    const outcome = await loop.runTurn(createUserMessage('original'));
+
+    expect(outcome.type).toBe('done');
+    expect(seenByRequest).toEqual(['compacted']);
     await loop.close();
   });
 });

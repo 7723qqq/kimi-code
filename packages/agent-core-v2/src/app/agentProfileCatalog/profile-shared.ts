@@ -1,3 +1,7 @@
+import {
+  SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  splitSystemPrompt,
+} from '@moonshot-ai/core/llm/request';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import type { JsRuntimeInfo } from '#/os/interface/hostEnvironment';
 
@@ -17,7 +21,12 @@ import CODING_SECTION from './coding.md?raw';
 import READ_ONLY_DELIVERING_WORK_SECTION from './delivering-work-read-only.md?raw';
 import DELIVERING_WORK_SECTION from './delivering-work.md?raw';
 import PROJECT_INFORMATION_SECTION from './project-information.md?raw';
-import SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
+import RAW_SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
+
+const SYSTEM_PROMPT_TEMPLATE = RAW_SYSTEM_PROMPT_TEMPLATE.replace(
+  '${system_prompt_dynamic_boundary}',
+  SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+);
 
 export const TASK_AGENT_ROLE_PREFIX =
   'You are a subagent; the main agent is your caller and all `user` messages come from it. ' +
@@ -356,10 +365,17 @@ export function renderPromptTemplateResult(
     vars['base_prompt'] = baseResult.text;
   }
   const dropped = droppedVariables(template, vars);
-  const text = renderPrompt(template, vars);
-  const warnings = unresolvedPromptVariables(text);
+  const rawText = renderPrompt(template, vars);
+  const shouldSplit =
+    context.excludeDynamicSections === true && rawText.includes(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+  const split = shouldSplit ? splitSystemPrompt(rawText) : undefined;
+  const text = split === undefined ? rawText : split.staticPart;
+  const warnings = unresolvedPromptVariables(rawText);
   return {
     text,
+    ...(split !== undefined && split.dynamicPart.length > 0
+      ? { dynamicContext: split.dynamicPart }
+      : {}),
     environment: mergeEnvironmentDisclosure(
       environmentForTemplate(context),
       baseResult?.environment,
@@ -387,10 +403,16 @@ export function renderSystemPromptResult(
     behavior_contract: projection.text,
   };
   const dropped = droppedVariables(template, vars);
-  const text = renderPrompt(template, vars);
-  const warnings = unresolvedPromptVariables(text);
+  const rawText = renderPrompt(template, vars);
+  const split =
+    context.excludeDynamicSections === true ? splitSystemPrompt(rawText) : undefined;
+  const text = split === undefined ? rawText : split.staticPart;
+  const warnings = unresolvedPromptVariables(rawText);
   return {
     text,
+    ...(split !== undefined && split.dynamicPart.length > 0
+      ? { dynamicContext: split.dynamicPart }
+      : {}),
     environment: environmentForTemplate(context),
     ...(dropped === undefined ? {} : { droppedVars: dropped }),
     contractDelivery: projection.delivered,

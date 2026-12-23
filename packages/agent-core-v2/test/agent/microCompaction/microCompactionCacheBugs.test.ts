@@ -11,6 +11,7 @@ import { ContextApplyCompaction, ContextClear, ContextSpliced } from '#/agent/co
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
+  DEFAULT_MICRO_COMPACTION_CONFIG,
   IAgentMicroCompactionService,
   type MicroCompactionConfig,
 } from '#/agent/microCompaction/microCompaction';
@@ -389,5 +390,34 @@ describe('micro compaction cache bugs', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('keeps default cacheMissedThresholdMs at 60 minutes', () => {
+    expect(DEFAULT_MICRO_COMPACTION_CONFIG.cacheMissedThresholdMs).toBe(60 * 60 * 1000);
+  });
+
+  test('does not fold during a warm cache even above hard watermark ratio and folds once cold', async () => {
+    const { svc, hooks, records } = createUnit({
+      config: { keepRecentMessages: 0, minContentTokens: 1 },
+    });
+    maxContextTokens = 1_000;
+    contextTokens = 900;
+    history.push(
+      ...toolExchange(1, 'x'.repeat(2_000)),
+      ...toolExchange(2, 'y'.repeat(2_000)),
+      userMessage('recent'),
+    );
+
+    await hooks.onDidFinishStep.run({} as never);
+    nowMs += 5 * 60 * 1000;
+    svc.detect();
+
+    expect(records.some((record) => record.type === 'micro_compaction.apply')).toBe(false);
+    expect(svc.compact(history)).toBe(history);
+
+    nowMs += 55 * 60 * 1000;
+    svc.detect();
+
+    expect(records.some((record) => record.type === 'micro_compaction.apply')).toBe(true);
   });
 });

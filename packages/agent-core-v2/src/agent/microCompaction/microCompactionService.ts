@@ -48,13 +48,6 @@ import {
   saveEpochManifestSync,
 } from '#/features/returnShaping/epochManifest';
 import {
-  DEFAULT_HARD_WATERMARK_RATIO,
-  estimateRemainingSteps,
-  evaluateEpochFold,
-  scanOptimalFoldCut,
-  type FoldCandidateCut,
-} from '#/features/returnShaping/epochScheduler';
-import {
   buildFactCard,
   formatFactCard,
   isPinnedControlMessage,
@@ -63,7 +56,6 @@ import { FrozenReturnProjector } from '#/features/returnShaping/projector';
 import { collectReturnReceipts } from '#/features/returnShaping/receipts';
 import {
   AdaptiveCacheHitTracker,
-  effectiveCacheCostParams,
   resolveProviderWireCapabilities,
 } from '#/features/returnShaping/wireCapabilities';
 import { isCacheReported } from '@moonshot-ai/core/llm/usage';
@@ -312,7 +304,6 @@ export class AgentMicroCompactionService
     const previousCutoff = this.cutoff;
     const nextCutoff = Math.max(0, history.length - config.keepRecentMessages);
 
-    const wireCaps = this.resolveWireCapabilities();
     const modelName = this.profile.getModelWireName() ?? '';
     const currentModelWire = modelName;
     const currentSysHash = createHash('sha256')
@@ -332,93 +323,11 @@ export class AgentMicroCompactionService
       this.pendingPiggybackFold = true;
     }
 
-    let targetCutoff = nextCutoff;
     const cacheMissed = cacheAgeMs !== null && cacheAgeMs >= config.cacheMissedThresholdMs;
-    if (cacheMissed || piggybackInvalidation) {
-      if (cacheMissed && !piggybackInvalidation && contextUsageRatio < config.minContextUsageRatio) {
-        return;
-      }
-    } else {
-      const remainingRedCount = this.completionGuard?.current?.getDiagnostics().ledger.remainingCount;
-      const remainingEstSteps = estimateRemainingSteps({
-        remainingRedCount,
-        currentStep: Math.floor(history.length / 2),
-        maxSteps: 60,
-      });
-      const prevEffect = this.measureEffect(history, previousCutoff);
-      const prevSavedTokens = Math.max(
-        0,
-        prevEffect.truncatedToolResultTokensBefore - prevEffect.truncatedToolResultTokensAfter,
-      );
-      const estEffect = this.measureEffect(history, nextCutoff);
-      const estSavings = Math.max(
-        0,
-        estEffect.truncatedToolResultTokensBefore - estEffect.truncatedToolResultTokensAfter - prevSavedTokens,
-      );
-      const candidates: FoldCandidateCut[] = [];
-      let prefixOffset = estimateTokensForContentParts([
-        { type: 'text', text: this.profile.data().systemPrompt ?? '' },
-      ]);
-      for (let idx = 0; idx < nextCutoff && idx < history.length; idx += 1) {
-        const msg = history[idx]!;
-        const toolCallText =
-          msg.role === 'assistant'
-            ? msg.toolCalls.map((call) => `${call.name}:${call.arguments ?? ''}`).join('')
-            : '';
-        const msgTok =
-          estimateTokensForContentParts(msg.content) +
-          (toolCallText.length > 0 ? estimateTokensForContentParts([{ type: 'text', text: toolCallText }]) : 0);
-        if (idx >= previousCutoff && msg.role === 'tool' && msg.toolCallId !== undefined) {
-          const cutIdx = idx + 1;
-          const eff = this.measureEffect(history, cutIdx);
-          const gross = Math.max(
-            0,
-            eff.truncatedToolResultTokensBefore - eff.truncatedToolResultTokensAfter - prevSavedTokens,
-          );
-          if (gross > 0) {
-            candidates.push({
-              cutOffsetTokens: prefixOffset + msgTok,
-              cutMessageIndex: cutIdx,
-              grossRemovedTokens: gross,
-              cardOverheadTokens: 120,
-            });
-          }
-        }
-        prefixOffset += msgTok;
-      }
-      const cacheCost = effectiveCacheCostParams(wireCaps, this.cacheHitTracker);
-      const effectiveReadMult = cacheCost.cacheReadMultiplier;
-      const optimal = scanOptimalFoldCut(candidates, {
-        cachedPrefixTokens: contextTokens,
-        remainingEstSteps,
-        cacheWriteMultiplier: wireCaps.cacheWriteMultiplier,
-        cacheReadMultiplier: effectiveReadMult,
-      });
-      const foldDecision = evaluateEpochFold({
-        cacheAgeMs,
-        cacheTtlMs: config.cacheMissedThresholdMs,
-        contextUsageRatio,
-        cachedPrefixTokens: contextTokens,
-        mutationOffsetTokens: optimal?.best.cutOffsetTokens ?? 0,
-        estimatedSavingsTokens: optimal?.netSavedTokens ?? estSavings,
-        remainingEstSteps,
-        cacheWriteMultiplier: wireCaps.cacheWriteMultiplier,
-        cacheReadMultiplier: effectiveReadMult,
-        minEpochGainTokens: cacheCost.minEpochGainTokens,
-        contextPriceCliffTokens: wireCaps.contextPriceCliffTokens,
-        hardWatermarkRatio: DEFAULT_HARD_WATERMARK_RATIO,
-      });
-      if (!foldDecision.shouldFold) return;
-      if (
-        optimal !== undefined &&
-        foldDecision.reason !== 'hard_watermark' &&
-        foldDecision.reason !== 'price_cliff' &&
-        optimal.best.cutMessageIndex > previousCutoff &&
-        optimal.best.cutMessageIndex <= nextCutoff
-      ) {
-        targetCutoff = optimal.best.cutMessageIndex;
-      }
-    }
+    if (!cacheMissed && !piggybackInvalidation) return;
+    if (contextUsageRatio < config.minContextUsageRatio) return;
+
+    const targetCutoff = nextCutoff;
 
     this.apply(targetCutoff);
     if (previousCutoff === targetCutoff) return;

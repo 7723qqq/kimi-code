@@ -22,7 +22,7 @@ import {
   sniffMp4Metadata,
 } from '#/llm/media-metadata';
 import { createAssistantMessage, createToolMessage, createUserMessage, type Message } from '#/llm/message';
-import type { LlmRequest } from '#/llm/request';
+import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY, type LlmRequest } from '#/llm/request';
 
 function ascii(text: string): Uint8Array {
   return Uint8Array.from(text, (ch) => ch.charCodeAt(0));
@@ -266,5 +266,14 @@ describe('anchored context estimation', () => {
     expect(estimateUsedContextTokens([first, second, tail])).toBe(
       22_000 + estimateMessageTokens(tail),
     );
+  });
+
+  it('ignores SYSTEM_PROMPT_DYNAMIC_BOUNDARY when estimating system prompt tokens', () => {
+    const user = createUserMessage('hello');
+    expect(
+      estimateUsedContextTokens([user], {
+        systemPrompt: `static\n\n${SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n\ndynamic`,
+      }),
+    ).toBe(estimateUsedContextTokens([user], { systemPrompt: 'static\n\ndynamic' }));
   });
 });

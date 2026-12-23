@@ -14,7 +14,7 @@ export interface MicroCompactionConfig {
 export const DEFAULT_MICRO_COMPACTION_CONFIG: MicroCompactionConfig = {
   keepRecentMessages: 20,
   minContentTokens: 100,
-  cacheMissedThresholdMs: 5 * 60 * 1000,
+  cacheMissedThresholdMs: 60 * 60 * 1000,
   truncatedMarker: '[Old tool result content cleared]',
   minContextUsageRatio: 0.5,
   semanticCompaction: true,

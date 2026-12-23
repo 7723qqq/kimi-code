@@ -142,10 +142,7 @@ export async function generateCompactionSummary(
     });
     const shouldSnip =
       !(anchor !== undefined && anchorUsage === undefined) &&
-      (effectiveMaxTokens <= 0 ||
-        overflowShrinkCount > 0 ||
-        rawUsedContextTokens === undefined ||
-        rawUsedContextTokens >= effectiveMaxTokens) &&
+      overflowShrinkCount > 0 &&
       shouldSnipCompactionHistory({
         effectiveMaxTokens,
         usedContextTokens: rawUsedContextTokens,

@@ -4,9 +4,10 @@ import type {
   ToolCall,
   ToolDescription,
 } from '@moonshot-ai/core/llm/message';
-import type {
-  LlmSampling,
-  ThinkingRequestOptions,
+import {
+  stripSystemPromptBoundary,
+  type LlmSampling,
+  type ThinkingRequestOptions,
 } from '@moonshot-ai/core/llm/request';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
@@ -330,7 +331,7 @@ function flatten(
       input: native.messages,
       stream: true,
       store: extras?.store ?? false,
-      system_instruction: native.system,
+      system_instruction: native.system ? stripSystemPromptBoundary(native.system) : native.system,
       tools: native.tools.length === 0 ? undefined : native.tools,
       previous_interaction_id: extras?.previousInteractionId,
       continuation_token: extras?.continuationToken,

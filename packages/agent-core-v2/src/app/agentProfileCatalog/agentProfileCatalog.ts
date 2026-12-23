@@ -43,6 +43,7 @@ export interface AgentProfileContext {
   readonly todoListActive?: boolean;
   readonly planModeAvailable?: boolean;
   readonly unrestricted?: boolean;
+  readonly excludeDynamicSections?: boolean;
   readonly [key: string]: unknown;
 }
 
@@ -67,6 +68,7 @@ export interface PromptRenderWarning {
 
 export interface SystemPromptRenderResult {
   readonly text: string;
+  readonly dynamicContext?: string;
   readonly environment: EnvironmentDisclosureSnapshot;
   readonly droppedVars?: readonly string[];
   readonly contractDelivery?: readonly ContractDelivery[];

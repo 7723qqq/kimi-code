@@ -5,6 +5,32 @@ import type { Protocol, ProtocolName } from '@moonshot-ai/core/llm/protocol/prot
 
 export type LlmFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export const SYSTEM_PROMPT_DYNAMIC_BOUNDARY = '__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__';
+
+export interface SplitSystemPrompt {
+  readonly staticPart: string;
+  readonly dynamicPart: string;
+}
+
+export function splitSystemPrompt(system: string): SplitSystemPrompt {
+  const index = system.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+  if (index === -1) return { staticPart: system, dynamicPart: '' };
+  return {
+    staticPart: system.slice(0, index).trimEnd(),
+    dynamicPart: system.slice(index + SYSTEM_PROMPT_DYNAMIC_BOUNDARY.length).trimStart(),
+  };
+}
+
+export function stripSystemPromptBoundary(system: string): string {
+  const index = system.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+  if (index === -1) return system;
+  const staticPart = system.slice(0, index).trimEnd();
+  const dynamicPart = system.slice(index + SYSTEM_PROMPT_DYNAMIC_BOUNDARY.length).trimStart();
+  if (dynamicPart.length === 0) return staticPart;
+  if (staticPart.length === 0) return dynamicPart;
+  return `${staticPart}\n\n${dynamicPart}`;
+}
+
 export interface ModelCapability {
   readonly image_in?: boolean;
   readonly video_in?: boolean;

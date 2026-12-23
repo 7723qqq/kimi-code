@@ -8,6 +8,7 @@ import { Emitter, type Event } from "#/_base/event";
 import { ILogService, type ILogger } from "#/_base/log/log";
 import { IAgentAgentsMdReminderService } from "#/agent/agentsMdReminder/agentsMdReminder";
 import { IAgentChangeNotifierService } from "#/agent/changeNotifier/changeNotifier";
+import { IAgentContextMemoryService } from "#/agent/contextMemory/contextMemory";
 import type { LoopControl } from "#/agent/loop/loopControlConfig";
 import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
 import type { ResolvedAgentProfile, SystemPromptContext } from "#/agent/profile/profile";
@@ -143,6 +144,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   private frozenPluginSections: string | undefined;
   private readonly modelAdaptationCache = new Map<string, string | undefined>();
+  private pendingSystemPromptRefresh = false;
+  private pendingDynamicContext: string | undefined;
+  private dynamicContextInjected = false;
+  private excludeDynamicSectionsOverride: boolean | undefined;
 
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -220,8 +225,16 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     const eventBus = this.instantiation.invokeFunction((accessor) => accessor.get(IEventBus));
     this._register(
       eventBus.subscribe(CompactionCompleted, (event) => {
-        if (event.agentId === this.scopeContext.agentId) {
-          this.skillCatalog.resetCatalogWindow?.();
+        if (event.agentId !== this.scopeContext.agentId) return;
+        this.skillCatalog.resetCatalogWindow?.();
+        if (this.pendingSystemPromptRefresh) {
+          this.pendingSystemPromptRefresh = false;
+          void this.refreshSystemPromptForCurrentModel().catch((error: unknown) => {
+            this.log.warn('deferred system prompt refresh failed after compaction', { error });
+          });
+        }
+        if (this.pendingDynamicContext !== undefined) {
+          this.dynamicContextInjected = false;
         }
       }),
     );
@@ -479,11 +492,20 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     }
 
     await this.sessionToolPolicy.ready;
-    const context = await this.buildSystemPromptContext(profile, { pendingModelAlias: alias });
+    if (input.excludeDynamicSections !== undefined) {
+      this.excludeDynamicSectionsOverride = input.excludeDynamicSections;
+    }
+    const context = await this.buildSystemPromptContext(profile, {
+      pendingModelAlias: alias,
+      excludeDynamicSections: input.excludeDynamicSections,
+    });
     this.assertBindable(profile.name);
     const currentProfileName = this.profileName;
     const rendered = renderAgentProfilePrompt(profile, context);
     this.activeProfile = profile;
+    this.pendingSystemPromptRefresh = false;
+    this.pendingDynamicContext = rendered.dynamicContext;
+    this.dynamicContextInjected = false;
     this.cacheAgentsMdWarning(context);
 
     const thinkingLevel = this.resolveThinkingEffort(
@@ -546,18 +568,11 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.telemetry.track2('model_switch', { model: alias });
     } else if (this.modelAlias !== alias) {
       this.update({ modelAlias: alias });
-      const activeProfile = this.activeProfile;
-      if (activeProfile !== undefined) {
-        const context = await this.buildSystemPromptContext(activeProfile, {
-          pendingModelAlias: alias,
-        });
-        if (this.modelAlias === alias && this.activeProfile === activeProfile) {
-          const rendered = renderAgentProfilePrompt(activeProfile, context);
-          this.update({
-            systemPrompt: rendered.text,
-            environmentDisclosure: rendered.environment,
-          });
-        }
+      if (this.hasConversationHistory()) {
+        this.pendingSystemPromptRefresh = true;
+      } else {
+        this.pendingSystemPromptRefresh = false;
+        await this.refreshSystemPromptForCurrentModel();
       }
       this.telemetry.track2('model_switch', { model: alias });
     }
@@ -611,7 +626,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     context: SystemPromptContext,
   ): ProfileUpdateData & SystemPromptRenderResult {
     this.activeProfile = profile;
+    this.pendingSystemPromptRefresh = false;
     const rendered = renderAgentProfilePrompt(profile, context);
+    this.pendingDynamicContext = rendered.dynamicContext;
+    this.dynamicContextInjected = false;
     const changed: ProfileUpdateData = {
       profileName: profile.name,
       systemPrompt: rendered.text,
@@ -642,6 +660,40 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     this.log.warn(
       `system prompt template for profile "${profileName}" ignored supplied variables: ${dropped.join(', ')}`,
     );
+  }
+
+  consumePendingDynamicContext(): string | undefined {
+    if (this.dynamicContextInjected || this.pendingDynamicContext === undefined) return undefined;
+    this.dynamicContextInjected = true;
+    return this.pendingDynamicContext;
+  }
+
+  private hasConversationHistory(): boolean {
+    try {
+      return this.instantiation.invokeFunction(
+        (accessor) => accessor.get(IAgentContextMemoryService).get().length > 0,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async refreshSystemPromptForCurrentModel(): Promise<void> {
+    const activeProfile = this.activeProfile;
+    const alias = this.modelAlias;
+    if (activeProfile === undefined || alias === undefined) return;
+    const context = await this.buildSystemPromptContext(activeProfile, {
+      pendingModelAlias: alias,
+    });
+    if (this.modelAlias === alias && this.activeProfile === activeProfile) {
+      const rendered = renderAgentProfilePrompt(activeProfile, context);
+      this.update({
+        systemPrompt: rendered.text,
+        environmentDisclosure: rendered.environment,
+      });
+      this.pendingDynamicContext = rendered.dynamicContext;
+      this.dynamicContextInjected = false;
+    }
   }
 
   private seedAgentsMdReminder(
@@ -1161,6 +1213,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       todoListActive: this.isToolActiveForProfile(profile, TODO_LIST_TOOL_NAME),
       planModeAvailable: this.isToolActiveForProfile(profile, EXIT_PLAN_MODE_TOOL_NAME),
       unrestricted: this.permissionMode.mode === 'unrestricted',
+      excludeDynamicSections:
+        options?.excludeDynamicSections ??
+        this.excludeDynamicSectionsOverride ??
+        this.optionsValue.excludeDynamicSections,
     };
   }
 

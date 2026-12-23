@@ -3,7 +3,13 @@ import { shake } from 'radashi';
 
 import { extractText, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
-import type { LlmRequest, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import {
+  stripSystemPromptBoundary,
+  type LlmRequest,
+  type LlmSampling,
+  type ResponseFormat,
+  type ThinkingRequestOptions,
+} from '@moonshot-ai/core/llm/request';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { withExtras } from '@moonshot-ai/core/llm/protocol/kit/params';
@@ -398,7 +404,7 @@ function flatten(
   module: OpenAIResponsesModule,
 ): Request {
   const model = module.model.spec.name;
-  let instructions = native.system || undefined;
+  let instructions = native.system ? stripSystemPromptBoundary(native.system) || undefined : undefined;
   let input = dedupeItemIds(native.messages);
   if (instructions && DEVELOPER_PREFIX_MODELS.has(model)) {
     input = [

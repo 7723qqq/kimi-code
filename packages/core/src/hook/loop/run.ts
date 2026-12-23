@@ -66,6 +66,7 @@ interface ItemRun<D> {
   blocked?: Cause;
   failures: HookFailure[];
   rewrittenBy?: string;
+  rewrittenFrom?: readonly unknown[];
 }
 
 function runItem<D>(
@@ -85,8 +86,8 @@ function runItem<D>(
       const blocked = chained?.blocked;
       if (blocked !== undefined && !isCause(blocked)) throw new Error(`invalid ${point} hook blocked cause`);
       const value = chained === undefined ? returned : chained.decision;
-      if (value === undefined) return { failures, rewrittenBy: chained?.rewrittenBy, blocked };
-      if (isValid(value)) return { decision: value, failures, rewrittenBy: chained?.rewrittenBy, blocked };
+      if (value === undefined) return { failures, rewrittenBy: chained?.rewrittenBy, rewrittenFrom: chained?.rewrittenFrom, blocked };
+      if (isValid(value)) return { decision: value, failures, rewrittenBy: chained?.rewrittenBy, rewrittenFrom: chained?.rewrittenFrom, blocked };
       throw new Error(`invalid ${point} hook result`);
     } catch (error) {
       return fail(error);
@@ -141,6 +142,7 @@ export async function runMessageAppending(
 export interface StepStartingRun {
   messages: readonly Message[];
   rewrittenBy?: string;
+  rewrittenFrom?: readonly unknown[];
   blocked?: Cause;
   turnOutcome?: TerminalTurnOutcome;
   failures: HookFailure[];
@@ -158,6 +160,7 @@ export async function runStepStarting(
   return {
     messages: run.decision?.messages ?? event.messages,
     rewrittenBy: run.rewrittenBy,
+    rewrittenFrom: run.rewrittenFrom,
     blocked,
     turnOutcome: run.decision?.blocked === undefined ? undefined : run.decision.turnOutcome,
     failures: run.failures,

@@ -2,7 +2,13 @@ import type OpenAI from 'openai';
 import { shake } from 'radashi';
 
 import { extractText, readToolLifecycleMeta, type ContentPart, type Message, type ToolDescription } from '@moonshot-ai/core/llm/message';
-import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import {
+  stripSystemPromptBoundary,
+  type LlmModelSpec,
+  type LlmSampling,
+  type ResponseFormat,
+  type ThinkingRequestOptions,
+} from '@moonshot-ai/core/llm/request';
 import { resolveThinkingEffort } from '@moonshot-ai/core/llm/thinking';
 import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
 import {
@@ -330,7 +336,7 @@ function flatten(
     {
       model: module.model.spec.name,
       messages: native.system
-        ? [{ role: 'system', content: native.system }, ...native.messages]
+        ? [{ role: 'system', content: stripSystemPromptBoundary(native.system) }, ...native.messages]
         : native.messages,
       tools: native.tools.length === 0 ? undefined : native.tools,
       ...native.params,

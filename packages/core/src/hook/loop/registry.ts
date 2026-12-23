@@ -127,6 +127,56 @@ function firstResult<D extends { readonly cause: Cause }>(
   return wrapHookChainResult({ failures: run.failures });
 }
 
+function stepStartingChain(
+  options?: LoopHookRegistryOptions,
+): HookChains<LoopHooks>['step.starting'] {
+  return async (items, [event, signal], control) => {
+    const failures: HookFailure[] = [];
+    let messages = event.messages;
+    let seen = event.messages;
+    let rewrittenBy: string | undefined;
+    let rewrittenFrom: readonly Message[] | undefined;
+    for (const item of items) {
+      const live = options?.readMessages?.();
+      if (live !== undefined && live !== seen) {
+        messages = live;
+        seen = live;
+        rewrittenBy = undefined;
+        rewrittenFrom = undefined;
+      }
+      const current = { ...event, messages };
+      const run = await runItem(item, control, [current, signal], isStepStartingDecision);
+      if (run.failure !== undefined) failures.push(run.failure);
+      if (run.decision?.messages !== undefined) {
+        messages = run.decision.messages;
+        rewrittenBy = item.id;
+        rewrittenFrom = seen;
+      }
+      const decided = run.decision?.blocked;
+      const blocked = decided === undefined ? run.blocked : signed(decided, item);
+      if (blocked !== undefined) {
+        const turnOutcome = run.decision?.turnOutcome;
+        return wrapHookChainResult({
+          decision: { messages, blocked, ...(turnOutcome === undefined ? {} : { turnOutcome }) },
+          failures,
+          rewrittenBy,
+          rewrittenFrom,
+        });
+      }
+    }
+    return wrapHookChainResult<StepStartingDecision | void>({
+      decision: rewrittenBy === undefined ? undefined : { messages },
+      failures,
+      rewrittenBy,
+      rewrittenFrom,
+    });
+  };
+}
+
+export interface LoopHookRegistryOptions {
+  readonly readMessages?: () => readonly Message[] | undefined;
+}
+
 const chains: HookChains<LoopHooks> = {
   'turn.starting': (items, [event, signal], control) =>
     runFirst(items, [event, signal], control, isTurnStartingVerdict, (run) =>
@@ -149,35 +199,7 @@ const chains: HookChains<LoopHooks> = {
       ? undefined
       : wrapHookChainResult({ decision: { message }, failures });
   },
-  'step.starting': async (items, [event, signal], control) => {
-    const failures: HookFailure[] = [];
-    let messages = event.messages;
-    let rewrittenBy: string | undefined;
-    for (const item of items) {
-      const current = { ...event, messages };
-      const run = await runItem(item, control, [current, signal], isStepStartingDecision);
-      if (run.failure !== undefined) failures.push(run.failure);
-      if (run.decision?.messages !== undefined) {
-        messages = run.decision.messages;
-        rewrittenBy = item.id;
-      }
-      const decided = run.decision?.blocked;
-      const blocked = decided === undefined ? run.blocked : signed(decided, item);
-      if (blocked !== undefined) {
-        const turnOutcome = run.decision?.turnOutcome;
-        return wrapHookChainResult({
-          decision: { messages, blocked, ...(turnOutcome === undefined ? {} : { turnOutcome }) },
-          failures,
-          rewrittenBy,
-        });
-      }
-    }
-    return wrapHookChainResult<StepStartingDecision | void>({
-      decision: rewrittenBy === undefined ? undefined : { messages },
-      failures,
-      rewrittenBy,
-    });
-  },
+  'step.starting': stepStartingChain(),
   'tool.batch-starting': async (items, [event, signal], control) => {
     const failures: HookFailure[] = [];
     for (const item of items) {
@@ -212,8 +234,12 @@ export type LoopHookRegistry = Omit<HookRegistry<LoopHooks>, 'add'> & {
   readonly addLoopHook: HookRegistrar<LoopHooks, string>;
 };
 
-export function createLoopHookRegistry(): LoopHookRegistry {
-  const { hook, registry } = createHookRegistry(chains);
+export function createLoopHookRegistry(options?: LoopHookRegistryOptions): LoopHookRegistry {
+  const { hook, registry } = createHookRegistry(
+    options === undefined
+      ? chains
+      : { ...chains, 'step.starting': stepStartingChain(options) },
+  );
   const { add, ...rest } = registry;
   return { ...rest, hook, addLoopHook: add };
 }

@@ -119,6 +119,7 @@ import { requestModelOf } from '#/features/providerCatalog/catalog/requester';
 import { sessionHeaderEntries } from '#/features/providerCatalog/catalog/session-header';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
+import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentCacheBreakService } from '#/features/usage/agent/cacheBreak';
 import { OrderedHookSlot } from '#/hooks';
@@ -239,7 +240,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readyPromise: Promise<void> | undefined;
   private closePromise: Promise<void> | undefined;
   private quiesceClosePromise: Promise<void> | undefined;
-  private readonly loopHooks = createLoopHookRegistry();
+  private readonly loopHooks = createLoopHookRegistry({
+    readMessages: () => this.loop?.state.messages,
+  });
   private readonly journal: LoopJournal;
   private readonly prompts: AgentPromptProjection;
   private readonly turns: AgentTurnProjection;
@@ -1628,9 +1631,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       await this.hooks.onBeforeSubmitPrompt.run(ctx);
       if (ctx.block) return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } };
       await this.materializeDaemonRefs(promptMessage, signal);
+      const dynamicContext = this.profile.consumePendingDynamicContext?.();
+      const dynamicParts: ContentPart[] =
+        dynamicContext !== undefined && dynamicContext.length > 0
+          ? [{ type: 'text', text: wrapSystemReminder(dynamicContext) }]
+          : [];
       pending.message = {
         ...pending.entry,
         content: [
+          ...dynamicParts,
           ...ctx.hookParts,
           ...gateImageFormatParts(promptMessage.content, this.getModelProviderType()),
         ],

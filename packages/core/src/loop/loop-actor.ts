@@ -313,7 +313,14 @@ type ActorMessage =
   | { readonly type: 'turn.failed'; readonly turn: LiveTurn; readonly error: unknown }
   | { readonly type: 'step.start'; readonly turn: LiveTurn }
   | { readonly type: 'step.hooks'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'step.started'; readonly turn: LiveTurn; readonly step: StepState; readonly run: StepStartingRun }
+  | {
+      readonly type: 'step.started';
+      readonly turn: LiveTurn;
+      readonly step: StepState;
+      readonly run: StepStartingRun;
+      readonly messages: readonly Message[];
+      readonly revision: number;
+    }
   | { readonly type: 'step.after_starting'; readonly turn: LiveTurn; readonly step: StepState }
   | { readonly type: 'step.ending'; readonly turn: LiveTurn; readonly step: StepState }
   | { readonly type: 'step.ended'; readonly turn: LiveTurn; readonly step: StepState; readonly run: StepEndingRun }
@@ -766,7 +773,7 @@ class LoopActor implements Loop {
         this.startStepStarting(message.turn, message.step);
         return;
       case 'step.started':
-        this.completeStepStarting(message.turn, message.step, message.run);
+        this.completeStepStarting(message.turn, message.step, message.run, message.messages, message.revision);
         return;
       case 'step.after_starting':
         this.afterStepStarting(message.turn, message.step);
@@ -1622,23 +1629,36 @@ class LoopActor implements Loop {
   private startStepStarting(turn: LiveTurn, step: StepState): void {
     if (!this.isCurrentStep(turn, step, 'stepStarting')) return;
     if (this.finishSteeredStep(turn, step)) return;
-    this.complete(turn, this.stepStarting(turn, step), (run) => ({ type: 'step.started', turn, step, run }));
+    const messages = this.durable.messages;
+    const revision = this.revision;
+    this.complete(turn, this.stepStarting(turn, step, messages), (run) => ({
+      type: 'step.started',
+      turn,
+      step,
+      run,
+      messages,
+      revision,
+    }));
   }
 
-  private async stepStarting(turn: LiveTurn, step: StepState): Promise<StepStartingRun> {
+  private async stepStarting(
+    turn: LiveTurn,
+    step: StepState,
+    messages: readonly Message[],
+  ): Promise<StepStartingRun> {
     try {
       return await runStepStarting(
         this.hook,
         {
           turnId: turn.id,
           step: turn.step,
-          messages: this.durable.messages,
+          messages,
           profile: this.durable.profile,
         },
         step.scope.signal,
       );
     } catch (error) {
-      return { messages: this.durable.messages, failures: [runtimeFailure(error)] };
+      return { messages, failures: [runtimeFailure(error)] };
     }
   }
 
@@ -1650,11 +1670,21 @@ class LoopActor implements Loop {
     return true;
   }
 
-  private completeStepStarting(turn: LiveTurn, step: StepState, run: StepStartingRun): void {
+  private completeStepStarting(
+    turn: LiveTurn,
+    step: StepState,
+    run: StepStartingRun,
+    messages: readonly Message[],
+    revision: number,
+  ): void {
     if (!this.isCurrentStep(turn, step, 'stepStarting')) return;
     if (this.finishSteeredStep(turn, step)) return;
     const reports = hookFailureReports('step.starting', run.failures);
-    if (run.rewrittenBy !== undefined) {
+    const isFresh =
+      run.rewrittenFrom !== undefined
+        ? this.durable.messages === run.rewrittenFrom
+        : this.revision === revision && this.durable.messages === messages;
+    if (run.rewrittenBy !== undefined && isFresh) {
       this.record({ type: 'context.settled', messages: [...run.messages], reason: run.rewrittenBy });
     }
     this.report('step.starting', turn, reports, true);

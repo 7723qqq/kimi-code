@@ -1,3 +1,4 @@
+import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from '@moonshot-ai/core/llm/request';
 import { describe, expect, it } from 'bun:test';
 
 import {
@@ -275,9 +276,9 @@ describe('renderSystemPromptResult', () => {
     const readOnly = renderSystemPromptResult('', {}, { skillActive: false, readOnly: true }).text;
 
     expect(full).toContain('# Coding');
-    expect(full).toContain('Before you call a change done');
+    expect(full).toContain('Group a coherent batch of edits before verifying.');
     expect(readOnly).not.toContain('# Coding');
-    expect(readOnly).not.toContain('Before you call a change done');
+    expect(readOnly).not.toContain('Group a coherent batch of edits before verifying.');
     expect(readOnly).not.toContain('When the standard way is blocked');
     expect(readOnly).not.toContain('After you run tests or builds');
     expect(readOnly).toContain('# Delivering work');
@@ -393,16 +394,36 @@ describe('renderSystemPromptResult', () => {
     expect(overridden).not.toContain('Kimi Code CLI');
   });
 
-  it('renders completion, read-before-edit and verification-cadence guidance', () => {
+  it('renders completion, read-before-edit and verification-cadence guidance once via owning clauses', () => {
     const prompt = renderSystemPromptResult('', {}, { skillActive: false }).text;
-    expect(prompt).toContain('A plan, a first working item, a checked-off todo, or one passing narrow test is not completion');
-    expect(prompt).toContain('do not rewrite the whole file with `Write` to make a small change');
-    expect(prompt).toContain('run the narrowest check that can falsify the completed work');
-    expect(prompt).toContain("Completion is judged against the user's whole request");
-    expect(prompt).toContain('not against a todo list, a plan, a round count, or one small item');
+    expect(prompt).toContain('A checked todo, a written plan, or one passing narrow test is progress, not completion');
+    expect(prompt).toContain('Before editing, Read the affected file');
+    expect(prompt).toContain('run the narrowest falsifying check while iterating');
     expect(prompt).toContain('Do not split an authorized task into artificial rounds or batches');
     expect(prompt).toContain('never treat a round or batch boundary as a stopping point');
-    expect(prompt).toContain('Do not split work that can be done in one pass into numbered rounds or batches');
+    expect(prompt).toContain(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+    expect(prompt.indexOf('# Context management')).toBeLessThan(
+      prompt.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY),
+    );
+    expect(prompt.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY)).toBeLessThan(
+      prompt.indexOf('# Environment'),
+    );
+  });
+
+  it('extracts dynamic sections into dynamicContext when excludeDynamicSections is true', () => {
+    const rendered = renderSystemPromptResult(
+      '',
+      { cwd: '/repo-a', agentsMd: 'PROJECT RULES', excludeDynamicSections: true },
+      { skillActive: false },
+    );
+    expect(rendered.text).toContain('# Context management');
+    expect(rendered.text).not.toContain(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+    expect(rendered.text).not.toContain('# Environment');
+    expect(rendered.text).not.toContain('/repo-a');
+    expect(rendered.text).not.toContain('PROJECT RULES');
+    expect(rendered.dynamicContext).toContain('# Environment');
+    expect(rendered.dynamicContext).toContain('/repo-a');
+    expect(rendered.dynamicContext).toContain('PROJECT RULES');
   });
 
   it('places the writing rules in the communication section for full and read-only profiles', () => {
@@ -698,9 +719,9 @@ describe('systemPromptVars todo_list_guidance', () => {
     ).text;
     const withoutTodo = renderSystemPromptResult('', {}, { skillActive: false }).text;
 
-    expect(withTodo).toContain(`\n\n${TODO_LIST_GUIDANCE}\n\nBefore you finalize a reply`);
+    expect(withTodo).toContain(`\n\n${TODO_LIST_GUIDANCE}\n\nAfter you run tests or builds`);
     expect(withoutTodo).not.toContain(TODO_LIST_GUIDANCE);
-    expect(withoutTodo).toMatch(/[^\n]\n\nBefore you finalize a reply/);
+    expect(withoutTodo).toMatch(/[^\n]\n\nAfter you run tests or builds/);
 
     const readOnlyResult = renderSystemPromptResult(
       '',
@@ -744,11 +765,11 @@ describe('systemPromptVars plan_mode_guidance', () => {
     ).text;
 
     expect(withPlan).toContain(
-      `only if the user asked for a fix.\n\n${PLAN_MODE_GUIDANCE}\n\nBefore you call a change done`,
+      `carried through tools to verified completion.\n\n${PLAN_MODE_GUIDANCE}\n\nGroup a coherent batch of edits before verifying.`,
     );
     expect(withoutPlan).not.toContain(PLAN_MODE_GUIDANCE);
     expect(withoutPlan).toContain(
-      'only if the user asked for a fix.\n\nBefore you call a change done',
+      'carried through tools to verified completion.\n\nGroup a coherent batch of edits before verifying.',
     );
     expect(readOnly).not.toContain(PLAN_MODE_GUIDANCE);
   });

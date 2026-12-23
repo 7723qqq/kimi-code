@@ -14,6 +14,7 @@ export interface HookChainResult<D> {
   readonly blocked?: unknown;
   readonly failures: readonly HookFailure[];
   readonly rewrittenBy?: string;
+  readonly rewrittenFrom?: readonly unknown[];
 }
 
 export function wrapHookChainResult<D>(result: {
@@ -21,6 +22,7 @@ export function wrapHookChainResult<D>(result: {
   readonly blocked?: unknown;
   readonly failures: readonly HookFailure[];
   readonly rewrittenBy?: string;
+  readonly rewrittenFrom?: readonly unknown[];
 }): D {
   return { [hookChainResultMarker]: true, ...result } as D;
 }

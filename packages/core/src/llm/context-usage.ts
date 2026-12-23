@@ -8,7 +8,7 @@ import {
   type ToolDescription,
 } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
-import type { LlmRequest } from '@moonshot-ai/core/llm/request';
+import { stripSystemPromptBoundary, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import { emptyUsage, grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 export const BASE_REQUEST_SCAFFOLD_TOKENS = 7;
@@ -229,7 +229,9 @@ export function estimateRequestInputTokens(request: LlmRequest): number {
     request.model.thinking?.keep === 'all' && request.model.thinking.effort !== 'off';
   let total = BASE_REQUEST_SCAFFOLD_TOKENS;
   if (request.profile?.systemPrompt !== undefined && request.profile.systemPrompt.length > 0) {
-    total += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(request.profile.systemPrompt);
+    total +=
+      SYSTEM_MESSAGE_ENVELOPE_TOKENS +
+      estimateTextTokens(stripSystemPromptBoundary(request.profile.systemPrompt));
   }
   if (request.profile?.tools !== undefined) {
     total += estimateToolsTokens(request.profile.tools);
@@ -263,7 +265,9 @@ export function estimateUsedContextTokens(
   if (lastUsageIndex === -1 && prefix !== undefined) {
     tokens += BASE_REQUEST_SCAFFOLD_TOKENS;
     if (prefix.systemPrompt !== undefined && prefix.systemPrompt.length > 0) {
-      tokens += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(prefix.systemPrompt);
+      tokens +=
+        SYSTEM_MESSAGE_ENVELOPE_TOKENS +
+        estimateTextTokens(stripSystemPromptBoundary(prefix.systemPrompt));
     }
     if (prefix.tools !== undefined) {
       tokens += estimateToolsTokens(prefix.tools);

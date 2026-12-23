@@ -396,11 +396,14 @@ describe('FullCompaction', () => {
     }
   });
 
-  it('snips large tool results when the compaction request approaches the context window', async () => {
+  it('preserves full tool results before overflow and snips large tool results on overflow retry', async () => {
     const histories: Message[][] = [];
     const generate: GenerateFn = requesterFromGenerateFn(
       async (_provider, _system, _tools, history) => {
         histories.push(history);
+        if (histories.length === 1) {
+          throw new APIContextOverflowError(400, 'Context length exceeded', 'req-snip-overflow');
+        }
         return textResult('Snipped compaction summary.');
       },
     );
@@ -418,7 +421,12 @@ describe('FullCompaction', () => {
       toolCalls: [],
       toolCallId: 'call_big',
     };
+    const filler = 'earlier context '.repeat(200);
     ctx.context.append(
+      { role: 'user', content: [{ type: 'text', text: `turn 1 ${filler}` }], toolCalls: [], origin: { kind: 'user' } },
+      { role: 'assistant', content: [{ type: 'text', text: `reply 1 ${filler}` }], toolCalls: [] },
+      { role: 'user', content: [{ type: 'text', text: `turn 2 ${filler}` }], toolCalls: [], origin: { kind: 'user' } },
+      { role: 'assistant', content: [{ type: 'text', text: `reply 2 ${filler}` }], toolCalls: [] },
       {
         role: 'user',
         content: [{ type: 'text', text: 'run the big tool' }],
@@ -437,8 +445,11 @@ describe('FullCompaction', () => {
     await ctx.rpc.beginCompaction({});
     await completed;
 
-    expect(histories).toHaveLength(1);
-    const sentToolMessage = histories[0]!.find((message) => message.role === 'tool');
+    expect(histories).toHaveLength(2);
+    const firstToolMessage = histories[0]!.find((message) => message.role === 'tool');
+    expect((firstToolMessage!.content[0] as { type: 'text'; text: string }).text).toBe(bigOutput);
+
+    const sentToolMessage = histories[1]!.find((message) => message.role === 'tool');
     const sentText = (sentToolMessage!.content[0] as { type: 'text'; text: string }).text;
     expect(sentText.startsWith(SNIPPED_TOOL_RESULT_MARKER)).toBe(true);
     expect(sentText).toContain('tool output line 0');

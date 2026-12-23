@@ -10,7 +10,14 @@ import type {
   ToolCall,
   ToolDescription,
 } from '@moonshot-ai/core/llm/message';
-import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingEffort, ThinkingRequestOptions } from '@moonshot-ai/core/llm/request';
+import {
+  splitSystemPrompt,
+  type LlmModelSpec,
+  type LlmSampling,
+  type ResponseFormat,
+  type ThinkingEffort,
+  type ThinkingRequestOptions,
+} from '@moonshot-ai/core/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '@moonshot-ai/core/llm/protocol/errors';
 import { withExtras } from '@moonshot-ai/core/llm/protocol/kit/params';
 import { mergeConsecutiveUsers } from '@moonshot-ai/core/llm/protocol/patterns';
@@ -332,10 +339,29 @@ function countCacheBreakpoints(
   return count;
 }
 
+function lowerSystemBlocks(
+  system: string | undefined,
+): Anthropic.TextBlockParam[] | undefined {
+  if (!system) return undefined;
+  const { staticPart, dynamicPart } = splitSystemPrompt(system);
+  const blocks: Anthropic.TextBlockParam[] = [];
+  if (staticPart.length > 0) {
+    blocks.push({ type: 'text', text: staticPart, cache_control: CACHE_CONTROL });
+  }
+  if (dynamicPart.length > 0) {
+    blocks.push({ type: 'text', text: dynamicPart });
+  }
+  return blocks.length > 0 ? blocks : undefined;
+}
+
 function annotateCache(module: AnthropicNativeModule): AnthropicNativeModule {
+  const hasStaticSystem =
+    module.system !== undefined &&
+    module.system.length > 0 &&
+    splitSystemPrompt(module.system).staticPart.length > 0;
   let budget =
     MAX_CACHE_BREAKPOINTS -
-    (module.system ? 1 : 0) -
+    (hasStaticSystem ? 1 : 0) -
     countCacheBreakpoints(module.messages, module.tools);
   const tools = module.tools.map((tool, index) => {
     if (index !== module.tools.length - 1 || tool['cache_control'] !== undefined || budget <= 0) {
@@ -505,9 +531,7 @@ function flatten(native: AnthropicNativeModule, module: AnthropicModule): Reques
       model: module.model.spec.name,
       max_tokens: resolveDefaultMaxTokens(module.model.spec.name),
       ...rest,
-      system: native.system
-        ? [{ type: 'text', text: native.system, cache_control: CACHE_CONTROL }]
-        : undefined,
+      system: lowerSystemBlocks(native.system),
       messages: native.messages,
       tools: native.tools.length === 0 ? undefined : native.tools,
       betas: useBetaApi && betas.length > 0 ? betas : undefined,
