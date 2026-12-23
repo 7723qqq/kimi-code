@@ -26,6 +26,7 @@ function mergeSessionRowDurable(
   sessionId: string,
   row: Partial<AppSession>,
   ownerEpoch: number,
+  before: AppSession | undefined,
 ): void {
   sessionsStore().updateSession(sessionId, (s) => {
     const ownerCurrent = (externalOwnerEpochBySession.get(sessionId) ?? 0) === ownerEpoch;
@@ -35,12 +36,12 @@ function mergeSessionRowDurable(
       ownerCurrent && followsExternal && !(promptStore().inFlightBySession[sessionId] ?? false);
     return {
       ...s,
-      title: row.title ?? s.title,
+      title: s.title === before?.title ? (row.title ?? s.title) : s.title,
       archived: row.archived ?? s.archived,
       archivedAt: row.archivedAt ?? s.archivedAt,
       updatedAt:
         row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-      lastPrompt: row.lastPrompt ?? s.lastPrompt,
+      lastPrompt: s.lastPrompt === before?.lastPrompt ? (row.lastPrompt ?? s.lastPrompt) : s.lastPrompt,
       messageCount: row.messageCount ?? s.messageCount,
       externalOwner,
       ...(adoptWork
@@ -75,8 +76,9 @@ export function useSessionMutations() {
     const ownerEpoch = externalOwnerEpochBySession.get(sessionId) ?? 0;
     const task = (async () => {
       try {
+        const before = sessionsStore().sessions.find((s) => s.id === sessionId);
         const row: Partial<AppSession> | undefined = await getKimiWebApi().getSession(sessionId);
-        if (row != null) mergeSessionRowDurable(sessionId, row, ownerEpoch);
+        if (row != null) mergeSessionRowDurable(sessionId, row, ownerEpoch, before);
       } catch (error) {
         void error;
       } finally {
