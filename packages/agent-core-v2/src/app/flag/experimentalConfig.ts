@@ -2,13 +2,10 @@ import { z } from 'zod';
 
 import { cloneRecord, isPlainObject, setDefined } from '#/app/config/toml';
 
-import { EXPERIMENTAL_PROFILES, type ExperimentalProfile } from './flagRegistry';
+import { EXPERIMENTAL_PROFILES } from './flagRegistry';
 
 export const BETA_MASTER_CONFIG_KEY = 'beta';
 export const MASTER_ENV = 'KIMI_CODE_EXPERIMENTAL_FLAG';
-export const LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS: ReadonlySet<string> = new Set([
-  'notify_user',
-]);
 
 export const ExperimentalBucketSchema = z.record(z.string(), z.boolean());
 
@@ -42,12 +39,7 @@ export const experimentalFromToml = (rawSnake: unknown): unknown => {
       out[key] = value;
       continue;
     }
-    const targetProfiles: readonly ExperimentalProfile[] = LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS.has(
-      key,
-    )
-      ? ['cli']
-      : EXPERIMENTAL_PROFILES;
-    for (const profile of targetProfiles) {
+    for (const profile of EXPERIMENTAL_PROFILES) {
       const existing = out[profile];
       if (existing === undefined) {
         out[profile] = { [key]: value };

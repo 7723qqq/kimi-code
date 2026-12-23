@@ -221,8 +221,8 @@ export class WorkspaceDirsService extends Disposable implements IProjectDirs {
     const unshared = persist ? resolved.filter((dir) => !this.sharesDir(dir)) : resolved;
     if (this.unionEphemeral(unshared)) this.fireChange();
     return {
-      projectRoot: onDisk.projectRoot,
-      configPath: onDisk.configPath,
+      projectRoot: this.projectRoot,
+      configPath: this.configPath,
       additionalDirs: this.additionalDirs,
       persisted,
     };
@@ -236,12 +236,15 @@ export class WorkspaceDirsService extends Disposable implements IProjectDirs {
     const target = (await this.workspaces.get(workspaceId)) ?? (await this.workspaces.reviveImplicit(workspaceId, cwd));
     const dirKey = workspaceRootKey(dir);
     if (workspaceRootKey(target.root) === dirKey || workspaceRootKey(this.workspace.cwd) === dirKey) return this.sharesDir(dir);
+    const appended = await this.localConfig.appendAdditionalDir(this.primary, path);
+    this.projectRoot = appended.projectRoot;
+    this.configPath = appended.configPath;
     if (!target.additionalDirs.some((kept) => workspaceRootKey(kept) === dirKey)) {
       await this.workspaces.update(target.id, {
         additionalDirs: [...target.additionalDirs, dir],
       });
-      await this.reloadWorkspace(true);
     }
+    await this.reloadWorkspace(true);
     return true;
   }
 

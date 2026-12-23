@@ -52,7 +52,7 @@ const betaFlag: FlagDefinitionInput = {
 };
 
 describe('experimental config section', () => {
-  it('normalizes legacy flat [experimental] TOML keys without leaking CLI-only keys into desktop', () => {
+  it('migrates every legacy flat key into both profile buckets', () => {
     const parsed = experimentalFromToml({
       notify_user: true,
       wait_for: true,
@@ -70,6 +70,7 @@ describe('experimental config section', () => {
         tower: false,
       },
       desktop: {
+        notify_user: true,
         wait_for: true,
         prompt_prediction: false,
         tower: false,

@@ -1,0 +1,2688 @@
+{
+  "schemaVersion": 1,
+  "repository": "7723qqq/kimi-code",
+  "upstream": "MoonshotAI/kimi-code",
+  "updatedAt": "2026-12-24",
+  "baselineHead": "baf2a5725b",
+  "features": [
+    {
+      "id": "advisor-mode",
+      "name": "Advisor 顾问咨询模式",
+      "category": "agent-modes",
+      "risk": "high",
+      "status": "active",
+      "summary": "提供独立 advisor 工具与 /advisor 命令，主 Agent 可在回合内向顾问模型发起最长 5 分钟、每轮最多 6 次的咨询并保留独立 transcript。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "tool:advisor",
+        "tui:/advisor"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/advisor/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/advisor/advisorFeature.ts",
+        "contains:packages/agent-core-v2/src/features/advisor/advisor.ts::ADVISOR_TOOL_NAME = 'advisor'",
+        "contains:packages/agent-core-v2/src/index.ts::AdvisorFeature",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/features/advisor/configSection",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'advisor'",
+        "contains:apps/kimi-code/src/tui/commands/dispatch.ts::case 'advisor':"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/advisor"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts",
+        "packages/agent-core-v2/src/app/config/allSections.ts",
+        "apps/kimi-code/src/tui/commands/registry.ts"
+      ],
+      "tags": [
+        "advisor",
+        "tool",
+        "tui"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "draft-review",
+      "name": "计划与规格草稿自动审查",
+      "category": "agent-modes",
+      "risk": "medium",
+      "status": "active",
+      "summary": "在 ExitPlanMode 与 ExitSpecMode 退出前调用独立 reviewer profile 审查 scope/requirements/design/tasks/risk/verification/investigation。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "ExitPlanMode hook",
+        "ExitSpecMode hook"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/draftReview/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/draftReview/draftReviewFeature.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/draftReview/draftReviewFeature",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/features/draftReview/configSection",
+        "contains:packages/agent-core-v2/src/features/plan/tools/exit-plan-mode/exitPlanModeTool.ts::draftReview",
+        "contains:packages/agent-core-v2/src/features/spec/tools/exit-spec-mode/exitSpecModeTool.ts::draftReview"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/draftReview"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/features/plan/tools/exit-plan-mode/exitPlanModeTool.ts"
+      ],
+      "tags": [
+        "review",
+        "plan",
+        "spec"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "goal-queue-and-6state",
+      "name": "Goal 队列与 6 态状态机投影",
+      "category": "agent-modes",
+      "risk": "high",
+      "status": "active",
+      "summary": "在 KAP 侧提供 Goal 队列 REST CRUD 与移动/恢复接口，并将 fork 6 态中的 budget_limited/usage_limited 投影为客户端兼容的 blocked。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "kap:routes/goalQueue.ts"
+      ],
+      "paths": [
+        "packages/kap-server/src/routes/goalQueue.ts",
+        "packages/kap-server/src/transport/ws/v1/agentState.ts",
+        "apps/vscode/src/runtime/goal-queue.ts"
+      ],
+      "probes": [
+        "file:packages/kap-server/src/routes/goalQueue.ts",
+        "contains:packages/kap-server/src/transport/ws/v1/agentState.ts::budget_limited",
+        "contains:packages/kap-server/src/transport/ws/v1/agentState.ts::usage_limited",
+        "file:apps/vscode/src/runtime/goal-queue.ts",
+        "contains:apps/vscode/src/handlers/slash-command.ts::../runtime/goal-queue"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "packages/kap-server/src/transport/ws/v1/agentState.ts",
+        "上游已将 goal status 收窄为 4 态"
+      ],
+      "tags": [
+        "goal",
+        "kap",
+        "queue"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "goal-subagent-verifier",
+      "name": "Goal 独立只读验证子 Agent 与 Judge 接线",
+      "category": "agent-modes",
+      "risk": "critical",
+      "status": "active",
+      "summary": "通过隔离只读子 Agent（goal-verifier profile）在工作区内实证判定 Goal 完成条件，并由 tools/review 的 goal-judge-wiring 检查守护注册与双端调用边。",
+      "guide": "guides/agent-modes.md",
+      "flag": {
+        "id": "goal_subagent_verifier",
+        "env": "KIMI_CODE_EXPERIMENTAL_GOAL_SUBAGENT_VERIFIER",
+        "stage": "ga"
+      },
+      "entryPoints": [
+        "profile:goal-verifier",
+        "flag:goal_subagent_verifier"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/goal/judge/goalVerifierProfile.ts",
+        "packages/agent-core-v2/src/agent/goal/judge/goalJudgeService.ts",
+        "tools/review/src/checks/goal_judge_wiring.zig"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/goal/judge/goalVerifierProfile.ts",
+        "contains:packages/agent-core-v2/src/agent/goal/judge/goalVerifierProfile.ts::GOAL_SUBAGENT_VERIFIER_FLAG_ID = 'goal_subagent_verifier'",
+        "file:packages/agent-core-v2/src/agent/goal/judge/goalJudgeService.ts",
+        "file:packages/agent-core-v2/src/features/goal/goalFeature.ts",
+        "file:tools/review/src/checks/goal_judge_wiring.zig",
+        "contains:tools/review/src/checks.zig::goal-judge-wiring"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/goal/goalJudgeWiring.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/features/goal/goalFeature.ts",
+        "packages/agent-core-v2/src/features/goal/goalService.ts",
+        "packages/agent-core-v2/src/features/goal/tools/update-goal/updateGoalTool.ts"
+      ],
+      "tags": [
+        "goal",
+        "verifier",
+        "judge",
+        "wiring"
+      ],
+      "notes": "历史上曾两次因死代码误删而静默失效，现已由 Zig review check 强制守护。",
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "hello-world-mode",
+      "name": "hello-world 七阶段开发流程模式",
+      "category": "agent-modes",
+      "risk": "high",
+      "status": "active",
+      "summary": "以 requirements → design → implement → test → review → docs → deliver 七个阶段推进带证据门禁的开发 run，产物落在 specs/<id>/。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "tui:/hello-world"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/helloWorld/",
+        "apps/kimi-code/src/tui/commands/hello-world.ts",
+        "docs/zh/guides/hello-world.md",
+        "docs/en/guides/hello-world.md"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/helloWorld/helloWorldFeature.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/helloWorld/helloWorldFeature",
+        "contains:packages/agent-core-v2/src/features/helloWorld/agent/helloWorld.ts::HELLO_WORLD_STAGES",
+        "file:apps/kimi-code/src/tui/commands/hello-world.ts",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'hello-world'",
+        "file:docs/zh/guides/hello-world.md"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/helloWorld"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts",
+        "apps/kimi-code/src/tui/commands/registry.ts"
+      ],
+      "tags": [
+        "workflow",
+        "staged",
+        "tui"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "persistent-mode",
+      "name": "Persistent 长程持久化运行模式",
+      "category": "agent-modes",
+      "risk": "high",
+      "status": "active",
+      "summary": "提供 24 小时 deadline / 12 小时 renewal 周期的持久化长程任务状态与 reminder 注入。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "feature:persistent"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/persistent/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/persistent/persistentFeature.ts",
+        "contains:packages/agent-core-v2/src/features/persistent/persistent.ts::PERSISTENT_DEADLINE_MS",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/persistent/persistentFeature",
+        "contains:packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts::features/persistent"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/persistent"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts"
+      ],
+      "tags": [
+        "persistent",
+        "long-running"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "spec-mode-and-run",
+      "name": "Spec 模式与 Spec Run 验证流水线",
+      "category": "agent-modes",
+      "risk": "critical",
+      "status": "active",
+      "summary": "规格契约驱动开发体系（requirements/design/tasks/ledger/scopeMatrix/referenceMatrix/codeGate/acceptanceLint/taskGraph 与独立 specVerifier），含 4 个内置工具与 /spec 命令。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "tui:/spec",
+        "cli:spec-install-check",
+        "tool:EnterSpecMode",
+        "tool:ExitSpecMode",
+        "tool:SpecSubmitForReview",
+        "tool:SpecRequestInstall"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/spec/",
+        "apps/kimi-code/src/cli/sub/spec-install-check.ts",
+        "specs/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/spec/specFeature.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/spec/specFeature",
+        "contains:packages/agent-core-v2/src/features/spec/specFeature.ts::EnterSpecMode",
+        "contains:packages/agent-core-v2/src/features/spec/specFeature.ts::SpecSubmitForReview",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'spec'",
+        "file:apps/kimi-code/src/cli/sub/spec-install-check.ts",
+        "contains:apps/kimi-code/src/cli/sub/spec-install-check.ts::.command('spec-install-check')"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/spec"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/modeMutex/modeMutexService.ts",
+        "packages/agent-core-v2/src/index.ts",
+        "apps/kimi-code/src/cli/commands.ts"
+      ],
+      "tags": [
+        "spec",
+        "verifier",
+        "tui",
+        "cli"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "subagent-backends",
+      "name": "外部子 Agent 后端（Claude Code / Codex / ACP）",
+      "category": "agent-modes",
+      "risk": "high",
+      "status": "experimental",
+      "summary": "为 Agent 工具提供可插拔外部 CLI 子 Agent 后端（claude-code、codex、acp），替代进程内子 Agent 执行。",
+      "guide": "guides/agent-modes.md",
+      "flag": {
+        "id": "subagent_backends",
+        "env": "KIMI_CODE_EXPERIMENTAL_SUBAGENT_BACKENDS",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:subagent_backends"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/session/subagent/backend/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/session/subagent/backend/flag.ts",
+        "file:packages/agent-core-v2/src/session/subagent/backend/claudeCodeBackend.ts",
+        "file:packages/agent-core-v2/src/session/subagent/backend/codexBackend.ts",
+        "file:packages/agent-core-v2/src/session/subagent/backend/acpBackend.ts",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/session/subagent/backend/configSection"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/session/subagent/backend"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/session/subagent/",
+        "上游已将 subagent 迁至 features/subagent/"
+      ],
+      "tags": [
+        "subagent",
+        "codex",
+        "claude-code",
+        "acp"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "superagent-mode",
+      "name": "SuperAgent 常驻事件驱动编排模式",
+      "category": "agent-modes",
+      "risk": "critical",
+      "status": "experimental",
+      "summary": "常驻事件驱动 Agent 系统：外部事件（Feishu/GitHub/LocalInbox）经确定性门控与模型评估转为 durable ticket，每个 ticket 在独立 worker 会话与 git worktree 中执行，并配套 Rust superagent-host 守护进程。",
+      "guide": "guides/agent-modes.md",
+      "flag": {
+        "id": "superagent",
+        "env": "KIMI_CODE_EXPERIMENTAL_SUPERAGENT",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:superagent",
+        "tui:/superagent",
+        "cli:kimi superagent start|status|stop|host|logs",
+        "kap:routes/superagent.ts",
+        "kap:routes/feishu.ts"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/superAgent/",
+        "apps/kimi-code/src/cli/sub/superagent/",
+        "apps/kimi-code/src/tui/commands/superagent.ts",
+        "apps/kimi-code/rust/superagent-host/",
+        "packages/kap-server/src/routes/superagent.ts",
+        "packages/kap-server/src/routes/feishu.ts",
+        "docs/zh/guides/superagent.md"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/superAgent/superAgentFeature.ts",
+        "file:packages/agent-core-v2/src/features/superAgent/flag.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/superAgent/superAgentFeature",
+        "file:apps/kimi-code/src/tui/commands/superagent.ts",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'superagent'",
+        "file:apps/kimi-code/src/cli/sub/superagent/index.ts",
+        "file:apps/kimi-code/rust/superagent-host/src/main.rs",
+        "file:packages/kap-server/src/routes/superagent.ts",
+        "file:packages/kap-server/src/routes/feishu.ts"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/superAgent",
+        "cargo test --manifest-path apps/kimi-code/rust/Cargo.toml"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/modeMutex/modeMutexService.ts",
+        "packages/kap-server/src/routes/",
+        "apps/kimi-code/src/cli/commands.ts"
+      ],
+      "tags": [
+        "superagent",
+        "rust",
+        "feishu",
+        "worktree",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "unrestricted-mode",
+      "name": "Unrestricted 无限制模式覆盖层",
+      "category": "agent-modes",
+      "risk": "high",
+      "status": "active",
+      "summary": "通过 /unrestricted 切换行为契约覆盖层（UNRESTRICTED_OVERLAY_TEXT），挂起 safety_and_scope 条款，同时保留执行层危险命令确认护栏。",
+      "guide": "guides/agent-modes.md",
+      "entryPoints": [
+        "tui:/unrestricted"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts",
+        "apps/kimi-code/src/tui/commands/registry.ts",
+        "apps/kimi-code/src/tui/commands/dispatch.ts"
+      ],
+      "probes": [
+        "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::UNRESTRICTED_OVERLAY_TEXT",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'unrestricted'",
+        "contains:apps/kimi-code/src/tui/commands/dispatch.ts::case 'unrestricted':"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts",
+        "apps/kimi-code/src/tui/commands/registry.ts"
+      ],
+      "tags": [
+        "mode",
+        "prompt",
+        "tui"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "agent-knowledge",
+      "name": "结构化工程知识库与自动学习注入",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "active",
+      "summary": "基于 SQLite 存储 coding-style/pitfall/architecture/workflow 四类工程知识条目，支持 AI 自动学习、检索与注入（Knowledge 工具）。",
+      "guide": "guides/memory-and-context.md",
+      "entryPoints": [
+        "tool:Knowledge"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/knowledge/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/knowledge/knowledgeService.ts",
+        "file:packages/agent-core-v2/src/agent/knowledge/sqliteKnowledge.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/knowledge/knowledgeService",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/knowledge/tools/knowledge-tool"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/knowledge"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "knowledge",
+        "sqlite",
+        "tool"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "associative-memory",
+      "name": "Associative Memory 联想记忆图谱",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "experimental",
+      "summary": "将经验编码为原子并学习加权联想关系，包含激活扩散、衰减、去重、Energy Reranker、元认知与规则提案，提供 MemoryGraph 工具。",
+      "guide": "guides/memory-and-context.md",
+      "flag": {
+        "id": "associative_memory",
+        "env": "KIMI_CODE_EXPERIMENTAL_ASSOCIATIVE_MEMORY",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:associative_memory",
+        "tool:MemoryGraph"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/associativeMemory/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/associativeMemory/flag.ts",
+        "file:packages/agent-core-v2/src/features/associativeMemory/store.ts",
+        "contains:packages/agent-core-v2/src/features/associativeMemory/tools/memoryGraphTool.ts::MEMORY_GRAPH_TOOL_NAME = 'MemoryGraph'",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/associativeMemory/tools/memoryGraphTool"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/associativeMemory"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "memory",
+        "sqlite",
+        "embeddings",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "context-projector",
+      "name": "Context Projector 媒体与请求体投影器",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "active",
+      "summary": "管理出站请求中的媒体降级/驱逐策略（保留最近 N 份媒体）与 requestSize 计算，稳定前缀与上下文预算。",
+      "guide": "guides/memory-and-context.md",
+      "entryPoints": [
+        "service:IAgentContextProjectorService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/contextProjector/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/contextProjector/contextProjectorService.ts",
+        "file:packages/agent-core-v2/src/agent/contextProjector/mediaProjection.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/contextProjector/contextProjectorService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/contextProjector"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/contextMemory/"
+      ],
+      "tags": [
+        "context",
+        "media",
+        "cache"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "git-memory",
+      "name": "Git Memory 确定性历史记忆管线",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "experimental",
+      "summary": "零 LLM 依赖地从本地 Git 历史提取结构化事实与 repo-map 工具并注入上下文，受 check:git-memory 静态导入禁令保护。",
+      "guide": "guides/memory-and-context.md",
+      "flag": {
+        "id": "git_memory",
+        "env": "KIMI_CODE_EXPERIMENTAL_GIT_MEMORY",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:git_memory",
+        "tool:repo_map",
+        "gate:bun run check:git-memory"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/gitMemory/",
+        "packages/agent-core-v2/scripts/check-git-memory-injection.mjs"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/gitMemory/flag.ts",
+        "file:packages/agent-core-v2/src/features/gitMemory/tools/repoMapTool.ts",
+        "file:packages/agent-core-v2/scripts/check-git-memory-injection.mjs",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/gitMemory/tools/repoMapTool"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/gitMemory",
+        "bun run check:git-memory"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/tools/os/write/writeTool.ts",
+        "packages/agent-core-v2/src/app/memory/tools/memoryTool.ts"
+      ],
+      "tags": [
+        "git",
+        "memory",
+        "deterministic",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "micro-compaction",
+      "name": "Micro Compaction 缓存未命中微压缩",
+      "category": "memory-and-context",
+      "risk": "medium",
+      "status": "experimental",
+      "summary": "在 prompt-cache 未命中后将出站请求中旧的超大工具结果替换为占位标记，缩短重建前缀长度。",
+      "guide": "guides/memory-and-context.md",
+      "flag": {
+        "id": "micro_compaction",
+        "env": "KIMI_CODE_EXPERIMENTAL_MICRO_COMPACTION",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:micro_compaction",
+        "service:IAgentMicroCompactionService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/microCompaction/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/microCompaction/flag.ts",
+        "file:packages/agent-core-v2/src/agent/microCompaction/microCompactionService.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/microCompaction/microCompactionService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/microCompaction"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/fullCompaction/",
+        "上游将压缩重构到 features/compaction/"
+      ],
+      "tags": [
+        "compaction",
+        "cache",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "project-memory",
+      "name": "Project Memory 项目记忆存储与工具",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "active",
+      "summary": "基于 node:sqlite（memory.sqlite）的项目级持久记忆仓库，支持定期 reconcile 与 Memory 工具读写检索。",
+      "guide": "guides/memory-and-context.md",
+      "entryPoints": [
+        "tool:Memory"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/app/memory/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/app/memory/memoryStore.ts",
+        "contains:packages/agent-core-v2/src/app/memory/memoryStore.ts::node:sqlite",
+        "contains:packages/agent-core-v2/src/app/memory/tools/memoryTool.ts::name = 'Memory' as const",
+        "contains:packages/agent-core-v2/src/index.ts::#/app/memory/tools/memoryTool"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/app/memory"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "memory",
+        "sqlite",
+        "tool"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "return-shaping",
+      "name": "Return Shaping 返回塑形与 Epoch 蒸馏",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "active",
+      "summary": "记录 read/verify/search/edit 回执、FactCard、前缀哈希、脱敏、Epoch 调度与记忆桥接，服务于 CompletionGuard 与 AssociativeMemory。",
+      "guide": "guides/memory-and-context.md",
+      "entryPoints": [
+        "module:features/returnShaping"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/returnShaping/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/returnShaping/index.ts",
+        "file:packages/agent-core-v2/src/features/returnShaping/epochScheduler.ts",
+        "file:packages/agent-core-v2/src/features/returnShaping/factCard.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/returnShaping/index"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/returnShaping"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/features/completionGuard/"
+      ],
+      "tags": [
+        "context",
+        "distiller",
+        "receipts"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "sqlite-lockfile-textindex",
+      "name": "SQLite 替代层：文件锁与全文分词原语",
+      "category": "memory-and-context",
+      "risk": "high",
+      "status": "active",
+      "summary": "删除 minidb 后用于支撑 node:sqlite 记忆库/知识库/会话索引的底层原语：_base/lockfile（含 renameReplace/serialize）与 _base/textIndex/tokenize。",
+      "guide": "guides/memory-and-context.md",
+      "entryPoints": [
+        "module:_base/lockfile",
+        "module:_base/textIndex"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/_base/lockfile/",
+        "packages/agent-core-v2/src/_base/textIndex/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/_base/lockfile/lockfile.ts",
+        "file:packages/agent-core-v2/src/_base/lockfile/renameReplace.ts",
+        "file:packages/agent-core-v2/src/_base/textIndex/tokenize.ts",
+        "contains:packages/agent-core-v2/src/app/memory/memoryStore.ts::#/_base/textIndex/tokenize"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/_base/lockfile/lockfile.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/_base/",
+        "替代已删除的 packages/minidb"
+      ],
+      "tags": [
+        "sqlite",
+        "lockfile",
+        "tokenize",
+        "storage"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "tool-result-truncation",
+      "name": "模型侧工具结果截断与 Spill 保护",
+      "category": "memory-and-context",
+      "risk": "medium",
+      "status": "active",
+      "summary": "在送入模型前截断超大工具结果并识别 spill 文件与 wire journal 路径。",
+      "guide": "guides/memory-and-context.md",
+      "entryPoints": [
+        "service:IAgentToolResultTruncationService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/toolResultTruncation/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/toolResultTruncation/toolResultTruncationService.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/toolResultTruncation/toolResultTruncationService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/toolResultTruncation"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "truncation",
+        "context"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "agent-checkpoint",
+      "name": "Agent 文件回滚检查点服务",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "结合 fileCapture 与对话 undo participant 记录文件变更检查点，并与 OperationLog 协同支持状态恢复。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "service:IAgentCheckpointService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/checkpoint/checkpointService.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/checkpoint/checkpointService.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/checkpoint/checkpointService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/checkpoint"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/contextMemory/conversationUndoParticipants.ts"
+      ],
+      "tags": [
+        "checkpoint",
+        "undo"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "command-summary-and-realpath",
+      "name": "命令审批摘要、Realpath 安全校验与 OutputPointer",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "在工具执行层提供基于 bash AST 的风险摘要（commandSummary.ts）、符号链接真实路径越界校验（realpath-access.ts）与统一输出大小格式辅助（outputPointer.ts）。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "tool/commandSummary.ts",
+        "tool/realpath-access.ts",
+        "tool/outputPointer.ts"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/tool/commandSummary.ts",
+        "packages/agent-core-v2/src/tool/realpath-access.ts",
+        "packages/agent-core-v2/src/tool/outputPointer.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/tool/commandSummary.ts",
+        "file:packages/agent-core-v2/src/tool/realpath-access.ts",
+        "file:packages/agent-core-v2/src/tool/outputPointer.ts",
+        "contains:packages/agent-core-v2/src/tool/outputPointer.ts::formatOutputSize",
+        "contains:packages/agent-core-v2/src/agent/tools/os/write/writeTool.ts::assertRealPathWriteTarget",
+        "contains:packages/agent-core-v2/src/agent/tools/os/read/readTool.ts::assertRealPathWithinWorkspace",
+        "contains:packages/agent-core-v2/src/agent/tools/os/bash/bashTool.ts::summarizeBashCommand",
+        "contains:packages/agent-core-v2/src/agent/tools/os/powershell/powershellTool.ts::summarizePowerShellCommand",
+        "contains:packages/agent-core-v2/src/agent/toolResultTruncation/toolResultTruncationService.ts::renderReplacedPointer"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/tool/realpath-access.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/tool/"
+      ],
+      "tags": [
+        "security",
+        "realpath",
+        "approval"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "completion-guard",
+      "name": "Completion Guard 完成度守卫 Harness",
+      "category": "safety-and-guards",
+      "risk": "critical",
+      "status": "active",
+      "summary": "在 step 启停处运行检查器、分类器、熔断器、diff 覆盖率门、隐式验证与 delta red 过滤，并提供偏好对导出及 kimi doctor guard 诊断。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "cli:kimi doctor guard",
+        "script:scripts/eval-completion-guard.mjs"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/completionGuard/",
+        "apps/kimi-code/src/cli/sub/doctor-guard.ts",
+        "scripts/eval-completion-guard.mjs"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/completionGuard/completionGuardFeature.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/completionGuard/completionGuardFeature",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/features/completionGuard/completionGuardConfigSection",
+        "file:apps/kimi-code/src/cli/sub/doctor-guard.ts",
+        "contains:apps/kimi-code/src/cli/sub/doctor-command.ts::'guard'"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/completionGuard"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts",
+        "packages/agent-core-v2/src/app/config/allSections.ts"
+      ],
+      "tags": [
+        "guard",
+        "verification",
+        "cli"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "file-capture",
+      "name": "破坏性写入前文件捕获底层服务",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "在写入前读取原始字节并计算 SHA-256、mtime 与大小上限状态，为 Checkpoint 与 Snapshot 提供原子底层原语。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "service:IAgentFileCaptureService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/fileCapture/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/fileCapture/fileCaptureService.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/fileCapture/fileCaptureService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/fileCapture"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "capture",
+        "safety"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "file-snapshot",
+      "name": "覆盖写入文件快照与恢复系统",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "Write/Edit 覆盖写前将旧内容按 SHA-256 存至 ~/.kimi-code/store/snapshots/（上限 4 MiB），配套 snapshot_list 工具与 kimi snapshot 命令。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "tool:snapshot_list",
+        "cli:kimi snapshot list|restore|agents|prune",
+        "bun run snapshot"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/snapshot/",
+        "apps/kimi-code/src/cli/v2/snapshot.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/snapshot/snapshotFeature.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/snapshot/snapshotFeature",
+        "file:apps/kimi-code/src/cli/v2/snapshot.ts",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerSnapshotCommand"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/snapshot"
+      ],
+      "conflictSurface": [
+        "apps/kimi-code/src/cli/commands.ts",
+        "packages/agent-core-v2/src/agent/tools/os/"
+      ],
+      "tags": [
+        "snapshot",
+        "recovery",
+        "cli"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "guardian-service",
+      "name": "Guardian 工具执行前置评审服务",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "在工具执行前发起独立轻量 LLM 评审请求（maxTokens=256），记录 Guardian 评审事件。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "service:guardianService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/guardian/guardianService.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/guardian/guardianService.ts",
+        "contains:packages/agent-core-v2/src/agent/guardian/guardianService.ts::GUARDIAN_REVIEW_MAX_TOKENS",
+        "contains:packages/agent-core-v2/src/agent/permissionPolicy/policies/guardian-review.ts::IAgentGuardianService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/guardian"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/toolExecutor/"
+      ],
+      "tags": [
+        "guardian",
+        "safety"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "operation-log",
+      "name": "Operation Log 操作日志与仓库视图恢复",
+      "category": "safety-and-guards",
+      "risk": "critical",
+      "status": "experimental",
+      "summary": "基于隔离 Git plumbing 的 jj 风格操作历史，将前台工具调用记录为不可变 before/after 仓库视图，支持 list/undo/redo/restore，/undo 委托同一服务。",
+      "guide": "guides/safety-and-guards.md",
+      "flag": {
+        "id": "operation_log",
+        "env": "KIMI_CODE_EXPERIMENTAL_OPERATION_LOG",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:operation_log",
+        "tui:/operation (/op)",
+        "kap:routes/operations.ts"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/operationLog/",
+        "apps/kimi-code/src/tui/commands/operation.ts",
+        "packages/kap-server/src/routes/operations.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/operationLog/operationFeature.ts",
+        "file:packages/agent-core-v2/src/features/operationLog/flag.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/operationLog/operationFeature",
+        "contains:packages/agent-core-v2/src/agent/undo/undoService.ts::operationLog",
+        "file:apps/kimi-code/src/tui/commands/operation.ts",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'operation'",
+        "file:packages/kap-server/src/routes/operations.ts"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/operationLog"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/undo/undoService.ts",
+        "packages/kap-server/src/routes/",
+        "apps/kimi-code/src/tui/commands/registry.ts"
+      ],
+      "tags": [
+        "operation-log",
+        "jj",
+        "git",
+        "undo",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "pi-tui-terminal-sanitize",
+      "name": "pi-tui 外部文本终端转义注入清洗",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "清洗模型输出、文件内容、MCP 结果与标题中的 C0/C1 控制字符及恶意 OSC 8/0 转义序列，防止终端注入攻击（已接入 markdown/terminal/terminal-image）。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "module:pi-tui/terminal-sanitize.ts"
+      ],
+      "paths": [
+        "packages/pi-tui/src/terminal-sanitize.ts"
+      ],
+      "probes": [
+        "file:packages/pi-tui/src/terminal-sanitize.ts",
+        "contains:packages/pi-tui/src/components/markdown.ts::terminal-sanitize",
+        "contains:packages/pi-tui/src/terminal.ts::terminal-sanitize",
+        "contains:packages/pi-tui/src/terminal-image.ts::terminal-sanitize"
+      ],
+      "tests": [
+        "cd packages/pi-tui && bun test --isolate test/terminal-sanitize.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/pi-tui/src/（同步上游 pi-tui 时务必保留）"
+      ],
+      "tags": [
+        "security",
+        "tui",
+        "terminal",
+        "sanitize"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "progress-tracker",
+      "name": "Progress Tracker 代理进展度量器",
+      "category": "safety-and-guards",
+      "risk": "medium",
+      "status": "active",
+      "summary": "基于 ToolReceipt 统计 exploration/verification/objective/regression/churn/blindMutations 等进展指标，辅助诊断空转。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "service:progressTrackerService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/progressTrack/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/progressTrack/progressTrackerService.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/progressTrack/progressTrackerService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/progressTrack"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "metrics",
+        "progress"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "test-scope-guard",
+      "name": "Test Scope Guard 全量测试拦截提醒",
+      "category": "safety-and-guards",
+      "risk": "medium",
+      "status": "active",
+      "summary": "检测未收窄的 bun test / npm test / vitest run 等全量命令并注入提示引导收窄到受影响包或单文件。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "service:testScopeGuardService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/testScopeGuard/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/testScopeGuard/testScopeGuardService.ts",
+        "contains:packages/agent-core-v2/src/agent/testScopeGuard/testScopeGuard.ts::TEST_SCOPE_NARROWING_HINT",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/testScopeGuard/testScopeGuardService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/testScopeGuard"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "test",
+        "guard"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "workspace-sandbox-policy",
+      "name": "Workspace Sandbox 工具执行策略服务",
+      "category": "safety-and-guards",
+      "risk": "high",
+      "status": "active",
+      "summary": "独立于上游 features/tower/sandbox 的工作区级沙箱策略服务，在 toolExecutor 执行前按 config 拦截越权工具调用（Wired in index.ts、allSections.ts 与 migration-legacy）。",
+      "guide": "guides/safety-and-guards.md",
+      "entryPoints": [
+        "service:ISandboxPolicyService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/workspace/sandbox/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/workspace/sandbox/sandbox.ts",
+        "file:packages/agent-core-v2/src/workspace/sandbox/sandboxPolicyService.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/workspace/sandbox/sandboxPolicyService",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/workspace/sandbox/sandboxPolicyService",
+        "contains:packages/migration-legacy/src/steps/config.ts::workspace/sandbox/sandboxPolicyService"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/workspace/sandbox/sandbox.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/index.ts",
+        "packages/agent-core-v2/src/app/config/allSections.ts"
+      ],
+      "tags": [
+        "sandbox",
+        "security",
+        "policy"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "bun-toolchain",
+      "name": "Bun ≥ 1.5 唯一工具链与单文件打包引擎",
+      "category": "tools-and-runtime",
+      "risk": "critical",
+      "status": "active",
+      "summary": "全仓使用 Bun 作为包管理、运行时、测试 runner 与原生单文件打包引擎（build-bun.mjs），彻底退役 pnpm、Node SEA 与 vitest 根配置。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "bun.lock",
+        "bunfig.toml",
+        "apps/kimi-code/scripts/native/build-bun.mjs"
+      ],
+      "paths": [
+        "bun.lock",
+        "bunfig.toml",
+        "apps/kimi-code/scripts/native/build-bun.mjs",
+        "scripts/run-tests.mjs",
+        "scripts/run-package-tests.mjs",
+        "scripts/run-split-suite.mjs"
+      ],
+      "probes": [
+        "file:bun.lock",
+        "file:bunfig.toml",
+        "file:apps/kimi-code/scripts/native/build-bun.mjs",
+        "file:scripts/run-tests.mjs",
+        "file:scripts/run-package-tests.mjs",
+        "json-key:package.json::workspaces",
+        "contains:bunfig.toml::linker = \"hoisted\""
+      ],
+      "tests": [
+        "bun run check:bun-entrypoints"
+      ],
+      "conflictSurface": [
+        "package.json",
+        ".github/workflows/",
+        "上游全线使用 pnpm + Node SEA + vitest"
+      ],
+      "tags": [
+        "bun",
+        "toolchain",
+        "packaging"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b",
+      "notes": "深度检查发现：当前根目录 bunfig.toml 实际仅配置 [install] linker = \"hoisted\"（DEVELOP.md 中曾提及 [run] bun = true）。"
+    },
+    {
+      "id": "cli-auto-update-optout",
+      "name": "自动更新环境变量全局禁用开关",
+      "category": "tools-and-runtime",
+      "risk": "medium",
+      "status": "active",
+      "summary": "通过 KIMI_CODE_NO_AUTO_UPDATE（或旧别名 KIMI_CLI_NO_AUTO_UPDATE）完全关闭自动检查、后台下载、提示与启动时换包（迁自 kimi-cli）。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "env:KIMI_CODE_NO_AUTO_UPDATE",
+        "env:KIMI_CLI_NO_AUTO_UPDATE"
+      ],
+      "paths": [
+        "apps/kimi-code/src/cli/update/auto-install.ts"
+      ],
+      "probes": [
+        "file:apps/kimi-code/src/cli/update/auto-install.ts",
+        "contains:apps/kimi-code/src/cli/update/auto-install.ts::KIMI_CODE_NO_AUTO_UPDATE",
+        "contains:apps/kimi-code/src/cli/update/auto-install.ts::KIMI_CLI_NO_AUTO_UPDATE",
+        "contains:apps/kimi-code/src/cli/update/native-swap.ts::isAutoUpdateDisabledByEnv",
+        "contains:apps/kimi-code/src/cli/update/preflight.ts::isAutoUpdateDisabledByEnv"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "apps/kimi-code/src/cli/update/"
+      ],
+      "tags": [
+        "update",
+        "env",
+        "cli"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "code-runtime",
+      "name": "Code Runtime 隔离代码执行沙箱（run_code）",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "active",
+      "summary": "通过内存受限子进程（含 Windows Job Object 守卫）与隐藏 code-shim 子命令执行 run_code 工具，替代存在 resourceLimits 退化问题的 Worker 路径。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "tool:run_code",
+        "cli-hidden:code-shim"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/codeRuntime/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/codeRuntime/codeRuntimeFeature.ts",
+        "file:packages/agent-core-v2/src/features/codeRuntime/memoryGuard.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/codeRuntime/codeRuntimeFeature",
+        "contains:apps/kimi-code/src/cli/commands.ts::CODE_SHIM_SUBCOMMAND"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/codeRuntime"
+      ],
+      "conflictSurface": [
+        "apps/kimi-code/src/cli/commands.ts",
+        "apps/kimi-code/src/cli/main.ts"
+      ],
+      "tags": [
+        "sandbox",
+        "run_code",
+        "windows"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "github-tools",
+      "name": "内置 GitHub REST 工具套件（38 项工具）",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "active",
+      "summary": "内置 38 个 GitHub 操作工具（仓库、分支、提交、树、Issue、PR、Review、Actions 工作流、Check Runs、Release、代码搜索等），支持代理与 configSection。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "tool:GitHubGetRepo",
+        "tool:GitHubCreatePR",
+        "tool:GitHubMergePR",
+        "tool:GitHubSearchCode"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/tools/github/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/tools/github/github-tools.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/tools/github/configSection",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/tools/github/envOverlay",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/agent/tools/github/configSection",
+        "contains:packages/agent-core-v2/src/agent/permissionPolicy/policies/default-tool-approve.ts::GITHUB_READONLY_TOOL_NAMES"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/tools/github/github-tools.test.ts",
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/tools/github/github-request.test.ts",
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/tools/github/github-proxy.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/permissionPolicy/policies/default-tool-approve.ts",
+        "packages/agent-core-v2/src/session/agentLifecycle/profile/profiles.ts"
+      ],
+      "tags": [
+        "github",
+        "tools",
+        "pr",
+        "issues"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "lsp-tool",
+      "name": "LSP 语言服务器查询工具",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "experimental",
+      "summary": "通过 [lsp] 配置连接 stdio 语言服务器，为模型提供 go-to-definition、find-references、implementation 与 hover 查询（lsp 工具）。",
+      "guide": "guides/tools-and-runtime.md",
+      "flag": {
+        "id": "lsp",
+        "env": "KIMI_CODE_EXPERIMENTAL_LSP",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:lsp",
+        "tool:lsp"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/lsp/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/lsp/lspFeature.ts",
+        "file:packages/agent-core-v2/src/features/lsp/flag.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/lsp/lspFeature",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/features/lsp/configSection"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/lsp"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/app/config/allSections.ts",
+        "packages/agent-core-v2/src/errors.ts"
+      ],
+      "tags": [
+        "lsp",
+        "tool",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "openai-responses-beta",
+      "name": "OpenAI Responses API Beta 开关与家族前缀角色匹配",
+      "category": "tools-and-runtime",
+      "risk": "medium",
+      "status": "experimental",
+      "summary": "实验性启用 OpenAI Responses 后台请求与轮询；同时 fork 使用家族前缀（gpt-4.1/gpt-5/gpt-6/o1/o3/o4-mini）将内联 system 转为 developer。",
+      "guide": "guides/tools-and-runtime.md",
+      "flag": {
+        "id": "openai_responses_beta",
+        "env": "KIMI_CODE_EXPERIMENTAL_OPENAI_RESPONSES_BETA",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:openai_responses_beta"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/llm-adapter/protocol/openaiResponsesBetaFlag.ts",
+        "packages/core/src/llm/builtin/protocol/openai-responses/lower.ts",
+        "packages/core/src/llm/builtin/protocol/openai/capability.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/llm-adapter/protocol/openaiResponsesBetaFlag.ts",
+        "contains:packages/agent-core-v2/src/llm-adapter/protocol/openaiResponsesBetaFlag.ts::KIMI_CODE_EXPERIMENTAL_OPENAI_RESPONSES_BETA",
+        "contains:packages/core/src/llm/builtin/protocol/openai-responses/lower.ts::'gpt-6'",
+        "contains:packages/core/src/llm/builtin/protocol/openai/capability.ts::'gpt-6'"
+      ],
+      "tests": [
+        "cd packages/core && bun test --isolate test/llm/openai-responses/openai-responses.test.ts",
+        "cd packages/core && bun test --isolate test/llm/openai-responses/system-prompt.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/llm-adapter/protocol/"
+      ],
+      "tags": [
+        "openai",
+        "responses",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "powershell-tool",
+      "name": "Windows 专用 PowerShell 内置工具",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "active",
+      "summary": "提供原生 PowerShell 工具模块（独立于 Bash 工具），直接由 agent-core-v2/src/index.ts 导出与注册。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "tool:PowerShell"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/tools/os/powershell/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/agent/tools/os/powershell/powershellTool.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/tools/os/powershell/powershellTool"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/tools/os/powershell/powershellTool.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/tools/os/",
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "windows",
+        "powershell",
+        "tool"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "prompt-optimizer",
+      "name": "Prompt Optimizer 运行时改写与离线评测工具",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "experimental",
+      "summary": "支持在输入框通过当前模型改写提示词草稿，并配套离线 scripts/prompt-optimizer（bench/prune/render-fixture/4521 对比）。",
+      "guide": "guides/tools-and-runtime.md",
+      "flag": {
+        "id": "prompt_optimizer",
+        "env": "KIMI_CODE_EXPERIMENTAL_PROMPT_OPTIMIZER",
+        "stage": "experimental"
+      },
+      "entryPoints": [
+        "flag:prompt_optimizer",
+        "bun run bench:prompt",
+        "bun run bench:prompt:prune"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/promptOptimizer/",
+        "scripts/prompt-optimizer/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/promptOptimizer/promptOptimizerFeature.ts",
+        "file:packages/agent-core-v2/src/features/promptOptimizer/flag.ts",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/promptOptimizer/promptOptimizerFeature",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/features/promptOptimizer/configSection",
+        "file:scripts/prompt-optimizer/src/cli.ts"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/promptOptimizer",
+        "cd scripts/prompt-optimizer && bun test"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/errors.ts",
+        "packages/agent-core-v2/src/app/config/allSections.ts"
+      ],
+      "tags": [
+        "prompt",
+        "optimizer",
+        "bench",
+        "flag"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "session-query",
+      "name": "Session Query 历史会话检索工具",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "active",
+      "summary": "为模型提供 session_query 工具以按条件、谱系（lineage）与全文检索历史会话记录（部分类型源自 deepseek-harness MIT）。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "tool:session_query"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/sessionQuery/"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/sessionQuery/sessionQueryFeature.ts",
+        "contains:packages/agent-core-v2/src/features/sessionQuery/sessionQueryFeature.ts::name: 'session_query'",
+        "contains:packages/agent-core-v2/src/index.ts::#/features/sessionQuery/sessionQueryFeature"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/features/sessionQuery"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/errors.ts",
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "session",
+        "query",
+        "tool"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "shell-provision",
+      "name": "Shells 按需供给层（替代内置 Bash 安装包）",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "active",
+      "summary": "替代上游 #5387 将 Bash 打进 Windows 安装包的方案，改为按需检查/下载/供给（kimi shells status|provision|download）。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "cli:kimi shells status|provision|download"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/_base/execEnv/shellPayload.ts",
+        "packages/agent-core-v2/src/_base/execEnv/shellProvision.ts",
+        "apps/kimi-code/src/cli/sub/shells.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/_base/execEnv/shellPayload.ts",
+        "file:packages/agent-core-v2/src/_base/execEnv/shellProvision.ts",
+        "file:apps/kimi-code/src/cli/sub/shells.ts",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerShellsCommand"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "上游 #5387 Windows 安装包内置 Bash",
+        "apps/kimi-code/src/cli/commands.ts"
+      ],
+      "tags": [
+        "windows",
+        "bash",
+        "cli"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "windows-launchers",
+      "name": "Windows 一键启动与本地部署脚本",
+      "category": "tools-and-runtime",
+      "risk": "medium",
+      "status": "active",
+      "summary": "提供 start-native.bat（经 dev:cli 启动 CLI）、start-desktop.bat（构建并启动 Electron 桌面壳）与 deploy-local.cmd。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "start-native.bat",
+        "start-desktop.bat",
+        "deploy-local.cmd"
+      ],
+      "paths": [
+        "start-native.bat",
+        "start-desktop.bat",
+        "deploy-local.cmd"
+      ],
+      "probes": [
+        "file:start-native.bat",
+        "file:start-desktop.bat",
+        "file:deploy-local.cmd"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "根目录脚本（上游无对应文件）"
+      ],
+      "tags": [
+        "windows",
+        "launcher"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "windows-msys2-prompt",
+      "name": "Windows MSYS2 检测与一次性安装引导",
+      "category": "tools-and-runtime",
+      "risk": "medium",
+      "status": "active",
+      "summary": "在 Windows 上检测 MSYS2 bash 可用性，维护一次性提示标记，并支持通过 winget 安装 MSYS2 与设置用户级环境变量（CLI + TUI 弹窗）。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "cli/msys2-prompt.ts",
+        "tui/dialogs/msys2-prompt.ts"
+      ],
+      "paths": [
+        "apps/kimi-code/src/cli/msys2-prompt.ts",
+        "apps/kimi-code/src/tui/components/dialogs/msys2-prompt.ts",
+        "apps/desktop/src/shared/msys2.ts"
+      ],
+      "probes": [
+        "file:apps/kimi-code/src/cli/msys2-prompt.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/msys2-prompt.ts",
+        "contains:apps/kimi-code/src/tui/kimi-tui.ts::msys2-prompt",
+        "file:apps/desktop/src/shared/msys2.ts"
+      ],
+      "tests": [
+        "cd apps/kimi-code && bun test --isolate test/cli/msys2-prompt.test.ts"
+      ],
+      "conflictSurface": [
+        "apps/kimi-code/src/cli/",
+        "apps/kimi-code/src/tui/components/dialogs/"
+      ],
+      "tags": [
+        "windows",
+        "msys2",
+        "bash"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "workflow-engine",
+      "name": "沙箱化多步 Workflow 工作流引擎",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "active",
+      "summary": "内置 9 个 JS 工作流模板（architecture-review / bug-triage / code-review / deep-research / migration-planner / pr-description / refactor-planner / security-audit / test-generator），提供 Workflow 工具与 /workflow 命令。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "tool:Workflow",
+        "tui:/workflow"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/app/workflow/",
+        "apps/kimi-code/src/tui/commands/workflow.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/app/workflow/workflowService.ts",
+        "dir-nonempty:packages/agent-core-v2/src/app/workflow/builtin",
+        "contains:packages/agent-core-v2/src/index.ts::#/app/workflow/tools/workflow",
+        "file:apps/kimi-code/src/tui/commands/workflow.ts",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'workflow'"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/app/workflow"
+      ],
+      "conflictSurface": [
+        "apps/kimi-code/src/tui/commands/registry.ts",
+        "packages/agent-core-v2/src/index.ts"
+      ],
+      "tags": [
+        "workflow",
+        "sandbox",
+        "tool",
+        "tui"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "desktop-app-shared-packages",
+      "name": "桌面与 Web 共享前端包层（app-* / runtime-shared）",
+      "category": "ui-and-i18n",
+      "risk": "medium",
+      "status": "active",
+      "summary": "维护 apps/desktop 所需的 7 个 Vue/Web 共享包（app-client/components/composer/core/i18n/markdown/ui）与 runtime-shared（上游 main 分支未内嵌这些包）。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "packages/app-client/",
+        "packages/app-core/",
+        "packages/app-components/"
+      ],
+      "paths": [
+        "packages/app-client/",
+        "packages/app-components/",
+        "packages/app-composer/",
+        "packages/app-core/",
+        "packages/app-markdown/",
+        "packages/app-ui/",
+        "packages/runtime-shared/"
+      ],
+      "probes": [
+        "file:packages/app-client/package.json",
+        "file:packages/app-components/package.json",
+        "file:packages/app-composer/package.json",
+        "file:packages/app-core/package.json",
+        "file:packages/app-markdown/package.json",
+        "file:packages/app-ui/package.json",
+        "file:packages/runtime-shared/package.json"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "图标注册表保留在 app-client（未随上游 #5557 下移到 app-ui）",
+        "app-core 无 ./composables 子路径"
+      ],
+      "tags": [
+        "desktop",
+        "web",
+        "vue"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "desktop-bun-sidecar-backend",
+      "name": "桌面端独立 Bun Sidecar KAP 后端与内置浏览器代理",
+      "category": "ui-and-i18n",
+      "risk": "critical",
+      "status": "retained-deviation",
+      "summary": "区别于上游在 Electron main 进程托管 browser 模块的做法，fork 将 KAP 后端与 browser-agent/host-client 运行在独立 Bun sidecar 进程 apps/desktop/src/backend/ 中。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "apps/desktop/src/backend/entry.ts",
+        "apps/desktop/src/backend/desktopBackend.ts"
+      ],
+      "paths": [
+        "apps/desktop/src/backend/",
+        "apps/desktop/src/shared/browser-local-file.ts"
+      ],
+      "probes": [
+        "file:apps/desktop/src/backend/desktopBackend.ts",
+        "file:apps/desktop/src/backend/entry.ts",
+        "file:apps/desktop/src/backend/browser/browser-feature.ts",
+        "file:apps/desktop/src/backend/browser/browser-agent-service.ts",
+        "contains:apps/desktop/src/backend/desktopBackend.ts::HostBrowserFeature",
+        "file:apps/desktop/src/shared/browser-local-file.ts"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "上游 #5350 将 browser 模块放在 apps/desktop/src/main/browser/"
+      ],
+      "tags": [
+        "desktop",
+        "bun",
+        "sidecar",
+        "browser"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "desktop-default-settings-5644",
+      "name": "桌面默认模型/思考强度/权限/计划模式设置保留",
+      "category": "ui-and-i18n",
+      "risk": "medium",
+      "status": "retained-deviation",
+      "summary": "未跟随上游 #5644 删除桌面设置里的默认模型（含思考强度控件）、默认权限模式与默认计划模式，并保留守护进程默认值写入对账机制。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "SettingsDialog.vue:defaultThinkingAvailability",
+        "permissionsStore:noteDaemonDefaultWriteInitiated"
+      ],
+      "paths": [
+        "apps/desktop/src/renderer/components/settings/SettingsDialog.vue",
+        "packages/app-client/src/stores/permissions.ts",
+        "packages/app-client/src/stores/config.ts"
+      ],
+      "probes": [
+        "contains:apps/desktop/src/renderer/components/settings/SettingsDialog.vue::defaultThinkingAvailability",
+        "contains:packages/app-client/src/stores/permissions.ts::noteDaemonDefaultWriteInitiated",
+        "contains:packages/app-client/src/stores/config.ts::noteDaemonDefaultWriteInitiated"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "上游 #5644 删除了这些默认设置与对账函数"
+      ],
+      "tags": [
+        "desktop",
+        "settings",
+        "deviation"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "fork-cli-commands",
+      "name": "Fork 独有 CLI 子命令集",
+      "category": "ui-and-i18n",
+      "risk": "high",
+      "status": "active",
+      "summary": "相较上游新增/拆分的 CLI 子命令：provider、doctor (guard/path/config/tui)、shells、snapshot、superagent、spec-install-check。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "cli:provider",
+        "cli:doctor",
+        "cli:shells",
+        "cli:snapshot",
+        "cli:superagent",
+        "cli:spec-install-check"
+      ],
+      "paths": [
+        "apps/kimi-code/src/cli/commands.ts",
+        "apps/kimi-code/src/cli/sub/provider-command.ts",
+        "apps/kimi-code/src/cli/sub/doctor-command.ts",
+        "apps/kimi-code/src/cli/sub/shells.ts",
+        "apps/kimi-code/src/cli/v2/snapshot.ts",
+        "apps/kimi-code/src/cli/sub/superagent/index.ts",
+        "apps/kimi-code/src/cli/sub/spec-install-check.ts"
+      ],
+      "probes": [
+        "contains:apps/kimi-code/src/cli/commands.ts::registerProviderCommand",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerDoctorCommand",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerShellsCommand",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerSnapshotCommand",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerSuperAgentCommand",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerSpecInstallCheckCommand"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "apps/kimi-code/src/cli/commands.ts"
+      ],
+      "tags": [
+        "cli",
+        "commands"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "fork-kap-routes",
+      "name": "Fork 独有 KAP REST 路由集",
+      "category": "ui-and-i18n",
+      "risk": "high",
+      "status": "active",
+      "summary": "维护 11 个上游主线不存在的 KAP 路由模块：cron、feishu、goalQueue、locale、mcpManagement、operations、sessionImport、sessionRuntime、superagent、toolCatalog、transcript。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "packages/kap-server/src/routes/"
+      ],
+      "paths": [
+        "packages/kap-server/src/routes/cron.ts",
+        "packages/kap-server/src/routes/feishu.ts",
+        "packages/kap-server/src/routes/goalQueue.ts",
+        "packages/kap-server/src/routes/locale.ts",
+        "packages/kap-server/src/routes/mcpManagement.ts",
+        "packages/kap-server/src/routes/operations.ts",
+        "packages/kap-server/src/routes/sessionImport.ts",
+        "packages/kap-server/src/routes/sessionRuntime.ts",
+        "packages/kap-server/src/routes/superagent.ts",
+        "packages/kap-server/src/routes/toolCatalog.ts",
+        "packages/kap-server/src/routes/transcript.ts"
+      ],
+      "probes": [
+        "file:packages/kap-server/src/routes/cron.ts",
+        "file:packages/kap-server/src/routes/feishu.ts",
+        "file:packages/kap-server/src/routes/goalQueue.ts",
+        "file:packages/kap-server/src/routes/locale.ts",
+        "file:packages/kap-server/src/routes/mcpManagement.ts",
+        "file:packages/kap-server/src/routes/operations.ts",
+        "file:packages/kap-server/src/routes/sessionImport.ts",
+        "file:packages/kap-server/src/routes/sessionRuntime.ts",
+        "file:packages/kap-server/src/routes/superagent.ts",
+        "file:packages/kap-server/src/routes/toolCatalog.ts",
+        "file:packages/kap-server/src/routes/transcript.ts",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./cron",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./feishu",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./goalQueue",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./locale",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./mcpManagement",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./operations",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./sessionImport",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./sessionRuntime",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./transcript",
+        "contains:packages/kap-server/src/routes/tools.ts::./toolCatalog",
+        "contains:packages/kap-server/src/start.ts::superagent"
+      ],
+      "tests": [
+        "bun run check:strict-request-bodies"
+      ],
+      "conflictSurface": [
+        "packages/kap-server/src/routes/",
+        "packages/kap-server/test/__snapshots__/apiSurface.snapshot.test.ts.snap"
+      ],
+      "tags": [
+        "kap",
+        "rest",
+        "routes"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "fork-slash-commands",
+      "name": "Fork 独有 TUI Slash 命令集（10 项）",
+      "category": "ui-and-i18n",
+      "risk": "high",
+      "status": "active",
+      "summary": "相较上游多出的 10 个内置 Slash 命令：/advisor、/clipboard、/cron、/experiments（上游改名 /lab）、/hello-world、/operation、/spec、/superagent、/unrestricted、/workflow。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "tui:/advisor",
+        "tui:/clipboard",
+        "tui:/cron",
+        "tui:/experiments",
+        "tui:/hello-world",
+        "tui:/operation",
+        "tui:/spec",
+        "tui:/superagent",
+        "tui:/unrestricted",
+        "tui:/workflow"
+      ],
+      "paths": [
+        "apps/kimi-code/src/tui/commands/registry.ts",
+        "apps/kimi-code/src/tui/commands/dispatch.ts",
+        "apps/kimi-code/src/tui/commands/clipboard.ts",
+        "apps/kimi-code/src/tui/commands/cron.ts"
+      ],
+      "probes": [
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'advisor'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'clipboard'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'cron'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'experiments'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'hello-world'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'operation'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'spec'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'superagent'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'unrestricted'",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'workflow'",
+        "file:apps/kimi-code/src/tui/commands/clipboard.ts",
+        "file:apps/kimi-code/src/tui/commands/cron.ts"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "apps/kimi-code/src/tui/commands/registry.ts",
+        "apps/kimi-code/src/tui/commands/dispatch.ts",
+        "上游用 /lab 替代了 /experiments"
+      ],
+      "tags": [
+        "tui",
+        "slash-commands"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "i18n-bilingual",
+      "name": "全端中英双语 i18n 国际化体系",
+      "category": "ui-and-i18n",
+      "risk": "critical",
+      "status": "active",
+      "summary": "覆盖 CLI/TUI/引擎/KAP/桌面/Web/VS Code 宿主与 webview/Vis 的完整中英双语架构，配套 5 项 CI 门禁与 locale REST 接口。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "tui:/settings (locale)",
+        "kap:routes/locale.ts"
+      ],
+      "paths": [
+        "packages/i18n/",
+        "packages/i18n-shared/",
+        "packages/app-i18n/",
+        "apps/kimi-code/src/i18n/",
+        "apps/vscode/src/i18n/",
+        "apps/vis/web/src/i18n/"
+      ],
+      "probes": [
+        "file:packages/i18n/package.json",
+        "file:packages/i18n-shared/package.json",
+        "file:packages/app-i18n/package.json",
+        "dir-nonempty:apps/kimi-code/src/i18n/locales",
+        "dir-nonempty:apps/vscode/src/i18n",
+        "file:scripts/check-t-call-coverage.mjs",
+        "file:scripts/check-locale-keys.mjs",
+        "file:scripts/check-no-hardcoded-prose.mjs",
+        "file:scripts/check-app-i18n-message-syntax.mjs",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::tui.slashCommands.helloWorld",
+        "contains:packages/kap-server/src/routes/registerApiV1Routes.ts::./locale"
+      ],
+      "tests": [
+        "bun run check:locale-keys",
+        "bun run check:locale-placeholders",
+        "bun run check:t-coverage",
+        "bun run check:app-i18n",
+        "bun run check:no-hardcoded-prose"
+      ],
+      "conflictSurface": [
+        "几乎所有新增用户可见文案的上游 PR 都可能带入硬编码英文"
+      ],
+      "tags": [
+        "i18n",
+        "zh",
+        "en"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "rust-desktop-port",
+      "name": "Rust 桌面端移植工程与对齐账本",
+      "category": "ui-and-i18n",
+      "risk": "low",
+      "status": "active",
+      "summary": "独立的 rust/desktop 桌面端移植实验工程及其对齐进度账本 rust/ALIGNMENT.md。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "rust/ALIGNMENT.md",
+        "rust/desktop/"
+      ],
+      "paths": [
+        "rust/ALIGNMENT.md",
+        "rust/desktop/"
+      ],
+      "probes": [
+        "file:rust/ALIGNMENT.md",
+        "dir-nonempty:rust/desktop"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "独立目录，与上游无文件冲突"
+      ],
+      "tags": [
+        "rust",
+        "desktop"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "tool-catalog-5351",
+      "name": "内置工具可配置清单（保留 #5351）",
+      "category": "ui-and-i18n",
+      "risk": "high",
+      "status": "retained-deviation",
+      "summary": "未跟随上游 #5489 回退 #5351，将 27 项用户可配置内置工具集中收敛于 kap-server/src/routes/toolCatalog.ts，保留桌面/Web 工具开关体验。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "kap:routes/toolCatalog.ts"
+      ],
+      "paths": [
+        "packages/kap-server/src/routes/toolCatalog.ts"
+      ],
+      "probes": [
+        "contains:packages/kap-server/src/routes/toolCatalog.ts::USER_CONFIGURABLE_BUILTIN_TOOL_NAMES",
+        "contains:packages/kap-server/src/routes/toolCatalog.ts::'WaitFor'",
+        "contains:packages/kap-server/src/routes/toolCatalog.ts::'TowerExec'"
+      ],
+      "tests": [
+        "cd packages/kap-server && bun test --isolate test/tools.test.ts"
+      ],
+      "conflictSurface": [
+        "上游 #5489 已回退 #5351"
+      ],
+      "tags": [
+        "kap",
+        "tools",
+        "deviation"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "transcript-package",
+      "name": "Transcript 同构渲染数据层包（@moonshot-ai/transcript）",
+      "category": "ui-and-i18n",
+      "risk": "high",
+      "status": "active",
+      "summary": "纯 TS 浏览器安全包（零注释区）：提供 L1 Agent 存储、L2 幂等操作、L3 粒度订阅、L4 框架无关视图注册与分页。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "package:@moonshot-ai/transcript",
+        "kap:routes/transcript.ts"
+      ],
+      "paths": [
+        "packages/transcript/",
+        "packages/kap-server/src/routes/transcript.ts"
+      ],
+      "probes": [
+        "file:packages/transcript/package.json",
+        "contains:packages/transcript/src/index.ts::TranscriptDocument",
+        "file:packages/kap-server/src/routes/transcript.ts"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "零注释区门禁覆盖 packages/transcript"
+      ],
+      "tags": [
+        "transcript",
+        "package"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "tui-fork-dialogs-and-hud",
+      "name": "Fork 独有 TUI 对话框与活动 HUD 集合",
+      "category": "ui-and-i18n",
+      "risk": "high",
+      "status": "active",
+      "summary": "支撑双语切换、工具结果 Markdown 渲染偏好、Coding Plan 配置、后台任务迷你面板、Completion Guard 设置、Prompt 优化器、SuperAgent 控制台与草稿审查活动的 TUI 界面层。",
+      "guide": "guides/ui-and-i18n.md",
+      "entryPoints": [
+        "tui/dialogs/*",
+        "tui/controllers/*"
+      ],
+      "paths": [
+        "apps/kimi-code/src/tui/components/dialogs/background-tasks-mini.ts",
+        "apps/kimi-code/src/tui/components/dialogs/coding-plan-config.ts",
+        "apps/kimi-code/src/tui/components/dialogs/completion-guard-settings.ts",
+        "apps/kimi-code/src/tui/components/dialogs/locale-selector.ts",
+        "apps/kimi-code/src/tui/components/dialogs/prompt-optimize-panel.ts",
+        "apps/kimi-code/src/tui/components/dialogs/prompt-optimizer-settings.ts",
+        "apps/kimi-code/src/tui/components/dialogs/superagent-panel.ts",
+        "apps/kimi-code/src/tui/components/dialogs/tool-result-markdown-preference-selector.ts"
+      ],
+      "probes": [
+        "file:apps/kimi-code/src/tui/components/dialogs/background-tasks-mini.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/coding-plan-config.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/completion-guard-settings.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/locale-selector.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/prompt-optimize-panel.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/prompt-optimizer-settings.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/superagent-panel.ts",
+        "file:apps/kimi-code/src/tui/components/dialogs/tool-result-markdown-preference-selector.ts",
+        "contains:apps/kimi-code/src/tui/kimi-tui.ts::BackgroundTasksMiniController",
+        "contains:apps/kimi-code/src/tui/commands/config.ts::LocaleSelectorComponent",
+        "contains:apps/kimi-code/src/tui/commands/config.ts::completion-guard-settings",
+        "contains:apps/kimi-code/src/tui/commands/config.ts::prompt-optimizer-settings",
+        "contains:apps/kimi-code/src/tui/commands/config.ts::ToolResultMarkdownPreferenceSelectorComponent",
+        "contains:apps/kimi-code/src/tui/commands/superagent.ts::superagent-panel",
+        "contains:apps/kimi-code/src/tui/controllers/prompt-optimizer.ts::prompt-optimize-panel"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "apps/kimi-code/src/tui/components/dialogs/",
+        "apps/kimi-code/src/tui/controllers/"
+      ],
+      "tags": [
+        "tui",
+        "dialogs",
+        "ui",
+        "hud"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "core-behavior-contract",
+      "name": "五条核心行为契约与 Prompt 所有权门禁",
+      "category": "behavioral-contracts",
+      "risk": "critical",
+      "status": "active",
+      "summary": "在单一系统提示内通过 behaviorContract.ts 维护五条核心行为条款（所有模型家族共享），并由 check:prompt-ownership 校验文档与代码归属。",
+      "guide": "guides/behavioral-contracts.md",
+      "entryPoints": [
+        "gate:bun run check:prompt-ownership"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts",
+        "scripts/check-prompt-ownership.mjs"
+      ],
+      "probes": [
+        "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::CORE_BEHAVIOR_CONTRACT_IDS",
+        "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::authority_and_untrusted_content",
+        "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::act_and_verify",
+        "file:scripts/check-prompt-ownership.mjs"
+      ],
+      "tests": [
+        "bun run check:prompt-ownership"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/app/agentProfileCatalog/system.md",
+        "packages/agent-core-v2/src/app/agentProfileCatalog/profile-shared.ts"
+      ],
+      "tags": [
+        "prompt",
+        "contract"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "flag-system-deviations",
+      "name": "实验 Flag 系统四大有意偏离",
+      "category": "behavioral-contracts",
+      "risk": "critical",
+      "status": "retained-deviation",
+      "summary": "保留 4 项与上游不同的 Flag 语义：wait_for 保持 ga 默认开、ga 尊重显式 config 值、KIMI_CODE_EXPERIMENTAL_FLAG 可开非 beta stage、legacy 扁平 key 双桶迁移（已修复 58326dcd80 回归）且 exposedIds() 保留 ga。",
+      "guide": "guides/behavioral-contracts.md",
+      "entryPoints": [
+        "env:KIMI_CODE_EXPERIMENTAL_FLAG",
+        "flag:wait_for"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/app/flag/flagService.ts",
+        "packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts"
+      ],
+      "probes": [
+        "contains:packages/agent-core-v2/src/app/flag/flagService.ts::source: 'master-env'",
+        "contains:packages/agent-core-v2/src/app/flag/flagService.ts::exposedIds()",
+        "contains:packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts::WAIT_FOR_FLAG_ID = 'wait_for'",
+        "regex:packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts::tui:\\s*'ga'",
+        "contains:packages/agent-core-v2/src/app/flag/experimentalConfig.ts::for (const profile of EXPERIMENTAL_PROFILES)"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/app/flag"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/app/flag/flagService.ts",
+        "上游已将 wait_for 改为 experimental 且 ga 忽略 configValue"
+      ],
+      "tags": [
+        "flag",
+        "deviation",
+        "sdk-contract"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b",
+      "flag": {
+        "id": "wait_for",
+        "env": "KIMI_CODE_EXPERIMENTAL_WAIT_FOR",
+        "stage": "ga"
+      },
+      "notes": "已修复 58326dcd80 重新带回 LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS 导致桌面端丢失 legacy 扁平 notify_user 迁移的回归。"
+    },
+    {
+      "id": "loop-fork-semantics",
+      "name": "Loop 与执行生命周期 Fork 语义保留",
+      "category": "behavioral-contracts",
+      "risk": "critical",
+      "status": "retained-deviation",
+      "summary": "在采纳上游 core loop 基础上保留关键契约：同 turn 内 steer、turnScoped + bypassMaxSteps 通知、afterExecute 全 outcome 触发、结构化 historySafeToCompact、provider-visible token 测量等。",
+      "guide": "guides/behavioral-contracts.md",
+      "entryPoints": [
+        "agent/loop/loopService.ts",
+        "agent/fullCompaction/compactionUtils.ts"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/agent/loop/loop.ts",
+        "packages/agent-core-v2/src/agent/loop/loopService.ts",
+        "packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts"
+      ],
+      "probes": [
+        "contains:packages/agent-core-v2/src/agent/loop/loop.ts::turnScoped?: boolean",
+        "contains:packages/agent-core-v2/src/agent/loop/loop.ts::bypassMaxSteps?: boolean",
+        "contains:packages/agent-core-v2/src/agent/loop/loopService.ts::bypassMaxSteps",
+        "contains:packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts::function historySafeToCompact"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/agent/prompt/promptService.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/agent/loop/",
+        "packages/core/src/loop/"
+      ],
+      "tags": [
+        "loop",
+        "steer",
+        "compaction",
+        "deviation"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "model-adaptations-curated",
+      "name": "内置模型家族精编适配（DeepSeek / MiniMax）",
+      "category": "behavioral-contracts",
+      "risk": "critical",
+      "status": "active",
+      "summary": "在同一系统提示内通过 ${model_adaptation_section} 按家族前缀注入 curated/deepseek.md 与 curated/minimax.md 指导。",
+      "guide": "guides/behavioral-contracts.md",
+      "entryPoints": [
+        "module:modelAdaptations.ts"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/app/agentProfileCatalog/modelAdaptations.ts",
+        "packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/deepseek.md",
+        "packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/minimax.md"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/app/agentProfileCatalog/modelAdaptations.ts",
+        "file:packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/deepseek.md",
+        "file:packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/minimax.md",
+        "contains:packages/agent-core-v2/src/app/agentProfileCatalog/modelAdaptations.ts::BUILTIN_ADAPTATIONS"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/app/agentProfileCatalog/modelAdaptations.test.ts"
+      ],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/app/agentProfileCatalog/"
+      ],
+      "tags": [
+        "deepseek",
+        "minimax",
+        "prompt"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "security-and-compat-deviations",
+      "name": "安全与跨平台兼容有意偏离集",
+      "category": "behavioral-contracts",
+      "risk": "high",
+      "status": "retained-deviation",
+      "summary": "集中守护多项易被上游覆盖的修复：isSensitivePath 大小写折叠、add-dir 双写 local.toml、ACP 终端 4 MiB 截断提示 TRUNCATION_NOTICE、Windows resolveSshExecutable、local-embedding-server.py。",
+      "guide": "guides/behavioral-contracts.md",
+      "entryPoints": [
+        "isSensitivePath",
+        "appendAdditionalDir",
+        "TRUNCATION_NOTICE",
+        "resolveSshExecutable"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/feedback/codebase/filter.ts",
+        "packages/agent-core-v2/src/persistence/backends/node-fs/projectLocalConfigService.ts",
+        "packages/acp-server/src/acp-terminal/acpTerminalRunner.ts",
+        "apps/desktop/src/main/terminal/manager.ts",
+        "scripts/local-embedding-server.py",
+        "packages/agent-core-v2/src/project/projectDirs/projectDirsService.ts"
+      ],
+      "probes": [
+        "contains:packages/agent-core-v2/src/features/feedback/codebase/filter.ts::function isSensitivePath",
+        "contains:packages/agent-core-v2/src/persistence/backends/node-fs/projectLocalConfigService.ts::appendAdditionalDir",
+        "contains:packages/acp-server/src/acp-terminal/acpTerminalRunner.ts::TRUNCATION_NOTICE",
+        "contains:apps/desktop/src/main/terminal/manager.ts::function resolveSshExecutable",
+        "file:scripts/local-embedding-server.py",
+        "contains:packages/agent-core-v2/src/project/projectDirs/projectDirsService.ts::appendAdditionalDir"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test --isolate test/project/projectDirs/projectDirsService.test.ts"
+      ],
+      "conflictSurface": [
+        "上述 4 个源文件在上游频繁更新时容易被覆盖"
+      ],
+      "tags": [
+        "security",
+        "windows",
+        "acp",
+        "deviation"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b",
+      "notes": "已修复 42bfa86b46 覆盖掉 projectDirsService.ts 中 appendAdditionalDir 双写调用的回归。"
+    },
+    {
+      "id": "anti-shell-and-no-comments",
+      "name": "零注释区与反空壳代码门禁",
+      "category": "repo-infrastructure",
+      "risk": "high",
+      "status": "active",
+      "summary": "强制 agent-core-v2 / kap-server / transcript 保持零注释，并用 anti-shell 拦截 TODO/空函数体/静默 _ 参数/抑制注释，外加 service-naming 与 status-surface-i18n。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "gate:bun run check:no-comments",
+        "gate:bun scripts/checks/anti-shell.mjs"
+      ],
+      "paths": [
+        "scripts/check-no-comments.mjs",
+        "scripts/no-comments-baseline.txt",
+        "scripts/checks/anti-shell.mjs",
+        "scripts/check-service-naming.mjs",
+        "scripts/check-status-surface-i18n.mjs"
+      ],
+      "probes": [
+        "file:scripts/check-no-comments.mjs",
+        "file:scripts/checks/anti-shell.mjs",
+        "file:scripts/check-service-naming.mjs",
+        "file:scripts/check-status-surface-i18n.mjs",
+        "file:scripts/check-bun-entrypoints.mjs",
+        "contains:package.json::check-no-comments.mjs"
+      ],
+      "tests": [
+        "bun run check:no-comments",
+        "bun test scripts/checks/anti-shell.test.mjs"
+      ],
+      "conflictSurface": [
+        "搬运上游代码到零注释区包时易带入注释触发失败"
+      ],
+      "tags": [
+        "lint",
+        "gate",
+        "no-comments"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "bun-migrate-toolkit",
+      "name": "Node → Bun 兼容与性能审计工具集",
+      "category": "repo-infrastructure",
+      "risk": "medium",
+      "status": "active",
+      "summary": "枚举 Node 与 Bun API 差异、签名、常量与错误形态，支撑 bun-native / bun-gap 规则与基准数据。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "tools/bun-migrate/"
+      ],
+      "paths": [
+        "tools/bun-migrate/"
+      ],
+      "probes": [
+        "file:tools/bun-migrate/README.md",
+        "file:tools/bun-migrate/PERFORMANCE.md",
+        "file:tools/bun-migrate/src/cli.mjs"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "独立目录，与上游无冲突"
+      ],
+      "tags": [
+        "bun",
+        "audit"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "feature-registry-assembly",
+      "name": "去中心化 Feature 注册与装配机制",
+      "category": "repo-infrastructure",
+      "risk": "high",
+      "status": "active",
+      "summary": "通过 registerFeature() 与 FeatureAssemblyService 在 App 启动时自动装配全部 fork 独有 Feature 单元。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "registerFeature",
+        "FeatureAssemblyService"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/featureRegistry.ts",
+        "packages/agent-core-v2/src/features/featureAssembly.ts",
+        "packages/agent-core-v2/src/features/featureAssemblyService.ts"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/featureRegistry.ts",
+        "contains:packages/agent-core-v2/src/features/featureRegistry.ts::export function registerFeature",
+        "file:packages/agent-core-v2/src/features/featureAssemblyService.ts",
+        "contains:packages/agent-core-v2/src/features/featureAssemblyService.ts::getFeatureRecipes"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "packages/agent-core-v2/src/features/"
+      ],
+      "tags": [
+        "di",
+        "architecture"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "fork-ci-workflows",
+      "name": "Fork 专属 CI 与原生发布工作流",
+      "category": "repo-infrastructure",
+      "risk": "medium",
+      "status": "active",
+      "summary": "维护上游主线不含的 codeql.yml 与 release-native.yml（六平台 Bun 单文件打包发布）。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        ".github/workflows/codeql.yml",
+        ".github/workflows/release-native.yml"
+      ],
+      "paths": [
+        ".github/workflows/codeql.yml",
+        ".github/workflows/release-native.yml"
+      ],
+      "probes": [
+        "file:.github/workflows/codeql.yml",
+        "file:.github/workflows/release-native.yml",
+        "contains:.github/workflows/release-native.yml::_native-build.yml"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        ".github/workflows/"
+      ],
+      "tags": [
+        "ci",
+        "github-actions"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "kap-guistore-and-product-cache-hint",
+      "name": "KAP GuiStore 与 Product Cache-Hint 契约",
+      "category": "repo-infrastructure",
+      "risk": "medium",
+      "status": "active",
+      "summary": "保留 packages/product/package.json 导出的 ./cache-hint 子路径契约，以及 kap-server 的 GuiStoreService（当前仓内无生产调用方，属未接线遗留模块）。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "service:IGuiStoreService",
+        "packages/product/src/cache-hint"
+      ],
+      "paths": [
+        "packages/kap-server/src/services/guiStore/",
+        "packages/product/src/cache-hint/"
+      ],
+      "probes": [
+        "file:packages/kap-server/src/services/guiStore/guiStore.ts",
+        "file:packages/kap-server/src/services/guiStore/guiStoreService.ts",
+        "file:packages/product/src/cache-hint/index.ts",
+        "contains:packages/product/package.json::\"./cache-hint\""
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "packages/kap-server/src/services/",
+        "packages/product/src/"
+      ],
+      "tags": [
+        "kap",
+        "product",
+        "cache"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b",
+      "notes": "深度检查发现：packages/kap-server/src/services/guiStore/ 全仓 0 处外部引用；packages/product/src/cache-hint/index.ts 通过 package.json exports[\"./cache-hint\"] 对外导出，但仓内无直接导入（apps/kimi-code 使用自身 #/utils/cache-hint-config）。"
+    },
+    {
+      "id": "upstream-sync-ledger",
+      "name": "Upstream Sync Ledger 上游对齐台账与漂移分析",
+      "category": "repo-infrastructure",
+      "risk": "critical",
+      "status": "active",
+      "summary": "追踪上游每条 PR/提交的搬运判定与可执行探针（ledger.tsv / release-ledger.tsv / PLAYBOOK.md / issues.tsv），与本 fork-features 库互补。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "bun scripts/upstream-ledger.mjs",
+        "bun run upstream:drift"
+      ],
+      "paths": [
+        ".upstream/ledger.tsv",
+        ".upstream/release-ledger.tsv",
+        ".upstream/PLAYBOOK.md",
+        ".upstream/issues.tsv",
+        "scripts/upstream-ledger.mjs",
+        "scripts/upstream-drift.ts"
+      ],
+      "probes": [
+        "file:.upstream/ledger.tsv",
+        "file:.upstream/release-ledger.tsv",
+        "file:.upstream/PLAYBOOK.md",
+        "file:.upstream/issues.tsv",
+        "file:scripts/upstream-ledger.mjs",
+        "file:scripts/upstream-drift.ts",
+        "contains:scripts/upstream-ledger.mjs::ledger.tsv"
+      ],
+      "tests": [
+        "bun test scripts/test/upstream-ledger-probes.test.ts"
+      ],
+      "conflictSurface": [
+        "独立体系，与上游无冲突"
+      ],
+      "tags": [
+        "upstream",
+        "ledger",
+        "sync"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "workbuddy-experts-library",
+      "name": "WorkBuddy 专家提示词库",
+      "category": "repo-infrastructure",
+      "risk": "low",
+      "status": "active",
+      "summary": "本地归档的 WorkBuddy 专家 Agent 提示词集合（444 个文件，含 catalog.json 与 INDEX.md），配套 .agents/skills/workbuddy-expert。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "workbuddy-agents-all/INDEX.md",
+        "workbuddy-agents-all/catalog.json"
+      ],
+      "paths": [
+        "workbuddy-agents-all/"
+      ],
+      "probes": [
+        "file:workbuddy-agents-all/INDEX.md",
+        "file:workbuddy-agents-all/catalog.json",
+        "dir-nonempty:workbuddy-agents-all/agents"
+      ],
+      "tests": [],
+      "conflictSurface": [
+        "独立目录，与上游无冲突"
+      ],
+      "tags": [
+        "prompts",
+        "experts"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    },
+    {
+      "id": "zig-structural-review",
+      "name": "Zig 静态结构审查工具（tools/review）",
+      "category": "repo-infrastructure",
+      "risk": "critical",
+      "status": "active",
+      "summary": "7 秒扫遍全仓的 14 项结构级检查（含 gate-wiring、ci-coverage、stale-artifacts、upstream-drift、text-as-protocol、bun-native、node-launch、bun-gap、goal-judge-wiring 等）。",
+      "guide": "guides/repo-infrastructure.md",
+      "entryPoints": [
+        "tools/review/zig-out/bin/review"
+      ],
+      "paths": [
+        "tools/review/",
+        "tools/review/upstream-drift-allow.txt"
+      ],
+      "probes": [
+        "file:tools/review/src/checks.zig",
+        "file:tools/review/upstream-drift-allow.txt",
+        "file:tools/review/check-strict-request-bodies.mjs",
+        "file:tools/review/check-catalog-versions.mjs",
+        "contains:tools/review/src/checks.zig::upstream-drift",
+        "contains:tools/review/src/checks.zig::text-as-protocol",
+        "contains:tools/review/src/checks.zig::goal-judge-wiring"
+      ],
+      "tests": [
+        "bun run check:strict-request-bodies",
+        "bun run check:catalog-versions"
+      ],
+      "conflictSurface": [
+        "独立目录，与上游无冲突"
+      ],
+      "tags": [
+        "zig",
+        "review",
+        "gate"
+      ],
+      "lastVerified": "2026-12-24",
+      "lastVerifiedCommit": "baf2a5725b"
+    }
+  ],
+  "knownNonUnique": [
+    {
+      "path": "packages/agent-core-v2/src/agent/fullCompaction",
+      "reason": "upstream equivalent: features/compaction"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/goal",
+      "reason": "upstream equivalent: features/goal (goalVerifierProfile & judge wiring tracked separately)"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/injection",
+      "reason": "upstream equivalent: reminder/injection infrastructure"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/llmRequester",
+      "reason": "upstream equivalent: requester layer"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/mcp",
+      "reason": "upstream equivalent: features/mcp"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/plugin",
+      "reason": "upstream equivalent: features/plugin"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/pluginCommand",
+      "reason": "upstream equivalent: features/plugin commands"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/subagentModelsReminder",
+      "reason": "upstream equivalent: features/subagent/agent/subagentModelsReminder.ts"
+    },
+    {
+      "path": "packages/agent-core-v2/src/agent/task",
+      "reason": "upstream equivalent: features/task"
+    },
+    {
+      "path": "packages/agent-core-v2/src/app/llmProtocol",
+      "reason": "upstream equivalent: llm protocol helpers"
+    },
+    {
+      "path": "packages/agent-core-v2/src/app/mcpConfig",
+      "reason": "upstream equivalent: features/mcp config"
+    },
+    {
+      "path": "packages/agent-core-v2/src/app/mcpManagement",
+      "reason": "upstream equivalent: features/mcp management"
+    },
+    {
+      "path": "packages/agent-core-v2/src/app/mcpRegistry",
+      "reason": "upstream equivalent: features/mcp registry"
+    },
+    {
+      "path": "packages/agent-core-v2/src/app/plugin",
+      "reason": "upstream equivalent: features/plugin app layer"
+    },
+    {
+      "path": "packages/agent-core-v2/src/app/workspaceLifecycle",
+      "reason": "upstream directory namespace prefix (3 LifecycleScope tiers)"
+    },
+    {
+      "path": "packages/agent-core-v2/src/features/attachment",
+      "reason": "attachment error domain helper module (1 file)"
+    },
+    {
+      "path": "apps/kimi-code/src/cli/sub/confirm.ts",
+      "reason": "internal CLI confirmation helper"
+    },
+    {
+      "path": "packages/agent-core-v2/src/features/promptPrediction/promptPrediction.ts",
+      "reason": "upstream feature (flag defined inline in promptPrediction.ts rather than flag.ts)"
+    }
+  ]
+}
