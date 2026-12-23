@@ -1,5 +1,5 @@
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
-import type { IAgentScopeHandle, IScopeHandle, ISessionScopeHandle, Scope } from '#/_base/di/scope';
+import type { IScopeHandle, Scope } from '#/_base/di/scope';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -8,7 +8,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPromptChannel } from '#/agent/loop/promptChannel';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -36,7 +35,6 @@ import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IModelCatalog } from '#/llm-adapter/model/catalog';
 import { IModelService } from '#/llm-adapter/model/model';
 import { IProviderService } from '#/llm-adapter/provider/provider';
-import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
@@ -88,7 +86,6 @@ export const serviceRoutes: Readonly<Record<string, ServiceRoute>> = {
   workspaceInstanceManager: { id: IProjectInstanceManager, scope: LifecycleScope.App },
   sessionManager: { id: ISessionManager, scope: LifecycleScope.App },
   mcpManagementService: { id: IMcpManagementService, scope: LifecycleScope.App },
-  appendLogStore: { id: IAppendLogStore, scope: LifecycleScope.App },
   sessionMetadata: { id: ISessionMetadata, scope: LifecycleScope.Session },
   sessionSkillCatalog: { id: ISessionSkillCatalog, scope: LifecycleScope.Session },
   sessionTitleService: { id: ISessionTitleService, scope: LifecycleScope.Session },
@@ -103,7 +100,6 @@ export const serviceRoutes: Readonly<Record<string, ServiceRoute>> = {
   agentProfileService: { id: IAgentProfileService, scope: LifecycleScope.Agent },
   agentPermissionModeService: { id: IAgentPermissionModeService, scope: LifecycleScope.Agent },
   agentCommandService: { id: IAgentCommandService, scope: LifecycleScope.Agent },
-  agentPluginCommandService: { id: IAgentPluginCommandService, scope: LifecycleScope.Agent },
   agentEnvironmentBindingService: { id: IAgentEnvironmentBindingService, scope: LifecycleScope.Agent },
   agentShellCommandService: { id: IAgentShellCommandService, scope: LifecycleScope.Agent },
   agentPlanService: { id: IAgentPlanService, scope: LifecycleScope.Agent },
@@ -136,15 +132,6 @@ export function isServiceAvailableInScope(
   return ROUTE_SCOPE_DEPTH[requested] >= SCOPE_DEPTH[serviceScope];
 }
 
-export function resolveSessionAgentHandle(
-  session: ISessionScopeHandle,
-  agentId: string,
-): Promise<IAgentScopeHandle | undefined> {
-  return agentId === MAIN_AGENT_ID
-    ? ensureMainAgentHandle(session)
-    : getOrRestoreAgent(session, agentId);
-}
-
 export async function resolveRouteScope(
   root: { readonly accessor: ServicesAccessor },
   ref: RouteScopeRef,
@@ -167,7 +154,10 @@ export async function resolveRouteScope(
   const session = getLiveSessionById(root.accessor, sessionId);
   if (session === undefined) return undefined;
   if (ref.agentId === undefined) return { kind: 'session', handle: session, sessionId };
-  const agent = await resolveSessionAgentHandle(session, ref.agentId);
+  const agent =
+    ref.agentId === MAIN_AGENT_ID
+      ? await ensureMainAgentHandle(session)
+      : await getOrRestoreAgent(session, ref.agentId);
   if (agent === undefined) return undefined;
   return { kind: 'agent', handle: agent, sessionId };
 }

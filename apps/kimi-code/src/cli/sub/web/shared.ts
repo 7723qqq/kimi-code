@@ -32,7 +32,6 @@ export interface ParsedServerOptions {
   host: string;
   port: number;
   logLevel: ServerLogLevel;
-  debugEndpoints: boolean;
   insecureNoTls: boolean;
   allowRemoteShutdown: boolean;
   dangerousBypassAuth: boolean;
@@ -50,7 +49,6 @@ export interface ServerCliOptions {
   host?: string | boolean;
   port?: string;
   logLevel?: string;
-  debugEndpoints?: boolean;
   insecureNoTls?: boolean;
   allowRemoteShutdown?: boolean;
   dangerousBypassAuth?: boolean;
@@ -66,7 +64,6 @@ export function parseServerOptions(opts: ServerCliOptions): ParsedServerOptions 
     host: parseHost(opts.host),
     port: parsePort(opts.port, '--port', DEFAULT_SERVER_PORT),
     logLevel: parseLogLevel(opts.logLevel ?? DEFAULT_FOREGROUND_LOG_LEVEL),
-    debugEndpoints: opts.debugEndpoints === true,
     insecureNoTls: opts.insecureNoTls !== false,
     allowRemoteShutdown: opts.allowRemoteShutdown === true,
     dangerousBypassAuth: opts.dangerousBypassAuth === true,

@@ -118,7 +118,6 @@ bun run dev:server \
   --host 127.0.0.1 \
   --port "${KIMI_SERVER_E2E_PORT}" \
   --log-level debug \
-  --debug-endpoints \
   >"${server_log}" 2>&1 &
 server_pid=$!
 

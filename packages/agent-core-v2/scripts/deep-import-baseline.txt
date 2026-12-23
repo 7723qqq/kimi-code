@@ -154,7 +154,6 @@ packages/kap-server/src/services/transcript/coreEventMap.ts agent/contextMemory/
 packages/kap-server/src/services/transcript/coreEventMap.ts human/agent/origin
 packages/kap-server/src/services/transcript/transcriptService.ts features/tower/protocol/index
 packages/kap-server/src/start.ts remote
-packages/kap-server/src/transport/ws/debug/wsConnectionDebug.ts human/xstateInspection
 packages/kap-server/src/transport/ws/v1/taskState.ts agent/task/types
 packages/kap-server/test/auth.test.ts features/auth/authLegacy
 packages/kap-server/test/environment.test.ts package

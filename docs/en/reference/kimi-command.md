@@ -225,7 +225,6 @@ Multiple instances can share one home directory: each registers itself under `~/
 | `--insecure-no-tls` | Allow a non-loopback bind without a TLS-terminating reverse proxy; defaults to `true` and only matters for non-loopback binds |
 | `--allow-remote-shutdown` | On a non-loopback bind, keep `POST /api/v1/shutdown` enabled (default: the route is disabled and returns 404) |
 | `--log-level <level>` | Enable server logs at the selected level; omitted by default |
-| `--debug-endpoints` | Mount `/api/v1/debug/*` routes (off by default) |
 | `--dangerous-bypass-auth` | Disable bearer-token auth on all REST and WebSocket routes so the web UI connects without a token; only for trusted networks or behind an authenticating proxy |
 | `--web-title <title>` | Custom browser tab title for the web UI; no default. The value is passed through to the server and exposed as `web_title` in `GET /api/v1/meta`; it does not set the browser tab title, which is always `Kimi Code Web` |
 | `--rc, --remote-control` | Expose the web UI through Kimi Remote Control |

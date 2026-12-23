@@ -652,8 +652,6 @@ export default {
       serverRunOptionDangerousBypassAuth:
         'Disable bearer-token auth on every REST and WebSocket route, and advertise it via /api/v1/meta so the web UI connects without a token. Only use on a trusted network or behind your own authenticating proxy.',
       serverRunOptionLogLevel: 'Server log level: {{levels}}. Omit to keep logs off.',
-      serverRunOptionDebugEndpoints:
-        'Mount /api/v1/debug/* routes for test introspection. OFF by default; production callers leave this unset.',
       serverRunOptionNoOpen: 'Do not open the web UI in the default browser.',
       serverRunOptionOpen: 'Open the web UI in the default browser.',
       serverRunOptionJson:

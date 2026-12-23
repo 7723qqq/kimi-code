@@ -4,7 +4,7 @@ import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 
 import { installErrorHandler } from '../src/error-handler';
 import { ErrorCode } from '../src/protocol/error-codes';
-import { mapDebugError, mapError } from '../src/transport/errors';
+import { mapError } from '../src/transport/errors';
 
 describe('ErrorCode', () => {
   it('has unique numeric values', () => {
@@ -18,7 +18,7 @@ describe('ErrorCode', () => {
   });
 });
 
-describe('/api/v1/debug transport mapError', () => {
+describe('transport mapError', () => {
   it.each([
     [ErrorCodes.OS_FS_NOT_FOUND, ErrorCode.FS_PATH_NOT_FOUND],
     [ErrorCodes.OS_FS_NOT_DIRECTORY, ErrorCode.FS_PATH_NOT_FOUND],
@@ -61,12 +61,10 @@ describe('/api/v1/debug transport mapError', () => {
     expect(unresolved.details).toEqual({ model_id: 'm1' });
   });
 
-  it('never sends the server stack trace, not even to debug callers', () => {
+  it('never sends the server stack trace', () => {
     const error = new Error2(ErrorCodes.OS_FS_UNKNOWN, 'boom');
     expect(mapError(error, 'req-1')).not.toHaveProperty('stack', expect.anything());
     expect(mapError(new Error('plain'), 'req-1')).not.toHaveProperty('stack', expect.anything());
-    expect(mapDebugError(error, 'req-1')).not.toHaveProperty('stack', expect.anything());
-    expect(JSON.stringify(mapDebugError(error, 'req-1'))).not.toContain('"stack"');
   });
 
   it('reports an unmapped exception with a fixed message', () => {

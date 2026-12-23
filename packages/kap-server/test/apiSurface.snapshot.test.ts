@@ -23,7 +23,6 @@ describe('API surface snapshot', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
   });
 

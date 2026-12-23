@@ -624,8 +624,6 @@ export default {
       serverRunOptionDangerousBypassAuth:
         '禁用所有 REST 和 WebSocket 路由的 Bearer 令牌认证，并通过 /api/v1/meta 广播此状态，使 web UI 无需令牌即可连接。仅可在受信任的网络或自有认证代理后使用。',
       serverRunOptionLogLevel: '服务器日志级别：{{levels}}。省略则关闭日志。',
-      serverRunOptionDebugEndpoints:
-        '挂载 /api/v1/debug/* 路由用于测试自省。默认关闭；生产环境请勿启用。',
       serverRunOptionNoOpen: '不在默认浏览器中打开 Web UI。',
       serverRunOptionOpen: '在默认浏览器中打开 Web UI。',
       serverRunOptionJson:

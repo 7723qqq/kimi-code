@@ -18,7 +18,6 @@ import type { MetaExperimentalFeature, MetaFeature } from '../protocol/rest-meta
 import type { ConversationService } from '../services/conversation/conversationService';
 import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
 import type { TranscriptService } from '../services/transcript/transcriptService';
-import { registerDebugRoutes } from '../transport/registerDebugRoutes';
 import { type SessionEventBroadcaster } from '../transport/ws/v1/sessionEventBroadcaster';import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
@@ -87,7 +86,6 @@ interface ApiV1RouteHost {
 export interface RegisterApiV1RoutesOptions {
   readonly serverVersion: string;
   readonly hostIdentity: KimiHostIdentity;
-  readonly debugEndpoints?: boolean;
   readonly enableShutdown?: boolean;
   readonly onShutdown: () => void;
   readonly drainIdleSessions: () => Promise<boolean>;
@@ -113,10 +111,6 @@ export async function registerApiV1Routes(
   await app.register(
     async (apiV1) => {
       registerHealthRoute(apiV1);
-
-      if (opts.debugEndpoints === true) {
-        registerDebugRoutes(apiV1 as unknown as Parameters<typeof registerDebugRoutes>[0], core);
-      }
 
       registerMetaRoute(apiV1, {
         serverVersion: opts.serverVersion,

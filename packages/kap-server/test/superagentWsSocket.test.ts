@@ -19,7 +19,6 @@ import { WebSocketServer } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
 import { selectRpcWsServer, startUnixRpcServer } from '../src/transport/stdioRpc';
-import { WS_DEBUG_PATH } from '../src/transport/ws/debug/registerWsDebug';
 import { WS_SUPERAGENT_PATH } from '../src/transport/ws/superagent/registerWsSuperagent';
 import { WS_PATH as WS_PATH_V1 } from '../src/transport/ws/v1/registerWsV1';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -167,13 +166,11 @@ async function nextFrame(
 describe('selectRpcWsServer', () => {
   const wssV1 = new WebSocketServer({ noServer: true });
   const wssSuperagent = new WebSocketServer({ noServer: true });
-  const wssDebug = new WebSocketServer({ noServer: true });
-  const opts = { wssV1, wssSuperagent, wssDebug };
+  const opts = { wssV1, wssSuperagent };
 
   afterAll(() => {
     wssV1.close();
     wssSuperagent.close();
-    wssDebug.close();
   });
 
   it('selects the SuperAgent server for the pinned path and its query form', () => {
@@ -182,18 +179,16 @@ describe('selectRpcWsServer', () => {
     expect(selectRpcWsServer(`${WS_SUPERAGENT_PATH}?token=abc`, opts)).toBe(wssSuperagent);
   });
 
-  it('keeps the v1 and debug selections', () => {
+  it('keeps the v1 selection', () => {
     expect(WS_PATH_V1).toBe('/api/v1/ws');
-    expect(WS_DEBUG_PATH).toBe('/api/v1/debug/ws');
     expect(selectRpcWsServer(WS_PATH_V1, opts)).toBe(wssV1);
     expect(selectRpcWsServer(`${WS_PATH_V1}?last_event_seq=3`, opts)).toBe(wssV1);
-    expect(selectRpcWsServer(WS_DEBUG_PATH, opts)).toBe(wssDebug);
   });
 
   it('rejects unknown paths instead of falling back to another server', () => {
     expect(selectRpcWsServer('/api/v1/superagent', opts)).toBeUndefined();
     expect(selectRpcWsServer(`${WS_SUPERAGENT_PATH}/extra`, opts)).toBeUndefined();
-    expect(selectRpcWsServer(`${WS_DEBUG_PATH}/extra`, opts)).toBeUndefined();
+    expect(selectRpcWsServer('/api/v1/debug/ws', opts)).toBeUndefined();
     expect(selectRpcWsServer('', opts)).toBeUndefined();
   });
 

@@ -98,38 +98,6 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
-      "/api/v1/debug/{service}/{method}",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/channels",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/session/{session_id}/{service}/{method}",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/session/{session_id}/agent/{agent_id}/environment-binding",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/session/{session_id}/association",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/workspace/{workspace_id}/snapshot",
-    ],
-    [
-      "GET",
-      "/api/v1/debug/workspaces",
-    ],
-    [
-      "GET",
       "/api/v1/files/{file_id}",
     ],
     [
@@ -175,6 +143,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/mcp/auth-statuses",
+    ],
+    [
+      "GET",
+      "/api/v1/mcp/entries",
     ],
     [
       "GET",
@@ -231,6 +203,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/plugins/marketplace",
+    ],
+    [
+      "GET",
+      "/api/v1/plugins/updates",
     ],
     [
       "GET",
@@ -382,6 +358,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/skills",
+    ],
+    [
+      "GET",
       "/api/v1/superagent/evaluations",
     ],
     [
@@ -530,18 +510,6 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
-      "/api/v1/debug/{service}/{method}",
-    ],
-    [
-      "POST",
-      "/api/v1/debug/session/{session_id}/{service}/{method}",
-    ],
-    [
-      "POST",
-      "/api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}",
-    ],
-    [
-      "POST",
       "/api/v1/feedback",
     ],
     [
@@ -610,6 +578,26 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/mcp/entries:parse",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:read",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:save",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:set-enabled",
+    ],
+    [
+      "POST",
+      "/api/v1/mcp/entries:test",
+    ],
+    [
+      "POST",
       "/api/v1/mcp/servers",
     ],
     [
@@ -654,6 +642,14 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/plugins:reload",
+    ],
+    [
+      "POST",
+      "/api/v1/plugins/{plugin_id}/mcp-servers/{tail}",
+    ],
+    [
+      "POST",
       "/api/v1/plugins/{tail}",
     ],
     [
@@ -683,10 +679,6 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/remote-control/devices/{id}/deactivate",
-    ],
-    [
-      "POST",
-      "/api/v1/search",
     ],
     [
       "POST",
@@ -895,6 +887,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/shutdown",
+    ],
+    [
+      "POST",
+      "/api/v1/skills:set-enabled",
     ],
     [
       "POST",

@@ -56,7 +56,6 @@ const parsedOptions = {
   allowRemoteShutdown: false,
   dangerousBypassAuth: true,
   open: false,
-  debugEndpoints: false,
 } as unknown as ParsedServerOptions;
 
 let exitCodes: number[];

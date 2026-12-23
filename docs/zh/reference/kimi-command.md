@@ -225,7 +225,6 @@ kimi web --port 58628    # 指定绑定端口
 | `--insecure-no-tls` | 允许非回环绑定不使用 TLS 反向代理；默认为 `true`，仅对非回环绑定有效 |
 | `--allow-remote-shutdown` | 在非回环绑定上保持 `POST /api/v1/shutdown` 启用（默认：该路由被禁用并返回 404） |
 | `--log-level <level>` | 按所选级别开启服务日志；默认不输出 |
-| `--debug-endpoints` | 挂载 `/api/v1/debug/*` 调试路由（默认关闭） |
 | `--dangerous-bypass-auth` | 关闭所有 REST 与 WebSocket 路由的 bearer token 鉴权，使 web UI 无需 token 即可连接；仅用于可信网络或自有鉴权代理之后 |
 | `--web-title <title>` | 自定义 web UI 的浏览器标签页标题；无默认值。该值会透传给服务端，并在 `GET /api/v1/meta` 中以 `web_title` 返回；它不会设置浏览器标签页标题，标签页标题始终是 `Kimi Code Web` |
 | `--rc, --remote-control` | 通过 Kimi Remote Control 暴露 web UI |

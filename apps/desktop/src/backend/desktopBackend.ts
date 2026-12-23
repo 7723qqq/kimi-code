@@ -152,7 +152,6 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
       corsOrigins: ['app://renderer', ...(options.corsOrigins ?? [])],
       authTokenService: auth,
       disableAuth: options.disableAuth,
-      debugEndpoints: options.debugEndpoints,
       pluginNodeRunner: resolveDesktopPluginNodeRunner(),
       ...(nativeHost === undefined ? {} : { seeds: [[IHostBrowser, nativeHost]], features: [HostBrowserFeature] }),
     });

@@ -43,8 +43,7 @@ import type { ToolExecutor, ToolResult } from '#/tool/executor';
 import { createToolMachine } from '#/tool/machine';
 import { defineTool, type ToolDefinition } from '#/tool/tool';
 import { waitForTool } from '#/tool/wait-for';
-import { createActor, waitFor } from '#/xstate2';
-import { xstateInspectionCollector } from '#/xstateInspection';
+import { createActor, waitFor, type InspectionEvent } from '#/xstate2';
 
 import { waitForAssertion } from '../../../../test/helpers/waitFor';
 import type { WaitForTimers } from '../../agent/wait-for';
@@ -102,6 +101,7 @@ function createTestAgent(
     abortTimeoutMs?: number;
     maxStepsPerTurn?: number;
     waitForTimers?: WaitForTimers;
+    inspect?: (event: InspectionEvent) => void;
   },
 ) {
   return createActor(
@@ -111,6 +111,7 @@ function createTestAgent(
       waitForTimers: options?.waitForTimers,
     }),
     {
+      inspect: options?.inspect,
       input: {
         request: { model },
         scopeFactory: testScopeFactory({
@@ -884,27 +885,28 @@ describe('agent machine lifecycle', () => {
 
   it('persists turn events without reporting unhandled store.changed and closes directly while linking', async () => {
     const unhandledStoreChanged: unknown[] = [];
-    const unsubscribe = xstateInspectionCollector.subscribe((envelope) => {
-      if (envelope.eventType === 'store.changed' && envelope.unhandled === true) {
-        unhandledStoreChanged.push(envelope);
-      }
+    const requester = createStubRequester([
+      createAssistantMessage([{ type: 'text', text: 'hi' }]),
+    ]);
+    const store = await testStore();
+    const actor = createTestAgent(store, requester, [], {
+      inspect: (envelope) => {
+        if (
+          envelope.type === '@xstate.microstep' &&
+          envelope.event.type === 'store.changed' &&
+          envelope._transitions.length === 0
+        ) {
+          unhandledStoreChanged.push(envelope);
+        }
+      },
     });
-    try {
-      const requester = createStubRequester([
-        createAssistantMessage([{ type: 'text', text: 'hi' }]),
-      ]);
-      const store = await testStore();
-      const actor = createTestAgent(store, requester);
-      actor.start();
-      actor.send({ type: 'input.submit', entry: { message: createUserMessage('hello') } });
-      await waitFor(actor, (s) => s.matches('idle') && store.getState().history.length === 2, {
-        timeout: 5000,
-      });
-      await store.flush();
-      expect(unhandledStoreChanged).toEqual([]);
-    } finally {
-      unsubscribe();
-    }
+    actor.start();
+    actor.send({ type: 'input.submit', entry: { message: createUserMessage('hello') } });
+    await waitFor(actor, (s) => s.matches('idle') && store.getState().history.length === 2, {
+      timeout: 5000,
+    });
+    await store.flush();
+    expect(unhandledStoreChanged).toEqual([]);
 
     const visitedStates: unknown[] = [];
     const linkingFailures: unknown[] = [];

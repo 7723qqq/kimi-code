@@ -46,7 +46,6 @@ export function buildWebCommand(
       '--log-level <level>',
       t('cli.optionDescriptions.serverRunOptionLogLevel', { levels: VALID_LOG_LEVELS.join('|') }),
     )
-    .option('--debug-endpoints', t('cli.optionDescriptions.serverRunOptionDebugEndpoints'), false)
     .option('--web-title <title>', t('cli.optionDescriptions.serverRunOptionWebTitle'));
   withServerOptions.addOption(new Option('--socket <path>').hideHelp());
   withServerOptions.addOption(new Option('--managed-by <owner>').hideHelp());

@@ -9,7 +9,6 @@ import type { FastifyInstance } from 'fastify';
 import type { WebSocket, WebSocketServer } from 'ws';
 
 import { HOST_BRIDGE_REMOTE_ADDRESS, HOST_RPC_MAX_BODY_BYTES, JsonlRpcStream } from './jsonlRpcStream';
-import { WS_DEBUG_PATH } from './ws/debug/registerWsDebug';
 import { WS_SUPERAGENT_PATH } from './ws/superagent/registerWsSuperagent';
 import { WS_PATH as WS_PATH_V1 } from './ws/v1/registerWsV1';
 
@@ -68,18 +67,16 @@ export interface RpcStreamOptions {
   readonly app: FastifyInstance;
   readonly wssV1: WebSocketServer;
   readonly wssSuperagent?: WebSocketServer;
-  readonly wssDebug?: WebSocketServer;
 }
 
 export function selectRpcWsServer(
   path: string,
-  opts: Pick<RpcStreamOptions, 'wssV1' | 'wssSuperagent' | 'wssDebug'>,
+  opts: Pick<RpcStreamOptions, 'wssV1' | 'wssSuperagent'>,
 ): WebSocketServer | undefined {
   if (path === WS_PATH_V1 || path.startsWith(`${WS_PATH_V1}?`)) return opts.wssV1;
   if (path === WS_SUPERAGENT_PATH || path.startsWith(`${WS_SUPERAGENT_PATH}?`)) {
     return opts.wssSuperagent;
   }
-  if (path === WS_DEBUG_PATH || path.startsWith(`${WS_DEBUG_PATH}?`)) return opts.wssDebug;
   return undefined;
 }
 

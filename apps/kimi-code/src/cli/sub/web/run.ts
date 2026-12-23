@@ -229,9 +229,6 @@ export async function handleWebCommand(
   if (jsonMode && parsed.socketPath !== undefined) {
     throw new Error(t('tui.statusMessages.jsonOptionConflict', { option: '--socket' }));
   }
-  if (jsonMode && parsed.debugEndpoints) {
-    throw new Error(t('tui.statusMessages.jsonOptionConflict', { option: '--debug-endpoints' }));
-  }
   if (jsonMode && parsed.allowRemoteShutdown) {
     throw new Error(t('tui.statusMessages.jsonOptionConflict', { option: '--allow-remote-shutdown' }));
   }
@@ -509,7 +506,6 @@ async function runServerInProcess(
     logLevel: options.logLevel,
     pluginNodeRunner: resolvePluginNodeRunner(),
     logger,
-    debugEndpoints: options.debugEndpoints,
     insecureNoTls: options.insecureNoTls,
     allowRemoteShutdown: options.allowRemoteShutdown,
     allowedHosts: options.allowedHosts,

@@ -94,7 +94,6 @@ import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1
 import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import {
@@ -137,7 +136,6 @@ export interface ServerStartOptions {
   readonly instancesDir?: string;
   readonly logLevel?: ServerLogLevel;
   readonly logger?: ServerLogger;
-  readonly debugEndpoints?: boolean;
   readonly bindClass?: 'lan' | 'public';
   readonly allowedHosts?: readonly string[];
   readonly corsOrigins?: readonly string[];
@@ -197,12 +195,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await assertWebAssets(opts.webAssetsDir);
   }
   const enableShutdown = exposureClass === 'loopback' || opts.allowRemoteShutdown === true;
-  const debugEndpoints = exposureClass === 'loopback' && opts.debugEndpoints === true;
-  if (debugEndpoints && opts.disableAuth === true) {
-    throw new Error(
-      'Refusing to enable debug endpoints together with --dangerous-bypass-auth: the debug service dispatcher can invoke any scoped service method and must stay behind bearer auth.',
-    );
-  }
   const logger = opts.logger ?? createServerLogger({ level: opts.logLevel ?? 'info' });
   const onUnhandledRejection = (reason: unknown): void => {
     logger.error(
@@ -428,9 +420,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const appendLogStore = core.accessor.get(IAppendLogStore);
   const close = async (): Promise<void> => {
     await rpcServer?.close();
-    if (wssDebug !== undefined) {
-      for (const client of wssDebug.clients) client.terminate();
-    }
     configChangedPublisher.close();
     await remoteControlManager.close();
     await worktrees.close();
@@ -523,7 +512,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       'interrupted worktree setups could not be settled',
     );
   }
-  const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
+  const sessionRating = createServerSessionRating(core, logger);
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
@@ -622,7 +611,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await registerApiV1Routes(app, core, {
     serverVersion,
     hostIdentity: opts.hostIdentity,
-    debugEndpoints,
     enableShutdown,
     remoteControl: {
       service: remoteControlManager,
@@ -669,7 +657,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     registry: connectionRegistry,
     intervalMs: opts.superagentWs?.intervalMs,
   });
-  const wssDebug = debugEndpoints ? registerWsDebug() : undefined;
 
   const handleUpgrade = async (
     req: IncomingMessage,
@@ -680,14 +667,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     const isV1 = url === WS_PATH_V1 || url.startsWith(`${WS_PATH_V1}?`);
     const isSuperagent =
       url === WS_SUPERAGENT_PATH || url.startsWith(`${WS_SUPERAGENT_PATH}?`);
-    const isDebug = url === WS_DEBUG_PATH || url.startsWith(`${WS_DEBUG_PATH}?`);
-    const wss = isV1
-      ? wssV1
-      : isSuperagent
-        ? wssSuperagent
-        : isDebug
-          ? wssDebug
-          : undefined;
+    const wss = isV1 ? wssV1 : isSuperagent ? wssSuperagent : undefined;
     const hostProxyTarget = matchHostProxyPath(url);
     if (wss === undefined && hostProxyTarget === undefined) {
       socket.destroy();
@@ -781,7 +761,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
-    wssDebug?.close();
     for (const client of wssSuperagent.clients) client.terminate();
     wssSuperagent.close();
     httpConnections.closeWhenIdle();
@@ -812,7 +791,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         app,
         wssV1,
         wssSuperagent,
-        wssDebug,
       });
       boundPort = 0;
     } else {
