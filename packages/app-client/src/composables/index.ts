@@ -86,3 +86,6 @@ export * from './useFileDiffs';
 export * from './usePromptPrediction';
 export * from './useInteractionNotifications';
 export * from './useMainTurnLifecycle';
+export * from './useWorkspaceTrustState';
+export * from './useWorkspaceSkillsRefresh';
+export * from './useHostWorkspaceRefresh';

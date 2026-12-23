@@ -112,6 +112,9 @@ import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { usePromptPrediction } from '../composables/usePromptPrediction';
 import { useInteractionNotifications } from '../composables/useInteractionNotifications';
 import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
+import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
+import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
+import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionActivity } from '../composables/useSessionActivity';
@@ -257,7 +260,6 @@ import type {
   KimiEventHandlers,
   KimiEventMeta,
   ManagedUserInfo,
-  ReadRequestOptions,
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
 import type { toAppEvent } from '@moonshot-ai/app-core/api';
@@ -762,6 +764,7 @@ const {
   mapSendAuthFailure,
 } = useChatGate();
 
+
 const {
   isUserWatching,
   markInteractionNotified,
@@ -1013,113 +1016,15 @@ function retrySessionWorkBaseline(): void {
   void reconcileSessionWorkAfterReconnect();
 }
 
-interface SkillRootsRefreshState {
-  readonly rootsKey: string;
-  readonly failed: boolean;
-}
+const { refreshSkillsForRoots, hasFailedSkillsRefresh, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
+const {
+  loadHostSessions,
+  loadActiveHostModels,
+  observeActiveHostModels,
+  refreshActiveHostWorkspace,
+} = useHostWorkspaceRefresh();
 
-const refreshedSkillRootsByWorkspace = new Map<string, SkillRootsRefreshState>();
-
-function skillRootsKey(workspace: AppWorkspace): string {
-  return JSON.stringify([
-    workspace.hostId ?? null,
-    workspace.root,
-    ...(workspace.additionalDirs ?? []),
-  ]);
-}
-
-function hasFailedSkillsRefresh(workspace: AppWorkspace): boolean {
-  const state = refreshedSkillRootsByWorkspace.get(workspace.id);
-  return state?.failed === true && state.rootsKey === skillRootsKey(workspace);
-}
-
-function sessionBelongsToRoots(session: AppSession, workspace: AppWorkspace): boolean {
-  if (session.workspaceId !== undefined) return session.workspaceId === workspace.id;
-  const sessionRoot = workspaceRootKey(session.cwd);
-  return [workspace.root, ...(workspace.additionalDirs ?? [])].some(
-    (dir) => workspaceRootKey(dir) === sessionRoot,
-  );
-}
-
-function refreshSkillsForRoots(workspace: AppWorkspace, previousWorkspace?: AppWorkspace): void {
-  const rootsKey = skillRootsKey(workspace);
-  const previousState = refreshedSkillRootsByWorkspace.get(workspace.id);
-  if (previousState?.rootsKey === rootsKey && !previousState.failed) return;
-  const sessionIds = new Set<string>();
-  for (const roots of [previousWorkspace, workspace]) {
-    if (roots === undefined) continue;
-    for (const session of rawState.sessions) {
-      if (sessionBelongsToRoots(session, roots)) sessionIds.add(session.id);
-    }
-  }
-  modelProvider.invalidateSkillsForWorkspace(workspace.id);
-  for (const sessionId of sessionIds) modelProvider.invalidateSkillsForSession(sessionId);
-  const state: SkillRootsRefreshState = { rootsKey, failed: false };
-  refreshedSkillRootsByWorkspace.set(workspace.id, state);
-  if (activeWorkspaceId.value !== workspace.id || activeWorkspaceTrust.value !== true) return;
-  const requests: Promise<boolean>[] = [
-    modelProvider.loadSkillsForWorkspace(workspace.id, workspaceReadScope.options(workspace.id)),
-  ];
-  const sid = rawState.activeSessionId;
-  const session = rawState.sessions.find((candidate) => candidate.id === sid);
-  if (
-    sid !== undefined &&
-    session !== undefined &&
-    workspacesStore().sessionBelongsToWorkspace(session, workspace.id)
-  ) {
-    requests.push(modelProvider.loadSkillsForSession(sid, sessionReadScope.options(sid)));
-  }
-  void Promise.all(requests).then((results) => {
-    if (results.every(Boolean)) return;
-    if (refreshedSkillRootsByWorkspace.get(workspace.id) === state) {
-      refreshedSkillRootsByWorkspace.set(workspace.id, { ...state, failed: true });
-    }
-  });
-}
-
-function loadHostSessions(hostId: string): void {
-  for (const workspace of workspacesStore().workspaces) {
-    if (workspace.hostId === hostId) void sessionListStore().loadFirstWorkspacePage(workspace.id);
-  }
-}
-
-function loadActiveHostModels(hostId: string): void {
-  if (hostId !== workspacesStore().visibleWorkspace?.hostId) return;
-  void modelsStore()
-    .loadHostCatalog(hostId)
-    .catch((error: unknown) => {
-      logWarn('[kimi-code] loading models from SSH host failed', hostId, error);
-    });
-}
-
-watch(
-  () => workspacesStore().visibleWorkspace?.hostId,
-  (hostId) => {
-    modelsStore().setActiveHost(hostId);
-    if (hostId !== undefined && hostsStore().hostFor(hostId)?.status === 'ready')
-      loadActiveHostModels(hostId);
-  },
-  { immediate: true },
-);
-
-function refreshActiveHostWorkspace(hostId: string): void {
-  const workspace = workspacesStore().workspaces.find(
-    (candidate) => candidate.id === activeWorkspaceId.value && candidate.hostId === hostId,
-  );
-  if (workspace === undefined) return;
-  if (activeWorkspaceTrust.value === undefined) observeWorkspace(workspace.id);
-  if (hasFailedSkillsRefresh(workspace)) refreshSkillsForRoots(workspace);
-  const sid = rawState.activeSessionId;
-  if (sid !== undefined) {
-    void loadGitStatus(sid, sessionReadScope.options(sid));
-    if (filesStore().fileTreeBySession[sid] !== undefined) void refreshFileTree(sid);
-    return;
-  }
-  const treeKey = `workspace:${workspace.root}`;
-  if (filesStore().fileTreeBySession[treeKey] !== undefined) {
-    void refreshFileTree(treeKey, { workspaceId: workspace.id, root: workspace.root });
-  }
-}
+observeActiveHostModels();
 
 function applyHostAccountEvent(hostId: string, event: AppEvent): boolean {
   switch (event.type) {
@@ -1179,7 +1084,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
       appEvent.type === 'workspaceDeleted'
     ) {
       if (appEvent.type === 'workspaceDeleted') {
-        refreshedSkillRootsByWorkspace.delete(appEvent.workspaceId);
+        forgetWorkspaceSkillRoots(appEvent.workspaceId);
         const sessionIds = rawState.sessions
           .filter((session) =>
             workspacesStore().sessionBelongsToWorkspace(session, appEvent.workspaceId),
@@ -1812,24 +1717,15 @@ async function searchSessionMentions(
   return mentionCandidatesFrom(page.items);
 }
 
-const activeWorkspaceTrust = computed<boolean | undefined>(() => {
-  const store = workspacesStore();
-  const id = store.activeWorkspaceId;
-  if (!id || !Object.prototype.hasOwnProperty.call(store.trustByWorkspaceId, id)) return;
-  return store.trustByWorkspaceId[id];
-});
-
-const activeWorkspaceTrustError = computed(() => {
-  const store = workspacesStore();
-  const id = store.activeWorkspaceId;
-  return id === null ? undefined : store.trustErrorByWorkspaceId[id];
-});
-
-const activeWorkspaceTrustLoading = computed<boolean>(() => {
-  const store = workspacesStore();
-  const id = store.activeWorkspaceId;
-  return id !== null && store.trustLoadingByWorkspaceId[id] === true;
-});
+const {
+  activeWorkspaceTrust,
+  activeWorkspaceTrustError,
+  activeWorkspaceTrustLoading,
+  ensureWorkspaceTrust,
+  trustWorkspace,
+  observeWorkspace,
+  observeActiveWorkspace,
+} = useWorkspaceTrustState();
 
 const workspaceSortMode = computed<WorkspaceSortMode>(() => workspacesStore().workspaceSortMode);
 
@@ -1879,38 +1775,11 @@ watch(
   },
 );
 
-const { ensureWorkspaceTrust: requestWorkspaceTrust, trustWorkspace: grantWorkspaceTrust } =
-  useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
-const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } =
-  useWorkspaceActions({
-    t,
-    refreshWorkspaceSkills: refreshSkillsForRoots,
-  });
+const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: refreshSkillsForRoots });
 observeUnseenWorkspaces();
-
-async function ensureWorkspaceTrust(id: string, options?: ReadRequestOptions) {
-  const result = await requestWorkspaceTrust(id, options);
-  if (
-    result.status === 'success' &&
-    result.trusted &&
-    activeWorkspaceId.value === id &&
-    options?.signal?.aborted !== true &&
-    !Object.prototype.hasOwnProperty.call(modelProvider.skillsByWorkspace.value, id)
-  ) {
-    void modelProvider.loadSkillsForWorkspace(id, options);
-  }
-  return result;
-}
-
-function observeWorkspace(id: string | null): void {
-  workspaceReadScope.activate(id ?? undefined);
-  if (!id) return;
-  void ensureWorkspaceTrust(id, workspaceReadScope.options(id));
-}
-
-watch(activeWorkspaceId, observeWorkspace, { immediate: true });
+observeActiveWorkspace();
 
 const browserTabTitle = useBrowserTabTitle();
 
@@ -2136,31 +2005,13 @@ const { confirm } = useConfirmDialog();
 const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
 const { cancelTask, detachTask } = useTaskActions();
 const { createGoalObjective } = useGoalActions({ t, promptPipeline });
-configureWorkspaceHooks({
-  persistSessionProfile,
-  confirmGoalStart: (objective) =>
-    confirm({
-      title: t('workspace.goalStartTitle'),
-      message: t('workspace.goalStartConfirm', { objective }),
-      variant: 'primary',
-    }),
-  promptPipeline,
-});
-setConfigHooks({
-  pushOperationFailure: pushOperationFailure,
-  pushConfigWarnings: warningsStore().pushConfigWarnings,
-});
+configureWorkspaceHooks({ persistSessionProfile, confirmGoalStart: (objective) => confirm({ title: t('workspace.goalStartTitle'), message: t('workspace.goalStartConfirm', { objective }), variant: 'primary' }), promptPipeline });
+setConfigHooks({ pushOperationFailure: pushOperationFailure, pushConfigWarnings: warningsStore().pushConfigWarnings });
 setApprovalsHooks({ pushOperationFailure: pushOperationFailure });
 setTasksHooks({ pushOperationFailure: pushOperationFailure });
 setUiPreferencesHooks({ pushOperationFailure: pushOperationFailure });
 setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
-setHostsHooks({
-  onHostsChanged: ({ removed, becameDisabled }) => {
-    if (removed.length > 0) {
-      const removedWorkspaces = workspacesStore().removeHostWorkspaces(removed);
-      for (const workspaceId of removedWorkspaces) {
-        refreshedSkillRootsByWorkspace.delete(workspaceId);
-        modelProvider.invalidateSkillsForWorkspace(workspaceId);
+setHostsHooks({ onHostsChanged: ({ removed, becameDisabled }) => { if (removed.length > 0) { const removedWorkspaces = workspacesStore().removeHostWorkspaces(removed); for (const workspaceId of removedWorkspaces) { forgetWorkspaceSkillRoots(workspaceId); modelProvider.invalidateSkillsForWorkspace(workspaceId);
       }
       const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
       for (const sessionId of removedSessions) {
@@ -2728,23 +2579,7 @@ export function useKimiWebClient() {
       workspacesStore().selectWorkspace(id);
     },
     ensureWorkspaceTrust,
-    trustWorkspace: async (id: string) => {
-      const result = await grantWorkspaceTrust(id);
-      if (result.status === 'success' && result.trusted) {
-        void modelProvider.loadSkillsForWorkspace(id);
-        const sid = rawState.activeSessionId;
-        const session = rawState.sessions.find((candidate) => candidate.id === sid);
-        if (
-          sid !== undefined &&
-          session !== undefined &&
-          workspacesStore().sessionBelongsToWorkspace(session, id) &&
-          !Object.prototype.hasOwnProperty.call(modelProvider.skillsBySession.value, sid)
-        ) {
-          void modelProvider.loadSkillsForSession(sid, sessionReadScope.options(sid));
-        }
-      }
-      return result;
-    },
+    trustWorkspace,
     openWorkspace: workspacesStore().openWorkspace,
     openWorkspaceDraft: workspacesStore().openWorkspaceDraft,
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
