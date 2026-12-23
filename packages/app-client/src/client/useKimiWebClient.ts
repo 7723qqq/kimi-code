@@ -2157,9 +2157,11 @@ function unechoedOptimisticMessages(sid: string): AppMessage[] {
 }
 
 function pruneEchoedPrompts(sid: string): void {
+  const prompts = promptStore();
+  if (prompts.hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
   const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length !== (promptStore().optimisticMessagesBySession[sid]?.length ?? 0)) {
-    promptStore().setOptimisticMessages(sid, unechoed);
+  if (unechoed.length !== (prompts.optimisticMessagesBySession[sid]?.length ?? 0)) {
+    prompts.setOptimisticMessages(sid, unechoed);
   }
 }
 
@@ -3554,6 +3556,10 @@ const promptPipeline = usePromptPipeline(rawState, {
   mapSendAuthFailure,
   isMainTurnRunning: mainTurnRunning,
   hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
+  transcriptHasPrompt: (sessionId, promptId) => {
+    const entry = mainConversationOf(sessionId);
+    return entry !== undefined && findPromptMessage(entry.view.turns, promptId) !== undefined;
+  },
   isCompacting: isMainCompactingOrStarting,
   isMainWaitForWaiting: mainWaitForWaiting,
   promptIdToAbort: mainPromptIdToAbort,

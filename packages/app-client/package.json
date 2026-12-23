@@ -55,7 +55,9 @@
       "test/usePageTitle.test.ts",
       "test/useUpdateStatus.test.ts",
       "test/task-clock.test.ts",
-      "test/worktree-session-events.test.ts"
+      "test/worktree-session-events.test.ts",
+      "test/gitStatusRefreshOrder.test.ts",
+      "test/worktreeRecoveryStatus.test.ts"
     ]
   }
 }

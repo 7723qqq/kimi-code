@@ -64,6 +64,7 @@ export interface PromptPipelineDeps {
   mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
   isMainTurnRunning?: (sessionId: string) => boolean;
   hasUnechoedPrompt?: (sessionId: string) => boolean;
+  transcriptHasPrompt?: (sessionId: string, promptId: string) => boolean;
   isCompacting?: (sessionId: string) => boolean;
   isMainWaitForWaiting?: (sessionId: string) => boolean;
   promptIdToAbort?: (sessionId: string) => string | undefined;
@@ -90,6 +91,7 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     mapSendAuthFailure,
     isMainTurnRunning,
     hasUnechoedPrompt,
+    transcriptHasPrompt,
     isCompacting,
     isMainWaitForWaiting,
     promptIdToAbort,
@@ -220,15 +222,20 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     }
     const held = session.worktree?.heldPrompt;
     if (held !== undefined && held.failure === undefined) {
-      showHeldPrompt(sid, held);
-      return;
+      if (!transcriptHasPrompt?.(sid, held.promptId)) {
+        showHeldPrompt(sid, held);
+        return;
+      }
+      const worktree = { ...session.worktree! };
+      delete worktree.heldPrompt;
+      sessionsStore().updateSession(sid, (current) => ({ ...current, worktree }));
     }
     const shown = promptStore().releaseHeldFirstPrompt(sid);
-    if (held !== undefined) importFailedHeldPrompt(sid, held);
-    else if (shown !== undefined && !worktreeHoldsPrompts(sid)) promptStore().addOptimisticMessage(sid, shown);
+    if (held?.failure !== undefined) importFailedHeldPrompt(sid, held);
+    else if (held === undefined && shown !== undefined && !worktreeHoldsPrompts(sid)) promptStore().addOptimisticMessage(sid, shown);
     sentToWorktreeHold.delete(sid);
     if (worktreeHoldsPrompts(sid) || worktreeBlocksSend(sid)) return;
-    if (held === undefined) resumeQueueIfIdle(sid);
+    if (held?.failure === undefined) resumeQueueIfIdle(sid);
     settleWorktreeWaiters(sid, true);
   }
 
