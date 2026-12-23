@@ -18,6 +18,7 @@ const props = withDefaults(defineProps<{
   mode: SessionInfoMode;
   ctxUsed?: number;
   ctxMax?: number;
+  loopControl?: unknown;
   modelId?: string;
   running?: boolean;
   hasMessages?: boolean;
@@ -120,6 +121,7 @@ watch(
         :state="contextState"
         :ctx-used="ctxUsed"
         :ctx-max="ctxMax"
+        :loop-control="loopControl"
         :can-compact="Boolean(sessionId) && hasMessages"
         :compact-phase="compactPhase"
         @compact="emit('compact')"

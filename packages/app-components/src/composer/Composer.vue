@@ -50,7 +50,6 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import {
   configStore,
   effortSwitchStore,
@@ -142,7 +141,6 @@ import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { v4 as randomUUID } from 'uuid';
 import {
   computed,
-  inject,
   nextTick,
   onMounted,
   onUnmounted,
@@ -168,6 +166,7 @@ import {
 import { resolveCompactPhase } from './compactPhase';
 import ComposerMediaRail from './ComposerMediaRail.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
+import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody from './ContextSummaryBody.vue';
 import { resolveComposerLinkTitle } from './linkTitleResolver';
 import MentionMenu from './MentionMenu.vue';
@@ -220,8 +219,6 @@ const stopButtonVisible = computed(() =>
 );
 const starting = client.isStartingFirstPrompt;
 const queued = client.queued;
-// oxlint-disable-next-line unicorn/no-useless-undefined -- the explicit default silences Vue's "injection not found" dev warning, which composerRunningSendMode.test.ts asserts against
-const panelApi = inject(panelApiKey, undefined);
 const compacting = computed(() => client.compaction?.value?.status === 'running');
 const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, queued?.value));
 const searchFiles = client.searchFiles;
@@ -2951,6 +2948,8 @@ const dropdownOpen = ref(false);
 const permDropdownOpen = ref(false);
 const addMenuOpen = ref(false);
 const ctxCardOpen = ref(false);
+const ctxCardPinned = ref(false);
+let ctxHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 type MenuHandle = InstanceType<typeof Menu>;
 const toolbarRef = ref<HTMLElement | null>(null);
 const addMenuRef = ref<HTMLElement | null>(null);
@@ -3102,7 +3101,7 @@ function toggleDropdown(targetSid?: string): void {
     }
     permDropdownOpen.value = false;
     addMenuOpen.value = false;
-    ctxCardOpen.value = false;
+    closeCtxCard();
   } else {
     document.removeEventListener('click', onDocClick, true);
   }
@@ -3129,7 +3128,7 @@ function togglePermDropdown(): void {
     updatePermissionMenuPosition();
     dropdownOpen.value = false;
     addMenuOpen.value = false;
-    ctxCardOpen.value = false;
+    closeCtxCard();
     document.addEventListener('click', onDocClick, true);
   } else {
     document.removeEventListener('click', onDocClick, true);
@@ -3149,7 +3148,7 @@ function toggleAddMenu(): void {
   if (addMenuOpen.value) {
     dropdownOpen.value = false;
     permDropdownOpen.value = false;
-    ctxCardOpen.value = false;
+    closeCtxCard();
     closeSlashMenu();
     closeMentionMenu();
     document.addEventListener('click', onDocClick, true);
@@ -3169,25 +3168,63 @@ function closeAddMenu(): void {
   }
 }
 
-function toggleCtxCard(): void {
-  ctxCardOpen.value = !ctxCardOpen.value;
-  if (ctxCardOpen.value) {
+function clearCtxHoverCloseTimer(): void {
+  if (ctxHoverCloseTimer !== null) {
+    clearTimeout(ctxHoverCloseTimer);
+    ctxHoverCloseTimer = null;
+  }
+}
+
+function openCtxCard(pinned: boolean): void {
+  clearCtxHoverCloseTimer();
+  ctxCardPinned.value = pinned;
+  if (!ctxCardOpen.value) {
+    ctxCardOpen.value = true;
     closeDropdown();
     closePermDropdown();
     addMenuOpen.value = false;
     closeSlashMenu();
     closeMentionMenu();
     document.addEventListener('click', onDocClick, true);
-  } else if (!dropdownOpen.value && !permDropdownOpen.value && !addMenuOpen.value) {
-    document.removeEventListener('click', onDocClick, true);
   }
 }
 
+function toggleCtxCard(): void {
+  if (ctxCardOpen.value && ctxCardPinned.value) {
+    closeCtxCard();
+    return;
+  }
+  openCtxCard(true);
+}
+
 function closeCtxCard(): void {
+  clearCtxHoverCloseTimer();
+  ctxCardPinned.value = false;
   ctxCardOpen.value = false;
   if (!dropdownOpen.value && !permDropdownOpen.value && !addMenuOpen.value) {
     document.removeEventListener('click', onDocClick, true);
   }
+}
+
+function onCtxTriggerPointerEnter(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse') return;
+  clearCtxHoverCloseTimer();
+  if (dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value) return;
+  if (!ctxCardOpen.value) openCtxCard(false);
+}
+
+function onCtxCardPointerEnter(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse') return;
+  clearCtxHoverCloseTimer();
+}
+
+function onCtxSurfacePointerLeave(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse' || !ctxCardOpen.value || ctxCardPinned.value) return;
+  clearCtxHoverCloseTimer();
+  ctxHoverCloseTimer = setTimeout(() => {
+    ctxHoverCloseTimer = null;
+    if (!ctxCardPinned.value) closeCtxCard();
+  }, 150);
 }
 
 const addItems = computed(() => {
@@ -3387,6 +3424,7 @@ function onDocClick(e: MouseEvent): void {
 }
 
 onUnmounted(() => {
+  clearCtxHoverCloseTimer();
   document.removeEventListener('click', onDocClick, true);
 });
 
@@ -3395,6 +3433,20 @@ const pct = computed(() => {
   if (max <= 0) return 0;
   return Math.min(100, Math.max(0, Math.ceil(((status.value?.ctxUsed ?? 0) / max) * 100)));
 });
+
+const ctxCardUsage = computed(() =>
+  resolveContextUsageParts(
+    ctxSnapshot.value,
+    status.value?.ctxUsed,
+    status.value?.ctxMax,
+    client.config?.value?.loopControl,
+    {
+      used: (n) => t('inspector.usedAmount', { n }),
+      usedShare: (pct) => t('inspector.usedShare', { pct }),
+      total: (n) => t('inspector.totalAmount', { n }),
+    },
+  ),
+);
 
 const ctxTooltip = computed(() => {
   const usedRaw = status.value?.ctxUsed ?? 0;
@@ -3407,8 +3459,6 @@ const ctxTooltip = computed(() => {
   }
   return t('status.ctxTooltip', { used, max, pct: pct.value });
 });
-
-const canOpenContextDetail = computed(() => Boolean(panelApi?.openContext));
 
 async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   const sid = sessionId.value;
@@ -3478,11 +3528,6 @@ watch(
 function handleCompactFromCard(): void {
   closeCtxCard();
   emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
-}
-
-function handleOpenContextDetail(): void {
-  closeCtxCard();
-  panelApi?.openContext?.();
 }
 
 function onCtxCardKeydown(event: KeyboardEvent): void {
@@ -4613,27 +4658,29 @@ watch(
         </div>
 
         <div ref="toolbarRightRef" class="toolbar-right">
-          <Tooltip :text="ctxCardOpen ? null : ctxTooltip">
-            <template v-if="status && !hideContext && !isSideChat">
-              <button
-                v-if="contextInspectorEnabled"
-                ref="ctxBtnRef"
-                type="button"
-                class="ctx-group ctx-trigger"
-                :class="{ open: ctxCardOpen }"
-                aria-haspopup="dialog"
-                :aria-expanded="ctxCardOpen"
-                :aria-label="ctxTooltip"
-                @click.stop="toggleCtxCard"
-                @keydown="onCtxCardKeydown"
-              >
-                <ContextRing :pct="pct" :indeterminate="compacting" />
-              </button>
-              <span v-else class="ctx-group" role="img" tabindex="0" :aria-label="ctxTooltip">
+          <template v-if="status && !hideContext && !isSideChat">
+            <button
+              v-if="contextInspectorEnabled"
+              ref="ctxBtnRef"
+              type="button"
+              class="ctx-group ctx-trigger"
+              :class="{ open: ctxCardOpen }"
+              aria-haspopup="dialog"
+              :aria-expanded="ctxCardOpen"
+              :aria-label="ctxTooltip"
+              @pointerenter="onCtxTriggerPointerEnter"
+              @pointerleave="onCtxSurfacePointerLeave"
+              @click.stop="toggleCtxCard"
+              @keydown="onCtxCardKeydown"
+            >
+              <ContextRing :pct="pct" :indeterminate="compacting" />
+            </button>
+            <Tooltip v-else :text="ctxTooltip">
+              <span class="ctx-group" role="img" tabindex="0" :aria-label="ctxTooltip">
                 <ContextRing :pct="pct" :indeterminate="compacting" />
               </span>
-            </template>
-          </Tooltip>
+            </Tooltip>
+          </template>
 
           <Tooltip
             v-if="status && !isSideChat && hostSetupId"
@@ -4805,25 +4852,30 @@ watch(
             :class="{ 'flip-down': ctxCardDropDown }"
             :style="ctxCardStyle"
             :aria-label="t('inspector.title')"
+            @pointerenter="onCtxCardPointerEnter"
+            @pointerleave="onCtxSurfacePointerLeave"
             @click.stop
             @keydown="onCtxCardKeydown"
           >
             <div class="ctx-card-head">
               <span class="ctx-card-title">{{ t('inspector.title') }}</span>
+              <span v-if="ctxCardUsage" class="ctx-card-usage">
+                <span>{{ ctxCardUsage.used }}</span>
+                <span v-if="ctxCardUsage.detail">{{ ctxCardUsage.detail }}</span>
+              </span>
             </div>
 
             <ContextSummaryBody
               :snapshot="ctxSnapshot"
               :ctx-used="status.ctxUsed"
               :ctx-max="status.ctxMax"
+              :loop-control="client.config?.value?.loopControl"
               :loading="ctxLoading"
               :error="ctxError"
               :can-compact="canCompactContext"
               :compact-phase="compactPhase"
-              :can-open-detail="canOpenContextDetail"
               show-divider
               @compact="handleCompactFromCard"
-              @open-detail="handleOpenContextDetail"
             />
           </Menu>
         </Transition>
@@ -5964,6 +6016,12 @@ watch(
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   color: var(--color-text);
+}
+.ctx-card-usage {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .model-pill {

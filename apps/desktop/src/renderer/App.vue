@@ -143,7 +143,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
-import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core';
+import { useSessionMentions } from '@moonshot-ai/app-core';
 import type {
   AppHelloWorldRunItemId,
   AppHelloWorldStage,
@@ -1936,10 +1936,6 @@ provide(panelApiKey, {
     closeDockWorkPanel();
     panel.openAgentPanel(id);
   },
-  openContext: () => {
-    closeDockWorkPanel();
-    panel.openTab('context', {});
-  },
   openTurnDiff: (payload) => {
     closeDockWorkPanel();
     panel.openTurnDiff(payload);
@@ -2115,14 +2111,6 @@ const layoutMotion = useLayoutMotion({
 function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
 }
-
-const { contextInspectorEnabled } = useContextInspector();
-const disabledContextTabIds = computed(() =>
-  contextInspectorEnabled.value
-    ? []
-    : panel.panelTabs.value.filter((tab) => tab.type === 'context').map((tab) => tab.id),
-);
-watch(disabledContextTabIds, reapPanelTabs, { immediate: true });
 
 function armSideChatFocusForPanel(): ReturnType<typeof armSideChatFocus> {
   return armSideChatFocus({
