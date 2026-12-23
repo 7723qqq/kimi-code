@@ -27,6 +27,7 @@ export type LoopCommand =
   | { type: 'input.run_turn'; message: UserMessage }
   | { type: 'input.submit'; message: UserMessage }
   | { type: 'input.cancel'; promptId: string }
+  | { type: 'input.move_queued'; promptId: string; beforePromptId?: string }
   | { type: 'input.steer'; promptIds: readonly string[] }
   | { type: 'input.notify'; message: UserMessage }
   | { type: 'input.remind'; message: RemindMessage }

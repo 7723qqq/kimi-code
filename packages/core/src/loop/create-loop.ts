@@ -63,6 +63,8 @@ export interface Loop {
   sendNow(message: UserMessage): LoopAck<'prompt.notified'> | undefined;
   sendNow(promptIds: readonly string[]): void;
   sendNowQueued(promptIds: readonly string[]): void;
+  moveQueued(promptId: string, beforePromptId?: string): boolean;
+  onDidChangeQueue(listener: () => void): () => void;
   cancel(
     promptId: string,
     options?: { readonly includeStarting?: boolean },

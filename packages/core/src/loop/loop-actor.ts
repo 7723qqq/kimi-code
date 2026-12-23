@@ -136,7 +136,11 @@ class LoopMailbox {
   private reminders: RemindMessage[];
   private steeredEntries: UserMessage[] = [];
 
-  constructor(input: LoopInput['inbox'], private readonly emit: (event: LoopEmitted) => void) {
+  constructor(
+    input: LoopInput['inbox'],
+    private readonly emit: (event: LoopEmitted) => void,
+    private readonly onQueueChange: () => void,
+  ) {
     this.normal = [...(input?.normal ?? [])];
     this.notifyEntries = [...(input?.notify ?? [])];
     this.reminders = [...(input?.remind ?? [])];
@@ -168,9 +172,26 @@ class LoopMailbox {
 
   submit(message: UserMessage): LoopAck<'prompt.submitted'> {
     this.normal.push(message);
+    this.onQueueChange();
     const ack: LoopAck<'prompt.submitted'> = { type: 'prompt.submitted', message };
     this.emit(ack);
     return ack;
+  }
+
+  move(promptId: string, beforePromptId?: string): boolean {
+    const from = this.normal.findIndex((message) => message.attributes?.promptId === promptId);
+    if (from < 0) return false;
+    if (beforePromptId !== undefined && beforePromptId !== promptId) {
+      if (!this.normal.some((message) => message.attributes?.promptId === beforePromptId)) return false;
+    }
+    if (beforePromptId === promptId) return true;
+    const [entry] = this.normal.splice(from, 1);
+    const to = beforePromptId === undefined
+      ? this.normal.length
+      : this.normal.findIndex((message) => message.attributes?.promptId === beforePromptId);
+    this.normal.splice(to, 0, entry!);
+    this.onQueueChange();
+    return true;
   }
 
   notify(message: UserMessage): LoopAck<'prompt.notified'> {
@@ -202,6 +223,7 @@ class LoopMailbox {
     }
     this.normal = this.normal.filter((item) => !messages.includes(item));
     this.steeredEntries = merged === undefined ? [...messages] : [merged];
+    this.onQueueChange();
     const ack: LoopAck<'prompt.steered'> = { type: 'prompt.steered', promptIds: ids, messages };
     this.emit(ack);
     return ack;
@@ -226,9 +248,11 @@ class LoopMailbox {
   cancel(promptId: string, startingTurnId?: number): LoopAck<'prompt.canceled'> {
     const normal = this.normal.filter((message) => message.attributes?.promptId !== promptId);
     const notify = this.notifyEntries.filter((message) => message.attributes?.promptId !== promptId);
-    const canceled = normal.length !== this.normal.length || notify.length !== this.notifyEntries.length;
+    const removedNormal = normal.length !== this.normal.length;
+    const canceled = removedNormal || notify.length !== this.notifyEntries.length;
     this.normal = normal;
     this.notifyEntries = notify;
+    if (removedNormal) this.onQueueChange();
     const ack: LoopAck<'prompt.canceled'> = {
       type: 'prompt.canceled',
       promptId,
@@ -256,8 +280,10 @@ class LoopMailbox {
   }
 
   clearTriggers(): void {
+    const hadNormal = this.normal.length > 0;
     this.normal = [];
     this.notifyEntries = [];
+    if (hadNormal) this.onQueueChange();
   }
 
   restore(pending: readonly QueuedItem[]): void {
@@ -266,7 +292,10 @@ class LoopMailbox {
       if (item.kind === 'remind') restored.remind.push(item.message);
       else restored[item.kind].push(item.message);
     }
-    this.normal = [...restored.normal, ...this.normal];
+    if (restored.normal.length > 0) {
+      this.normal = [...restored.normal, ...this.normal];
+      this.onQueueChange();
+    }
     this.notifyEntries = [...restored.notify, ...this.notifyEntries];
     this.reminders = [...restored.remind, ...this.reminders];
   }
@@ -280,7 +309,10 @@ class LoopMailbox {
     const promptOnly =
       head.attributes?.promptOnly === true ||
       (!isolateNormal && remainingNotify.some((entry) => entry.attributes?.promptOnly !== true));
-    this.normal = normalHead === undefined ? this.normal : this.normal.slice(1);
+    if (normalHead !== undefined) {
+      this.normal = this.normal.slice(1);
+      this.onQueueChange();
+    }
     this.notifyEntries = remainingNotify;
     const reminders = promptOnly ? [] : this.drainReminders();
     return {
@@ -403,6 +435,7 @@ class LoopActor implements Loop {
   private quiescingForClose = false;
   private quiesceAndClosePromise: Promise<void> | undefined;
   private parkedNormal = false;
+  private readonly queueListeners = new Set<() => void>();
 
   constructor(options: CreateLoopOptions) {
     const input = options.input ?? {};
@@ -420,7 +453,7 @@ class LoopActor implements Loop {
     };
     this.mailbox = new LoopMailbox(input.inbox, (event) => {
       this.record(event);
-    });
+    }, () => this.notifyQueueChanged());
     this.requesterTemplate = options.requester;
     this.executor = options.executor;
     this.toolContext = options.toolContext;
@@ -990,6 +1023,23 @@ class LoopActor implements Loop {
     this.turn.pending.push(...pending.map((message) => ({ kind: 'notify' as const, message })));
   }
 
+  moveQueued(promptId: string, beforePromptId?: string): boolean {
+    this.check({ type: 'input.move_queued', promptId, beforePromptId });
+    if (!this.open()) return false;
+    return this.mailbox.move(promptId, beforePromptId);
+  }
+
+  onDidChangeQueue(listener: () => void): () => void {
+    this.queueListeners.add(listener);
+    return () => {
+      this.queueListeners.delete(listener);
+    };
+  }
+
+  private notifyQueueChanged(): void {
+    for (const listener of this.queueListeners) listener();
+  }
+
   cancel(
     promptId: string,
     options?: Parameters<Loop['cancel']>[1],
@@ -1099,7 +1149,8 @@ class LoopActor implements Loop {
       this.revision = revision;
       this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => {
         this.record(event);
-      });
+      }, () => this.notifyQueueChanged());
+      this.notifyQueueChanged();
       this.turn = undefined;
       this.step = undefined;
       this.turnRequester = undefined;
@@ -1259,6 +1310,7 @@ class LoopActor implements Loop {
       },
     };
     this.activeHold = hold;
+    this.notifyQueueChanged();
     this.kick();
     return hold;
   }
@@ -1285,6 +1337,7 @@ class LoopActor implements Loop {
       return;
     }
     this.activeHold = undefined;
+    this.notifyQueueChanged();
     this.kick();
   }
 
@@ -2774,6 +2827,11 @@ function commandError(command: LoopCommand): string | undefined {
         : 'promptIds must be an array of strings';
     case 'input.cancel':
       return typeof command.promptId === 'string' ? undefined : 'promptId must be a string';
+    case 'input.move_queued':
+      if (typeof command.promptId !== 'string') return 'promptId must be a string';
+      return command.beforePromptId === undefined || typeof command.beforePromptId === 'string'
+        ? undefined
+        : 'beforePromptId must be a string';
     case 'input.abort_tool':
     case 'input.detach_tool':
       return typeof command.toolCallId === 'string' ? undefined : 'toolCallId must be a string';
