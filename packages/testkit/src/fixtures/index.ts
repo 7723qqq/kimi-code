@@ -69,6 +69,7 @@ export {
   type FakeMcpHttpServer,
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
+export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
 export {
   BROKEN_DATA_URLS,
   dataUrl,

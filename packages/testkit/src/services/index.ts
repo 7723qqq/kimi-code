@@ -1,3 +1,6 @@
+export { createAssetDownload, createWebbridge, type WebbridgeOptions } from '#/services/download';
+export { createGitHubSource, type GitHubSourceOptions } from '#/services/github-source';
+export { startOAuthServer, type OAuthWireReply } from '#/services/oauth-server';
 export {
   createKimiServices,
   serviceError,
