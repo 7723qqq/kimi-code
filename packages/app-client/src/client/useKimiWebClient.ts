@@ -19,12 +19,7 @@ import {
 } from '@moonshot-ai/app-core/api';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
-import {
-  conversationTurnError,
-  conversationTurnRetry,
-  pendingPromptTurn,
-  sessionPlansOf,
-} from '@moonshot-ai/app-core/client';
+import { sessionPlansOf } from '@moonshot-ai/app-core/client';
 import {
   findPromptMessage,
   turnResult,
@@ -33,8 +28,6 @@ import {
   type ConversationContinuation,
   type ConversationNotice,
   type ConversationTurn,
-  type ConversationTurnHeader,
-  type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
 import { isDefaultToolEnabled, TOWER_MODE_TOOL_NAMES } from '@moonshot-ai/app-core/lib';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
@@ -110,6 +103,9 @@ import {
 } from '../composables/useConversations';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { useMainConversation } from '../composables/useMainConversation';
+import { useMainTranscript } from '../composables/useMainTranscript';
+import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
+import { useSessionActivity } from '../composables/useSessionActivity';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { useExternalSessionSync } from '../composables/useExternalSessionSync';
@@ -140,7 +136,6 @@ import {
 } from '../lib/chatGate';
 import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
-import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import {
   waitForSessionExecution,
   type SessionExecutionState,
@@ -240,8 +235,6 @@ import type {
   SessionPlan,
   AppSkill,
   AppTask,
-  AppTurnError,
-  AppTurnRetry,
   AppWarning,
   ApprovalDecision,
   KimiEventHandlers,
@@ -267,10 +260,8 @@ import {
 } from '@moonshot-ai/app-core/client';
 import type { SwarmGroup, SwarmMember } from '@moonshot-ai/app-core/client';
 import type {
-  ActivityState,
   ActivationBadges,
   ApprovalBlock,
-  ChatTurn,
   ConnectionState,
   ConversationStatus,
   DiffViewLine,
@@ -872,7 +863,6 @@ const {
   mainConversationOf,
   mainTurnsOf,
   mainTurnRunning,
-  latestMainAgentTurnRunning,
   mainCompacting,
   isMainCompactingOrStarting,
   activeMainConversation,
@@ -884,6 +874,25 @@ const {
   observeActiveMainConversation,
   observeDebugContext,
 } = useMainConversation();
+const {
+  promptIdOf,
+  nextOptimisticMsgId,
+  unechoedOptimisticMessages,
+  pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
+  mainPromptIdToAbort,
+} = useOptimisticPrompts();
+const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
+const {
+  inFlight,
+  isStartingFirstPrompt,
+  turnActive,
+  activeTurnError,
+  activeTurnRetry,
+  activeTurnEnd,
+  working,
+  activity,
+  observeSessionBusyWindow,
+} = useSessionActivity();
 
 function hasEmptyPromptPredictionInput(sessionId: string): boolean {
   const editor = liveComposerEditorFor(composerSessionScope(sessionId));
@@ -1024,19 +1033,6 @@ function latestCompactionOf(
     if (item !== undefined) return { key: `${turn.turn_id}\u0000${item.item_id}`, item };
   }
   return undefined;
-}
-
-function mainPromptIdToAbort(sessionId: string): string | undefined {
-  const tail = mainTurnsOf(sessionId).at(-1);
-  if (tail?.status === 'running') return openerPromptId(tail);
-  const pending = unechoedOptimisticMessages(sessionId).at(-1);
-  return pending === undefined ? undefined : promptIdOf(pending);
-}
-
-let optimisticMsgSeq = 0;
-function nextOptimisticMsgId(): string {
-  optimisticMsgSeq += 1;
-  return `msg_opt_${Date.now().toString(36)}_${optimisticMsgSeq}`;
 }
 
 function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
@@ -1933,13 +1929,6 @@ const skillsLoaded = computed<boolean>(() => {
   return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
 });
 
-const inFlight = computed<boolean>(() => {
-  const sid = rawState.activeSessionId;
-  if (!sid) return false;
-  return promptStore().inFlightBySession[sid] ?? false;
-});
-
-const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFirstPrompt);
 const sideChat = useSideChat(rawState, {
   api: getKimiWebApi(),
   conversations: auxiliaryConversations,
@@ -1984,91 +1973,10 @@ const taskOutputStream = useTaskOutputStream({
   },
 });
 
-const turnActive = computed<boolean>(() => {
-  const sid = rawState.activeSessionId;
-  if (!sid) return false;
-  return mainTurnRunning(sid);
-});
-
-const activeTurnError = computed<AppTurnError | undefined>(() => {
-  const conversation = activeMainConversation();
-  if (conversation === null) return;
-  return conversationTurnError(conversation.view.turns.at(-1));
-});
-
-const activeTurnRetry = computed<AppTurnRetry | undefined>(() => {
-  const conversation = activeMainConversation();
-  return conversation === null ? undefined : conversationTurnRetry(conversation.view.turns.at(-1));
-});
-
-const activeTurnEnd = computed<Pick<ConversationTurnHeader, 'outcome' | 'end_reason'> | undefined>(
-  () => {
-    const last = activeMainConversation()?.view.turns.at(-1);
-    return last?.status === 'ended' ? last : undefined;
-  },
-);
-
-const getFileUrlById = (fileId: string): string => getKimiWebApi().getFileUrl(fileId);
-const getSessionMediaUrl = (sessionId: string, fileId: string): string =>
-  getKimiWebApi().getSessionMediaUrl(sessionId, fileId);
-function promptIdOf(message: AppMessage): string | undefined {
-  const promptId = message.metadata?.['kimiWeb.promptId'];
-  return typeof promptId === 'string' ? promptId : undefined;
-}
-
-function unechoedOptimisticMessages(sid: string): AppMessage[] {
-  const optimistic = promptStore().optimisticMessagesBySession[sid] ?? [];
-  if (optimistic.length === 0) return optimistic;
-  const entry = mainConversationOf(sid);
-  void entry?.version.value;
-  const turns = entry?.view.turns ?? [];
-  return optimistic.filter((message) => {
-    const promptId = promptIdOf(message);
-    return promptId === undefined || findPromptMessage(turns, promptId) === undefined;
-  });
-}
-
 function pruneEchoedPrompts(sid: string): void {
-  const prompts = promptStore();
-  if (prompts.hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
-  const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length !== (prompts.optimisticMessagesBySession[sid]?.length ?? 0)) {
-    prompts.setOptimisticMessages(sid, unechoed);
-  }
+  if (promptStore().hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
+  pruneEchoedOptimisticPrompts(sid);
 }
-
-const turns = computed<ChatTurn[]>(() => {
-  const sid = rawState.activeSessionId;
-  if (!sid) return [];
-  const conversation = activeMainConversation();
-  if (conversation === null) return [];
-  const options = {
-    sessionId: sid,
-    getFileUrl: getFileUrlById,
-    getSessionMediaUrl,
-    swarmMode: modeStore().swarmModeBySession[sid] ?? false,
-    debugContext: showDebugContext.value,
-  };
-  const base = mainConversationProjector(conversation.view.turns, options);
-  const held = promptStore().heldFirstPromptBySession[sid];
-  const unechoed = unechoedOptimisticMessages(sid);
-  const uncovered = held === undefined ? unechoed : [held, ...unechoed];
-  if (uncovered.length === 0) return base;
-  const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
-  return [
-    ...base,
-    ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options)),
-  ];
-});
-
-const activeModelContext = computed<ModelContextSnapshot | undefined>(() =>
-  showDebugContext.value ? activeMainConversation()?.view.modelContext : undefined,
-);
-
-const promptPending = computed<boolean>(() => {
-  const sid = rawState.activeSessionId;
-  return sid !== undefined && unechoedOptimisticMessages(sid).length > 0;
-});
 
 const sessionStats = computed<SessionStats>(() => {
   const sid = rawState.activeSessionId;
@@ -2079,16 +1987,7 @@ const sessionStats = computed<SessionStats>(() => {
   return computeSessionStats(entry.view.turns);
 });
 
-const working = computed<boolean>(() => {
-  if (inFlight.value || turnActive.value || promptPending.value) return true;
-  const sid = rawState.activeSessionId;
-  return sid !== undefined && latestMainAgentTurnRunning(sid);
-});
-
-watch([() => rawState.activeSessionId, working], ([sid, isWorking]) => {
-  if (sid !== undefined && isWorking) openSessionBusyWindow(sid);
-  else closeSessionBusyWindow();
-});
+observeSessionBusyWindow();
 
 watch(
   () => rawState.sessions.map((s) => s.id),
@@ -2462,21 +2361,6 @@ const pendingApprovals = computed<
         : undefined,
     toolCallId: a.toolCallId,
   }));
-});
-
-const activity = computed<ActivityState>(() => {
-  const sid = rawState.activeSessionId;
-  if (!sid) return 'idle';
-
-  const approvals = rawState.approvalsBySession[sid] ?? [];
-  if (approvals.length > 0) return 'awaiting-approval';
-
-  const questionList = rawState.questionsBySession[sid] ?? [];
-  if (questionList.length > 0) return 'awaiting-question';
-
-  if (working.value) return 'running';
-
-  return 'idle';
 });
 
 const modelProvider = useModelProviderState(rawState, {
@@ -3999,7 +3883,7 @@ export function useKimiWebClient() {
     findBashCommandForTask,
     findSubagentPromptForTask,
     auxiliaryConversations,
-    getFileUrl: getFileUrlById,
+    getFileUrl,
     getSessionMediaUrl,
     todos,
     goal,
