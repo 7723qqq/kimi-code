@@ -12,11 +12,21 @@ import {
   matchesKey,
   Key,
   truncateToWidth,
-  type Component,
+  visibleWidth,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+  type SpanStyle,
+  type TextBlockStyle,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { t } from '#/i18n';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
@@ -30,6 +40,8 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { centeredWindowByLines } from '#/tui/utils/paging';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { wrapText as wrapDescription } from '#/tui/utils/wrap-text';
+
+const UNFOCUSED_OPACITY = 0.55;
 
 export interface ChoiceOption {
   /** Value passed to onSelect (e.g. the actual editor command string). */
@@ -87,14 +99,15 @@ export interface ChoicePickerOptions {
   readonly onExitKey?: () => void;
 }
 
-export class ChoicePickerComponent implements Component, Focusable {
-  focused = false;
+export class ChoicePickerComponent implements DomComponent, Focusable {
   // The picker pages its own list with PageUp/PageDown; in the alternate screen
   // that key would otherwise scroll the transcript behind it.
   readonly ownsViewportKeys = true;
   private readonly opts: ChoicePickerOptions;
   private readonly list: SearchableList<ChoiceOption>;
   private readonly mouse: ListMouseRouter<ChoiceOption>;
+  private isFocused = false;
+  private elements: PickerElements | undefined;
 
   constructor(opts: ChoicePickerOptions) {
     this.opts = opts;
@@ -115,7 +128,27 @@ export class ChoicePickerComponent implements Component, Focusable {
     );
   }
 
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    this.updateElements();
+  }
+
+  invalidate(): void {
+    if (this.elements === undefined) return;
+    this.elements.hint = undefined;
+    this.elements.notice.replaceChildren(...this.noticeElements());
+    this.updateElements();
+  }
   handleInput(data: string): void {
+    this.applyInput(data);
+    this.updateElements();
+  }
+
+  private applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) return;
       this.opts.onCancel();
@@ -156,10 +189,10 @@ export class ChoicePickerComponent implements Component, Focusable {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    return this.mouse.handleMouse(event);
+    const result = this.mouse.handleMouse(event);
+    this.updateElements();
+    return result;
   }
-
-  invalidate(): void {}
 
   selectedValue(): string | undefined {
     return this.list.selected()?.value;
@@ -173,11 +206,7 @@ export class ChoicePickerComponent implements Component, Focusable {
     const searchable = this.opts.searchable === true;
     const view = this.list.view();
     const options = view.items;
-
-    // Header mirrors the model dialog (see model-selector.ts): border, title
-    // with a "(type to search)" suffix until you type, the hint, a blank, then
-    // the search line. Key vocabulary is lowercase to match every list dialog.
-    const hint = (this.opts.hint ?? t('tui.dialogs.choicePicker.navHint')) + hintSuffix;
+    const hint = this.hintText(view.page.pageCount, hintSuffix);
 
     const titleSuffix =
       searchable && view.query.length === 0
@@ -189,11 +218,7 @@ export class ChoicePickerComponent implements Component, Focusable {
       currentTheme.boldFg('primary', ` ${this.opts.title}`) + titleSuffix,
     ];
     for (const hintLine of hintLines) {
-      lines.push(
-        this.opts.formatHint === undefined
-          ? currentTheme.fg('textMuted', ` ${hintLine}`)
-          : this.opts.formatHint(` ${hintLine}`),
-      );
+      lines.push(currentTheme.fg('textMuted', ` ${hintLine}`));
     }
     const notice = this.opts.notice;
     if (typeof notice === 'object' && 'lines' in notice) {
@@ -307,6 +332,254 @@ export class ChoicePickerComponent implements Component, Focusable {
     const rendered = lines.map((line) => truncateToWidth(line, width));
     return this.focused ? rendered : rendered.map((line) => currentTheme.fade(line));
   }
+
+  private hintText(pageCount: number, hintSuffix: string): string {
+    const navParts = ['↑↓ navigate'];
+    if (pageCount > 1) navParts.push('←→ page');
+    navParts.push('Enter select', 'Esc cancel');
+    return (this.opts.hint ?? navParts.join(' · ')) + hintSuffix;
+  }
+
+  [DOM_ELEMENT](): Box {
+    const elements = this.ensureElements();
+    if (elements.root === undefined) {
+      const root = new Box();
+      Object.assign(root.style, {
+        borderTopStyle: 'solid',
+        borderBottomStyle: 'solid',
+        borderColor: themeColor('primary'),
+        flexShrink: 0,
+      });
+      root.append(elements.head, elements.foot);
+      elements.root = root;
+      elements.origin = root;
+      this.updateElements();
+    }
+    return elements.root;
+  }
+
+  headElement(origin: Box): Box {
+    const elements = this.ensureElements();
+    elements.origin = origin;
+    return elements.head;
+  }
+
+  footElement(): Box {
+    return this.ensureElements().foot;
+  }
+
+  setHintSuffix(hintSuffix: string): void {
+    const elements = this.ensureElements();
+    if (elements.hintSuffix === hintSuffix) return;
+    elements.hintSuffix = hintSuffix;
+    this.updateElements();
+  }
+
+  private ensureElements(): PickerElements {
+    if (this.elements !== undefined) return this.elements;
+    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const title = singleLine('');
+    title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
+    const query = span('', { color: themeColor('text') });
+    const search = singleLine('');
+    search.append(span('Search: ', { color: themeColor('primary') }), query);
+    const elements: PickerElements = {
+      head: new Box(),
+      foot: new Box(),
+      hints: new Box(),
+      notice: new Box(),
+      rows: new Box(),
+      searchHint,
+      search,
+      query,
+      noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
+      page: singleLine('', { color: themeColor('textMuted') }),
+      options: [],
+      root: undefined,
+      origin: undefined,
+      hint: undefined,
+      hintSuffix: '',
+      firstRow: 0,
+    };
+    elements.notice.append(...this.noticeElements());
+    elements.head.append(
+      indented(1, title),
+      elements.hints,
+      elements.notice,
+      blankRow(),
+      indented(1, search),
+      indented(3, elements.noMatches),
+      elements.rows,
+      blankRow(),
+    );
+    elements.foot.append(indented(1, elements.page));
+    this.elements = elements;
+    this.updateElements();
+    return elements;
+  }
+
+  private updateElements(): void {
+    const elements = this.elements;
+    if (elements === undefined) return;
+    const { items, page, selectedIndex, query } = this.list.view();
+    const searchable = this.opts.searchable === true;
+    const hint = this.hintText(page.pageCount, elements.hintSuffix);
+    if (hint !== elements.hint) {
+      elements.hint = hint;
+      elements.hints.replaceChildren(...this.hintElements(hint));
+    }
+    elements.searchHint.hidden = !searchable || query.length > 0;
+    elements.search.hidden = !searchable || query.length === 0;
+    elements.query.textContent = query;
+    elements.noMatches.hidden = items.length > 0;
+    const shown = items.slice(page.start, page.end);
+    if (elements.options.length !== shown.length || elements.options.some((row, offset) => row.option !== shown[offset])) {
+      elements.options = shown.map((option) => this.optionRow(option));
+      elements.rows.replaceChildren(...elements.options.map((row) => row.element));
+    }
+    elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
+    elements.firstRow = page.start;
+    elements.page.hidden = page.pageCount <= 1;
+    elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
+    if (elements.root !== undefined) elements.root.style.opacity = this.isFocused ? undefined : UNFOCUSED_OPACITY;
+  }
+
+  private hintElements(hint: string): Box[] {
+    return hint.split(/\r?\n/).map((line) => indented(1, singleLine(line, { color: themeColor('textMuted') })));
+  }
+
+  private noticeElements(): Box[] {
+    const notice = this.opts.notice;
+    if (notice === undefined) return [];
+    if (typeof notice === 'object' && 'lines' in notice) {
+      return [blankRow(), ...notice.lines.flatMap((line) => wrappedText(1, line.text, line.tone))];
+    }
+    if (typeof notice === 'object') {
+      const markdown = new Markdown(
+        notice.markdown,
+        0,
+        0,
+        createMarkdownTheme(),
+        undefined,
+        createMarkdownOptions(),
+      );
+      const box = new Box();
+      box.style.paddingLeft = 1;
+      box.append(markdown[DOM_ELEMENT]());
+      return [blankRow(), box];
+    }
+    const tone = this.opts.noticeTone ?? 'success';
+    return [blankRow(), ...notice.split(/\r?\n/).flatMap((line) => wrappedText(1, line, tone))];
+  }
+
+  private optionRow(option: ChoiceOption): OptionRow {
+    const pointer = span('', { userSelect: 'none' });
+    const label = new Span(option.label);
+    const line = singleLine('');
+    line.append(pointer, label);
+    if (option.value === this.opts.currentValue) {
+      line.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
+    }
+    const element = new Box();
+    element.append(line);
+    const description = wrapped(option.description ?? '', 'textMuted');
+    if (description !== undefined) element.append(indented(4, description));
+    return { element, option, pointer, label, description };
+  }
+}
+
+function elementRegions({ rows, firstRow }: PickerElements, origin: Box): MouseRowRegion[] {
+  const top = origin.getBoundingClientRect().y;
+  return rows.children.map((row, offset) => {
+    const rect = row.getBoundingClientRect();
+    return { start: rect.y - top, end: rect.y + rect.height - top, index: firstRow + offset };
+  });
+}
+
+interface PickerElements {
+  readonly head: Box;
+  readonly foot: Box;
+  readonly hints: Box;
+  readonly notice: Box;
+  readonly rows: Box;
+  readonly searchHint: Span;
+  readonly search: TextBlock;
+  readonly query: Span;
+  readonly noMatches: TextBlock;
+  readonly page: TextBlock;
+  options: OptionRow[];
+  root: Box | undefined;
+  origin: Box | undefined;
+  hint: string | undefined;
+  hintSuffix: string;
+  firstRow: number;
+}
+
+function previewLabelElement(text: string): Box {
+  const label = text.trimStart();
+  return indented(text.length - label.length, singleLine(label, { color: themeColor('textMuted') }));
+}
+
+function span(text: string, style: SpanStyle): Span {
+  const node = new Span(text);
+  Object.assign(node.style, style);
+  return node;
+}
+
+function singleLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
+  const block = new TextBlock(text);
+  Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' }, style);
+  return block;
+}
+
+function blankRow(): Box {
+  const box = new Box();
+  box.style.height = 1;
+  return box;
+}
+
+function wrappedText(indent: number, text: string, tone: ColorToken): Box[] {
+  const block = wrapped(text, tone);
+  return block === undefined ? [] : [indented(indent, block)];
+}
+
+function wrapped(text: string, tone: ColorToken): TextBlock | undefined {
+  const words = text.trim().split(/\s+/).join(' ');
+  if (words.length === 0) return undefined;
+  const block = new TextBlock(words);
+  block.style.color = themeColor(tone);
+  return block;
+}
+
+function indented(indent: number, block: TextBlock): Box {
+  const box = new Box();
+  box.style.paddingLeft = indent;
+  box.append(block);
+  return box;
+}
+
+interface OptionRow {
+  readonly element: Box;
+  readonly option: ChoiceOption;
+  readonly pointer: Span;
+  readonly label: Span;
+  readonly description: TextBlock | undefined;
+}
+
+function showSelected({ option, pointer, label, description }: OptionRow, selected: boolean): void {
+  const mark = `  ${selected ? SELECT_POINTER : ' '} `;
+  if (pointer.textContent !== mark) pointer.textContent = mark;
+  pointer.style.color = themeColor(selected ? 'primary' : 'textDim');
+  Object.assign(label.style, optionLabelSpanStyle(option, selected));
+  if (description !== undefined) {
+    const tone = selected && option.descriptionTone !== undefined ? option.descriptionTone : 'textMuted';
+    description.style.color = themeColor(tone);
+  }
+}
+
+function optionLabelSpanStyle(option: ChoiceOption, selected: boolean): SpanStyle {
+  const color = themeColor(option.tone === 'danger' ? 'error' : selected ? 'primary' : 'text');
+  return { color, bold: selected };
 }
 
 export interface ChoicePreview {
@@ -326,6 +599,8 @@ const PREVIEW_LABEL = ` ${t('tui.dialogs.choicePicker.previewLabel')}`;
 
 export class PreviewChoicePickerComponent extends DockSection implements Focusable {
   private readonly picker: ChoicePickerComponent;
+  private headPart: Box | undefined;
+  private footPart: Box | undefined;
 
   constructor(private readonly opts: PreviewChoicePickerOptions) {
     super(opts.layout);
@@ -338,6 +613,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
 
   set focused(focused: boolean) {
     this.picker.focused = focused;
+    this.fadeParts();
   }
 
   handleInput(data: string): void {
@@ -363,7 +639,16 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
 
   override invalidate(): void {
     super.invalidate();
+    this.picker.invalidate();
     this.opts.preview.invalidate();
+  }
+
+  override consumeOverflowChange(): boolean {
+    const changed = super.consumeOverflowChange();
+    if (changed && this.headPart?.isConnected === true) {
+      this.picker.setHintSuffix(this.hintSuffix(this.headPart.getBoundingClientRect().width));
+    }
+    return changed;
   }
 
   dispose(): void {
@@ -373,13 +658,8 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
   protected renderPart(part: DockPart, width: number): string[] {
     switch (part) {
       case 'head': {
-        const hint =
-          (this.bodyOverflows(width) ? t('tui.dialogs.choicePicker.scrollHint') : '') +
-          (this.opts.onPreviewScroll === undefined
-            ? ''
-            : t('tui.dialogs.choicePicker.pageHint'));
         return [
-          ...this.picker.renderHead(width, hint),
+          ...this.picker.renderHead(width, this.hintSuffix(width)),
           ...this.finishLines(
             [this.opts.previewLabel ?? PREVIEW_LABEL, ''].map((line) =>
               currentTheme.fg('textMuted', line),
@@ -393,6 +673,49 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
       case 'foot':
         return this.picker.renderFoot(width);
     }
+  }
+
+  protected override partElement(part: DockPart): (() => Box) | undefined {
+    if (part === 'head') return () => this.headPartElement();
+    if (part === 'foot') return () => this.footPartElement();
+    return undefined;
+  }
+
+  private headPartElement(): Box {
+    const part = new Box();
+    Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
+    part.append(
+      this.picker.headElement(part),
+      previewLabelElement(this.opts.previewLabel ?? PREVIEW_LABEL[0]),
+      blankRow(),
+    );
+    this.headPart = part;
+    this.picker.setHintSuffix(this.hintSuffix(undefined));
+    this.fadeParts();
+    return part;
+  }
+
+  private footPartElement(): Box {
+    const part = new Box();
+    Object.assign(part.style, { borderBottomStyle: 'solid', borderColor: themeColor('primary') });
+    part.append(this.picker.footElement());
+    this.footPart = part;
+    this.fadeParts();
+    return part;
+  }
+
+  private fadeParts(): void {
+    const opacity = this.focused ? undefined : UNFOCUSED_OPACITY;
+    if (this.headPart !== undefined) this.headPart.style.opacity = opacity;
+    if (this.footPart !== undefined) this.footPart.style.opacity = opacity;
+  }
+
+  private hintSuffix(width: number | undefined): string {
+    const hints = [
+      width !== undefined && this.bodyOverflows(width) ? 'shift+↑/↓ scroll' : undefined,
+      this.opts.onPreviewScroll === undefined ? undefined : '←→ page',
+    ].filter((part) => part !== undefined);
+    return hints.length > 0 ? ` · ${hints.join(' · ')}` : '';
   }
 
   protected override handlePartMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {

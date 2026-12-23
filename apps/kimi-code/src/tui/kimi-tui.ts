@@ -211,7 +211,7 @@ import type { TUIState } from './state';
 import { currentTheme, getColorPalette, getBuiltInPalette, isBuiltInTheme } from './theme';
 import type { ColorToken, ResolvedTheme, ThemeName } from './theme';
 import type { TuiModeSwitchResult } from './tui-renderer';
-import { createTUIState, setEditorSlot } from './tui-state';
+import { createTUIState, invalidateThemedContent, setEditorSlot } from './tui-state';
 import type { EnvironmentSlotState } from './types';
 import {
   INITIAL_LIVE_PANE,
@@ -5807,9 +5807,7 @@ export class KimiTUI {
     currentTheme.setPalette(palette, applied);
     this.setAppState({ theme: themeName });
     this.updateEditorBorderHighlight();
-    // Force every historical message to re-render so Markdown/Text caches
-    // (which hold old ANSI colour codes) are cleared.
-    this.state.transcriptContainer.invalidate();
+    invalidateThemedContent(this.state);
     this.state.ui.requestRender(true);
   }
 
@@ -5839,9 +5837,7 @@ export class KimiTUI {
     if (currentTheme.palette === palette) return;
     currentTheme.setPalette(palette, resolved);
     this.updateEditorBorderHighlight();
-    // Repaint already-rendered transcript entries (status/markdown caches hold
-    // old ANSI codes), matching applyTheme()'s behaviour.
-    this.state.transcriptContainer.invalidate();
+    invalidateThemedContent(this.state);
     this.state.ui.requestRender(true);
   }
 

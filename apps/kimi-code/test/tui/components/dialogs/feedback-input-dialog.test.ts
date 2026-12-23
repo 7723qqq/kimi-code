@@ -7,6 +7,7 @@ import {
   FeedbackInputDialogComponent,
   type FeedbackInputDialogResult,
 } from '#/tui/components/dialogs/feedback-input-dialog';
+import { currentTheme } from '#/tui/theme';
 import { darkColors } from '#/tui/theme/colors';
 import { mouse } from '#test/helpers/mouse';
 

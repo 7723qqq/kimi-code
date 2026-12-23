@@ -375,6 +375,13 @@ export function setEditorSlot(
   editorSlot.addChild(editorContainer, EDITOR_SLOT_ENTRY);
 }
 
+export function invalidateThemedContent(
+  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'>,
+): void {
+  state.transcriptContainer.invalidate();
+  editorSlotComponent(state)?.invalidate();
+}
+
 /** What stands where the editor sits: the editor itself or a panel that replaced it. */
 export function editorSlotComponent(
   state: Pick<TUIState, 'editorContainer' | 'editorSlot'>,
