@@ -14,6 +14,38 @@ export function registerDoctorCommand(parent: Command, deps?: Partial<DoctorDeps
     });
 
   doctor
+    .command('path')
+    .description(t('cli.commandDescriptions.doctorPath'))
+    .argument('[shell-command]', t('cli.optionDescriptions.doctorPathShellCommand'))
+    .argument('[shell-backup]', t('cli.optionDescriptions.doctorPathShellBackup'))
+    .option('--fix', t('cli.optionDescriptions.doctorPathFix'))
+    .action(
+      async (
+        shellCommand: string | undefined,
+        shellBackup: string | undefined,
+        opts: { fix?: boolean },
+      ) => {
+        const stdout = deps?.stdout ?? process.stdout;
+        const stderr = deps?.stderr ?? process.stderr;
+        const exit = deps?.exit ?? ((code: number): never => process.exit(code));
+        try {
+          const { checkKimiPath } = await import('./doctor-path');
+          const message = await checkKimiPath(
+            process.argv[1],
+            process.env['PATH'] ?? '',
+            opts.fix === true,
+            shellCommand,
+            shellBackup,
+          );
+          stdout.write(message + '\n');
+        } catch (error) {
+          stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
+          exit(1);
+        }
+      },
+    );
+
+  doctor
     .command('config')
     .description(t('cli.commandDescriptions.doctorConfig'))
     .argument('[path]', t('cli.optionDescriptions.doctorConfigPath'))

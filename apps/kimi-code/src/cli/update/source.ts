@@ -5,6 +5,8 @@ import { getBunEmbeddedAssetSource } from '#/native/bun-assets';
 import { t } from '#/i18n';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
+import { npmPackageDir } from '../../../scripts/postinstall/reach.mjs';
+
 import { NPM_PACKAGE_NAME, type InstallSource } from './types';
 
 /** How the running binary was packaged. `sea` is kept for staged-update
@@ -98,8 +100,10 @@ function npmCommand(platform: NodeJS.Platform): string {
 // The install-source detection runs before the workspace trust gate, so the
 // npm binary must be resolved through PATH to an absolute path — a bare name
 // would let cmd.exe pick up an `npm.cmd` planted in the current directory.
-function npmGlobalPrefix(platform: NodeJS.Platform): Promise<string> {
-  const resolved = resolveCommandPath(npmCommand(platform));
+export function npmGlobalPrefix(
+  platform: NodeJS.Platform,
+  resolved = resolveCommandPath(npmCommand(platform)),
+): Promise<string> {
   if (resolved === undefined) {
     return Promise.reject(new Error(t('tui.statusMessages.updateSourceNpmNotFound')));
   }
@@ -147,19 +151,6 @@ function normalizeResolvedPath(filePath: string, platform: NodeJS.Platform): str
   return platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath;
 }
 
-function candidateGlobalPackageDirs(
-  globalPrefix: string,
-  platform: NodeJS.Platform,
-): readonly string[] {
-  if (platform === 'win32') {
-    return [join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME)];
-  }
-  return [
-    join(globalPrefix, 'lib', 'node_modules', NPM_PACKAGE_NAME),
-    join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME),
-  ];
-}
-
 export function classifyInstallSource(
   packageRoot: string,
   globalPrefix: string,
@@ -168,7 +159,9 @@ export function classifyInstallSource(
   const normalizedPackageRoot = normalizePathForComparison(packageRoot, platform);
   if (normalizedPackageRoot === null) return 'unsupported';
 
-  for (const candidate of candidateGlobalPackageDirs(globalPrefix, platform)) {
+  const candidates = [npmPackageDir(globalPrefix, NPM_PACKAGE_NAME, platform)];
+  if (platform !== 'win32') candidates.push(join(globalPrefix, 'node_modules', NPM_PACKAGE_NAME));
+  for (const candidate of candidates) {
     if (normalizePathForComparison(candidate, platform) === normalizedPackageRoot) {
       return 'npm-global';
     }

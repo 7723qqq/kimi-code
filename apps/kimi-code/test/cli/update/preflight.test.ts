@@ -24,6 +24,8 @@ const actualRollout = { ...(await import('#/cli/update/rollout')) };
 const actualChildProcess = { ...(await import('node:child_process')) };
 
 const mocks = {
+  checkNpmUpdateTarget: jest.fn(),
+  verifyNpmUpdate: jest.fn(),
   readUpdateCache: jest.fn(),
   readUpdateInstallState: jest.fn(),
   writeUpdateInstallState: jest.fn(),
@@ -44,6 +46,11 @@ const mocks = {
 
 void mock.module('#/utils/process/resolve-command', () => ({
   resolveCommandPath: mocks.resolveCommandPath,
+}));
+
+void mock.module('../../../src/cli/update/npm-install', () => ({
+  checkNpmUpdateTarget: mocks.checkNpmUpdateTarget,
+  verifyNpmUpdate: mocks.verifyNpmUpdate,
 }));
 
 void mock.module('../../../src/cli/update/cache', () => ({
@@ -299,6 +306,11 @@ function captureLogger(): {
   };
 }
 
+function npmArgs(version: string): string[] {
+  const args = ['install', '-g', `@moonshot-ai/kimi-code@${version}`];
+  return process.platform === 'win32' ? args : [...args, '--ignore-scripts'];
+}
+
 function mockSpawnExit(code: number, signal: NodeJS.Signals | null = null): void {
   mocks.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), { unref: jest.fn() });
@@ -337,6 +349,8 @@ describe('runUpdatePreflight', () => {
       release: jest.fn().mockResolvedValue(undefined),
     });
     mocks.resolveCommandPath.mockImplementation((cmd: string) => cmd);
+    mocks.checkNpmUpdateTarget.mockResolvedValue(undefined);
+    mocks.verifyNpmUpdate.mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -389,7 +403,7 @@ describe('runUpdatePreflight', () => {
     expect(refreshUpdateCache).toHaveBeenCalledTimes(1);
     expect(promptForInstallChoice).not.toHaveBeenCalled();
     expect(detectInstallSource).toHaveBeenCalledTimes(1);
-    expectNpmSpawn(['install', '-g', '@moonshot-ai/kimi-code@0.5.0'], {
+    expectNpmSpawn(npmArgs('0.5.0'), {
       detached: true,
       stdio: 'ignore',
     });
@@ -455,7 +469,7 @@ describe('runUpdatePreflight', () => {
         installSource: 'npm-global',
       }),
     );
-    expectNpmSpawn(['install', '-g', '@moonshot-ai/kimi-code@0.5.0'], { stdio: 'inherit' });
+    expectNpmSpawn(npmArgs('0.5.0'), { stdio: 'inherit' });
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.5.0');
   });
 
@@ -479,7 +493,7 @@ describe('runUpdatePreflight', () => {
         installCommand: 'npm install -g @moonshot-ai/kimi-code@0.6.0',
       }),
     );
-    expectNpmSpawn(['install', '-g', '@moonshot-ai/kimi-code@0.7.0'], { stdio: 'inherit' });
+    expectNpmSpawn(npmArgs('0.7.0'), { stdio: 'inherit' });
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.7.0');
   });
 
@@ -557,9 +571,90 @@ describe('runUpdatePreflight', () => {
         installCommand: 'npm install -g @moonshot-ai/kimi-code@0.6.0',
       }),
     );
-    expectNpmSpawn(['install', '-g', '@moonshot-ai/kimi-code@0.6.0'], { stdio: 'inherit' });
+    expectNpmSpawn(npmArgs('0.6.0'), { stdio: 'inherit' });
     releaseRefresh();
   });
+
+  it('stops a foreground update before npm can replace an unrelated command', async () => {
+    mocks.checkNpmUpdateTarget.mockRejectedValueOnce(new Error('conflict at /my/bin/kimi'));
+    mockSpawnExit(0);
+    let caught: unknown;
+    try {
+      await installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      message: 'Could not verify the npm command before updating.',
+      hint: 'conflict at /my/bin/kimi',
+    });
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.verifyNpmUpdate).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'stops a background update before npm can replace an unrelated command',
+    async () => {
+      mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+      mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+      mocks.detectInstallSource.mockResolvedValue('npm-global');
+      mocks.checkNpmUpdateTarget.mockRejectedValueOnce(new Error('conflicting command'));
+      mockSpawnExit(0);
+      const { options } = captureOutput();
+      expect(await runUpdatePreflight('0.4.0', options)).toBe('continue');
+      await flushBackgroundInstall();
+      expect(mocks.spawn).not.toHaveBeenCalled();
+      expect(writeUpdateInstallState).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          active: null,
+          lastSuccess: null,
+          lastFailure: expect.objectContaining({ version: '0.5.0' }),
+        }),
+      );
+    },
+  );
+
+  it('only reports a successful npm update after verifying the installed command', async () => {
+    mockSpawnExit(0);
+    await installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux');
+    expect(mocks.verifyNpmUpdate).toHaveBeenCalledWith('0.5.0');
+    mocks.verifyNpmUpdate.mockImplementationOnce(() => {
+      throw new Error('still shadowed');
+    });
+    let caught: unknown;
+    try {
+      await installUpdate('npm-global', upgradePlan('latest', '0.6.0'), 'darwin');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      message: 'npm finished but the new kimi command is not ready.',
+      hint: 'still shadowed',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'does not record a shadowed background install as ready',
+    async () => {
+      mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+      mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+      mocks.detectInstallSource.mockResolvedValue('npm-global');
+      mocks.verifyNpmUpdate.mockImplementationOnce(() => {
+        throw new Error('still shadowed');
+      });
+      mockSpawnExit(0);
+      const { options } = captureOutput();
+      expect(await runUpdatePreflight('0.4.0', options)).toBe('continue');
+      await flushBackgroundInstall();
+      expect(mocks.verifyNpmUpdate).toHaveBeenCalledWith('0.5.0');
+      expect(writeUpdateInstallState).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          lastSuccess: null,
+          lastFailure: expect.objectContaining({ version: '0.5.0' }),
+        }),
+      );
+    },
+  );
 
   it('yarn-global: spawns yarn global add', async () => {
     disableAutoInstall();
@@ -728,7 +823,7 @@ describe('runUpdatePreflight', () => {
     expect(mocks.resolveCommandPath).toHaveBeenCalledWith(resolvedName);
     expect(mocks.spawn).toHaveBeenCalledWith(
       spawnCmd,
-      ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+      npmArgs('0.5.0'),
       { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
     );
   });
@@ -785,7 +880,7 @@ describe('runUpdatePreflight', () => {
 
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
     expect(promptForInstallChoice).not.toHaveBeenCalled();
-    expectNpmSpawn(['install', '-g', '@moonshot-ai/kimi-code@0.5.0'], {
+    expectNpmSpawn(npmArgs('0.5.0'), {
       detached: true,
       stdio: 'ignore',
     });
@@ -967,7 +1062,7 @@ describe('runUpdatePreflight', () => {
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
 
     expect(promptForInstallChoice).not.toHaveBeenCalled();
-    expectNpmSpawn(['install', '-g', '@moonshot-ai/kimi-code@0.5.0'], {
+    expectNpmSpawn(npmArgs('0.5.0'), {
       detached: true,
       stdio: 'ignore',
     });
@@ -1510,7 +1605,7 @@ describe('runUpdatePreflight', () => {
 
       expectPackageManagerSpawn(
         'npm',
-        ['install', '-g', `@moonshot-ai/kimi-code@${NEXT_DEV}`],
+        npmArgs(NEXT_DEV),
         {
           detached: true,
           stdio: 'ignore',
@@ -1748,7 +1843,7 @@ describe('runForcedUpgradePreflight', () => {
         canInstall: true,
       }),
     );
-    expectNpmSpawn(['install', '-g', `@moonshot-ai/kimi-code@${target}`], { stdio: 'inherit' });
+    expectNpmSpawn(npmArgs(target), { stdio: 'inherit' });
   });
 
   it('ignores the global minimum on stable when no channel minimum is configured', async () => {
@@ -1816,6 +1911,8 @@ describe('runUpdatePreflight stable channel', () => {
       release: jest.fn().mockResolvedValue(undefined),
     });
     mocks.resolveCommandPath.mockImplementation((cmd: string) => cmd);
+    mocks.checkNpmUpdateTarget.mockResolvedValue(undefined);
+    mocks.verifyNpmUpdate.mockImplementation(() => {});
   });
 
   afterEach(() => {

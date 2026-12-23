@@ -25,6 +25,7 @@ import {
   readUpdateInstallState,
   writeUpdateInstallState,
 } from './install-state';
+import { checkNpmUpdateTarget, verifyNpmUpdate } from './npm-install';
 import {
   CHANGELOG_URL,
   promptForInstallChoice,
@@ -153,11 +154,11 @@ export function spawnForSource(
   platform: NodeJS.Platform,
 ): SpawnCommand {
   switch (source) {
-    case 'npm-global':
-      return {
-        cmd: withCmdSuffix('npm', platform),
-        args: ['install', '-g', `${NPM_PACKAGE_NAME}@${version}`],
-      };
+    case 'npm-global': {
+      const args = ['install', '-g', `${NPM_PACKAGE_NAME}@${version}`];
+      if (platform !== 'win32') args.push('--ignore-scripts');
+      return { cmd: withCmdSuffix('npm', platform), args };
+    }
     case 'yarn-global':
       return {
         cmd: withCmdSuffix('yarn', platform),
@@ -658,6 +659,20 @@ async function promptInstall(
   return promptForInstallChoice(options);
 }
 
+export class NpmActivationError extends Error {
+  constructor(
+    readonly hint: string,
+    message = 'npm finished but the new kimi command is not ready.',
+  ) {
+    super(message);
+  }
+}
+
+export function installFailureMessage(version: string, error: unknown): string {
+  if (error instanceof NpmActivationError) return `${error.message}\n${error.hint}`;
+  return `failed to install ${NPM_PACKAGE_NAME}@${version}: ${formatErrorMessage(error)}`;
+}
+
 export async function installUpdate(
   source: InstallSource,
   plan: ActionableUpdatePlan,
@@ -671,6 +686,16 @@ export async function installUpdate(
     throw new Error(
       `${spawnForSource(source, plan.target.version, platform).cmd} was not found in PATH; cannot install the update`,
     );
+  }
+  if (source === 'npm-global' && platform !== 'win32') {
+    try {
+      await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+    } catch (error) {
+      throw new NpmActivationError(
+        formatErrorMessage(error),
+        'Could not verify the npm command before updating.',
+      );
+    }
   }
   await new Promise<void>((resolve, reject) => {
     // Windows package managers (npm/yarn) are .cmd shims. Since the
@@ -692,6 +717,13 @@ export async function installUpdate(
       reject(new Error(t('tui.statusMessages.updateInstallExited', { detail })));
     });
   });
+  if (source === 'npm-global' && platform !== 'win32') {
+    try {
+      verifyNpmUpdate(plan.target.version);
+    } catch (error) {
+      throw new NpmActivationError(formatErrorMessage(error));
+    }
+  }
 }
 
 async function startBackgroundInstall(
@@ -803,6 +835,17 @@ async function startBackgroundInstall(
       finish(false);
       return;
     }
+    if (source === 'npm-global' && platform !== 'win32') {
+      try {
+        await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+      } catch (error) {
+        logUpdateWarn(deps.logger, 'could not verify the npm command before updating', {
+          error: formatErrorMessage(error),
+        });
+        finish(false);
+        return;
+      }
+    }
     const child = deps.spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
       detached: true,
       stdio: 'ignore',
@@ -816,7 +859,19 @@ async function startBackgroundInstall(
       finish(false);
     });
     child.once('exit', (code) => {
-      finish(code === 0);
+      if (settled || code !== 0) {
+        finish(false);
+        return;
+      }
+      try {
+        if (source === 'npm-global' && platform !== 'win32') verifyNpmUpdate(target.version);
+        finish(true);
+      } catch (error) {
+        logUpdateWarn(deps.logger, 'could not verify the npm update', {
+          error: formatErrorMessage(error),
+        });
+        finish(false);
+      }
     });
     child.unref();
   } finally {
@@ -1049,13 +1104,7 @@ export async function runUpdatePreflight(
       stdout.write(renderInstallSuccessMessage(installPlan));
       return 'exit';
     } catch (error) {
-      stderr.write(
-        t('tui.statusMessages.updateInstallFailedWarning', {
-          package: NPM_PACKAGE_NAME,
-          version: installPlan.target.version,
-          error: formatErrorMessage(error),
-        }) + '\n',
-      );
+      stderr.write(`warning: ${installFailureMessage(installPlan.target.version, error)}\n`);
       return 'continue';
     }
   } catch {

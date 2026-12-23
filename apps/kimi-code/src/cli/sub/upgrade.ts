@@ -4,6 +4,7 @@ import { track as trackTelemetry, type TelemetryProperties } from '@moonshot-ai/
 import {
   canAutoInstall,
   installCommandFor,
+  installFailureMessage,
   installUpdate as installUpdateForeground,
   renderInstallSuccessMessage,
   renderManualUpdateMessage,
@@ -17,7 +18,6 @@ import { refreshUpdateCache } from '#/cli/update/refresh';
 import { decideUpdate, formatUpdateChannelWarning, resolveUpdateChannel } from '#/cli/update/select';
 import { detectInstallSource } from '#/cli/update/source';
 import {
-  NPM_PACKAGE_NAME,
   type ActionableUpdatePlan,
   type InstallIntent,
   type InstallSource,
@@ -162,13 +162,7 @@ export async function handleUpgrade(
       reason: formatErrorMessage(error),
     });
     logUpgradeWarn(deps.logger, 'manual upgrade install failed', { ...logBase, error });
-    deps.stderr.write(
-      t('tui.statusMessages.updateInstallFailedWarning', {
-        package: NPM_PACKAGE_NAME,
-        version: target.version,
-        error: formatErrorMessage(error),
-      }) + '\n',
-    );
+    deps.stderr.write(`warning: ${installFailureMessage(target.version, error)}\n`);
     return 1;
   }
 }
