@@ -115,6 +115,8 @@ import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
+import { useSessionCleanup } from '../composables/useSessionCleanup';
+import { useSessionWorkReconcile } from '../composables/useSessionWorkReconcile';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionActivity } from '../composables/useSessionActivity';
@@ -183,7 +185,6 @@ import {
   connectionStore,
   getEventConn,
   setEventConn,
-  type SessionWorkBaselineRun,
 } from '../stores/connection';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { filesStore } from '../stores/files';
@@ -717,7 +718,6 @@ function setOnboarded(done: boolean): void {
 const {
   mainConversations,
   auxiliaryConversations,
-  mainConversationProjector,
   failConversations,
   hasPendingLocalWork,
 } = useConversations();
@@ -769,11 +769,11 @@ const {
   isUserWatching,
   markInteractionNotified,
   clearInteractionNotified,
-  forgetInteractionNotifications,
   onQuestionRequested,
   onApprovalRequested,
 } = useInteractionNotifications();
 
+const { forgetSession } = useSessionCleanup();
 
 const {
   promptPrediction,
@@ -798,7 +798,6 @@ const {
   mainConversationHooks,
   auxiliaryConversationHooks,
   observeMainCompaction,
-  forgetMainTurnState,
 } = useMainTurnLifecycle();
 
 setConversationHooks({
@@ -912,109 +911,7 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   }
 }
 
-function applySessionWorkBaseline(sessions: AppSession[], run: SessionWorkBaselineRun): void {
-  const baselineById = new Map(sessions.map((session) => [session.id, session] as const));
-  let sessionsChanged = false;
-  const authoritativePendingBySession = new Map<string, 'none' | 'approval' | 'question'>();
-  const nextSessions = rawState.sessions.map((session) => {
-    const baseline = baselineById.get(session.id);
-    if (baseline === undefined) return session;
-    const workChanged = run.workEventSessions.has(session.id);
-    const pendingSource = run.pendingEventSourceBySession.get(session.id);
-    const busy = workChanged ? session.busy || session.mainTurnActive === true : baseline.busy;
-    const mainTurnActive = workChanged
-      ? session.mainTurnActive
-      : (baseline.mainTurnActive ?? (busy ? session.mainTurnActive : false));
-    const pendingInteraction =
-      pendingSource === 'work'
-        ? session.pendingInteraction
-        : pendingSource === 'interaction'
-          ? (rawState.approvalsBySession[session.id]?.length ?? 0) > 0
-            ? 'approval'
-            : (rawState.questionsBySession[session.id]?.length ?? 0) > 0
-              ? 'question'
-              : 'none'
-          : (baseline.pendingInteraction ?? (busy ? session.pendingInteraction : 'none'));
-    if (
-      (pendingSource === 'work' ||
-        (pendingSource === undefined &&
-          (baseline.pendingInteraction !== undefined || !baseline.busy))) &&
-      pendingInteraction !== undefined
-    ) {
-      authoritativePendingBySession.set(session.id, pendingInteraction);
-    }
-    const lastTurnReason = workChanged ? session.lastTurnReason : baseline.lastTurnReason;
-    const title = run.titleEventSessions.has(session.id) ? session.title : baseline.title;
-    const cwd = workChanged ? session.cwd : baseline.cwd;
-    const worktree =
-      workChanged || JSON.stringify(session.worktree) === JSON.stringify(baseline.worktree)
-        ? session.worktree
-        : baseline.worktree;
-    const externalOwner = workChanged ? session.externalOwner : baseline.externalOwner;
-    if (
-      session.busy === busy &&
-      session.mainTurnActive === mainTurnActive &&
-      session.pendingInteraction === pendingInteraction &&
-      session.lastTurnReason === lastTurnReason &&
-      session.title === title &&
-      session.cwd === cwd &&
-      session.worktree === worktree &&
-      session.externalOwner?.pid === externalOwner?.pid &&
-      session.externalOwner?.clientIdentity === externalOwner?.clientIdentity &&
-      session.externalOwner?.clientDisplayName === externalOwner?.clientDisplayName
-    ) {
-      return session;
-    }
-    sessionsChanged = true;
-    return {
-      ...session,
-      busy,
-      mainTurnActive,
-      pendingInteraction,
-      lastTurnReason,
-      title,
-      cwd,
-      worktree,
-      externalOwner,
-    };
-  });
-  if (sessionsChanged) setSessions(nextSessions);
-  for (const [sessionId, pendingInteraction] of authoritativePendingBySession) {
-    if (pendingInteraction === 'none') {
-      approvalsStore().clearSessionApprovals(sessionId);
-      approvalsStore().clearSessionQuestions(sessionId);
-    } else if (pendingInteraction === 'question') {
-      approvalsStore().clearSessionApprovals(sessionId);
-    }
-  }
-}
-
-async function reconcileSessionWorkAfterReconnect(): Promise<void> {
-  const run: SessionWorkBaselineRun = {
-    workEventSessions: new Set(),
-    titleEventSessions: new Set(),
-    pendingEventSourceBySession: new Map(),
-  };
-  connectionStore().beginSessionWorkBaseline(run);
-
-  try {
-    const result = await sessionListStore().listAllSessionsGlobal();
-    if (!connectionStore().isSessionWorkBaselineCurrent(run) || !connectionStore().connected)
-      return;
-    applySessionWorkBaseline(result.sessions, run);
-    connectionStore().clearSessionWorkBaseline();
-    connectionStore().resetSessionWorkBaselineBackoff();
-  } catch (error) {
-    if (!connectionStore().isSessionWorkBaselineCurrent(run) || !connectionStore().connected)
-      return;
-    connectionStore().clearSessionWorkBaseline();
-    connectionStore().scheduleSessionWorkBaselineRetry(error, retrySessionWorkBaseline);
-  }
-}
-
-function retrySessionWorkBaseline(): void {
-  void reconcileSessionWorkAfterReconnect();
-}
+const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
 
 const { refreshSkillsForRoots, hasFailedSkillsRefresh, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
 const {
