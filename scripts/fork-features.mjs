@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DEFAULT_CATALOG_PATH = join(ROOT, 'fork-features', 'catalog.json');
@@ -79,6 +79,8 @@ function writeJson(filePath, value) {
   writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
+const BOOLEAN_FLAGS = new Set(['json', 'run-tests', 'update-verified', 'strict']);
+
 function parseFlagArgs(argv) {
   const positional = [];
   const flags = new Map();
@@ -98,6 +100,10 @@ function parseFlagArgs(argv) {
       continue;
     }
     const key = token.slice(2);
+    if (BOOLEAN_FLAGS.has(key)) {
+      flags.set(key, ['true']);
+      continue;
+    }
     const next = argv[i + 1];
     if (next !== undefined && !next.startsWith('--')) {
       const existing = flags.get(key) ?? [];
@@ -109,6 +115,16 @@ function parseFlagArgs(argv) {
     flags.set(key, ['true']);
   }
   return { positional, flags };
+}
+
+function resolveInsideRoot(rootDir, relPath) {
+  const rootAbs = resolve(rootDir);
+  const targetAbs = resolve(rootAbs, relPath);
+  const rel = relative(rootAbs, targetAbs);
+  if (rel.startsWith('..') || resolve(rel) === rel) {
+    return { ok: false, error: `path escapes repository root: ${relPath}` };
+  }
+  return { ok: true, path: targetAbs };
 }
 
 function getFlag(flags, key) {
@@ -168,9 +184,16 @@ export function validateEntry(entry, indexLabel) {
     }
   }
   for (const arrField of ['entryPoints', 'tests', 'conflictSurface', 'tags']) {
-    if (entry[arrField] !== undefined && !Array.isArray(entry[arrField])) {
-      errors.push(`${label}: "${arrField}" must be an array when provided`);
+    if (entry[arrField] !== undefined) {
+      if (!Array.isArray(entry[arrField])) {
+        errors.push(`${label}: "${arrField}" must be an array when provided`);
+      } else if (!entry[arrField].every((item) => typeof item === 'string')) {
+        errors.push(`${label}: "${arrField}" must contain only strings`);
+      }
     }
+  }
+  if (Array.isArray(entry.paths) && !entry.paths.every((item) => typeof item === 'string')) {
+    errors.push(`${label}: "paths" must contain only strings`);
   }
   if (entry.flag !== undefined && entry.flag !== null) {
     if (typeof entry.flag !== 'object' || typeof entry.flag.id !== 'string') {
@@ -202,8 +225,10 @@ export function validateCatalog(catalog, rootDir) {
       seenIds.add(entry.id);
     }
     if (rootDir && entry && typeof entry.guide === 'string') {
-      const guideAbs = join(rootDir, 'fork-features', entry.guide);
-      if (!existsSync(guideAbs)) {
+      const checkedGuide = resolveInsideRoot(join(rootDir, 'fork-features'), entry.guide);
+      if (!checkedGuide.ok) {
+        errors.push(`${entry.id}: ${checkedGuide.error}`);
+      } else if (!existsSync(checkedGuide.path)) {
         errors.push(`${entry.id}: guide file not found: fork-features/${entry.guide}`);
       }
     }
@@ -269,7 +294,11 @@ export function evaluateProbe(raw, rootDir) {
   if (!parsed.ok) {
     return { probe: raw, ok: false, reason: parsed.error };
   }
-  const target = join(rootDir, parsed.path);
+  const checked = resolveInsideRoot(rootDir, parsed.path);
+  if (!checked.ok) {
+    return { probe: raw, ok: false, reason: checked.error };
+  }
+  const target = checked.path;
   if (parsed.kind === 'file') {
     return existsSync(target)
       ? { probe: raw, ok: true }
@@ -290,6 +319,9 @@ export function evaluateProbe(raw, rootDir) {
   }
   if (!existsSync(target)) {
     return { probe: raw, ok: false, reason: `missing file: ${parsed.path}` };
+  }
+  if (!statSync(target).isFile()) {
+    return { probe: raw, ok: false, reason: `not a file: ${parsed.path}` };
   }
   const content = readFileSync(target, 'utf8');
   if (parsed.kind === 'contains') {
@@ -481,11 +513,17 @@ function runTestCommand(command, rootDir) {
     encoding: 'utf8',
     timeout: 180_000,
   });
+  const detail = [
+    result.error ? `error: ${result.error.message}` : '',
+    (result.stderr || result.stdout || '').trim().slice(-400),
+  ]
+    .filter(Boolean)
+    .join('\n');
   return {
     command,
-    ok: result.status === 0,
+    ok: result.status === 0 && !result.error,
     status: result.status,
-    stderr: (result.stderr || '').slice(-400),
+    stderr: detail,
   };
 }
 
@@ -762,17 +800,25 @@ function cmdUpdate(positional, flags) {
     const val = getFlag(flags, field);
     if (val !== undefined) current[field] = val;
   }
+  let verificationInputsChanged = false;
   for (const probe of getFlags(flags, 'add-probe')) {
     current.probes = [...new Set([...(current.probes ?? []), probe])];
+    verificationInputsChanged = true;
   }
   for (const probe of getFlags(flags, 'remove-probe')) {
     current.probes = (current.probes ?? []).filter((p) => p !== probe);
+    verificationInputsChanged = true;
   }
   for (const p of getFlags(flags, 'add-path')) {
     current.paths = [...new Set([...(current.paths ?? []), p])];
+    verificationInputsChanged = true;
   }
   for (const t of getFlags(flags, 'add-test')) {
     current.tests = [...new Set([...(current.tests ?? []), t])];
+  }
+  if (verificationInputsChanged) {
+    delete current.lastVerified;
+    delete current.lastVerifiedCommit;
   }
 
   const errors = validateEntry(current, idx);
@@ -844,11 +890,7 @@ function isCoveredByCatalog(candidatePath, catalog) {
   for (const feat of catalog.features ?? []) {
     for (const rawPath of feat.paths ?? []) {
       const normPath = normalizeRepoPath(rawPath);
-      if (
-        normCandidate === normPath ||
-        normCandidate.startsWith(`${normPath}/`) ||
-        normPath.startsWith(`${normCandidate}/`)
-      ) {
+      if (normCandidate === normPath || normCandidate.startsWith(`${normPath}/`)) {
         return { covered: true, by: feat.id };
       }
     }
@@ -857,9 +899,11 @@ function isCoveredByCatalog(candidatePath, catalog) {
 }
 
 function isSlashCommandCovered(commandName, catalog) {
+  const escaped = commandName.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const epPattern = new RegExp(`(?:^|[:\\s])/${escaped}(?:$|\\s|\\()`);
   for (const feat of catalog.features ?? []) {
     for (const ep of feat.entryPoints ?? []) {
-      if (ep.includes(`/${commandName}`)) return { covered: true, by: feat.id };
+      if (epPattern.test(ep)) return { covered: true, by: feat.id };
     }
     for (const probe of feat.probes ?? []) {
       if (probe.includes(`name: '${commandName}'`)) return { covered: true, by: feat.id };
@@ -897,29 +941,33 @@ function extractSlashCommandNames(source) {
   return [...names].sort((a, b) => String(a).localeCompare(String(b)));
 }
 
-function collectLocalFlagIds(rootDir) {
+function collectFlagIdsFromGit(rootDir, ref) {
   const flagIds = [];
-  const srcRoot = join(rootDir, 'packages', 'agent-core-v2', 'src');
-  if (!existsSync(srcRoot)) return flagIds;
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-        continue;
-      }
-      if (!entry.name.endsWith('.ts')) continue;
-      const text = readFileSync(full, 'utf8');
-      if (!text.includes('registerFlagDefinition(')) continue;
-      const rel = normalizeRepoPath(full.slice(rootDir.length + 1));
-      const direct = [...text.matchAll(/id:\s*'([a-z0-9_]+)'/g)].map((m) => m[1]);
-      const constIds = [...text.matchAll(/FLAG_ID\s*=\s*'([a-z0-9_]+)'/g)].map((m) => m[1]);
-      for (const id of new Set([...constIds, ...direct])) {
-        flagIds.push({ id, path: rel });
-      }
+  const listResult = spawnSync(
+    'git',
+    ['ls-tree', '-r', '--name-only', ref, 'packages/agent-core-v2/src'],
+    { cwd: rootDir, encoding: 'utf8' },
+  );
+  if (listResult.status !== 0) return flagIds;
+  const tsFiles = listResult.stdout
+    .split(/\r?\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.endsWith('.ts'));
+  for (const rel of tsFiles) {
+    if (!/flag\.ts$/i.test(rel) && !rel.endsWith('promptPrediction.ts')) continue;
+    const showResult = spawnSync('git', ['show', `${ref}:${rel}`], {
+      cwd: rootDir,
+      encoding: 'utf8',
+    });
+    if (showResult.status !== 0) continue;
+    const text = showResult.stdout;
+    if (!text.includes('registerFlagDefinition(')) continue;
+    const constIds = [...text.matchAll(/FLAG_ID\s*=\s*['"]([a-z0-9_]+)['"]/g)].map((m) => m[1]);
+    const directIds = [...text.matchAll(/\bid:\s*['"]([a-z0-9_]+)['"]/g)].map((m) => m[1]);
+    for (const id of new Set([...constIds, ...directIds])) {
+      flagIds.push({ id, path: normalizeRepoPath(rel) });
     }
-  };
-  walk(srcRoot);
+  }
   return flagIds;
 }
 
@@ -978,17 +1026,9 @@ export function findUncatalogedItems(catalog, rootDir, upstreamRef = 'upstream/m
     }
   }
 
-  const upFlagFiles = spawnSync('git', ['ls-tree', '-r', '--name-only', upstreamRef, 'packages/agent-core-v2/src'], {
-    cwd: rootDir,
-    encoding: 'utf8',
-  });
-  const upFlagFileSet = new Set(
-    upFlagFiles.status === 0
-      ? upFlagFiles.stdout.split(/\r?\n/).filter((p) => /flag\.ts$/i.test(p))
-      : [],
-  );
-  for (const { id, path } of collectLocalFlagIds(rootDir)) {
-    if (upFlagFileSet.has(path)) continue;
+  const upFlagIds = new Set(collectFlagIdsFromGit(rootDir, upstreamRef).map((item) => item.id));
+  for (const { id, path } of collectFlagIdsFromGit(rootDir, 'HEAD')) {
+    if (upFlagIds.has(id)) continue;
     if (isCoveredByCatalog(path, catalog).covered) continue;
     if (!isFlagCovered(id, catalog).covered) {
       uncataloged.push({ surface: 'experimental-flags', id, path });
@@ -996,6 +1036,33 @@ export function findUncatalogedItems(catalog, rootDir, upstreamRef = 'upstream/m
   }
 
   return { ok: true, upstreamRef, uncataloged };
+}
+
+const BUN_TEST_VALUE_FLAGS = new Set([
+  '-t',
+  '--test-name-pattern',
+  '--timeout',
+  '--cwd',
+  '--path-ignore-patterns',
+  '--rerun-each',
+  '--seed',
+  '--shard',
+]);
+
+function tokenizeShellArgs(input) {
+  const matches = input.match(/(?:[^\s"']|"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*')+/g);
+  return matches ?? [];
+}
+
+function stripOuterQuotes(token) {
+  if (token.length >= 2) {
+    const first = token[0];
+    const last = token[token.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return token.slice(1, -1);
+    }
+  }
+  return token;
 }
 
 export function extractTestPathsFromCommand(command) {
@@ -1006,10 +1073,17 @@ export function extractTestPathsFromCommand(command) {
 
   const bunTestMatch = /^bun\s+test\b(.*)$/.exec(rest);
   if (bunTestMatch) {
-    const tokens = bunTestMatch[1].trim().split(/\s+/).filter(Boolean);
-    for (const token of tokens) {
-      if (token.startsWith('-')) continue;
-      results.push(cwd === '.' ? token : join(cwd, token).replaceAll('\\', '/'));
+    const tokens = tokenizeShellArgs(bunTestMatch[1].trim());
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token.startsWith('-')) {
+        if (!token.includes('=') && BUN_TEST_VALUE_FLAGS.has(token)) {
+          i += 1;
+        }
+        continue;
+      }
+      const unquoted = stripOuterQuotes(token);
+      results.push(cwd === '.' ? unquoted : join(cwd, unquoted).replaceAll('\\', '/'));
     }
     return results;
   }
@@ -1074,8 +1148,9 @@ function cmdCheckTests(flags) {
       const paths = extractTestPathsFromCommand(cmd);
       for (const relPath of paths) {
         checked += 1;
-        if (!existsSync(join(rootDir, relPath))) {
-          missing.push({ id: feat.id, command: cmd, missing: relPath });
+        const checkedPath = resolveInsideRoot(rootDir, relPath);
+        if (!checkedPath.ok || !existsSync(checkedPath.path)) {
+          missing.push({ id: feat.id, command: cmd, missing: checkedPath.ok ? relPath : checkedPath.error });
         }
       }
     }

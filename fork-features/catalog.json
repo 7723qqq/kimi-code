@@ -761,7 +761,7 @@
         "service:IAgentCheckpointService"
       ],
       "paths": [
-        "packages/agent-core-v2/src/agent/checkpoint/checkpointService.ts"
+        "packages/agent-core-v2/src/agent/checkpoint/"
       ],
       "probes": [
         "file:packages/agent-core-v2/src/agent/checkpoint/checkpointService.ts",
@@ -943,7 +943,7 @@
         "service:guardianService"
       ],
       "paths": [
-        "packages/agent-core-v2/src/agent/guardian/guardianService.ts"
+        "packages/agent-core-v2/src/agent/guardian/"
       ],
       "probes": [
         "file:packages/agent-core-v2/src/agent/guardian/guardianService.ts",
@@ -2194,7 +2194,7 @@
         "sdk-contract"
       ],
       "lastVerified": "2026-12-24",
-      "lastVerifiedCommit": "baf2a5725b",
+      "lastVerifiedCommit": "065ade2851",
       "flag": {
         "id": "wait_for",
         "env": "KIMI_CODE_EXPERIMENTAL_WAIT_FOR",
@@ -2320,8 +2320,8 @@
         "deviation"
       ],
       "lastVerified": "2026-12-24",
-      "lastVerifiedCommit": "baf2a5725b",
-      "notes": "已修复 42bfa86b46 覆盖掉 projectDirsService.ts 中 appendAdditionalDir 双写调用的回归。"
+      "lastVerifiedCommit": "065ade2851",
+      "notes": "1b77c7d17b 在迁移 projects.json 时将 add-dir 改为仅写 registry；现已恢复先写 registry、再镜像写入 target.root/.kimi-code/local.toml 的双写契约（保留 pinned view 目标目录正确性与 Windows 大小写去重）。"
     },
     {
       "id": "anti-shell-and-no-comments",

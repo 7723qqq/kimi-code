@@ -187,4 +187,67 @@ describe('fork-features catalog lifecycle', () => {
     writeFileSync(catalogPath, JSON.stringify(badCatalog), 'utf8');
     expect(main(['check-tests', '--root', root, '--catalog', catalogPath])).toBe(1);
   });
+
+  it('rejects path traversal, directory reads in content probes, and skips value-taking bun test flags', () => {
+    const root = makeTempWorkspace();
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(join(root, 'src', 'a.ts'), 'export const X = 1;\n', 'utf8');
+
+    expect(evaluateProbe('contains:../secret.txt::root', root).ok).toBe(false);
+    expect(evaluateProbe('file:../secret.txt', root).ok).toBe(false);
+    const dirProbe = evaluateProbe('contains:src::X', root);
+    expect(dirProbe.ok).toBe(false);
+    expect(dirProbe.reason).toContain('not a file');
+
+    expect(
+      extractTestPathsFromCommand(
+        'cd packages/core && bun test --isolate -t "my test" --timeout 5000 test/a.test.ts',
+      ),
+    ).toEqual(['packages/core/test/a.test.ts']);
+
+    const catalogPath = join(root, 'catalog.json');
+    writeFileSync(
+      catalogPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        features: [
+          {
+            id: 'alpha',
+            name: 'Alpha',
+            category: 'tools-and-runtime',
+            risk: 'low',
+            status: 'active',
+            summary: 'alpha',
+            guide: 'guides/tools-and-runtime.md',
+            paths: ['src/a.ts'],
+            probes: ['file:src/a.ts'],
+          },
+        ],
+      }),
+      'utf8',
+    );
+    expect(main(['show', '--json', '--catalog', catalogPath, 'alpha'])).toBe(0);
+    expect(
+      validateCatalog(
+        {
+          schemaVersion: 1,
+          features: [
+            {
+              id: 'bad-tags',
+              name: 'Bad',
+              category: 'tools-and-runtime',
+              risk: 'low',
+              status: 'active',
+              summary: 'bad',
+              guide: 'guides/tools-and-runtime.md',
+              paths: ['src/a.ts'],
+              probes: ['file:src/a.ts'],
+              tags: [123 as unknown as string],
+            },
+          ],
+        },
+        undefined,
+      ).length,
+    ).toBeGreaterThan(0);
+  });
 });

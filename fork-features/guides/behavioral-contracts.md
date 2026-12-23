@@ -38,7 +38,7 @@
 ## 5. 安全与跨平台兼容有意偏离（`security-and-compat-deviations`）
 
 - **`isSensitivePath` 大小写折叠**：`packages/agent-core-v2/src/features/feedback/codebase/filter.ts` 对路径段与文件名做小写折叠后匹配敏感名单（拦截 `.SSH/`、`ID_RSA`、`SECRET.PEM` 等 Windows/大小写变体），比上游更保守。
-- **`add-dir` 双写**：`projectDirsService.ts` 在 `persist: true` 时调用 `projectLocalConfigService.ts` 的 `appendAdditionalDir` 镜像写入 `local.toml`，同时更新 workspace registry，保证文档契约与外部工具可见性（已修复 `42bfa86b46` 丢失 `appendAdditionalDir` 调用的回归）。
+- **`add-dir` 双写**：`projectDirsService.ts` 在 `persist: true` 时先更新 workspace registry，再调用 `projectLocalConfigService.ts` 的 `appendAdditionalDir(target.root, dir)` 镜像写入 `local.toml`，保证文档契约与外部工具可见性（`1b77c7d17b` 在迁移 `projects.json` 时改为只写 registry，现已恢复双写并保留 pinned view 与 worktree 隔离）。
 - **ACP 终端截断提示**：`packages/acp-server/src/acp-terminal/acpTerminalRunner.ts` 的 `TRUNCATION_NOTICE` 通知客户端 4 MiB 缓冲头部已丢失。
 - **Windows SSH 查找**：`apps/desktop/src/main/terminal/manager.ts` 的 `resolveSshExecutable` 依次查 `PATH`、`System32\OpenSSH`、Git。
 - **本地 Embedding 服务脚本**：`scripts/local-embedding-server.py`。
