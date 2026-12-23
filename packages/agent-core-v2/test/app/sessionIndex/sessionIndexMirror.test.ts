@@ -65,6 +65,14 @@ function summary(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+function expectOnlySqliteTimings(records: readonly TelemetryRecord[]): void {
+  for (const { event, properties } of records) {
+    expect(event).toBe('session_index_sqlite_slow');
+    expect(properties?.['operation']).toEqual(expect.any(String));
+    expect(properties?.['duration_ms']).toBeGreaterThanOrEqual(200);
+  }
+}
+
 describe('SessionIndexMirror', () => {
   let homeDir: string;
   let disposeHost: (() => void) | undefined;
@@ -271,6 +279,30 @@ describe('SessionIndexMirror', () => {
     }
   });
 
+  it('keeps slow SQLite open telemetry distinct from giving up before a generation exists', async () => {
+    const records: TelemetryRecord[] = [];
+    build(true, recordingTelemetry(records));
+    let tick = 0;
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => {
+      tick += 354;
+      return tick;
+    });
+    try {
+      expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+
+    expect(records).toContainEqual(expect.objectContaining({
+      event: 'session_index_sqlite_slow',
+      properties: expect.objectContaining({ operation: 'open.pragmas' }),
+    }));
+    mirror.record(summary('a'));
+    await mirror.drain();
+    expect(mirror.pending().map((item) => item.id)).toEqual(['a']);
+    expectOnlySqliteTimings(records);
+  });
+
   it('waits for a published generation without polling or counting toward giving up', async () => {
     fakeFlushTimers();
     const records: TelemetryRecord[] = [];
@@ -292,7 +324,7 @@ describe('SessionIndexMirror', () => {
       await advanceFakeTimers(2_000);
     }
     expect(manifestReads).toBe(ids.length);
-    expect(records).toEqual([]);
+    expectOnlySqliteTimings(records);
 
     await publishGeneration();
     mirror.generationPublished();
@@ -473,7 +505,7 @@ describe('SessionIndexMirror', () => {
 
     mirror.record(summary('a'));
     for (let i = 0; i < 5; i++) await mirror.drain();
-    expect(records).toEqual([]);
+    expectOnlySqliteTimings(records);
 
     await publishGeneration();
     queryStore.batch = async () => {
