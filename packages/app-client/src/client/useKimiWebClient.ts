@@ -110,13 +110,13 @@ import {
 import { useModelSwitching } from '../composables/useModelSwitching';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { usePromptPrediction } from '../composables/usePromptPrediction';
-import { useInteractionNotifications } from '../composables/useInteractionNotifications';
 import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
 import { useSessionCleanup } from '../composables/useSessionCleanup';
 import { useSessionWorkReconcile } from '../composables/useSessionWorkReconcile';
+import { useKimiConnection } from '../composables/useKimiConnection';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionActivity } from '../composables/useSessionActivity';
@@ -258,8 +258,6 @@ import type {
   AppTask,
   AppWarning,
   ApprovalDecision,
-  KimiEventHandlers,
-  KimiEventMeta,
   ManagedUserInfo,
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
@@ -718,7 +716,6 @@ function setOnboarded(done: boolean): void {
 const {
   mainConversations,
   auxiliaryConversations,
-  failConversations,
   hasPendingLocalWork,
 } = useConversations();
 const {
@@ -787,389 +784,27 @@ const {
 
 observePromptPrediction();
 
-function conversationConnection(): ReturnType<typeof getEventConn> {
-  connectEventsIfNeeded();
-  return getEventConn();
-}
-
-const { showDebugContext } = useDebugContextOverlay();
+const { mainConversationHooks, auxiliaryConversationHooks } = useMainTurnLifecycle();
 
 const {
-  mainConversationHooks,
-  auxiliaryConversationHooks,
-  observeMainCompaction,
-} = useMainTurnLifecycle();
+  connectEventsIfNeeded,
+  conversationConnection,
+  watchTaskOutput,
+  unwatchTaskOutput,
+  taskOutputOf,
+} = useKimiConnection();
+
+export { connectEventsIfNeeded };
 
 setConversationHooks({
   connection: conversationConnection,
   auxiliary: auxiliaryConversationHooks,
   main: mainConversationHooks,
 });
-function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
-  if (event.type === 'sessionDeleted') {
-    void sessionListStore().applySessionDeletedLocally(event.sessionId);
-    return;
-  }
-  const snapshot: KimiClientState = {
-    sessions: rawState.sessions,
-    activeSessionId: rawState.activeSessionId,
-    approvalsBySession: rawState.approvalsBySession,
-    questionsBySession: rawState.questionsBySession,
-    goalBySession: rawState.goalBySession,
-    goalJudgeBySession: rawState.goalJudgeBySession,
-    goalVersionBySession: rawState.goalVersionBySession,
-    config: rawState.config,
-    warnings: rawState.warnings,
-  };
-  const next = reduceAppEvent(
-    snapshot,
-    event,
-    { sessionId },
-    {
-      t: (k, p) => (p === undefined ? t(k) : t(k, p)),
-    },
-  );
-  if (next.sessions !== snapshot.sessions) setSessions(next.sessions);
-  if (next.activeSessionId !== snapshot.activeSessionId) {
-    setActiveSessionId(next.activeSessionId);
-  }
-  approvalsStore().applyApprovalsDiff(next.approvalsBySession);
-  approvalsStore().applyQuestionsDiff(next.questionsBySession);
-  goalStore().applyGoalDiff(next.goalBySession, next.goalVersionBySession);
-  if (next.config !== snapshot.config) rawState.config = next.config ?? null;
-  if (!shallowEqualArray(next.warnings, snapshot.warnings)) {
-    warningsStore().setWarnings(next.warnings);
-  }
-
-  if (event.type === 'configChanged') {
-    configStore().noteConfigWrite();
-    modelsStore().setDefaultModel(event.config.defaultModel ?? null);
-    const configWarnings = event.warnings ?? event.config.warnings;
-    if (configWarnings !== undefined) warningsStore().pushConfigWarnings(configWarnings);
-    void configStore().refreshServerMeta();
-    void authStore().checkAuth();
-  }
-
-  if (event.type === 'modelCatalogChanged') {
-    void modelProvider.loadModels();
-    void modelProvider.loadProviders();
-    void authStore().checkAuth();
-  }
-
-  if (event.type === 'sessionWorkChanged') {
-    sessionRuntimeStore().noteLastTurnReasonChange(event.sessionId);
-  }
-  if (event.type === 'sessionCreated') {
-    sessionListStore().notePoolInsert(event.session.id);
-  }
-}
-
-function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
-  connectionStore().noteSessionEvent(meta.sessionId);
-  const requestedAgentId =
-    appEvent.type === 'approvalRequested'
-      ? appEvent.approval.agentId
-      : appEvent.type === 'questionRequested'
-        ? appEvent.question.agentId
-        : undefined;
-  if (
-    requestedAgentId !== undefined &&
-    sideChat.isClosedSideChatAgent(meta.sessionId, requestedAgentId)
-  ) {
-    return;
-  }
-  const currentSession = rawState.sessions.find((s) => s.id === meta.sessionId);
-  const wasMainTurnActive = currentSession?.mainTurnActive === true;
-  const hadExternalOwner = currentSession?.externalOwner !== undefined;
-  if (appEvent.type === 'sessionWorkChanged' && appEvent.externalOwner !== undefined) {
-    bumpExternalOwnerEpoch(meta.sessionId);
-  }
-  applyEvent(appEvent, meta.sessionId);
-
-  if (
-    appEvent.type === 'approvalRequested' &&
-    markInteractionNotified(meta.sessionId, appEvent.approval.approvalId)
-  ) {
-    scheduleSessionRowRefresh(meta.sessionId);
-    onApprovalRequested(meta.sessionId, appEvent.approval);
-  } else if (
-    appEvent.type === 'questionRequested' &&
-    markInteractionNotified(meta.sessionId, appEvent.question.questionId)
-  ) {
-    scheduleSessionRowRefresh(meta.sessionId);
-    onQuestionRequested(meta.sessionId, appEvent.question);
-  } else if (appEvent.type === 'interactionEnded') {
-    clearInteractionNotified(meta.sessionId, appEvent.interactionId);
-  }
-
-  if (
-    appEvent.type === 'sessionWorkChanged' &&
-    (appEvent.mainTurnActive === false || !appEvent.busy) &&
-    (wasMainTurnActive || hadExternalOwner)
-  ) {
-    scheduleSessionRowRefresh(meta.sessionId);
-  }
-}
-
-const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
-
-const { refreshSkillsForRoots, hasFailedSkillsRefresh, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
-const {
-  loadHostSessions,
-  loadActiveHostModels,
-  observeActiveHostModels,
-  refreshActiveHostWorkspace,
-} = useHostWorkspaceRefresh();
+const { refreshSkillsForRoots, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
+const { observeActiveHostModels } = useHostWorkspaceRefresh();
 
 observeActiveHostModels();
-
-function applyHostAccountEvent(hostId: string, event: AppEvent): boolean {
-  switch (event.type) {
-    case 'modelCatalogChanged':
-      loadActiveHostModels(hostId);
-      void hostsStore().loadAccount(hostId);
-      return true;
-    case 'configChanged':
-      modelsStore().setHostDefaultModel(hostId, event.config.defaultModel ?? null);
-      void hostsStore().loadAccount(hostId);
-      return true;
-    case 'pluginsChanged':
-    case 'capabilityChanged':
-      return true;
-    default:
-      return false;
-  }
-}
-
-function createOnEventHandler(): KimiEventHandlers['onEvent'] {
-  return (appEvent, meta) => {
-    if (appEvent.type === 'uiPreferencesChanged') {
-      if (meta.hostId === undefined)
-        uiPreferencesStore().applyServerEvent(appEvent.revision, appEvent.changed);
-      return;
-    }
-    if (meta.hostId !== undefined && applyHostAccountEvent(meta.hostId, appEvent)) return;
-    if (appEvent.type === 'hostsChanged') {
-      const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
-      if (ready.length > 0) {
-        void loadWorkspaces().then(() => {
-          for (const hostId of ready) loadHostSessions(hostId);
-        });
-      }
-      for (const hostId of ready) {
-        refreshActiveHostWorkspace(hostId);
-        loadActiveHostModels(hostId);
-      }
-      return;
-    }
-    if (appEvent.type === 'sessionArchived') {
-      void sessionListStore()
-        .applyRemoteSessionArchived(appEvent.sessionId, appEvent.workspaceId)
-        .then((genuine) => {
-          if (!genuine) return;
-          notifySessionDestroyed(appEvent.sessionId);
-        });
-      return;
-    }
-    if (appEvent.type === 'sessionRestored') {
-      void sessionListStore().applyRemoteSessionRestored(appEvent.sessionId);
-      return;
-    }
-    if (
-      appEvent.type === 'workspaceCreated' ||
-      appEvent.type === 'workspaceUpdated' ||
-      appEvent.type === 'workspaceDeleted'
-    ) {
-      if (appEvent.type === 'workspaceDeleted') {
-        forgetWorkspaceSkillRoots(appEvent.workspaceId);
-        const sessionIds = rawState.sessions
-          .filter((session) =>
-            workspacesStore().sessionBelongsToWorkspace(session, appEvent.workspaceId),
-          )
-          .map((session) => session.id);
-        notifyWorkspaceDestroyed(appEvent.workspaceId, appEvent.root, sessionIds);
-        unpinWorkspace(appEvent.workspaceId);
-      }
-      const previous =
-        appEvent.type === 'workspaceUpdated'
-          ? workspacesStore().workspaces.find((workspace) => workspace.id === appEvent.workspace.id)
-          : undefined;
-      const previousDirs = previous?.additionalDirs ?? [];
-      const nextDirs =
-        appEvent.type === 'workspaceUpdated' ? (appEvent.workspace.additionalDirs ?? []) : [];
-      const rootsChanged =
-        appEvent.type === 'workspaceUpdated' &&
-        (previous === undefined ||
-          previous.root !== appEvent.workspace.root ||
-          previousDirs.length !== nextDirs.length ||
-          previousDirs.some((dir, index) => dir !== nextDirs[index]));
-      workspacesStore().applyWorkspaceEvent(appEvent);
-      if (
-        appEvent.type === 'workspaceUpdated' &&
-        (rootsChanged || hasFailedSkillsRefresh(appEvent.workspace))
-      ) {
-        refreshSkillsForRoots(appEvent.workspace, previous);
-      }
-      return;
-    }
-    if (
-      (appEvent.type === 'pluginsChanged' || appEvent.type === 'capabilityChanged') &&
-      notifyPluginsShelfEvent(appEvent)
-    ) {
-      return;
-    }
-    const isWorkEvent = appEvent.type === 'sessionWorkChanged';
-    const isInteractionEvent =
-      appEvent.type === 'approvalRequested' ||
-      appEvent.type === 'questionRequested' ||
-      appEvent.type === 'interactionEnded' ||
-      appEvent.type === 'interactionsReset';
-    const baselineRun = connectionStore().sessionWorkBaseline.run;
-    if (baselineRun !== null) {
-      if (isWorkEvent) {
-        baselineRun.workEventSessions.add(meta.sessionId);
-        if (appEvent.session?.title !== undefined)
-          baselineRun.titleEventSessions.add(meta.sessionId);
-        if (appEvent.pendingInteraction !== undefined || !appEvent.busy) {
-          baselineRun.pendingEventSourceBySession.set(meta.sessionId, 'work');
-        }
-      } else if (isInteractionEvent) {
-        baselineRun.pendingEventSourceBySession.set(meta.sessionId, 'interaction');
-      } else if (appEvent.type === 'sessionMetaUpdated' && appEvent.title !== undefined) {
-        baselineRun.titleEventSessions.add(meta.sessionId);
-      }
-    }
-
-    processEvent(appEvent, meta);
-  };
-}
-
-function createOnErrorHandler(): KimiEventHandlers['onError'] {
-  return (code, msg, fatal) => {
-    traceKeyEvent('ws:error', {
-      status: 'failed',
-      errorCode: code,
-      fatal,
-    });
-    warningsStore().pushWsError(msg);
-  };
-}
-
-function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChange'] {
-  return (connected, hostId) => {
-    traceKeyEvent('ws:connection', {
-      status: connected ? 'connected' : 'disconnected',
-    });
-    if (connected) {
-      agentStatesStore().forgetProfileRevisions((sessionId) => {
-        const listed = rawState.sessions.some((row) => row.id === sessionId);
-        return (listed ? chatHostId(sessionId) : undefined) === hostId;
-      });
-      const disconnectedAt = connectionStore().markConnected();
-      if (disconnectedAt !== null) {
-        warningsStore().forgetConfigWarnings();
-        track('connection_restored', {
-          duration_ms: Math.min(Date.now() - disconnectedAt, 86_400_000),
-        });
-      }
-      warningsStore().dismissWsError();
-      void configStore().refreshServerMeta();
-      void uiPreferencesStore().refresh();
-      sideChat.flushPendingCloses();
-      if (connectionStore().connectionGeneration > 1) {
-        void loadWorkspaces();
-        void reconcileSessionWorkAfterReconnect();
-      }
-    } else {
-      if (connectionStore().markDisconnected()) {
-        track('connection_lost', {});
-      }
-    }
-  };
-}
-
-function createOnConversationHandler(): NonNullable<KimiEventHandlers['onConversation']> {
-  const autoOpen = createChatMcpAutoOpen();
-  return (sessionId, agentId, frame) => {
-    if (agentId !== MAIN_AGENT_ID) {
-      auxiliaryConversations.handleFrame(sessionId, agentId, frame);
-      return;
-    }
-    mainConversations.handleFrame(sessionId, agentId, frame);
-    if (frame.type === 'turns') {
-      autoOpen(frame, undefined, false);
-      return;
-    }
-    if (frame.type !== 'item.updated' || frame.set.fields === undefined) return;
-    const entry = mainConversationOf(sessionId);
-    if (!entry?.loaded) return;
-    const turn = entry.view.turns.findLast((candidate) => candidate.turn_id === frame.turn_id);
-    autoOpen(
-      frame,
-      turn,
-      isUserWatching(sessionId) &&
-        rawState.sessions.some((row) => row.id === sessionId) &&
-        chatHostId(sessionId) === undefined,
-    );
-  };
-}
-
-export function connectEventsIfNeeded(): void {
-  if (getEventConn() !== null) return;
-  if (typeof WebSocket === 'undefined') return;
-
-  traceKeyEvent('ws:connection', { status: 'connecting' });
-  connectionStore().markConnecting();
-
-  const api = getKimiWebApi();
-
-  setEventConn(
-    api.connectEvents({
-      onEvent: createOnEventHandler(),
-      onError: createOnErrorHandler(),
-      onConnectionChange: createOnConnectionChangeHandler(),
-      onConversation: createOnConversationHandler(),
-      onConversationFailed: failConversations,
-      onTaskList: (sessionId, agentId, tasks) => {
-        tasksStore().replaceRunningTasks(sessionId, agentId, tasks);
-      },
-      onTask: (sessionId, agentId, task) => {
-        tasksStore().upsertTask(sessionId, agentId, task);
-      },
-      onAgentState: (sessionId, agentId, state) => {
-        if (state.status === 'ended') {
-          agentStatesStore().forgetAgent(sessionId, agentId);
-          sideChat.handleAgentEnded(sessionId, agentId);
-          return;
-        }
-        const applied = agentStatesStore().setState(sessionId, agentId, state);
-        if (agentId !== MAIN_AGENT_ID) return;
-        applyMainAgentState(sessionId, applied);
-        observeMainCompaction(sessionId);
-        if (state.status === 'idle') {
-          promptPipeline.resumeQueueIfIdle(sessionId);
-          void goalQueueStore().promoteIfRequested(sessionId);
-        }
-      },
-      onAgentUsage: (sessionId, agentId, usage) => {
-        agentStatesStore().setUsage(sessionId, agentId, usage);
-        if (agentId === MAIN_AGENT_ID) applyMainAgentUsage(sessionId, usage);
-      },
-      onAgentGoal: (sessionId, agentId, goal, judge) => {
-        if (agentId !== MAIN_AGENT_ID) return;
-        goalStore().applyGoalFrame(sessionId, goal, judge);
-        goalQueueStore().noteGoalFrame(sessionId, goal);
-      },
-      onAgentTodos: (sessionId, agentId, todos) => {
-        agentStatesStore().setTodos(sessionId, agentId, todos);
-      },
-      onTaskOutput: taskOutputStream.receive,
-      onTaskOutputFailed: taskOutputStream.fail,
-    }),
-  );
-  if (showDebugContext.value) getEventConn()?.setDebugContext(true);
-}
-
 observeDebugContext();
 
 if (import.meta.hot) {
@@ -1320,12 +955,6 @@ const {
   findSubagentPromptForTask,
   taskClock,
 } = useTaskViews();
-const taskOutputStream = useTaskOutputStream({
-  connection: () => {
-    connectEventsIfNeeded();
-    return getEventConn();
-  },
-});
 
 function pruneEchoedPrompts(sid: string): void {
   if (promptStore().hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
@@ -2541,9 +2170,9 @@ export function useKimiWebClient() {
     detachTask,
     agentRunningOf: (sessionId: string, agentId: string) =>
       agentStatesStore().running(sessionId, agentId),
-    watchTaskOutput: taskOutputStream.watch,
-    unwatchTaskOutput: taskOutputStream.unwatch,
-    taskOutputOf: taskOutputStream.outputOf,
+    watchTaskOutput,
+    unwatchTaskOutput,
+    taskOutputOf,
 
     setPermission: permissionsStore().setPermission,
     setThinking,
