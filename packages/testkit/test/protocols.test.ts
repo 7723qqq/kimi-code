@@ -4,7 +4,7 @@ import { GoogleGenAI, type GenerateContentResponse } from '@google/genai';
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
-import { call, finishWith, httpError, reply, say, streamError, think, thinkSigned, withResponseId, withUsage } from '#/model/steps';
+import { call, finishWith, httpError, reply, say, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
@@ -263,6 +263,20 @@ describe('anthropic messages', () => {
     ]);
     expect(message.stop_reason).toBe('tool_use');
     expect(message.usage).toMatchObject({ input_tokens: 11, output_tokens: 4, cache_read_input_tokens: 7, cache_creation_input_tokens: 2 });
+    model.verify();
+  });
+
+  it('streams redacted thinking with a tool call the SDK assembles', async () => {
+    const model = fakeModel();
+    model.script(thinkRedacted('redacted-1', call('Bash', { command: 'ls' })));
+    const message = await anthropicClient(model)
+      .messages.stream({ model: 'testkit-model', max_tokens: 100, messages: [{ role: 'user', content: 'list' }], tools: ANTHROPIC_TOOLS })
+      .finalMessage();
+    expect(message.content as unknown).toEqual([
+      { type: 'redacted_thinking', data: 'redacted-1' },
+      { type: 'tool_use', id: 'call_0_0', name: 'Bash', input: { command: 'ls' } },
+    ]);
+    expect(message.stop_reason).toBe('tool_use');
     model.verify();
   });
 
