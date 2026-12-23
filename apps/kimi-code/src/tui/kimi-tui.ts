@@ -5818,7 +5818,7 @@ export class KimiTUI {
     if (!isBuiltInTheme(this.state.appState.theme) || this.state.appState.theme !== 'auto') return;
 
     this.terminalThemeTrackingDispose = installTerminalThemeTracking(
-      this.state,
+      this.state.ui,
       (resolved) => {
         void this.applyResolvedAutoTheme(resolved);
       },

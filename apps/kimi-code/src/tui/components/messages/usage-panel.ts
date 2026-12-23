@@ -41,7 +41,7 @@ function padEndVisible(text: string, width: number): string {
   return text + ' '.repeat(Math.max(0, width - visibleWidth(text)));
 }
 
-function usageRowResetHint(row: QuotaUsageRow, nowMs: number): string | undefined {
+export function usageRowResetHint(row: QuotaUsageRow, nowMs: number = Date.now()): string | undefined {
   const resetAt = row.resetAt;
   if (resetAt === undefined) return undefined;
   const parsed = Date.parse(resetAt);
@@ -94,6 +94,30 @@ function usageInputTotal(usage: TokenUsage): number {
     usageNumber(usage.inputCacheRead) +
     usageNumber(usage.inputCacheCreation)
   );
+}
+
+export interface SessionUsageRow {
+  readonly label: string;
+  readonly input: number;
+  readonly output: number;
+}
+
+export function sessionUsageRows(usage: SessionUsage | undefined): SessionUsageRow[] {
+  const byModel = (usage as { readonly byModel?: Record<string, TokenUsage> } | undefined)
+    ?.byModel;
+  const rows = Object.entries(byModel ?? {}).map(([label, row]) => ({
+    label,
+    input: usageInputTotal(row),
+    output: usageNumber(row.output),
+  }));
+  if (rows.length > 1) {
+    rows.push({
+      label: 'total',
+      input: rows.reduce((sum, row) => sum + row.input, 0),
+      output: rows.reduce((sum, row) => sum + row.output, 0),
+    });
+  }
+  return rows;
 }
 
 function buildSessionUsageSection(
@@ -215,29 +239,25 @@ function formatCurrencyParts(cents: number, currency: string): CurrencyParts {
     : { symbol: '', number: `${formatted} ${currency}` };
 }
 
-export function buildExtraUsageSection(
-  extraUsage: BoosterWalletInfo | undefined | null,
-  accent: Colorize,
-  value: Colorize,
-  muted: Colorize,
-): string[] {
-  if (extraUsage === undefined || extraUsage === null) return [];
+export interface ExtraUsageRows {
+  readonly limitRatio?: number;
+  readonly rows: readonly { readonly label: string; readonly cell: string }[];
+}
 
+export function extraUsageRows(extraUsage: BoosterWalletInfo): ExtraUsageRows {
   const hasMonthlyLimit =
     extraUsage.monthlyChargeLimitEnabled && extraUsage.monthlyChargeLimitCents > 0;
 
   const balance = formatCurrencyParts(extraUsage.balanceCents, extraUsage.currency);
   const used = formatCurrencyParts(extraUsage.monthlyUsedCents, extraUsage.currency);
   const rows: Array<{ label: string; symbol: string; number: string }> = [];
-  let barLine: string | null = null;
+  let limitRatio: number | undefined;
 
   if (hasMonthlyLimit) {
-    const ratio = Math.max(
+    limitRatio = Math.max(
       0,
       Math.min(extraUsage.monthlyUsedCents / extraUsage.monthlyChargeLimitCents, 1),
     );
-    const bar = renderProgressBar(ratio, 20);
-    barLine = `  ${currentTheme.fg(severityColor(ratioSeverity(ratio)), bar)}`;
     const limit = formatCurrencyParts(extraUsage.monthlyChargeLimitCents, extraUsage.currency);
     rows.push({ label: t('tui.messages.usagePanel.usedThisMonth'), ...used });
     rows.push({ label: t('tui.messages.usagePanel.monthlyLimit'), ...limit });
@@ -252,26 +272,34 @@ export function buildExtraUsageSection(
     rows.push({ label: t('tui.messages.usagePanel.balance'), ...balance });
   }
 
-  // `Used this month` is the longest label; size the column to the widest label
-  // so the currency symbol starts in the same column on every row.
-  const labelWidth = Math.max(...rows.map((r) => visibleWidth(r.label)));
-  // Right-align the numeric part of currency rows against each other so the
-  // decimal points line up (e.g. `¥ 50.00` / `¥200.00`). Text-only rows such as
-  // `Unlimited` carry no currency symbol, so they must not widen the numeric
-  // column — otherwise money values get padded with stray spaces.
   const numberWidth = Math.max(
     0,
     ...rows.filter((r) => r.symbol.length > 0).map((r) => visibleWidth(r.number)),
   );
-  const row = (label: string, symbol: string, number: string): string => {
-    const cell = symbol.length > 0 ? symbol + number.padStart(numberWidth, ' ') : number;
-    return `  ${muted(padEndVisible(label, labelWidth))}  ${value(cell)}`;
+  return {
+    limitRatio,
+    rows: rows.map(({ label, symbol, number }) => ({
+      label,
+      cell: symbol.length > 0 ? symbol + number.padStart(numberWidth, ' ') : number,
+    })),
   };
+}
 
+export function buildExtraUsageSection(
+  extraUsage: BoosterWalletInfo | undefined | null,
+  accent: Colorize,
+  value: Colorize,
+  muted: Colorize,
+): string[] {
+  if (extraUsage === undefined || extraUsage === null) return [];
+  const { limitRatio, rows } = extraUsageRows(extraUsage);
+  const labelWidth = Math.max(...rows.map((r) => visibleWidth(r.label)));
   const lines: string[] = [accent(t('tui.messages.usagePanel.extraUsage'))];
-  if (barLine !== null) lines.push(barLine);
-  for (const r of rows) lines.push(row(r.label, r.symbol, r.number));
-
+  if (limitRatio !== undefined) {
+    const bar = renderProgressBar(limitRatio, 20);
+    lines.push(`  ${currentTheme.fg(severityColor(ratioSeverity(limitRatio)), bar)}`);
+  }
+  for (const r of rows) lines.push(`  ${muted(padEndVisible(r.label, labelWidth))}  ${value(r.cell)}`);
   return lines;
 }
 

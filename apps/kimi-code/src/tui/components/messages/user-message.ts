@@ -12,12 +12,12 @@ import {
   Image,
   spansFromAnsi,
   TextBlock,
+  themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { ImageThumbnail } from '#/tui/components/media/image-thumbnail';
 import { USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import { themeColor } from '#/tui/theme/dom-color';
 import { imageSource, type ImageAttachment } from '#/tui/utils/image-attachment-store';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
 import { renderMessageLines } from '#/tui/utils/message-lines';
@@ -55,7 +55,6 @@ export class UserMessageComponent implements DomComponent {
   private readonly skillNames?: readonly string[];
   private readonly attachments: readonly ImageAttachment[];
   private steerPending: boolean;
-  private images: readonly Image[] = [];
   private thumbnails: readonly ImageThumbnail[] = [];
   private domTree: MessageTree | undefined;
   private lineTree: MessageTree | undefined;
@@ -151,15 +150,11 @@ export class UserMessageComponent implements DomComponent {
 
   invalidate(): void {
     this.restyleTrees();
-    for (const image of this.images) image.style.color = themeColor('accent');
     for (const thumbnail of this.thumbnails) thumbnail.invalidate();
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.domTree === undefined) {
-      this.images = this.attachments.map(thumbnailImage);
-      this.domTree = this.messageTree(this.images);
-    }
+    if (this.domTree === undefined) this.domTree = this.messageTree(this.attachments.map(thumbnailImage));
     return this.domTree.element;
   }
 

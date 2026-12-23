@@ -278,4 +278,20 @@ describe("TUI.queryTerminalBackgroundColor", () => {
 
 		expect(await query).toBe(undefined);
 	});
+
+	it("gives a later query its own colors when the terminal never answers DA1", async () => {
+		const { terminal, tui } = setup();
+		try {
+			const first = tui.queryTerminalColors({ timeoutMs: 1 });
+			terminal.sendInput("\x1b]11;#000000\x07");
+			expect(await first).toStrictEqual({ foreground: undefined, background: BLACK, palette: undefined });
+
+			// No DA1 reply ends the first query, so the next background reply answers the second one.
+			const second = tui.queryTerminalColors({ timeoutMs: 1 });
+			terminal.sendInput("\x1b]11;#ffffff\x07");
+			expect(await second).toStrictEqual({ foreground: undefined, background: WHITE, palette: undefined });
+		} finally {
+			tui.stop();
+		}
+	});
 });

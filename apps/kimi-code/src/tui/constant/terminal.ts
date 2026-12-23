@@ -47,6 +47,7 @@ export const MAX_TERMINAL_TITLE_LENGTH = 32;
 // OSC 11 probing must be short because unsupported terminals do not reply.
 export const TERMINAL_THEME_DETECT_TIMEOUT_MS = 250;
 export const TERMINAL_THEME_INPUT_BUFFER_MAX_LENGTH = 512;
+export const TERMINAL_COLORS_QUERY_TIMEOUT_MS = 1000;
 
 // A click this soon after the terminal window regained focus, or after the
 // prompt under it appeared, is most likely not a deliberate choice.

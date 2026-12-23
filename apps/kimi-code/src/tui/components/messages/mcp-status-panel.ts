@@ -2,7 +2,7 @@ import type { McpServerInfo } from '@moonshot-ai/kimi-code-sdk';
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 
 import { foldToSingleLine } from './usage-panel';
 
@@ -41,6 +41,15 @@ function statusLabel(status: McpServerInfo['status']): string {
   }
 }
 
+export const MCP_STATUS_LABEL: Record<McpServerInfo['status'], string> = {
+  connected: 'connected',
+  pending: 'pending',
+  'needs-auth': 'needs auth',
+  failed: 'failed',
+  disabled: 'disabled',
+  removed: 'removed',
+};
+
 const SUMMARY_ORDER: readonly McpServerInfo['status'][] = [
   'connected',
   'pending',
@@ -50,22 +59,26 @@ const SUMMARY_ORDER: readonly McpServerInfo['status'][] = [
   'removed',
 ];
 
-function statusPainter(status: McpServerInfo['status']): (text: string) => string {
+export function mcpStatusTone(status: McpServerInfo['status']): ColorToken {
   switch (status) {
     case 'connected':
-      return (text) => currentTheme.fg('success', text);
+      return 'success';
     case 'failed':
-      return (text) => currentTheme.fg('error', text);
+      return 'error';
     case 'needs-auth':
     case 'pending':
-      return (text) => currentTheme.fg('warning', text);
+      return 'warning';
     case 'disabled':
     case 'removed':
-      return (text) => currentTheme.fg('textDim', text);
+      return 'textDim';
   }
 }
 
-function formatToolCount(server: McpServerInfo): string {
+function statusPainter(status: McpServerInfo['status']): (text: string) => string {
+  return (text) => currentTheme.fg(mcpStatusTone(status), text);
+}
+
+export function formatToolCount(server: McpServerInfo): string {
   if (server.status === 'disabled' || server.status === 'removed') {
     return t('tui.messages.mcpStatusPanel.disabledToolCount');
   }
@@ -77,17 +90,21 @@ function formatToolCount(server: McpServerInfo): string {
   );
 }
 
-function formatToolsAvailable(count: number): string {
+export function formatToolsAvailable(count: number): string {
   return t('tui.messages.mcpStatusPanel.toolsAvailable', { count });
 }
 
-function sortedServers(servers: readonly McpServerInfo[]): McpServerInfo[] {
+export function formatErrorLine(error: string): string {
+  return error.trim().replaceAll(/\s+/g, ' ');
+}
+
+export function sortedServers<T extends McpServerInfo>(servers: readonly T[]): T[] {
   return servers.toSorted(
     (a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status] || a.name.localeCompare(b.name),
   );
 }
 
-function buildSummary(servers: readonly McpServerInfo[]): string {
+export function buildSummary(servers: readonly McpServerInfo[]): string {
   const counts: Partial<Record<McpServerInfo['status'], number>> = {};
   let toolsAvailable = 0;
   for (const server of servers) {

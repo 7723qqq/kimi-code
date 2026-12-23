@@ -1,3 +1,5 @@
+import type { TerminalColors, TUI } from '@moonshot-ai/pi-tui';
+
 import {
   DISABLE_TERMINAL_THEME_REPORTING,
   ENABLE_TERMINAL_THEME_REPORTING,
@@ -6,13 +8,19 @@ import {
   OSC11_RESPONSE_PREFIX,
   OSC11_RESPONSE_PREFIX_NO_ESC,
   QUERY_TERMINAL_THEME,
+  TERMINAL_COLORS_QUERY_TIMEOUT_MS,
   TERMINAL_THEME_INPUT_BUFFER_MAX_LENGTH,
   TERMINAL_THEME_DARK,
   TERMINAL_THEME_LIGHT,
 } from '#/tui/constant/terminal';
 import type { TUIState } from '#/tui/state';
 import type { ResolvedTheme } from '#/tui/theme/colors';
-import { parseOsc11Background, parseOsc11BackgroundTheme } from '#/tui/theme/terminal-background';
+import {
+  backgroundHex,
+  parseOsc11Background,
+  parseOsc11BackgroundTheme,
+  themeOfBackground,
+} from '#/tui/theme/terminal-background';
 
 export {
   DISABLE_TERMINAL_THEME_REPORTING,
@@ -138,23 +146,35 @@ function resultFromRemaining(data: string): TerminalThemeInputResult {
 }
 
 export function installTerminalThemeTracking(
-  state: Pick<TUIState, 'terminal' | 'ui'>,
+  ui: Pick<TUI, 'queryTerminalColors' | 'onTerminalColorSchemeChange' | 'setTerminalColorSchemeNotifications'>,
   onTheme: (theme: ResolvedTheme) => void,
   onBackground?: (background: string) => void,
 ): () => void {
-  const inputState = createTerminalThemeInputState();
-  const disposeInputListener = state.ui.addInputListener((data) =>
-    handleTerminalThemeInput(data, state.terminal, onTheme, inputState, onBackground),
-  );
-  state.terminal.write(ENABLE_TERMINAL_THEME_REPORTING);
-  state.terminal.write(OSC11_QUERY);
-  state.terminal.write(QUERY_TERMINAL_THEME);
+  let tracking = true;
+  const apply = ({ background }: TerminalColors, reported?: ResolvedTheme) => {
+    if (!tracking) return;
+    if (background === undefined) {
+      if (reported !== undefined) onTheme(reported);
+      return;
+    }
+    onBackground?.(backgroundHex(background));
+    onTheme(themeOfBackground(background));
+  };
+  const query = (reported?: ResolvedTheme) => {
+    void ui
+      .queryTerminalColors({ timeoutMs: TERMINAL_COLORS_QUERY_TIMEOUT_MS, onLateReply: (colors) => apply(colors) })
+      .then((colors) => apply(colors, reported));
+  };
+  const stopListening = ui.onTerminalColorSchemeChange(query);
+  ui.setTerminalColorSchemeNotifications(true);
+  query();
 
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
-    disposeInputListener();
-    state.terminal.write(DISABLE_TERMINAL_THEME_REPORTING);
+    tracking = false;
+    stopListening();
+    ui.setTerminalColorSchemeNotifications(false);
   };
 }

@@ -183,9 +183,17 @@ export type TuiInputListenerResult = { consume?: boolean; data?: string } | unde
 export type TuiInputListener = (data: string) => TuiInputListenerResult;
 /** Synchronous work after viewport layout and search reveal, before terminal output. */
 export type LayoutEffect = () => void;
-type PendingOsc11BackgroundQuery = {
-	settled: boolean;
-	resolve: ((rgb: RgbColor | undefined) => void) | undefined;
+type PendingTerminalColorQuery = {
+	foreground?: RgbColor;
+	background?: RgbColor;
+	palette: Array<RgbColor | undefined>;
+	/** Targets that already replied; another reply for one of them answers a later query. */
+	replied: Set<string>;
+	/**
+	 * Receives the result: the promise's resolve until the timeout, then `onLateReply`. Unset once the
+	 * query completed (on the DA1 reply or once every color replied); later replies are ignored.
+	 */
+	deliver: ((colors: TerminalColors) => void) | undefined;
 	timer: NodeJS.Timeout | undefined;
 };
 
@@ -724,8 +732,12 @@ export abstract class TuiBase extends Container implements TUI {
 	private clearOnShrink = false;
 	protected fullRedrawCount = 0;
 	protected stopped = false;
-	private pendingOsc11BackgroundReplies = 0;
-	private pendingOsc11BackgroundQueries: PendingOsc11BackgroundQuery[] = [];
+	/**
+	 * Color queries waiting for their DA1 reply, oldest first. Terminals answer in order, so a color
+	 * reply belongs to the oldest query that does not have that color yet. Queries stay here after a
+	 * timeout to collect late replies.
+	 */
+	private pendingTerminalColorQueries: PendingTerminalColorQuery[] = [];
 	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
 	private terminalColorSchemeNotificationsEnabled = false;
 	/** Image-capability query in flight (Kitty graphics + DA1), awaiting a reply. */
@@ -1515,33 +1527,40 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 	}
 
-	private consumeOsc11BackgroundResponse(data: string): boolean {
-		if (this.pendingOsc11BackgroundReplies <= 0) {
+	private consumeTerminalColorResponse(data: string): boolean {
+		const queries = this.pendingTerminalColorQueries;
+		const oldest = queries[0];
+		if (!oldest) {
 			return false;
 		}
+		if (DEVICE_ATTRIBUTES_RESPONSE_PATTERN.test(data)) {
+			queries.shift();
+			this.completeTerminalColorQuery(oldest);
+			return true;
+		}
 
-		if (!isOsc11BackgroundColorResponse(data)) {
+		const response = parseTerminalColorResponse(data);
+		if (!response) {
 			return false;
 		}
-
-		const rgb = parseOsc11BackgroundColor(data);
-		this.pendingOsc11BackgroundReplies -= 1;
-		// A query that already timed out keeps its slot at the head of the queue until
-		// a reply arrives. Drop those stale entries first so a reply that belongs to a
-		// still-pending query is not swallowed by an expired one; a late reply with no
-		// pending query left is still consumed here.
-		let query: PendingOsc11BackgroundQuery | undefined;
-		while ((query = this.pendingOsc11BackgroundQueries.shift()) !== undefined) {
-			if (!query.settled) break;
+		const { target, rgb } = response;
+		const key = String(target);
+		// Terminals answer in order, so a color that an earlier query already has answers a later one. A query whose
+		// DA1 reply never comes then cannot take the replies of the queries after it.
+		const query = queries.find((pending) => !pending.replied.has(key));
+		if (!query) {
+			return true;
 		}
-		if (query && !query.settled) {
-			query.settled = true;
-			if (query.timer) {
-				clearTimeout(query.timer);
-				query.timer = undefined;
-			}
-			query.resolve?.(rgb);
-			query.resolve = undefined;
+		query.replied.add(key);
+		if (!query.deliver) {
+			return true;
+		}
+		if (target === "foreground") {
+			query.foreground = rgb;
+		} else if (target === "background") {
+			query.background = rgb;
+		} else if (target < TERMINAL_PALETTE_SIZE) {
+			query.palette[target] = rgb;
 		}
 		return true;
 	}

@@ -25,6 +25,7 @@ import { CHROME_GUTTER } from './constant/rendering';
 import type { SessionsScope } from './components/dialogs/session-picker';
 import type { TUIState } from './state';
 import { currentTheme } from './theme';
+import { documentTheme } from './theme/dom-color';
 import { TuiRendererSession } from './tui-renderer';
 import { INITIAL_LIVE_PANE, type KimiTUIOptions } from './types';
 import { DiagnosticTerminal } from './utils/diagnostic-terminal';
@@ -133,6 +134,7 @@ export class TuiLayoutShell {
       }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
+        if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
         let dockOverflowChanged = state.notifyPanel.consumeOverflowChange();
@@ -181,6 +183,7 @@ export class TuiLayoutShell {
     dock.addChild(this.footerWrap, { shrink: 1, minSize: 1 });
   }
 }
+
 
 
 export function createTUIState(options: KimiTUIOptions): TUIState {

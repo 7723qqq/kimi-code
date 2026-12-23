@@ -1,157 +1,93 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { TuiAltScreen, TuiDomScreen, TuiMainScreen, type TUI } from "@moonshot-ai/pi-tui";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { TUIState } from '#/tui/kimi-tui';
-import { getBuiltInPalette } from '#/tui/theme';
-import { colorDistance, mixColors } from '#/tui/theme/color-mix';
-import { darkColors, lightColors } from '#/tui/theme/colors';
-import { Theme } from '#/tui/theme/theme';
-import {
-  DISABLE_TERMINAL_THEME_REPORTING,
-  ENABLE_TERMINAL_THEME_REPORTING,
-  OSC11_QUERY,
-  QUERY_TERMINAL_THEME,
-  TERMINAL_THEME_DARK,
-  TERMINAL_THEME_LIGHT,
-  createTerminalThemeInputState,
-  handleTerminalThemeInput,
-  installTerminalThemeTracking,
-} from '#/tui/utils/terminal-theme';
+import { darkColors, lightColors } from "#/tui/theme/colors";
+import { getBuiltInPalette } from "#/tui/theme";
+import { colorDistance, mixColors } from "#/tui/theme/color-mix";
+import { Theme } from "#/tui/theme/theme";
+import { parseOsc11BackgroundTheme } from "#/tui/theme/terminal-background";
+import { installTerminalThemeTracking } from "#/tui/utils/terminal-theme";
 
-type InputListener = Parameters<TUIState['ui']['addInputListener']>[0];
-const DARK_OSC11_REPORT = '\u001B]11;rgb:2828/2c2c/3434\u0007';
-const LIGHT_OSC11_REPORT = '\u001B]11;rgb:fafa/fbfb/fcfc\u0007';
+import { VirtualTerminal } from "../../../../packages/pi-tui/test/virtual-terminal";
 
-describe('terminal theme tracking', () => {
-  it('consumes theme reports by querying the terminal background', () => {
-    const terminal = { write: mock() };
-    const onTheme = mock();
+const COLOR_QUERY = /\u001B\]10;\?\u0007\u001B\]11;\?\u0007(?:\u001B\]4;\d+;\?\u0007){16}\u001B\[c/g;
+const DEVICE_ATTRIBUTES = "\u001B[?1;2c";
 
-    expect(handleTerminalThemeInput(TERMINAL_THEME_DARK, terminal, onTheme)).toEqual({
-      consume: true,
-    });
-    expect(handleTerminalThemeInput(TERMINAL_THEME_LIGHT, terminal, onTheme)).toEqual({
-      consume: true,
-    });
+const HOSTS: readonly [string, (terminal: VirtualTerminal) => TUI][] = [
+  ["TuiMainScreen", (terminal) => new TuiMainScreen(terminal)],
+  ["TuiAltScreen", (terminal) => new TuiAltScreen(terminal)],
+  ["TuiDomScreen", (terminal) => new TuiDomScreen(terminal)],
+];
 
-    expect(terminal.write).toHaveBeenCalledTimes(2);
-    expect(terminal.write).toHaveBeenCalledWith(OSC11_QUERY);
-    expect(onTheme).not.toHaveBeenCalled();
+function startHost(create: (terminal: VirtualTerminal) => TUI) {
+  const terminal = new VirtualTerminal(40, 6);
+  const writes: string[] = [];
+  const write = terminal.write.bind(terminal);
+  terminal.write = (data: string) => {
+    writes.push(data);
+    write(data);
+  };
+  const host = create(terminal);
+  host.start();
+  onTestFinished(() => host.stop());
+  const output = () => writes.join("");
+  const colorQueries = () => output().match(COLOR_QUERY)?.length ?? 0;
+  let answered = 0;
+  const answerColorQueries = (background: string | undefined) => {
+    for (; answered < colorQueries(); answered++) {
+      if (background !== undefined) terminal.sendInput(`\u001B]11;${background}\u0007`);
+      terminal.sendInput(DEVICE_ATTRIBUTES);
+    }
+  };
+  return { host, terminal, output, colorQueries, answerColorQueries };
+}
+
+describe("terminal theme tracking", () => {
+  it("reads the theme from the background a terminal reports", () => {
+    expect(parseOsc11BackgroundTheme("\u001B]11;rgb:2828/2c2c/3434\u0007")).toBe("dark");
+    expect(parseOsc11BackgroundTheme("\u001B]11;rgb:fafa/fbfb/fcfc\u001B\\")).toBe("light");
+    expect(parseOsc11BackgroundTheme("not a color report")).toBeNull();
   });
 
-  it('strips terminal theme reports without dropping coalesced input', () => {
-    const terminal = { write: mock() };
-    const onTheme = mock();
+  for (const [name, create] of HOSTS) {
+    it(`follows the terminal background, asked again when the terminal turns light or dark, on ${name}`, async () => {
+      const { host, terminal, output, colorQueries, answerColorQueries } = startHost(create);
+      const onTheme = vi.fn();
+      const onBackground = vi.fn();
+      const dispose = installTerminalThemeTracking(host, onTheme, onBackground);
+      expect(output()).toContain("\u001B[?2031h");
+      answerColorQueries("rgb:2828/2c2c/3434");
+      await vi.waitFor(() => expect(onBackground).toHaveBeenLastCalledWith("#282C34"));
+      expect(onTheme).toHaveBeenLastCalledWith("dark");
 
-    expect(handleTerminalThemeInput(`a${TERMINAL_THEME_LIGHT}b`, terminal, onTheme)).toEqual({
-      data: 'ab',
+      const queries = colorQueries();
+      terminal.sendInput("\u001B[?997;2n");
+      expect(colorQueries()).toBeGreaterThan(queries);
+      answerColorQueries("rgb:fafa/fbfb/fcfc");
+      await vi.waitFor(() => expect(onTheme).toHaveBeenLastCalledWith("light"));
+      expect(onBackground).toHaveBeenLastCalledWith("#FAFBFC");
+
+      dispose();
+      expect(output()).toContain("\u001B[?2031l");
+      const calls = onTheme.mock.calls.length;
+      terminal.sendInput("\u001B[?997;1n");
+      answerColorQueries("rgb:0000/0000/0000");
+      await Promise.resolve();
+      expect(onTheme).toHaveBeenCalledTimes(calls);
     });
+  }
 
-    expect(terminal.write).toHaveBeenCalledWith(OSC11_QUERY);
-    expect(onTheme).not.toHaveBeenCalled();
-  });
-
-  it('consumes OSC 11 background reports and forwards resolved themes', () => {
-    const terminal = { write: mock() };
-    const onTheme = mock();
-
-    expect(handleTerminalThemeInput(DARK_OSC11_REPORT, terminal, onTheme)).toEqual({
-      consume: true,
-    });
-    expect(onTheme).toHaveBeenLastCalledWith('dark');
-
-    expect(handleTerminalThemeInput(LIGHT_OSC11_REPORT, terminal, onTheme)).toEqual({
-      consume: true,
-    });
-    expect(onTheme).toHaveBeenLastCalledWith('light');
-
-    expect(handleTerminalThemeInput('x', terminal, onTheme)).toBeUndefined();
-    expect(handleTerminalThemeInput(']', terminal, onTheme)).toBeUndefined();
-    expect(onTheme).toHaveBeenCalledTimes(2);
-    expect(terminal.write).not.toHaveBeenCalled();
-  });
-
-  it('strips OSC 11 background reports without dropping coalesced input', () => {
-    const terminal = { write: mock() };
-    const onTheme = mock();
-
-    expect(handleTerminalThemeInput(`a${DARK_OSC11_REPORT}b`, terminal, onTheme)).toEqual({
-      data: 'ab',
-    });
-
-    expect(onTheme).toHaveBeenCalledWith('dark');
-    expect(terminal.write).not.toHaveBeenCalled();
-  });
-
-  it('accumulates fragmented OSC 11 background reports', () => {
-    const terminal = { write: mock() };
-    const onTheme = mock();
-    const inputState = createTerminalThemeInputState();
-
-    expect(
-      handleTerminalThemeInput('\u001B]11;rgb:2828/2c2c/3', terminal, onTheme, inputState),
-    ).toEqual({ consume: true });
-    expect(onTheme).not.toHaveBeenCalled();
-
-    expect(handleTerminalThemeInput('434\u0007', terminal, onTheme, inputState)).toEqual({
-      consume: true,
-    });
-    expect(onTheme).toHaveBeenCalledWith('dark');
-    expect(inputState.osc11Buffer).toBe('');
-  });
-
-  it('forwards input that follows a fragmented OSC 11 background report', () => {
-    const terminal = { write: mock() };
-    const onTheme = mock();
-    const inputState = createTerminalThemeInputState();
-
-    expect(
-      handleTerminalThemeInput('\u001B]11;rgb:2828/2c2c/3', terminal, onTheme, inputState),
-    ).toEqual({ consume: true });
-
-    expect(handleTerminalThemeInput('434\u0007x', terminal, onTheme, inputState)).toEqual({
-      data: 'x',
-    });
-    expect(onTheme).toHaveBeenCalledWith('dark');
-    expect(inputState.osc11Buffer).toBe('');
-  });
-
-  it('enables reporting, queries current theme, and disables on dispose', () => {
-    const listeners: InputListener[] = [];
-    const removeInputListener = mock();
-    const onTheme = mock();
-    const state = {
-      terminal: {
-        write: mock(),
-      },
-      ui: {
-        addInputListener: mock((listener: InputListener) => {
-          listeners.push(listener);
-          return removeInputListener;
-        }),
-      },
-    } as unknown as Pick<TUIState, 'terminal' | 'ui'>;
-
-    const dispose = installTerminalThemeTracking(state, onTheme);
-
-    expect(state.terminal.write).toHaveBeenCalledWith(ENABLE_TERMINAL_THEME_REPORTING);
-    expect(state.terminal.write).toHaveBeenCalledWith(OSC11_QUERY);
-    expect(state.terminal.write).toHaveBeenCalledWith(QUERY_TERMINAL_THEME);
-    expect(listeners).toHaveLength(1);
-
-    expect(listeners[0]?.(TERMINAL_THEME_LIGHT)).toEqual({ consume: true });
-    expect(state.terminal.write).toHaveBeenCalledWith(OSC11_QUERY);
-    expect(onTheme).not.toHaveBeenCalled();
-
-    expect(listeners[0]?.('\u001B]11;rgb:2828/2c2c/3')).toEqual({ consume: true });
-    expect(onTheme).not.toHaveBeenCalled();
-
-    expect(listeners[0]?.('434\u0007')).toEqual({ consume: true });
-    expect(onTheme).toHaveBeenCalledWith('dark');
-
-    dispose();
-
-    expect(removeInputListener).toHaveBeenCalledTimes(1);
-    expect(state.terminal.write).toHaveBeenCalledWith(DISABLE_TERMINAL_THEME_REPORTING);
+  it("takes the theme the terminal reports when it does not report its background", async () => {
+    const { host, terminal, answerColorQueries } = startHost(HOSTS[1]![1]);
+    const onTheme = vi.fn();
+    const onBackground = vi.fn();
+    installTerminalThemeTracking(host, onTheme, onBackground);
+    answerColorQueries(undefined);
+    terminal.sendInput("\u001B[?997;2n");
+    answerColorQueries(undefined);
+    await vi.waitFor(() => expect(onTheme).toHaveBeenCalledWith("light"));
+    expect(onTheme).toHaveBeenCalledOnce();
+    expect(onBackground).not.toHaveBeenCalled();
   });
 });
 
