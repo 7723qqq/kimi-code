@@ -26,6 +26,7 @@ import type {
   TUIStartupState,
 } from './types';
 import type { RenderClock } from '#/utils/render-clock';
+import type { ImageAttachmentStore } from './utils/image-attachment-store';
 import type { TerminalState } from './utils/terminal-state';
 
 export interface TUIState {
@@ -76,6 +77,7 @@ export interface TUIState {
   dockContainer: VStack | undefined;
   footer: FooterComponent;
   editor: CustomEditor;
+  readonly imageStore: ImageAttachmentStore;
   theme: Theme;
   appState: AppState;
   startupState: TUIStartupState;

@@ -14,6 +14,8 @@ import {
   visibleWidth,
   type SelectItem,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
@@ -283,7 +285,9 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
    * so the path is inserted as plain text.
    */
   public onPasteMediaPath?: (path: string) => boolean;
+  public onClick?: () => void;
 
+  private pasted: string | undefined;
   private consumingPaste = false;
   private consumeBuffer = '';
   /** Serialize paste callbacks so Enter/typing cannot overtake an image paste. */
@@ -296,6 +300,23 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
 
   get submitKey(): SubmitKey {
     return this.currentSubmitKey;
+  }
+
+  get pastedText(): string | undefined {
+    return this.pasted;
+  }
+
+  override insertTextAtCursor(text: string): void {
+    super.insertTextAtCursor(text);
+    if (this.pasteInFlight) this.pasted = text;
+  }
+
+  override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'click' && event.button === 'left') {
+      this.pasted = undefined;
+      this.onClick?.();
+    }
+    return super.handleMouse(event);
   }
 
   setArgumentHints(hints: ReadonlyMap<string, string>): void {
@@ -578,6 +599,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     if (isKeyRelease(normalized)) {
       return;
     }
+    this.pasted = undefined;
 
     // Clipboard reads are asynchronous. Queue every key received while a
     // paste callback is in flight and replay it once the callback settles

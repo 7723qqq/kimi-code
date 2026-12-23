@@ -4,7 +4,7 @@
 
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
-import { expect, describe, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Image } from "../src/components/image.ts";
 import {
 	cropKittyImageLine,
@@ -32,6 +32,7 @@ import {
 	setCapabilities,
 	setCapabilityOverrides,
 	setCellDimensions,
+	setImageTranscoder,
 } from "../src/terminal-image.ts";
 import { visibleWidth } from "../src/utils.ts";
 

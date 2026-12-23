@@ -162,6 +162,7 @@ export {
 	type ImageDimensions,
 	type ImageProtocol,
 	type ImageRenderOptions,
+	type ImageTranscoder,
 	imageFallback,
 	imagesProtocolIsGuessed,
 	isCapabilitiesExplicitlySet,
@@ -173,6 +174,7 @@ export {
 	setCapabilityOverrides,
 	setCellDimensions,
 	type SixelEncodeOptions,
+	setImageTranscoder,
 	type TerminalCapabilities,
 } from "./terminal-image.ts";
 export {

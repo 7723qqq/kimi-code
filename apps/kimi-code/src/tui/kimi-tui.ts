@@ -626,6 +626,10 @@ export class KimiTUI {
     this.harness.trackWithContext(event, properties, { sessionId: context.sessionId });
   }
 
+  private get imageStore(): ImageAttachmentStore {
+    return this.state.imageStore;
+  }
+
   constructor(harness: KimiHarness, startupInput: KimiTUIStartupInput) {
     this.harness = harness;
     this.staging = new StagingLeaseTracker({

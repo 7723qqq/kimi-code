@@ -17,6 +17,7 @@ import { SuperAgentRegion } from './components/chrome/status-surface/regions/sup
 import { UpdatesRegion } from './components/chrome/status-surface/regions/updates-region';
 import { CompletionMenu } from './components/editor/completion-menu';
 import { CustomEditor } from './components/editor/custom-editor';
+import { ImagePreview } from './components/editor/image-preview';
 import { StatusMessageComponent } from './components/messages/status-message';
 import { BtwPanelComponent } from './components/panes/btw-panel';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
@@ -27,6 +28,7 @@ import { currentTheme } from './theme';
 import { TuiRendererSession } from './tui-renderer';
 import { INITIAL_LIVE_PANE, type KimiTUIOptions } from './types';
 import { DiagnosticTerminal } from './utils/diagnostic-terminal';
+import { ImageAttachmentStore } from './utils/image-attachment-store';
 import {
   setMarkdownAltScreenActive,
   setMarkdownMermaidMode,
@@ -61,6 +63,7 @@ export class TuiLayoutShell {
   private footerMounted = false;
   private disposeLayoutEffect: (() => void) | undefined;
   private completionMenu: CompletionMenu | undefined;
+  private imagePreview: ImagePreview | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
     this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
@@ -73,6 +76,8 @@ export class TuiLayoutShell {
     this.disposeLayoutEffect = undefined;
     this.completionMenu?.dispose();
     this.completionMenu = undefined;
+    this.imagePreview?.dispose();
+    this.imagePreview = undefined;
 
     const slotted = editorSlotComponent(state);
     const fullscreen = isViewportTUI(state.ui);
@@ -124,6 +129,7 @@ export class TuiLayoutShell {
       ui.setLayoutRoot(root);
       if (ui instanceof TuiDomScreen) {
         this.completionMenu = new CompletionMenu(ui, state.editor, state.editorContainer);
+        this.imagePreview = new ImagePreview(ui, state.editor, state.editorContainer, state.imageStore);
       }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
@@ -175,6 +181,7 @@ export class TuiLayoutShell {
     dock.addChild(this.footerWrap, { shrink: 1, minSize: 1 });
   }
 }
+
 
 export function createTUIState(options: KimiTUIOptions): TUIState {
   const initialAppState = options.initialAppState;
@@ -304,6 +311,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     editorSlot: undefined,
     dockContainer: undefined,
     editor,
+    imageStore: new ImageAttachmentStore(),
     footer,
     theme,
     appState: { ...initialAppState },
