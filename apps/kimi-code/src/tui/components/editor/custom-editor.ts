@@ -25,6 +25,7 @@ import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
 import { printableChar } from '#/tui/utils/printable-key';
 
+import { CompletionList, type CompletionMenuEditor } from './completion-menu';
 import { extractAtPrefix } from './file-mention-provider';
 import { WrappingSelectList } from './wrapping-select-list';
 
@@ -70,6 +71,7 @@ interface AutocompleteInternals {
   cancelAutocomplete(): void;
   readonly autocompleteAbort?: AbortController;
   readonly autocompleteDebounceTimer?: ReturnType<typeof setTimeout>;
+  readonly autocompleteList?: SelectList;
 }
 
 interface AutocompleteListFactoryInternals {
@@ -155,7 +157,7 @@ interface CustomEditorOptions {
 // pi-tui's fake cursor: the grapheme under the caret in reverse video.
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
 
-export class CustomEditor extends Editor {
+export class CustomEditor extends Editor implements CompletionMenuEditor {
   /**
    * The prompt keeps Home/End for cursor movement and routes PageUp/PageDown
    * to the status strip, so the fullscreen renderer must not take those keys
@@ -290,6 +292,7 @@ export class CustomEditor extends Editor {
   private argumentHints: ReadonlyMap<string, string> = new Map();
   private skillCommandNames: ReadonlySet<string> = new Set();
   private currentSubmitKey: SubmitKey = 'enter';
+  private floatingAutocomplete = false;
 
   get submitKey(): SubmitKey {
     return this.currentSubmitKey;
@@ -324,6 +327,7 @@ export class CustomEditor extends Editor {
       prefix,
       items,
     ) => {
+      if (this.floatingAutocomplete) return new CompletionList(prefix, items, theme.selectList);
       if (prefix.startsWith('/')) {
         return new WrappingSelectList(
           items,
@@ -394,6 +398,26 @@ export class CustomEditor extends Editor {
     (this as unknown as AutocompleteInternals).cancelAutocomplete();
   }
 
+  setFloatingAutocomplete(floating: boolean): void {
+    if (this.floatingAutocomplete === floating) return;
+    this.cancelAutocompleteActivity();
+    this.floatingAutocomplete = floating;
+  }
+
+  getAutocompleteList(): CompletionList | undefined {
+    const list = (this as unknown as AutocompleteInternals).autocompleteList;
+    return this.isShowingAutocomplete() && list instanceof CompletionList ? list : undefined;
+  }
+
+  closeAutocomplete(): void {
+    this.cancelAutocompleteActivity();
+    this.tui.requestRender();
+  }
+
+  protected override acceptAutocompleteItem(item: SelectItem): void {
+    super.acceptAutocompleteItem(item);
+    this.reopenAutocompleteAfterInput();
+  }
 
   private renderPromptPrediction(lines: string[], width: number): void {
     const prediction = this.promptPredictionPlaceholder?.();

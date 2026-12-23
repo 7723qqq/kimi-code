@@ -1998,7 +1998,7 @@ describe('runtime TUI mode switching', () => {
 
     vt.sendInput('/fin');
     await vt.waitForRender();
-    expect(stripAnsi(tui.state.editor.render(80).join('\n'))).toContain('Search');
+    expect(screenRows(vt).join('\n')).toContain('Search the conversation');
     tui.state.editor.setText('');
 
     dispatchInput(tui as unknown as SlashCommandHost, '/find needle');

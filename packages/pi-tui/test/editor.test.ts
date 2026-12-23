@@ -2464,6 +2464,50 @@ describe("Editor component", () => {
 			).toBeTruthy();
 		});
 
+		it("keeps an item the wheel selected while streaming autocomplete updates arrive", async () => {
+			const editor = new Editor(createTestTUI(), defaultEditorTheme);
+			type Suggestions = { items: { value: string; label: string }[]; prefix: string };
+			let update: ((suggestions: Suggestions) => void) | undefined;
+			editor.setAutocompleteProvider({
+				autocompleteDebounceMs: 0,
+				getSuggestions: (_lines, _cursorLine, _cursorCol, options) => {
+					update = options.onUpdate;
+					return new Promise(() => {});
+				},
+				applyCompletion,
+			});
+			editor.handleInput("@");
+			await flushAutocomplete();
+			update?.({ items: [{ value: "@a.ts", label: "a.ts" }, { value: "@ab.ts", label: "ab.ts" }], prefix: "@" });
+
+			const lines = editor.render(40).map((line) => stripVTControlCharacters(line));
+			const row = lines.findIndex((line) => line.includes("ab.ts"));
+			editor.handleMouse({
+				type: "wheel",
+				button: "none",
+				x: 2,
+				y: row,
+				screenX: 2,
+				screenY: row,
+				width: 40,
+				height: lines.length,
+				shift: false,
+				alt: false,
+				ctrl: false,
+				wheelDelta: 1,
+			});
+			update?.({
+				items: [
+					{ value: "@a.ts", label: "a.ts" },
+					{ value: "@aa.ts", label: "aa.ts" },
+					{ value: "@ab.ts", label: "ab.ts" },
+				],
+				prefix: "@",
+			});
+			editor.handleInput("\t");
+			assert.strictEqual(editor.getText(), "@ab.ts");
+		});
+
 		it("restores the paste registry and expands the payload after undo", () => {
 			const editor = new Editor(createTestTUI(), defaultEditorTheme);
 			const payload = bigPaste("payload");

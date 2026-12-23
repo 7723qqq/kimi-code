@@ -1,4 +1,4 @@
-import { isViewportTUI, VStack, type Component } from '@moonshot-ai/pi-tui';
+import { isViewportTUI, TuiDomScreen, VStack, type Component } from '@moonshot-ai/pi-tui';
 import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
@@ -15,6 +15,7 @@ import { ApprovalRegion } from './components/chrome/status-surface/regions/appro
 import { StatsRegion } from './components/chrome/status-surface/regions/stats-region';
 import { SuperAgentRegion } from './components/chrome/status-surface/regions/superagent-region';
 import { UpdatesRegion } from './components/chrome/status-surface/regions/updates-region';
+import { CompletionMenu } from './components/editor/completion-menu';
 import { CustomEditor } from './components/editor/custom-editor';
 import { StatusMessageComponent } from './components/messages/status-message';
 import { BtwPanelComponent } from './components/panes/btw-panel';
@@ -59,6 +60,7 @@ export class TuiLayoutShell {
   private readonly dockSlots: readonly DockSlotContainer[];
   private footerMounted = false;
   private disposeLayoutEffect: (() => void) | undefined;
+  private completionMenu: CompletionMenu | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
     this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
@@ -69,6 +71,8 @@ export class TuiLayoutShell {
   mount(state: TUIState): void {
     this.disposeLayoutEffect?.();
     this.disposeLayoutEffect = undefined;
+    this.completionMenu?.dispose();
+    this.completionMenu = undefined;
 
     const slotted = editorSlotComponent(state);
     const fullscreen = isViewportTUI(state.ui);
@@ -118,6 +122,9 @@ export class TuiLayoutShell {
       }
       ui.clear();
       ui.setLayoutRoot(root);
+      if (ui instanceof TuiDomScreen) {
+        this.completionMenu = new CompletionMenu(ui, state.editor, state.editorContainer);
+      }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
         state.transcriptContainer.syncAfterLayout();
