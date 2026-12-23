@@ -85,3 +85,4 @@ export * from './useWorkspaceFiles';
 export * from './useFileDiffs';
 export * from './usePromptPrediction';
 export * from './useInteractionNotifications';
+export * from './useMainTurnLifecycle';
