@@ -1072,7 +1072,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       }
       if (
         !anyOverlayOpen.value &&
-        (mainView.value === 'sessionAdmin' || client.activeSessionId.value)
+        (mainView.value !== 'chat' || client.activeSessionId.value)
       ) {
         handleCreateSession();
       } else {

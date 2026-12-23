@@ -173,6 +173,8 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
     leaveSession: sessionRoute.leaveSession,
+    openMainView: sessionRoute.openMainView,
+    closeMainView: sessionRoute.closeMainView,
     openSessionAdmin: sessionRoute.openSessionAdmin,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
