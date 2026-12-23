@@ -69,7 +69,13 @@
       "test/useSessionProfile.test.ts",
       "test/useConversationStatus.test.ts",
       "test/useModelProvider.test.ts",
-      "test/useSessionSelection.test.ts"
+      "test/useSessionSelection.test.ts",
+      "test/useSideChat.test.ts",
+      "test/useTaskViews.test.ts",
+      "test/usePromptPipeline.test.ts",
+      "test/useSessionActions.test.ts",
+      "test/useSessionWorktreeSync.test.ts",
+      "test/useModelSwitching.test.ts"
     ]
   }
 }
