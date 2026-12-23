@@ -7,7 +7,7 @@
  * error (the tool says so itself), so it renders in the warning tone.
  */
 
-import { Text, type Component } from '@moonshot-ai/pi-tui';
+import type { Component } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
@@ -16,7 +16,7 @@ import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { formatGoalElapsed } from '../goal-format';
 import { truncateOneLine } from '../truncated-header-line';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { dimPaddedText, indentedDimText, type ResultRenderer } from './types';
 
 const DESCRIPTION_MAX = 72;
 const RUNNING_SAMPLES = 3;
@@ -41,10 +41,10 @@ export const waitForSummary: ResultRenderer = (toolCall, result, ctx) => {
 
   const out: Component[] = [];
   for (const line of glanceLines(view)) {
-    out.push(new Text(`  ${currentTheme.dim(line)}`, 0, 0));
+    out.push(indentedDimText(2, line));
   }
   if (ctx.expanded && result.output.length > 0) {
-    out.push(new Text(currentTheme.dim(result.output), 4, 0));
+    out.push(dimPaddedText(result.output, 4));
   }
   return out;
 };

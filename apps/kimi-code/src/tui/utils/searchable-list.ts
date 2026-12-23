@@ -8,12 +8,12 @@ const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-function removeLastGrapheme(text: string): string {
+export function removeLastGrapheme(text: string): string {
   const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
   return segments.slice(0, -1).join('');
 }
 
-function cleanPastedText(text: string): string {
+export function cleanPastedText(text: string): string {
   const normalized = text.replaceAll(/\r\n|\r|\n/g, '').replaceAll('\t', ' ');
   let out = '';
   for (const ch of normalized) {

@@ -15,12 +15,21 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@moonshot-ai/pi-tui';
-import type { Component, TUI } from '@moonshot-ai/pi-tui';
+import type { Component, MarkdownTheme, TUI } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  spansFromAnsi,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
 import { isExperimentalFlagEnabled } from '#/tui/commands/experimental-flags';
-import { Markdown } from '#/tui/components/markdown/markdown';
+import { Markdown, type KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
 import {
   codeLineCount,
   highlightLines,
@@ -54,9 +63,12 @@ import {
 } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
+import type { PointerLook } from '#/tui/theme/theme';
 import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { createMarkdownOptions, shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
+import { hasDetailLayoutWidth, hasLayoutWidth } from '#/tui/utils/component-capabilities';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { notifyResultState } from '#/tui/utils/notify-result';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -82,6 +94,13 @@ import {
 
 import { agentSwarmResultSummaryFromOutput } from './agent-swarm-progress';
 import { PlanBoxComponent } from './plan-box';
+import {
+  bindPointerLook,
+  TruncatedHeaderLine,
+  unselectableAnsiNodes,
+  type HeaderContent,
+  type HeaderSegments,
+} from './truncated-header-line';
 import { ShellExecutionComponent } from './shell-execution';
 import { chipText } from './tool-renderers/chip';
 import { buildGoalToolHeader, isGoalToolName, parseGoalToolOutput } from './tool-renderers/goal';
@@ -93,6 +112,25 @@ import {
   isPreflightFailureOutput,
   preflightTitle,
 } from './tool-renderers/preflight';
+import {
+  buildExpandHintRow,
+  TruncatedOutputComponent,
+  trimTrailingEmptyLines,
+} from './tool-renderers/truncated';
+import {
+  CardOnly,
+  CloneableDomBox,
+  createToolCardFrame,
+  dimPaddedText,
+  domElementForCard,
+  domElementForDetail,
+  indentedDimText,
+  isSpilledToolOutput,
+  styledToolSpan,
+  ToolTextComponent,
+  WidthAwareDomBox,
+  type CloneableDomComponent,
+} from './tool-renderers/types';
 import { isGenericToolResult, pickResultRenderer } from './tool-renderers/registry';
 import {
   isTodoListRead,
@@ -676,7 +714,7 @@ function formatSubagentLabel(agentName: string | undefined): string {
   return `${label} ${t('tui.messages.toolCall.subAgentSuffix')}`;
 }
 
-class PrefixedWrappedLine implements Component {
+class PrefixedWrappedLine extends WidthAwareDomBox {
   private renderCache: { width: number; lines: string[] } | undefined;
 
   constructor(
@@ -691,10 +729,51 @@ class PrefixedWrappedLine implements Component {
     // reaches this many display rows, so a short paragraph still fills a
     // fixed-height window. Applied after `tailLines`.
     private readonly minLines?: number,
-  ) {}
+  ) {
+    super();
+  }
 
-  invalidate(): void {
+  protected override onInvalidate(): void {
     this.renderCache = undefined;
+  }
+
+  protected override populateDomBox(box: Box, boxWidth: number): void {
+    const prefixWidth = Math.max(
+      visibleWidth(this.firstPrefix),
+      visibleWidth(this.continuationPrefix),
+    );
+    const contentWidth = Math.max(1, boxWidth - prefixWidth);
+    const wrapped = wrapTextWithAnsi(this.text.replaceAll('\t', '   '), contentWidth);
+    const tail =
+      this.tailLines !== undefined && wrapped.length > this.tailLines
+        ? wrapped.slice(wrapped.length - this.tailLines)
+        : wrapped;
+    const rowCount = Math.max(tail.length, this.minLines ?? 0, 1);
+    Object.assign(box.style, {
+      flexDirection: 'row',
+      minHeight: this.minLines,
+      maxHeight: this.tailLines,
+    });
+    const gutterBlock = new TextBlock();
+    Object.assign(gutterBlock.style, {
+      width: prefixWidth,
+      flexShrink: 0,
+      userSelect: 'none',
+    });
+    for (let index = 0; index < rowCount; index++) {
+      if (index > 0) gutterBlock.append('\n');
+      gutterBlock.append(...spansFromAnsi(index === 0 ? this.firstPrefix : this.continuationPrefix));
+    }
+    const contentBlock = new TextBlock();
+    Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
+    const hasVisibleText = tail.some((line) => stripTerminalSequences(line).trim().length > 0);
+    if (!hasVisibleText) {
+      contentBlock.style.userSelect = 'none';
+      contentBlock.append(' ');
+    } else {
+      contentBlock.append(...spansFromAnsi(tail.join('\n')));
+    }
+    box.replaceChildren(gutterBlock, contentBlock);
   }
 
   render(width: number): string[] {
@@ -731,6 +810,464 @@ class PrefixedWrappedLine implements Component {
   }
 }
 
+function bulletedHeader(marker: string, head: string): HeaderSegments {
+  return {
+    marker,
+    head,
+    flex: { text: '', keep: 'head' },
+    tail: '',
+  };
+}
+
+interface NotifyUserHeaderContent extends HeaderSegments {
+  readonly notifyUserTitle: string;
+}
+
+function isNotifyUserHeaderContent(content: HeaderContent): content is NotifyUserHeaderContent {
+  return typeof content !== 'string' && 'notifyUserTitle' in content;
+}
+
+function notifyUserPrefix(fullscreen: boolean): string {
+  if (fullscreen) return currentTheme.fg('primary', STATUS_BULLET);
+  return `${currentTheme.bg(
+    'primary',
+    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(NOTIFY_USER_MARK),
+  )} `;
+}
+
+function notifyUserLiveArgs(toolCall: ToolCallBlockData): Record<string, unknown> {
+  const stream = toolCall.streamingArguments;
+  if (stream === undefined) return toolCall.args;
+  return {
+    ...toolCall.args,
+    title: extractPartialStringField(stream, 'title') ?? toolCall.args['title'],
+    message: extractPartialStringField(stream, 'message') ?? toolCall.args['message'],
+  };
+}
+
+function notifyUserTitle(args: Record<string, unknown>): string {
+  const title = stripTerminalSequences(str(args['title']))
+    .replaceAll(/[\r\n]+/g, ' ')
+    .trim();
+  if (title.length > 0) return title;
+  const firstLine = str(args['message'])
+    .split(/\r\n|\r|\n/)
+    .find((line) => line.trim().length > 0)
+    ?.trim();
+  if (firstLine === undefined) return '';
+  return stripTerminalSequences(firstLine)
+    .replace(/^[-*#>\s]+/, '')
+    .replaceAll('**', '')
+    .trim();
+}
+
+class NotifyUserHeader extends TruncatedHeaderLine {
+  private prefix = '';
+  private title: string | undefined;
+  private expanded = false;
+  private expandedCache: { width: number; lines: string[] } | undefined;
+  private domExpandedPrefix: TextBlock | undefined;
+  private domExpandedTitle: TextBlock | undefined;
+
+  constructor(content: HeaderContent) {
+    super(content);
+    this.setText(content);
+  }
+
+  override setText(content: HeaderContent): void {
+    if (isNotifyUserHeaderContent(content)) {
+      this.prefix = content.marker ?? content.head;
+      this.title = content.notifyUserTitle;
+    } else {
+      this.prefix = '';
+      this.title = undefined;
+    }
+    this.expandedCache = undefined;
+    super.setText(content);
+  }
+
+  setExpanded(expanded: boolean): void {
+    if (this.expanded === expanded) return;
+    this.expanded = expanded;
+    this.invalidate();
+  }
+
+  override invalidate(): void {
+    this.expandedCache = undefined;
+    super.invalidate();
+  }
+
+  protected override applyDomPointerLook(): void {
+    if (this.domExpandedPrefix !== undefined && this.domExpandedTitle !== undefined) {
+      const background = this.getPointerBackground();
+      this.domExpandedPrefix.style.backgroundColor = background;
+      this.domExpandedTitle.style.backgroundColor = background;
+      return;
+    }
+    super.applyDomPointerLook();
+  }
+
+  protected override syncDomElement(width?: number): void {
+    const box = this[DOM_ELEMENT]();
+    if (this.title === undefined || !this.expanded) {
+      this.domExpandedPrefix = undefined;
+      this.domExpandedTitle = undefined;
+      box.style.flexDirection = 'column';
+      super.syncDomElement(width);
+      return;
+    }
+    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(this.getPointerBackground());
+    box.style.flexDirection = 'row';
+    box.replaceChildren(prefixBlock, titleBlock);
+    this.domExpandedPrefix = prefixBlock;
+    this.domExpandedTitle = titleBlock;
+  }
+
+  override createDomElement(width?: number): Box {
+    if (this.title === undefined || !this.expanded) return super.createDomElement(width);
+    const box = new Box();
+    box.style.flexDirection = 'row';
+    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(undefined);
+    box.append(prefixBlock, titleBlock);
+    return box;
+  }
+
+  private buildExpandedDomRow(background: ReturnType<TruncatedHeaderLine['getPointerBackground']>): {
+    prefixBlock: TextBlock;
+    titleBlock: TextBlock;
+  } {
+    const prefixBlock = new TextBlock();
+    Object.assign(prefixBlock.style, {
+      width: visibleWidth(this.prefix),
+      flexShrink: 0,
+      userSelect: 'none',
+      backgroundColor: background,
+    });
+    prefixBlock.append(...spansFromAnsi(this.prefix));
+    const titleBlock = new TextBlock(this.title ?? '');
+    Object.assign(titleBlock.style, {
+      flexGrow: 1,
+      flexBasis: 0,
+      bold: true,
+      color: themeColor('textStrong'),
+      backgroundColor: background,
+    });
+    return { prefixBlock, titleBlock };
+  }
+
+  override render(width: number): string[] {
+    if (this.title === undefined || !this.expanded) return super.render(width);
+    const safeWidth = Math.max(1, width);
+    if (isRenderCacheEnabled() && this.expandedCache?.width === safeWidth) {
+      return this.expandedCache.lines;
+    }
+    const firstPrefix = this.prefix;
+    const firstWidth = Math.max(1, safeWidth - visibleWidth(firstPrefix));
+    const continuationWidth = Math.max(1, safeWidth - visibleWidth(MESSAGE_INDENT));
+    const first = wrapTextWithAnsi(this.title, firstWidth)[0] ?? '';
+    const remainder = this.title.slice(first.length).trimStart();
+    const continuation =
+      remainder.length > 0 ? wrapTextWithAnsi(remainder, continuationWidth) : [];
+    const lines = [first, ...continuation].map((row, index) =>
+      truncateToWidth(
+        `${index === 0 ? firstPrefix : MESSAGE_INDENT}${notifyTitleStyle(row)}`,
+        safeWidth,
+        '…',
+      ),
+    );
+    if (isRenderCacheEnabled()) this.expandedCache = { width: safeWidth, lines };
+    return lines;
+  }
+}
+
+function stripTerminalSequencesExceptLinks(text: string): string {
+  return text
+    .split(/(\u001B\]8;[^;]*;[^\u0007\u001B]*(?:\u0007|\u001B\\))/g)
+    .map((part) => (part.startsWith('\u001B]8;') ? part : stripTerminalSequences(part)))
+    .join('');
+}
+
+function createDimmedMarkdownTheme(): MarkdownTheme {
+  const dim = (text: string): string => currentTheme.dim(text);
+  const stripHash = (text: string): string =>
+    text.replace(/^((?:\u001B\[[0-9;]*m)*)#{1,6}[ \t]+/, '$1');
+  return {
+    heading: (text) => dim(stripHash(text)),
+    link: dim,
+    linkUrl: dim,
+    code: dim,
+    codeBlock: dim,
+    codeBlockBorder: dim,
+    quote: dim,
+    quoteBorder: dim,
+    hr: dim,
+    listBullet: (text) => dim(text.replace(/^-/, '•')),
+    bold: dim,
+    italic: dim,
+    strikethrough: dim,
+    underline: dim,
+    highlightCode: (code) => code.split('\n').map(dim),
+  };
+}
+
+class NotifyUserMarkdown extends Markdown implements CloneableDomComponent {
+  constructor(
+    private readonly rawSource: string,
+    private readonly padX: number,
+    private readonly padY: number,
+    private readonly mdTheme: MarkdownTheme,
+    private readonly mdOptions?: KimiMarkdownOptions,
+  ) {
+    super(rawSource, padX, padY, mdTheme, undefined, mdOptions);
+  }
+
+  createDomElement(): Box {
+    return new Markdown(
+      this.rawSource,
+      this.padX,
+      this.padY,
+      this.mdTheme,
+      undefined,
+      this.mdOptions,
+    )[DOM_ELEMENT]();
+  }
+}
+
+class ToolOutputMarkdown extends Markdown implements CloneableDomComponent {
+  private dimCache: { source: string[]; lines: string[] } | undefined;
+  private dimmedDomMarkdown: Markdown | undefined;
+
+  constructor(
+    private readonly rawSource: string,
+    private readonly padX: number,
+    private readonly padY: number,
+    mdTheme: MarkdownTheme,
+    private readonly mdOptions?: KimiMarkdownOptions,
+  ) {
+    super(rawSource, padX, padY, mdTheme, undefined, mdOptions);
+  }
+
+  override invalidate(): void {
+    this.dimCache = undefined;
+    this.dimmedDomMarkdown?.setTheme(createDimmedMarkdownTheme());
+    this.dimmedDomMarkdown?.invalidate();
+    super.invalidate();
+  }
+
+  override [DOM_ELEMENT](): Box {
+    this.dimmedDomMarkdown ??= this.buildDimmedMarkdown();
+    return this.dimmedDomMarkdown[DOM_ELEMENT]();
+  }
+
+  createDomElement(): Box {
+    return this.buildDimmedMarkdown()[DOM_ELEMENT]();
+  }
+
+  private buildDimmedMarkdown(): Markdown {
+    return new Markdown(
+      this.rawSource,
+      this.padX,
+      this.padY,
+      createDimmedMarkdownTheme(),
+      { color: (text) => currentTheme.dim(text) },
+      this.mdOptions,
+    );
+  }
+
+  override render(width: number): string[] {
+    const source = super.render(width);
+    if (isRenderCacheEnabled() && this.dimCache?.source === source) return this.dimCache.lines;
+    const lines = source.map((line) =>
+      currentTheme.dim(
+        truncateToWidth(stripTerminalSequencesExceptLinks(line).trimEnd(), Math.max(1, width), '…'),
+      ),
+    );
+    if (isRenderCacheEnabled()) this.dimCache = { source, lines };
+    return lines;
+  }
+}
+
+class InteractiveExpandHintComponent extends CloneableDomBox {
+  private readonly text: Text;
+
+  constructor(private readonly hintText: string) {
+    super();
+    this.text = new Text(currentTheme.dim(hintText), 2, 0);
+  }
+
+  render(width: number): readonly string[] {
+    return this.text.render(width);
+  }
+
+  protected override onInvalidate(): void {
+    this.text.invalidate();
+  }
+
+  protected override populateDomBox(box: Box): void {
+    box.replaceChildren(buildExpandHintRow(2, this.hintText, true));
+  }
+}
+
+abstract class MultiLineTextDomBox extends CloneableDomBox {
+  private readonly texts: readonly Text[];
+
+  protected constructor(ansiLines: readonly string[], paddingX: number) {
+    super();
+    this.texts = ansiLines.map((line) => new Text(line, paddingX, 0));
+  }
+
+  render(width: number): readonly string[] {
+    return this.texts.flatMap((text) => text.render(width));
+  }
+
+  protected override onInvalidate(): void {
+    for (const text of this.texts) text.invalidate();
+  }
+}
+
+class WritePreviewComponent extends MultiLineTextDomBox {
+  constructor(
+    private readonly entries: readonly {
+      readonly lineNumber: number;
+      readonly highlighted: string;
+    }[],
+  ) {
+    super(
+      entries.map(
+        ({ lineNumber, highlighted }) =>
+          currentTheme.dim(String(lineNumber).padStart(4) + '  ') + highlighted,
+      ),
+      2,
+    );
+  }
+
+  protected override populateDomBox(box: Box): void {
+    Object.assign(box.style, { paddingLeft: 2, paddingRight: 2 });
+    const block = new TextBlock();
+    for (const [index, { lineNumber, highlighted }] of this.entries.entries()) {
+      if (index > 0) block.append('\n');
+      block.append(
+        styledToolSpan(String(lineNumber).padStart(4) + '  ', {
+          dim: true,
+          userSelect: 'none',
+        }),
+        ...spansFromAnsi(highlighted),
+      );
+    }
+    box.replaceChildren(block);
+  }
+}
+
+function splitNodesWithUnselectablePrefix(
+  nodes: readonly (Span | string)[],
+  prefixLength: number,
+): (Span | string)[] {
+  if (prefixLength <= 0) return [...nodes];
+  let remaining = prefixLength;
+  const out: (Span | string)[] = [];
+  for (const node of nodes) {
+    if (remaining <= 0) {
+      out.push(node);
+      continue;
+    }
+    const text = typeof node === 'string' ? node : node.textContent;
+    if (text.length <= remaining) {
+      remaining -= text.length;
+      if (typeof node === 'string') {
+        out.push(styledToolSpan(text, { userSelect: 'none' }));
+      } else {
+        const clone = styledToolSpan(text, { ...node.style, userSelect: 'none' });
+        if (node.href !== undefined) clone.href = node.href;
+        out.push(clone);
+      }
+      continue;
+    }
+    const headText = text.slice(0, remaining);
+    const tailText = text.slice(remaining);
+    remaining = 0;
+    if (typeof node === 'string') {
+      out.push(styledToolSpan(headText, { userSelect: 'none' }), tailText);
+    } else {
+      const headClone = styledToolSpan(headText, { ...node.style, userSelect: 'none' });
+      const tailClone = styledToolSpan(tailText, { ...node.style });
+      if (node.href !== undefined) {
+        headClone.href = node.href;
+        tailClone.href = node.href;
+      }
+      out.push(headClone, tailClone);
+    }
+  }
+  return out;
+}
+
+class EditDiffBodyComponent extends MultiLineTextDomBox {
+  constructor(
+    private readonly lines: readonly string[],
+    private readonly interactiveHint: boolean,
+  ) {
+    super(lines, 2);
+  }
+
+  protected override populateDomBox(box: Box): void {
+    const lastLine = this.lines.at(-1);
+    const lastPlain = lastLine === undefined ? '' : stripTerminalSequences(lastLine);
+    const hasExpandHint =
+      lastLine !== undefined &&
+      lastPlain.trimStart().startsWith('… ') &&
+      lastPlain.includes('to expand)');
+    const bodyLines = hasExpandHint ? this.lines.slice(0, -1) : this.lines;
+    const children: Box[] = [];
+    if (bodyLines.length > 0) {
+      const codeBox = new Box();
+      Object.assign(codeBox.style, { paddingLeft: 2, paddingRight: 2 });
+      const block = new TextBlock();
+      for (const [index, line] of bodyLines.entries()) {
+        const plain = stripTerminalSequences(line);
+        const isGapMeta = plain.startsWith('     … ');
+        if (index > 0) {
+          block.append(isGapMeta ? styledToolSpan('\n', { userSelect: 'none' }) : '\n');
+        }
+        if (isGapMeta) {
+          block.append(...unselectableAnsiNodes(line));
+          continue;
+        }
+        const gutterMatch = /^(\s*\d+ )/.exec(plain);
+        const gutterLen = gutterMatch?.[1]?.length ?? 0;
+        block.append(...splitNodesWithUnselectablePrefix(spansFromAnsi(line), gutterLen));
+      }
+      codeBox.append(block);
+      children.push(codeBox);
+    }
+    if (hasExpandHint) {
+      children.push(buildExpandHintRow(2, lastPlain, this.interactiveHint));
+    }
+    box.replaceChildren(...children);
+  }
+}
+
+function buildProgressDomNodes(raw: string): (Span | string)[] {
+  if (raw.length === 0) return [];
+  PROGRESS_URL_RE.lastIndex = 0;
+  if (!PROGRESS_URL_RE.test(raw)) {
+    PROGRESS_URL_RE.lastIndex = 0;
+    return [styledToolSpan(raw, { dim: true })];
+  }
+  PROGRESS_URL_RE.lastIndex = 0;
+  const nodes: (Span | string)[] = [];
+  let cursor = 0;
+  for (const match of raw.matchAll(PROGRESS_URL_RE)) {
+    const start = match.index;
+    const url = match[0];
+    if (start > cursor) nodes.push(raw.slice(cursor, start));
+    const link = styledToolSpan(url, { color: themeColor('warning'), underline: true });
+    link.href = url;
+    nodes.push(link);
+    cursor = start + url.length;
+  }
+  if (cursor < raw.length) nodes.push(raw.slice(cursor));
+  return nodes;
+}
+
 class StableSpacer extends Spacer {
   private cache: { width: number; lines: string[] } | undefined;
 
@@ -741,7 +1278,7 @@ class StableSpacer extends Spacer {
   }
 }
 
-export class ToolCallComponent extends Container {
+export class ToolCallComponent extends Container implements DomComponent {
   private expanded = false;
   private toolCall: ToolCallBlockData;
   private readonly markdownTheme = createMarkdownTheme();
@@ -775,6 +1312,12 @@ export class ToolCallComponent extends Container {
   private currentPlan: string | undefined;
   private headerText: TruncatedHeaderLine;
   private callPreviewEndIndex = 0;
+  private domElement: Box | undefined;
+  private domBodyBox: Box | undefined;
+  private domRowDetail: Box | undefined;
+  private cardLayoutWidth = 80;
+  private detailLayoutWidth = 80;
+  private headerLook: PointerLook | undefined;
 
   // ── Subagent state ───────────────────────────────────────────────
   //
@@ -896,6 +1439,7 @@ export class ToolCallComponent extends Container {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
     this.syncAdvisorTimer();
@@ -1026,9 +1570,110 @@ export class ToolCallComponent extends Container {
    * renderers (short output shown whole, bodies that only render expanded);
    * the footer reads it to decide whether to advertise ctrl+o.
    */
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
+      bindPointerLook(headerRow, (look) => {
+        this.headerLook = look;
+        this.syncHeaderPointerLook();
+      });
+      this.domElement = root;
+      this.domBodyBox = bodyBox;
+      this.syncDomCardBody();
+    }
+    return this.domElement;
+  }
+
+  rowDetailElement(): Box {
+    if (this.domRowDetail === undefined) {
+      this.domRowDetail = new Box();
+      this.syncDomRowDetail();
+    }
+    return this.domRowDetail;
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.cardLayoutWidth) return;
+    this.cardLayoutWidth = next;
+    this.headerText.setLayoutWidth(next);
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasLayoutWidth(child)) child.setLayoutWidth(next);
+    }
+    this.syncHeaderPointerLook();
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth) return;
+    this.detailLayoutWidth = next;
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasDetailLayoutWidth(child)) child.setDetailLayoutWidth(next);
+    }
+    this.syncHeaderPointerLook();
+  }
+
+  private syncChildrenLayoutWidths(): void {
+    this.headerText.setLayoutWidth(this.cardLayoutWidth);
+    for (let index = CARD_PREAMBLE_CHILDREN; index < this.children.length; index++) {
+      const child = this.children[index];
+      if (hasLayoutWidth(child)) child.setLayoutWidth(this.cardLayoutWidth);
+      if (hasDetailLayoutWidth(child)) child.setDetailLayoutWidth(this.detailLayoutWidth);
+    }
+  }
+
+  private syncDomContainers(): void {
+    this.syncDomCardBody();
+    this.syncDomRowDetail();
+  }
+
+  private syncDomCardBody(): void {
+    if (this.domBodyBox === undefined) return;
+    const bodyChildren = this.children.slice(CARD_PREAMBLE_CHILDREN).map(domElementForCard);
+    this.domBodyBox.replaceChildren(...bodyChildren);
+  }
+
+  private syncDomRowDetail(): void {
+    if (this.domRowDetail === undefined) return;
+    const parts = this.children
+      .slice(CARD_PREAMBLE_CHILDREN)
+      .filter((child) => !(child instanceof CardOnly))
+      .map(domElementForDetail);
+    this.domRowDetail.replaceChildren(...parts);
+  }
+
+  private syncHeaderPointerLook(): void {
+    const active = this.expanded || this.hasHiddenContent();
+    this.headerText.setPointerLook(active ? this.headerLook : undefined);
+  }
+
+  private computeTruncatedAtWidth(width: number): boolean {
+    if (!this.expanded) {
+      return this.children.some(
+        (child, index) =>
+          (child instanceof TruncatedHeaderLine &&
+            (index !== 1 ||
+              (this.toolCall.name === 'Bash' && this.toolCall.truncated !== true)) &&
+            child.wasTruncatedAt(width)) ||
+          ((child instanceof TruncatedOutputComponent || child instanceof ShellExecutionComponent) &&
+            child.wasTruncatedAt(width)),
+      );
+    }
+    return this.collapsedOutcomeClips(width);
+  }
+
   hasHiddenContent(): boolean {
     this.hiddenContent ??= this.computeHiddenContent();
-    return this.hiddenContent || this.truncatedAtLastRender;
+    if (this.hiddenContent || this.truncatedAtLastRender) return true;
+    const domWidth =
+      this.domElement?.isConnected === true
+        ? this.domElement.getBoundingClientRect().width || this.cardLayoutWidth
+        : this.domRowDetail?.isConnected === true
+          ? this.domRowDetail.getBoundingClientRect().width || this.detailLayoutWidth
+          : 0;
+    return domWidth > 0 ? this.computeTruncatedAtWidth(domWidth) : false;
   }
 
   /**
@@ -1636,7 +2281,7 @@ export class ToolCallComponent extends Container {
   private buildDetachHintBlock(): void {
     if (!this.detachHintVisible) return;
     if (this.result !== undefined) return;
-    this.addChild(new CardOnly(new Text(currentTheme.dim(getDetachHintText()), 2, 0)));
+    this.addChild(new CardOnly(dimPaddedText(getDetachHintText(), 2, 'none')));
   }
 
   private syncSubagentElapsedTimer(): void {
@@ -2105,7 +2750,7 @@ export class ToolCallComponent extends Container {
           ? t('tui.messages.toolCall.startingBackgroundQuestion')
           : t('tui.messages.toolCall.waitingForInput');
       const tone = isError ? 'error' : 'primary';
-      return `${bullet}${currentTheme.boldFg(tone, label)}`;
+      return bulletedHeader(bullet, currentTheme.boldFg(tone, label));
     }
 
     if (toolCall.name === 'NotifyUser' && isExperimentalFlagEnabled('notify_user')) {
@@ -2116,23 +2761,36 @@ export class ToolCallComponent extends Container {
       if (isTruncated) {
         // max_tokens cut the arguments short: the call never ran and the
         // panel entry was dropped, so the card must not read as in flight.
-        return `${bullet}${currentTheme.boldFg('error', t('tui.messages.toolCall.updateCutOff'))}${currentTheme.dim(` ${t('tui.messages.toolCall.updateArgumentsTruncated')}`)}`;
+        return bulletedHeader(
+          bullet,
+          `${currentTheme.boldFg('error', t('tui.messages.toolCall.updateCutOff'))}${currentTheme.dim(` ${t('tui.messages.toolCall.updateArgumentsTruncated')}`)}`,
+        );
       }
       const delivery = notifyResultState(result?.output);
-      const label = isFinished
-        ? isError
-          ? t('tui.messages.toolCall.updateCouldNotSend')
-          : delivery === 'displayed'
-            ? t('tui.messages.toolCall.updateSent')
-            : delivery === 'suppressed'
-              ? t('tui.messages.toolCall.updateNotDisplayed')
-              : t('tui.messages.toolCall.updateCompleted')
-        : t('tui.messages.toolCall.updateSending');
+      if (!isFinished || (!isError && delivery === 'displayed')) {
+        const title = notifyUserTitle(isFinished ? toolCall.args : notifyUserLiveArgs(toolCall));
+        const content: NotifyUserHeaderContent = {
+          marker: notifyUserPrefix(this.ui?.mode === 'fullscreen'),
+          head: '',
+          flex: { text: title, style: notifyTitleStyle, keep: 'head' },
+          tail: '',
+          notifyUserTitle: title,
+        };
+        return content;
+      }
+      const label = isError
+        ? t('tui.messages.toolCall.updateCouldNotSend')
+        : delivery === 'displayed'
+          ? t('tui.messages.toolCall.updateSent')
+          : delivery === 'suppressed'
+            ? t('tui.messages.toolCall.updateNotDisplayed')
+            : t('tui.messages.toolCall.updateCompleted');
       const tone = isError ? 'error' : 'primary';
       const preview = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
-      const head = `${bullet}${currentTheme.boldFg(tone, label)}`;
-      if (preview === null) return head;
+      const head = currentTheme.boldFg(tone, label);
+      if (preview === null) return bulletedHeader(bullet, head);
       return {
+        marker: bullet,
         head: `${head}${currentTheme.dim(' (')}`,
         flex: { text: preview.text, style: dimHeaderStyle, keep: 'head' },
         tail: currentTheme.dim(')'),
@@ -2145,7 +2803,10 @@ export class ToolCallComponent extends Container {
       // render in the body once expanded (ctrl+o). Wording mirrors the other label-only
       // headers (e.g. AskUserQuestion): the whole label takes the tone colour.
       if (isTruncated) {
-        return `${bullet}${currentTheme.fg('error', t('tui.messages.toolCall.verbTruncated'))} ${currentTheme.boldFg('primary', 'Bash')}`;
+        return bulletedHeader(
+          bullet,
+          `${currentTheme.fg('error', t('tui.messages.toolCall.verbTruncated'))} ${currentTheme.boldFg('primary', 'Bash')}`,
+        );
       }
       const label = isFinished
         ? t('tui.messages.toolCall.ranCommand')
@@ -2153,11 +2814,12 @@ export class ToolCallComponent extends Container {
       const tone = isError ? 'error' : 'primary';
       const command = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
       const chipStr = isFinished && result !== undefined ? this.buildHeaderChip(result) : '';
-      const head = `${bullet}${currentTheme.boldFg(tone, label)}`;
-      if (command === null) return `${head}${chipStr}`;
+      const head = currentTheme.boldFg(tone, label);
+      if (command === null) return bulletedHeader(bullet, `${head}${chipStr}`);
       // The command takes whatever width the label and the chip leave over,
       // so it fills a wide terminal and the chip survives a narrow one.
       return {
+        marker: bullet,
         head: `${head}${currentTheme.dim(' · $ ')}`,
         flex: { text: command.text, style: dimHeaderStyle, keep: 'head' },
         tail: chipStr,
@@ -2167,18 +2829,18 @@ export class ToolCallComponent extends Container {
     const goalHeader = buildGoalToolHeader({
       toolCall,
       result,
-      bullet,
+      bullet: '',
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
     });
-    if (goalHeader !== undefined) return goalHeader;
+    if (goalHeader !== undefined) return bulletedHeader(bullet, goalHeader);
 
     const waitForHeader = buildWaitForHeader({
       toolCall,
       result,
-      bullet,
+      bullet: '',
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
     });
-    if (waitForHeader !== undefined) return waitForHeader;
+    if (waitForHeader !== undefined) return bulletedHeader(bullet, waitForHeader);
 
     const advisorHeader = buildAdvisorHeader({
       toolCall,
@@ -2223,9 +2885,10 @@ export class ToolCallComponent extends Container {
         : currentTheme.boldFg('primary', toolCall.name);
     let chipStr = '';
     if (isFinished && result) chipStr = this.buildHeaderChip(result);
-    const head = `${bullet}${verbStyled} ${toolLabel}`;
-    if (keyArg === null) return `${head}${chipStr}`;
+    const head = `${verbStyled} ${toolLabel}`;
+    if (keyArg === null) return bulletedHeader(bullet, `${head}${chipStr}`);
     return {
+      marker: bullet,
       head: `${head}${currentTheme.dim(' (')}`,
       flex: { text: keyArg.text, style: dimHeaderStyle, keep: keyArg.keep },
       tail: `${currentTheme.dim(')')}${chipStr}`,
@@ -2254,6 +2917,9 @@ export class ToolCallComponent extends Container {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
+    this.syncDomContainers();
+    this.syncHeaderPointerLook();
   }
 
   private rebuildBody(): void {
@@ -2269,6 +2935,9 @@ export class ToolCallComponent extends Container {
     this.buildLiveOutputBlock();
     this.buildContent();
     this.buildSubagentBlock();
+    this.syncChildrenLayoutWidths();
+    this.syncDomContainers();
+    this.syncHeaderPointerLook();
   }
 
   /**
@@ -2286,10 +2955,16 @@ export class ToolCallComponent extends Container {
     if (this.result !== undefined) return;
     for (const raw of this.progressLines) {
       if (raw.length === 0) {
-        this.addChild(new Text('', 2, 0));
+        this.addChild(dimPaddedText('', 2, 'none'));
         continue;
       }
-      this.addChild(new Text(linkifyProgressUrls(raw), 2, 0));
+      this.addChild(
+        new ToolTextComponent(linkifyProgressUrls(raw), 2, 0, {
+          paddingLeft: 2,
+          paddingRight: 2,
+          build: () => buildProgressDomNodes(raw),
+        }),
+      );
     }
   }
 
@@ -2346,7 +3021,13 @@ export class ToolCallComponent extends Container {
             id: this.formatAgentId(),
           })
         : t('tui.messages.toolCall.subagentNoName', { id: this.formatAgentId() });
-    this.addChild(new Text(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0));
+    this.addChild(
+      new ToolTextComponent(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0, {
+        paddingLeft: 2,
+        prefix: { width: 2, build: () => [styledToolSpan('↳ ', { dim: true })] },
+        build: () => [styledToolSpan(headerLabel, { dim: true }), ...spansFromAnsi(phaseChip)],
+      }),
+    );
 
     if (this.hiddenSubCallCount > 0) {
       const moreLabel = t(
@@ -2355,7 +3036,14 @@ export class ToolCallComponent extends Container {
           : 'tui.messages.toolCall.moreToolCalls_one',
         { count: this.hiddenSubCallCount },
       );
-      this.addChild(new Text(currentTheme.italic(currentTheme.dim(`    ${moreLabel} …`)), 0, 0));
+      const moreText = `${moreLabel} …`;
+      this.addChild(
+        new ToolTextComponent(currentTheme.italic(currentTheme.dim(`    ${moreText}`)), 0, 0, {
+          paddingLeft: 4,
+          userSelect: 'none',
+          build: () => [styledToolSpan(moreText, { dim: true, italic: true })],
+        }),
+      );
     }
 
     for (const sub of this.finishedSubCalls) {
@@ -2363,29 +3051,50 @@ export class ToolCallComponent extends Container {
       const keyArg = extractKeyArgument(sub.name, sub.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', sub.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
+      const usedLabel = t('tui.messages.toolCall.used');
       this.addChild(
-        new Text(`    ${mark} ${t('tui.messages.toolCall.used')} ${nameCol}${argCol}`, 0, 0),
+        new ToolTextComponent(`    ${mark} ${usedLabel} ${nameCol}${argCol}`, 0, 0, {
+          paddingLeft: 4,
+          prefix: {
+            width: 2,
+            build: () => [
+              styledToolSpan(sub.isError ? '✗ ' : '• ', {
+                color: themeColor(sub.isError ? 'error' : 'success'),
+              }),
+            ],
+          },
+          build: () => [
+            `${usedLabel} `,
+            styledToolSpan(sub.name, { color: themeColor('primary') }),
+            ...(keyArg ? [styledToolSpan(` (${keyArg})`, { dim: true })] : []),
+          ],
+        }),
       );
     }
 
     for (const [id, call] of this.ongoingSubCalls) {
+      void id;
       const keyArg = extractKeyArgument(call.name, call.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', call.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
-      void id;
+      const usingLabel = t('tui.messages.toolCall.using');
       this.addChild(
-        new Text(
-          `    ${currentTheme.dim('…')} ${t('tui.messages.toolCall.using')} ${nameCol}${argCol}`,
-          0,
-          0,
-        ),
+        new ToolTextComponent(`    ${currentTheme.dim('…')} ${usingLabel} ${nameCol}${argCol}`, 0, 0, {
+          paddingLeft: 4,
+          prefix: { width: 2, build: () => [styledToolSpan('… ', { dim: true })] },
+          build: () => [
+            `${usingLabel} `,
+            styledToolSpan(call.name, { color: themeColor('primary') }),
+            ...(keyArg ? [styledToolSpan(` (${keyArg})`, { dim: true })] : []),
+          ],
+        }),
       );
     }
 
     if (this.subagentText.length > 0) {
       const tailLines = tailSourceLines(this.subagentText, 3).split('\n');
       for (const line of tailLines) {
-        this.addChild(new Text(`    ${currentTheme.dim(line)}`, 0, 0));
+        this.addChild(indentedDimText(4, line));
       }
     }
 
@@ -2393,7 +3102,13 @@ export class ToolCallComponent extends Container {
     if (this.subagentPhase === 'done' && this.subagentResultSummary !== undefined) {
       const summaryLines = this.subagentResultSummary.split('\n').slice(0, 2);
       for (const line of summaryLines) {
-        this.addChild(new Text(`    ${currentTheme.dim('└')} ${line}`, 0, 0));
+        this.addChild(
+          new ToolTextComponent(`    ${currentTheme.dim('└')} ${line}`, 0, 0, {
+            paddingLeft: 4,
+            prefix: { width: 2, build: () => [styledToolSpan('└ ', { dim: true })] },
+            build: () => (line.length === 0 ? [' '] : [line]),
+          }),
+        );
       }
     }
 
@@ -2401,7 +3116,13 @@ export class ToolCallComponent extends Container {
     if (this.subagentPhase === 'failed' && this.subagentError !== undefined) {
       const errLines = this.subagentError.split('\n');
       for (const line of errLines) {
-        this.addChild(new Text(`    ${currentTheme.fg('error', '└')} ${line}`, 0, 0));
+        this.addChild(
+          new ToolTextComponent(`    ${currentTheme.fg('error', '└')} ${line}`, 0, 0, {
+            paddingLeft: 4,
+            prefix: { width: 2, build: () => [styledToolSpan('└ ', { color: themeColor('error') })] },
+            build: () => (line.length === 0 ? [' '] : [line]),
+          }),
+        );
       }
     }
   }
@@ -2495,7 +3216,7 @@ export class ToolCallComponent extends Container {
     return this.subagentPhase;
   }
 
-  private buildSingleSubagentHeader(): string {
+  private buildSingleSubagentHeader(): HeaderContent {
     const phase = this.getDerivedSubagentPhase();
     const isDone = phase === 'done';
     const marker = this.buildSingleSubagentMarker(phase);
@@ -2515,10 +3236,13 @@ export class ToolCallComponent extends Container {
         description: descriptionPlain,
         stats: statsText,
       });
-      return `${marker}${currentTheme.boldFg('success', labelText)} ${currentTheme.fg('success', completed)}`;
+      return bulletedHeader(
+        marker,
+        `${currentTheme.boldFg('success', labelText)} ${currentTheme.fg('success', completed)}`,
+      );
     }
     const stats = currentTheme.dim(statsText);
-    return `${marker}${label} ${status}${descriptionText}${stats}`;
+    return bulletedHeader(marker, `${label} ${status}${descriptionText}${stats}`);
   }
 
   private formatSingleSubagentStatus(phase: SubagentPhase | undefined): string {
@@ -2586,7 +3310,7 @@ export class ToolCallComponent extends Container {
     // Every state shares the same skeleton — header, a one-line tool summary,
     // and a fixed two-row content window — so the card height is identical
     // while running and after it finishes (no end-of-run shrink).
-    this.addChild(new Text(this.buildSingleSubagentSummaryLine(), 0, 0));
+    this.addChild(this.buildSingleSubagentSummaryComponent());
 
     if (phase === 'failed') {
       this.addChild(this.buildSingleSubagentResultWindow('error'));
@@ -2640,6 +3364,34 @@ export class ToolCallComponent extends Container {
       return { text: this.subagentThinkingText.trimEnd(), tone: 'thinking' };
     }
     return undefined;
+  }
+
+  private buildSingleSubagentSummaryComponent(): ToolTextComponent {
+    const ansi = this.buildSingleSubagentSummaryLine();
+    return new ToolTextComponent(ansi, 0, 0, {
+      paddingLeft: 2,
+      prefix: { width: 2, build: () => [styledToolSpan('· ', { dim: true })] },
+      build: () => {
+        const toolCount = this.subToolActivities.size;
+        const countLabel = `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`;
+        const current = this.getCurrentSubToolActivity();
+        if (current === undefined) return [styledToolSpan(countLabel, { dim: true })];
+        const verb = current.phase === 'ongoing' ? 'Using' : 'Used';
+        const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
+        const nodes: (Span | string)[] = [
+          styledToolSpan(`${countLabel} · `, { dim: true }),
+          `${verb} `,
+          styledToolSpan(current.name, { color: themeColor('primary') }),
+        ];
+        if (keyArg) nodes.push(styledToolSpan(` (${keyArg})`, { dim: true }));
+        if (current.phase === 'failed') {
+          nodes.push(styledToolSpan(' ✗', { color: themeColor('error'), userSelect: 'none' }));
+        } else if (current.phase === 'done') {
+          nodes.push(styledToolSpan(' ✓', { color: themeColor('success'), userSelect: 'none' }));
+        }
+        return nodes;
+      },
+    });
   }
 
   private buildSingleSubagentSummaryLine(): string {
@@ -2717,7 +3469,7 @@ export class ToolCallComponent extends Container {
     }
     if (this.result === undefined && this.toolCall.truncated === true) {
       this.addChild(
-        new Text(currentTheme.dim(t('tui.messages.toolCall.argumentsTruncated')), 2, 0),
+        dimPaddedText(t('tui.messages.toolCall.argumentsTruncated'), 2),
       );
       return;
     }
@@ -2727,8 +3479,14 @@ export class ToolCallComponent extends Container {
       if (!this.expanded) return;
       const message = str(this.toolCall.args['message']).trim();
       if (message.length === 0) return;
+      const inFlight = this.result === undefined;
+      const displayed =
+        this.result !== undefined &&
+        this.result.is_error !== true &&
+        notifyResultState(this.result.output) === 'displayed';
+      const MarkdownComponent = inFlight || displayed ? ToolOutputMarkdown : NotifyUserMarkdown;
       this.addChild(
-        new Markdown(message, 2, 0, this.markdownTheme, undefined, {
+        new MarkdownComponent(message, MESSAGE_INDENT.length, 0, this.markdownTheme, {
           ...createMarkdownOptions(),
           copySource: true,
         }),
@@ -2773,21 +3531,20 @@ export class ToolCallComponent extends Container {
         ? highlightLinesWindow(content, lang, 0, COMMAND_PREVIEW_LINES).lines
         : highlightLines(content, lang);
       const remaining = totalLines - shown.length;
-      for (const [i, line] of shown.entries()) {
-        const lineNum = currentTheme.dim(String(i + 1).padStart(4) + '  ');
-        this.addChild(new Text(lineNum + line, 2, 0));
+      if (shown.length > 0) {
+        this.addChild(
+          new WritePreviewComponent(
+            shown.map((highlighted, i) => ({ lineNumber: i + 1, highlighted })),
+          ),
+        );
       }
       if (writeShouldCap && remaining > 0) {
         this.addChild(
-          new Text(
-            currentTheme.dim(
-              t('tui.messages.toolCall.moreLinesHint', {
-                remaining,
-                total: totalLines,
-              }),
-            ),
-            2,
-            0,
+          new InteractiveExpandHintComponent(
+            t('tui.messages.toolCall.moreLinesHint', {
+              remaining,
+              total: totalLines,
+            }),
           ),
         );
       }
@@ -2800,9 +3557,20 @@ export class ToolCallComponent extends Container {
         contextLines: 3,
         maxLines: shouldCap ? COMMAND_PREVIEW_LINES : undefined,
       });
-      for (const [index, line] of lines.entries()) {
-        const text = new Text(line, 2, 0);
-        this.addChild(index === 0 ? new CardOnly(text) : text);
+      const headerLine = lines[0];
+      if (headerLine !== undefined) {
+        this.addChild(
+          new CardOnly(
+            new ToolTextComponent(headerLine, 2, 0, {
+              paddingLeft: 2,
+              paddingRight: 2,
+              build: () => spansFromAnsi(headerLine),
+            }),
+          ),
+        );
+      }
+      if (lines.length > 1) {
+        this.addChild(new EditDiffBodyComponent(lines.slice(1), shouldCap));
       }
     } else if (name === 'Bash') {
       // The engine stamps the cwd the command actually executes in (the bound
@@ -2812,7 +3580,7 @@ export class ToolCallComponent extends Container {
       // the default local case and keeps the card's current shape.
       const executionCwd = this.stampedExecutionCwd();
       if (executionCwd !== undefined) {
-        this.addChild(new Text(currentTheme.dim(`cwd: ${executionCwd}`), 2, 0));
+        this.addChild(dimPaddedText(`cwd: ${executionCwd}`, 2));
       }
       // Collapsed: the header already carries the command's first line, so no
       // command body is added; the outcome row comes from the live tail or the
@@ -2865,16 +3633,22 @@ export class ToolCallComponent extends Container {
       const lang = langFromPath(filePath);
       const maxLines = COMMAND_PREVIEW_LINES;
       const totalLines = codeLineCount(content);
+      const baseLineNumber = Math.max(0, totalLines - maxLines);
       const { lines: scrollLines } = highlightLinesWindow(
         content,
         lang,
-        Math.max(0, totalLines - maxLines),
+        baseLineNumber,
         maxLines,
       );
-      for (const [i, line] of scrollLines.entries()) {
-        const originalLineNumber = totalLines - scrollLines.length + i;
-        const lineNum = currentTheme.dim(String(originalLineNumber + 1).padStart(4) + '  ');
-        this.addChild(new Text(lineNum + line, 2, 0));
+      if (scrollLines.length > 0) {
+        this.addChild(
+          new WritePreviewComponent(
+            scrollLines.map((highlighted, i) => ({
+              lineNumber: baseLineNumber + i + 1,
+              highlighted,
+            })),
+          ),
+        );
       }
       return;
     }
@@ -2896,7 +3670,7 @@ export class ToolCallComponent extends Container {
         size: formatByteSize(bytes),
         elapsed: formatElapsed(elapsedSeconds),
       });
-      this.addChild(new Text(currentTheme.dim(progress), 2, 0));
+      this.addChild(dimPaddedText(progress, 2));
       return;
     }
     if (name === 'Bash' && this.expanded) {
@@ -2994,9 +3768,27 @@ export class ToolCallComponent extends Container {
         const trimmed = outcome.feedback.trim();
         if (trimmed.length > 0) {
           const labelTone = (text: string) => currentTheme.boldFg('warning', text);
-          this.addChild(new Text(labelTone(t('tui.messages.toolCall.suggestionLabel')), 2, 0));
+          this.addChild(
+            new ToolTextComponent(labelTone(t('tui.messages.toolCall.suggestionLabel')), 2, 0, {
+              paddingLeft: 2,
+              paddingRight: 2,
+              prefix: {
+                width: 2,
+                build: () => [styledToolSpan('↪ ', { bold: true, color: themeColor('warning') })],
+              },
+              build: () => [
+                styledToolSpan('Suggestion', { bold: true, color: themeColor('warning') }),
+              ],
+            }),
+          );
           for (const line of trimmed.split('\n')) {
-            this.addChild(new Text(line, 4, 0));
+            this.addChild(
+              new ToolTextComponent(line, 4, 0, {
+                paddingLeft: 4,
+                paddingRight: 4,
+                build: () => (line.length === 0 ? [] : [line]),
+              }),
+            );
           }
         }
       }
@@ -3048,56 +3840,81 @@ export class ToolCallComponent extends Container {
     const summary = agentSwarmResultSummaryFromOutput(result.output);
     const dim = (s: string): string => currentTheme.fg('textDim', s);
     const segments: string[] = [];
+    const domEntries: {
+      readonly mark: string;
+      readonly text: string;
+      readonly color: 'success' | 'error' | 'warning';
+    }[] = [];
 
     if (summary.completed > 0) {
-      segments.push(
-        currentTheme.fg(
-          'success',
-          `${SUCCESS_MARK.trimEnd()} ${t('tui.messages.toolCall.completedStatus', { count: String(summary.completed) })}`,
-        ),
-      );
+      const mark = `${SUCCESS_MARK.trimEnd()} `;
+      const text = t('tui.messages.toolCall.completedStatus', { count: String(summary.completed) });
+      segments.push(currentTheme.fg('success', `${mark}${text}`));
+      domEntries.push({ mark, text, color: 'success' });
     }
     if (summary.failed > 0) {
-      segments.push(
-        currentTheme.fg(
-          'error',
-          `${FAILURE_MARK.trimEnd()} ${t('tui.messages.toolCall.failedStatus', { count: String(summary.failed) })}`,
-        ),
-      );
+      const mark = `${FAILURE_MARK.trimEnd()} `;
+      const text = t('tui.messages.toolCall.failedStatus', { count: String(summary.failed) });
+      segments.push(currentTheme.fg('error', `${mark}${text}`));
+      domEntries.push({ mark, text, color: 'error' });
     }
     if (summary.aborted > 0) {
-      segments.push(
-        currentTheme.fg(
-          'warning',
-          `${ABORTED_MARK} ${t('tui.messages.toolCall.abortedStatus', { count: String(summary.aborted) })}`,
-        ),
-      );
+      const mark = `${ABORTED_MARK} `;
+      const text = t('tui.messages.toolCall.abortedStatus', { count: String(summary.aborted) });
+      segments.push(currentTheme.fg('warning', `${mark}${text}`));
+      domEntries.push({ mark, text, color: 'warning' });
     }
 
+    const swarmLabel = t('tui.messages.toolCall.agentSwarmLabel');
     if (segments.length > 0) {
       this.addChild(
-        new Text(
-          `${dim(t('tui.messages.toolCall.agentSwarmLabel'))}${segments.join(dim(' · '))}`,
-          2,
-          0,
-        ),
+        new ToolTextComponent(`${dim(swarmLabel)}${segments.join(dim(' · '))}`, 2, 0, {
+          paddingLeft: 2,
+          paddingRight: 2,
+          build: () => {
+            const nodes: (Span | string)[] = [
+              styledToolSpan(swarmLabel, { color: themeColor('textDim') }),
+            ];
+            for (const [index, entry] of domEntries.entries()) {
+              if (index > 0) nodes.push(styledToolSpan(' · ', { color: themeColor('textDim') }));
+              nodes.push(
+                styledToolSpan(entry.mark, {
+                  color: themeColor(entry.color),
+                  userSelect: 'none',
+                }),
+                styledToolSpan(entry.text, { color: themeColor(entry.color) }),
+              );
+            }
+            return nodes;
+          },
+        }),
       );
       return;
     }
 
     const isAborted = result.is_error === true && /\b(?:aborted|cancelled)\b/i.test(result.output);
     const colorToken = isAborted ? 'warning' : result.is_error === true ? 'error' : 'success';
-    const label = isAborted
-      ? `${ABORTED_MARK} ${t('tui.messages.toolCall.abortedPeriod')}`
+    const statusMark = isAborted
+      ? `${ABORTED_MARK} `
       : result.is_error === true
-        ? `${FAILURE_MARK.trimEnd()} ${t('tui.messages.toolCall.failedPeriod')}`
-        : `${SUCCESS_MARK.trimEnd()} ${t('tui.messages.toolCall.completedPeriod')}`;
+        ? `${FAILURE_MARK.trimEnd()} `
+        : `${SUCCESS_MARK.trimEnd()} `;
+    const statusText = isAborted
+      ? t('tui.messages.toolCall.abortedPeriod')
+      : result.is_error === true
+        ? t('tui.messages.toolCall.failedPeriod')
+        : t('tui.messages.toolCall.completedPeriod');
+    const label = `${statusMark}${statusText}`;
     this.addChild(
-      new Text(
-        `${dim(t('tui.messages.toolCall.agentSwarmLabel'))}${currentTheme.fg(colorToken, label)}`,
-        2,
-        0,
-      ),
+      new ToolTextComponent(`${dim(swarmLabel)}${currentTheme.fg(colorToken, label)}`, 2, 0, {
+        paddingLeft: 2,
+        paddingRight: 2,
+        build: () => [
+          styledToolSpan(swarmLabel, { color: themeColor('textDim') }),
+          styledToolSpan(statusMark, { color: themeColor(colorToken), userSelect: 'none' }),
+          styledToolSpan(statusText, { color: themeColor(colorToken) }),
+        ],
+      }),
     );
   }
 
@@ -3128,14 +3945,29 @@ export class ToolCallComponent extends Container {
         typeof note === 'string' && note.length > 0
           ? note
           : t('tui.messages.toolCall.userDismissedQuestion');
-      this.addChild(new Text(currentTheme.dim(`  ${noteText}`), 0, 0));
+      this.addChild(indentedDimText(2, noteText));
       return true;
     }
 
     for (const [question, answer] of Object.entries(answers as Record<string, unknown>)) {
       const answerText = typeof answer === 'string' ? answer : JSON.stringify(answer);
-      this.addChild(new Text(`  ${currentTheme.dim('Q')}  ${question}`, 0, 0));
-      this.addChild(new Text(`  ${accent('→')}  ${answerText}`, 0, 0));
+      this.addChild(
+        new ToolTextComponent(`  ${currentTheme.dim('Q')}  ${question}`, 0, 0, {
+          paddingLeft: 2,
+          prefix: { width: 3, build: () => [styledToolSpan('Q  ', { dim: true })] },
+          build: () => (question.length === 0 ? [' '] : [question]),
+        }),
+      );
+      this.addChild(
+        new ToolTextComponent(`  ${accent('→')}  ${answerText}`, 0, 0, {
+          paddingLeft: 2,
+          prefix: {
+            width: 3,
+            build: () => [styledToolSpan('→  ', { color: themeColor('primary') })],
+          },
+          build: () => (answerText.length === 0 ? [' '] : [answerText]),
+        }),
+      );
     }
     return true;
   }

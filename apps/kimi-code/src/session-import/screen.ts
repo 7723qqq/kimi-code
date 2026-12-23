@@ -22,7 +22,7 @@ import {
   ElementDialog,
   indented,
   indentedLine,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showSpinner,
@@ -33,7 +33,7 @@ import {
 } from '#/tui/components/dialogs/dialog-elements';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
-import { handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 import {
   candidatesWithin,
@@ -122,6 +122,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   private spinnerTimer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(options: ImportSessionsScreenOptions) {
     super();
@@ -175,26 +176,10 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const shown = this.elements?.shown;
-    if (this.elements?.root.isConnected !== true || shown?.kind !== 'choose') return undefined;
-    if (event.type === 'drag' || event.type === 'release') return undefined;
-    return handleSelectableListMouse({
-      event,
-      focused: this.focused,
-      shownAt: this.shownAt,
-      regions: rowRegions(
-        shown.choices.map((choice) => choice.row),
-        this.elements.root,
-        0,
-      ),
-      select: (index) => {
-        const changed = this.selectedIndex !== index;
-        this.selectedIndex = index;
-        this.updateElements();
-        return changed;
-      },
-      activate: (index) => this.pick(index),
-    });
+    if (this.elements?.root.isConnected === true && !this.focused) {
+      return focusOnUnfocusedMouse(event);
+    }
+    return undefined;
   }
 
   render(width: number): string[] {
@@ -394,6 +379,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
     const title = singleLine('', { color: themeColor('primary'), bold: true });
     const body = new Box();
     const root = ruledFrame();
+    this.press.watch(root);
     root.append(indented(1, title), blankRow(), body);
     return { root, title, body, phase: undefined, shown: undefined };
   }
@@ -427,7 +413,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
       return { kind: 'busy', busy, note };
     }
     if (this.phase === 'choose') {
-      const choices = this.choices().map((choice) => {
+      const choices = this.choices().map((choice, index) => {
         const { line: labelCell, pointer, label } = choiceLine(choice.label);
         Object.assign(labelCell.style, { width: 4 + CHOICE_LABEL_WIDTH, flexShrink: 0 });
         const row = new Box();
@@ -435,6 +421,17 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
         row.append(labelCell);
         const count = this.choiceCount(choice);
         if (count !== undefined) row.append(singleLine(count, { color: themeColor('textMuted') }));
+        this.press.bind(row, {
+          active: () => this.focused && this.phase === 'choose',
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.selectedIndex !== index) {
+              this.selectedIndex = index;
+              this.requestRender();
+            }
+          },
+          activate: () => this.pick(index),
+        });
         return { row, pointer, label };
       });
       body.replaceChildren(

@@ -106,6 +106,7 @@ export interface TUIState {
     | 'cache-hint'
     | 'prompt-optimize'
     | 'model-switch-confirm'
+    | 'model'
     | null;
   /**
    * True while an editor-replacement panel (help, trust prompt, goal queue

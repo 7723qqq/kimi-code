@@ -13,6 +13,7 @@ import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { ListMouseRouter, type ListCursor } from '#/tui/utils/mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { pageView, type PageView } from '#/tui/utils/paging';
 
 import {
@@ -20,6 +21,7 @@ import {
   choiceLine,
   ElementDialog,
   indented,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showText,
@@ -79,6 +81,8 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private disclosurePageSize = 1;
   private canConfirm = true;
   private readonly mouse: ListMouseRouter<{ value: TrustPromptChoice; label: string }>;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private laidOut: { readonly width: number; readonly rows: number; readonly bodyRows: number } | undefined;
 
   constructor(private readonly opts: TrustPromptOptions) {
@@ -147,6 +151,9 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected === true) {
+      return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    }
     if (!this.confirmable()) return undefined;
     const result = this.mouse.handleMouse(event);
     this.updateElements();
@@ -390,6 +397,22 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       options,
     };
     elements.root.append(elements.title, elements.enlarge, full);
+    this.press.watch(elements.root);
+    options.forEach((option, index) => {
+      this.press.bind(option.line, {
+        active: () => this.focused && !elements.full.hidden,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.updateElements();
+          }
+        },
+        activate: () => {
+          if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
+        },
+      });
+    });
     return elements;
   }
 

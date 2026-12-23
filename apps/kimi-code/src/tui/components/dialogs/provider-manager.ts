@@ -55,6 +55,7 @@ import {
   type ListCursor,
   type ListRowRegion,
 } from '#/tui/utils/mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { centeredPageView, type PageView } from '#/tui/utils/paging';
 
 import {
@@ -62,7 +63,7 @@ import {
   choiceLine,
   ElementDialog,
   indented,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showText,
@@ -212,6 +213,7 @@ interface RowElements {
   readonly element: Box;
   readonly pointer: Span;
   readonly label: Span;
+  index: number;
 }
 
 interface ManagerElements {
@@ -233,6 +235,8 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   private selectedIndex: number;
   private confirm: ConfirmState | undefined;
   private readonly mouse: ListMouseRouter<Row>;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: ProviderManagerOptions) {
     super();
@@ -308,6 +312,11 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   }
 
   override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    if (this.elements?.root.isConnected === true) {
+      if (this.focused) return undefined;
+      const focusResult = focusOnUnfocusedMouse(event);
+      return focusResult === undefined ? undefined : mouseDispatch(this, event, focusResult);
+    }
     return mouseDispatch(this, event, this.mouse.handleMouse(event));
   }
 
@@ -514,6 +523,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
       pageNote,
       shown: [],
     };
+    this.press.watch(elements.root);
     elements.root.append(
       indented(1, singleLine(t('tui.dialogs.providerManager.title'), { color: themeColor('primary'), bold: true })),
       indented(1, singleLine(t('tui.dialogs.providerManager.headerHint'), { color: themeColor('textMuted') })),
@@ -530,19 +540,37 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     const view = this.page();
     const shown = this.rows.slice(view.start, view.end);
     if (elements.shown.length !== shown.length || elements.shown.some((row, offset) => row.row !== shown[offset])) {
-      elements.shown = shown.map(rowElements);
+      elements.shown = shown.map((item) => {
+        const created = rowElements(item);
+        this.press.bind(created.element, {
+          active: () => this.focused && this.confirm === undefined,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.selectedIndex !== created.index) {
+              this.selectedIndex = created.index;
+              this.updateElements();
+            }
+          },
+          activate: () => {
+            if (this.rows[created.index]?.kind === 'add') this.opts.onAdd();
+            this.updateElements();
+          },
+        });
+        return created;
+      });
       elements.rows.replaceChildren(
         ...(shown.length === 0
           ? [indented(2, singleLine(t('tui.dialogs.providerManager.empty'), { color: themeColor('textMuted') }))]
           : elements.shown.map((row) => row.element)),
       );
     }
-    elements.shown.forEach(({ row, pointer, label }, offset) => {
+    elements.shown.forEach((item, offset) => {
+      item.index = view.start + offset;
       showChoice(
-        pointer,
-        label,
-        view.start + offset === this.selectedIndex,
-        row.kind === 'add' ? 'primary' : 'text',
+        item.pointer,
+        item.label,
+        item.index === this.selectedIndex,
+        item.row.kind === 'add' ? 'primary' : 'text',
       );
     });
     elements.confirmRow.hidden = this.confirm === undefined;
@@ -566,7 +594,7 @@ function rowElements(row: Row): RowElements {
   if (row.kind === 'source' && row.baseUrl !== undefined && row.baseUrl.length > 0) {
     element.append(indented(6, singleLine(row.baseUrl, { color: themeColor('textMuted') })));
   }
-  return { row, element, pointer, label };
+  return { row, element, pointer, label, index: 0 };
 }
 
 function renderRow(row: Row, ctx: { isSelected: boolean; width: number }): string[] {

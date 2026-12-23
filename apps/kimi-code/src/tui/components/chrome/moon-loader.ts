@@ -24,6 +24,7 @@ export class MoonLoader extends Text {
   private startedAt = 0;
   private frameTime = 0;
   private frameRequest: number | undefined;
+  private active = false;
   private ui: TUI;
   private frames: string[];
   private colorFn?: (s: string) => string;
@@ -52,15 +53,17 @@ export class MoonLoader extends Text {
    * and a second request would double the frame rate.
    */
   start(): void {
-    if (this.frameRequest !== undefined) return;
+    this.stop();
+    this.active = true;
     this.currentFrame = 0;
     this.startedAt = performance.now();
     this.frameTime = this.startedAt;
     this.updateDisplay();
-    this.frameRequest = this.ui.requestAnimationFrame(this.onFrame);
+    this.scheduleFrame();
   }
 
   stop(): void {
+    this.active = false;
     if (this.frameRequest === undefined) return;
     this.ui.cancelAnimationFrame(this.frameRequest);
     this.frameRequest = undefined;
@@ -99,14 +102,21 @@ export class MoonLoader extends Text {
     return this.inlineText;
   }
 
+  private scheduleFrame(): void {
+    if (!this.active || this.frameRequest !== undefined) return;
+    this.frameRequest = this.ui.requestAnimationFrame(this.onFrame);
+  }
+
   private readonly onFrame = (time: number): void => {
+    this.frameRequest = undefined;
+    if (!this.active) return;
     this.frameTime = time;
     const frame = Math.floor(Math.max(0, time - this.startedAt) / MOON_LOADER_FRAME_MS) % this.frames.length;
     if (frame !== this.currentFrame || typeof this.label === 'function') {
       this.currentFrame = frame;
       this.updateDisplay();
     }
-    this.frameRequest = this.ui.requestAnimationFrame(this.onFrame);
+    this.scheduleFrame();
   };
 
   private updateDisplay(): void {

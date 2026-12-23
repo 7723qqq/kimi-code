@@ -17,6 +17,7 @@ import {
   type ListRowRegion,
   searchableListCursor,
 } from '#/tui/utils/mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { centeredWindowByLines } from '#/tui/utils/paging';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
@@ -27,6 +28,7 @@ import {
   choiceLine,
   ElementDialog,
   indented,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   singleLine,
@@ -61,7 +63,12 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly list: SearchableList<ExperimentalFeatureState>;
   private readonly mouse: ListMouseRouter<ExperimentalFeatureState>;
   private readonly draft = new Map<ExperimentalFeatureState['id'], boolean>();
-  private readonly buttons = new ElementButtons();
+  private readonly shownAt = Date.now();
+  private readonly buttons = new ElementButtons({
+    active: () => this.focused,
+    onAct: () => this.updateElements(),
+  });
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -109,6 +116,11 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    if (this.elements?.root.isConnected === true) {
+      if (this.focused) return undefined;
+      const focusResult = focusOnUnfocusedMouse(event);
+      return focusResult === undefined ? undefined : mouseDispatch(this, event, focusResult);
+    }
     const btnResult = this.buttons.handleMouse(event);
     if (btnResult !== undefined) {
       this.updateElements();
@@ -257,8 +269,19 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       applyButton,
       summary,
       items: [],
-      firstItem: 0,
     };
+    this.press.watch(elements.root);
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.focused) return;
+      event.preventDefault();
+      const view = this.list.view();
+      if (view.page.pageCount > 1 && event.deltaY !== 0) {
+        const before = view.selectedIndex;
+        if (event.deltaY < 0) this.list.pageUp();
+        else this.list.pageDown();
+        if (this.list.view().selectedIndex !== before) this.updateElements();
+      }
+    });
     elements.root.append(
       indented(1, title),
       indented(1, elements.hint),
@@ -299,9 +322,9 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
       elements.items = shown.map((item) => this.itemRow(item));
       elements.rows.replaceChildren(...elements.items.map((row) => row.element));
     }
-    elements.firstItem = view.page.start;
     elements.items.forEach((row, offset) => {
-      this.showItem(row, view.page.start + offset === view.selectedIndex);
+      row.index = view.page.start + offset;
+      this.showItem(row, row.index === view.selectedIndex);
     });
     const more = view.items.length - view.page.end;
     elements.tally.hidden = view.query.length === 0 && more <= 0;
@@ -336,7 +359,15 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     element.append(line, indented(4, detail));
     const description = wrapped(featureDescription(feature), 'textMuted');
     if (description !== undefined) element.append(indented(4, description));
-    return { element, item: feature, pointer, title, status, detail };
+    const row: LabItemRow = { element, item: feature, pointer, title, status, detail, index: 0 };
+    this.press.bindListItem(element, this.list, {
+      active: () => this.focused,
+      shownAt: this.shownAt,
+      index: () => row.index,
+      onChange: () => this.updateElements(),
+      activate: (chosen) => this.toggleDraft(chosen),
+    });
+    return row;
   }
 
   private showItem(row: LabItemRow, selected: boolean): void {
@@ -453,7 +484,6 @@ interface LabElements {
   readonly applyButton: TextBlock;
   readonly summary: Span;
   items: LabItemRow[];
-  firstItem: number;
 }
 
 interface LabItemRow {
@@ -463,6 +493,7 @@ interface LabItemRow {
   readonly title: Span;
   readonly status: Span;
   readonly detail: TextBlock;
+  index: number;
 }
 
 function featureDetail(feature: ExperimentalFeatureState): string {

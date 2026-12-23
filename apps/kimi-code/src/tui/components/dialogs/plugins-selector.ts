@@ -23,7 +23,13 @@ import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
+import {
+  capabilityIdForMarketplaceEntry,
+  dedupeCapabilityMarketplaceEntries,
+  installedPluginForMarketplaceEntry,
+} from '#/tui/utils/capability-marketplace';
 import { DialogMouse, mouseDispatch, regionAt, type ListRowRegion } from '#/tui/utils/mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { centeredWindow, centeredWindowByLines } from '#/tui/utils/paging';
 import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -41,7 +47,7 @@ import {
   choiceLine,
   ElementDialog,
   indented,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   singleLine,
@@ -143,6 +149,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   private readonly items: readonly PluginsOverviewItem[];
   private selectedIndex = 0;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: PluginMcpSelectorOptions) {
     super();
@@ -155,24 +162,8 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true || event.type === 'drag' || event.type === 'release') return undefined;
-    const result = handleSelectableListMouse({
-      event,
-      focused: this.focused,
-      shownAt: this.shownAt,
-      regions: rowRegions(elements.rows.map((row) => row.element), elements.root, 0),
-      select: (index) => {
-        const changed = this.selectedIndex !== index;
-        this.selectedIndex = index;
-        return changed;
-      },
-      activate: () => {
-        this.activateSelected();
-      },
-    });
-    this.updateElements();
-    return result;
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
   }
 
   protected applyInput(data: string): void {
@@ -361,6 +352,23 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     const servers = rows.filter((_, index) => this.items[index]!.kind === 'plugin');
     const actions = rows.filter((_, index) => this.items[index]!.kind === 'action');
     const root = ruledFrame();
+    this.press.watch(root);
+    rows.forEach((row, index) => {
+      this.press.bind(row.element, {
+        active: () => this.focused,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.updateElements();
+          }
+        },
+        activate: () => {
+          this.activateSelected();
+          this.updateElements();
+        },
+      });
+    });
     root.append(
       indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
       indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),

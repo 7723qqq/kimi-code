@@ -2,13 +2,28 @@ import {
   Markdown as PiMarkdown,
   truncateToWidth,
   visibleWidth,
-  type Component,
   type MarkdownTheme,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import {
+  AnsiComponentElement,
+  Box,
+  DOM_ELEMENT,
+  ScrollView,
+  Span,
+  TextBlock,
+  themeColor,
+  withAlpha,
+  type DomComponent,
+  type Element,
+  type TuiPointerEvent,
+} from '@moonshot-ai/pi-tui/dom';
+import type { MermaidArt } from 'lovely-mermaid';
 
 import { t } from '#/i18n';
+import { type ColorToken } from '#/tui/theme';
+import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
 import { currentTheme } from '#/tui/theme';
 import { isMarkdownAltScreenActive, requestMarkdownRender } from '#/tui/utils/markdown-options';
@@ -23,19 +38,74 @@ import {
   colorMermaidArt,
   couldNotDrawMessage,
   drawMermaid,
+  MERMAID_ROLE_STYLES,
+  trimmedMermaidSpans,
   undrawnDiagramReason,
+  type MermaidDrawResult,
 } from './mermaid-art';
 
 const COPIED_REVERT_MS = 1500;
 
+const HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
+const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
+
 type CopyState = 'idle' | 'copied' | 'failed';
 
-export class MermaidBlock implements Component {
+const COPY_STATE_LABEL: Readonly<Record<CopyState, string>> = {
+  idle: '[Copy Source]',
+  copied: '[Copied]',
+  failed: '[Copy failed]',
+};
+
+const COPY_STATE_TONE: Readonly<Record<CopyState, ColorToken>> = {
+  idle: 'accent',
+  copied: 'success',
+  failed: 'warning',
+};
+
+interface DomShell {
+  readonly root: Box;
+  readonly domBox: Box;
+  readonly legacyView: AnsiComponentElement;
+}
+
+type DomBody =
+  | { readonly kind: 'art'; readonly scrollView: ScrollView; readonly width: number; readonly rows: number }
+  | { readonly kind: 'fallback' };
+
+function buildMermaidArtNodes(art: MermaidArt): (Span | string)[] {
+  const nodes: (Span | string)[] = [];
+  for (const [lineIndex, spans] of art.styled.entries()) {
+    if (lineIndex > 0) nodes.push('\n');
+    for (const { text, role } of trimmedMermaidSpans(spans)) {
+      if (text === '') continue;
+      if (role === 'none') {
+        nodes.push(text);
+        continue;
+      }
+      const roleStyle = MERMAID_ROLE_STYLES[role];
+      const span = new Span(text);
+      span.style.color = themeColor(roleStyle.token);
+      if (roleStyle.bold === true) span.style.bold = true;
+      nodes.push(span);
+    }
+  }
+  return nodes;
+}
+
+export class MermaidBlock implements DomComponent {
   private copyState: CopyState = 'idle';
   private pressed = false;
+  private hovered = false;
+  private domPressed = false;
+  private releaseDomPress: (() => void) | undefined;
   private copyRevertTimer: RenderTimerHandle | undefined;
   private codeMarkdown: PiMarkdown | undefined;
   private readonly clock: RenderClock;
+  private drawResult: MermaidDrawResult | undefined;
+  private domShell: DomShell | undefined;
+  private domBody: DomBody | undefined;
+  private copyButton: TextBlock | undefined;
   private layout:
     | {
         width: number;
@@ -50,16 +120,55 @@ export class MermaidBlock implements Component {
     private readonly fenceBody: string,
     private readonly fenceRaw: string,
     private readonly paddingX: number,
-    private readonly theme: MarkdownTheme,
+    private theme: MarkdownTheme,
     private readonly options: KimiMarkdownOptions,
     clock: RenderClock = SYSTEM_RENDER_CLOCK,
   ) {
     this.clock = clock;
   }
 
+  matches(fenceBody: string, fenceRaw: string): boolean {
+    return this.fenceBody === fenceBody && this.fenceRaw === fenceRaw;
+  }
+
+  setTheme(theme: MarkdownTheme): void {
+    this.theme = theme;
+    this.layout = undefined;
+    if (this.codeMarkdown !== undefined) {
+      this.codeMarkdown.setTheme(theme);
+      if (this.domBody?.kind === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
+    }
+  }
+
   invalidate(): void {
     this.layout = undefined;
-    this.codeMarkdown = undefined;
+    this.drawResult = undefined;
+    if (this.codeMarkdown !== undefined) {
+      this.codeMarkdown.invalidate();
+      if (this.domBody?.kind === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domShell === undefined) {
+      const root = new Box();
+      const domBox = new Box();
+      domBox.style.paddingLeft = this.paddingX;
+      domBox.style.paddingRight = this.paddingX;
+      domBox.hidden = true;
+      const legacyView = new AnsiComponentElement(this);
+      const shell: DomShell = { root, domBox, legacyView };
+      const probe = new AnsiComponentElement({
+        render: (width) => {
+          this.syncElement(shell, width);
+          return [];
+        },
+        invalidate: () => {},
+      });
+      root.append(probe, domBox, legacyView);
+      this.domShell = shell;
+    }
+    return this.domShell.root;
   }
 
   render(width: number): string[] {
@@ -76,7 +185,7 @@ export class MermaidBlock implements Component {
 
     const contentWidth = Math.max(1, width - this.paddingX * 2);
     const content: string[] = [];
-    const draw = drawMermaid(this.fenceBody);
+    const draw = this.draw();
     if (draw.status === 'ok' && draw.art !== null && draw.art.width <= contentWidth) {
       content.push(...colorMermaidArt(draw.art));
     } else {
@@ -98,7 +207,7 @@ export class MermaidBlock implements Component {
       content.push(...this.codeMarkdown.render(contentWidth));
     }
     if (showButton) {
-      const label = truncateToWidth(this.copyLabel(), contentWidth, '…');
+      const label = truncateToWidth(COPY_STATE_LABEL[this.copyState], contentWidth, '…');
       content.push(this.styledCopyLabel(label));
     }
 
@@ -143,21 +252,104 @@ export class MermaidBlock implements Component {
     return undefined;
   }
 
-  private showsCopyButton(): boolean {
-    return this.options.copySource === true && isMarkdownAltScreenActive();
+  private draw(): MermaidDrawResult {
+    return (this.drawResult ??= drawMermaid(this.fenceBody));
   }
 
-  private styledCopyLabel(label: string): string {
-    if (this.copyState === 'copied') {
-      return currentTheme.fg('success', label);
+  private syncElement({ root, domBox, legacyView }: DomShell, width: number): void {
+    if (!root.isConnected) {
+      if (!domBox.hidden) domBox.hidden = true;
+      if (legacyView.hidden) legacyView.hidden = false;
+      return;
     }
-    if (this.copyState === 'failed') {
-      return currentTheme.fg('warning', label);
+    this.ensureDomContent(domBox);
+    if (!legacyView.hidden) legacyView.hidden = true;
+    if (domBox.hidden) domBox.hidden = false;
+    if (this.domBody?.kind === 'art') {
+      const contentWidth = Math.max(1, width - this.paddingX * 2);
+      const scrollbarRow = this.domBody.rows > 0 && this.domBody.width > contentWidth ? 1 : 0;
+      const nextHeight = this.domBody.rows + scrollbarRow;
+      if (this.domBody.scrollView.style.height !== nextHeight) {
+        this.domBody.scrollView.style.height = nextHeight;
+      }
     }
-    if (this.pressed) {
-      return currentTheme.boldFg('accent', label);
+  }
+
+  private ensureDomContent(domBox: Box): void {
+    if (this.domBody !== undefined) return;
+    const draw = this.draw();
+    const children: Element[] = [];
+    if (draw.status === 'ok' && draw.art !== null) {
+      const scrollView = new ScrollView();
+      Object.assign(scrollView.style, { overflowX: 'auto', overflowY: 'hidden' });
+      const artBlock = new TextBlock();
+      Object.assign(artBlock.style, {
+        textWrap: 'nowrap',
+        width: Math.max(1, draw.art.width),
+      });
+      artBlock.append(...buildMermaidArtNodes(draw.art));
+      scrollView.append(artBlock);
+      children.push(scrollView);
+      this.domBody = {
+        kind: 'art',
+        scrollView,
+        width: draw.art.width,
+        rows: draw.art.styled.length,
+      };
+    } else {
+      const reason =
+        draw.status === 'error' ? COULD_NOT_DRAW_MESSAGE : undrawnDiagramReason(this.fenceBody);
+      const warning = new TextBlock(reason);
+      Object.assign(warning.style, {
+        color: themeColor('warning'),
+        textWrap: 'nowrap',
+        textOverflow: 'ellipsis',
+      });
+      this.codeMarkdown ??= new PiMarkdown(this.fenceRaw, 0, 0, this.theme, undefined, this.options);
+      children.push(warning, this.codeMarkdown[DOM_ELEMENT]());
+      this.domBody = { kind: 'fallback' };
     }
-    return currentTheme.fg('accent', label);
+    if (this.options.copySource === true) {
+      children.push(this.buildCopyRow());
+    }
+    domBox.replaceChildren(...children);
+  }
+
+  private buildCopyRow(): Box {
+    const row = new Box();
+    Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
+    const button = new TextBlock(COPY_STATE_LABEL[this.copyState]);
+    Object.assign(button.style, {
+      userSelect: 'none',
+      textWrap: 'nowrap',
+      textOverflow: 'ellipsis',
+    });
+    button.addEventListener('pointerenter', () => {
+      this.hovered = true;
+      this.updateCopyButton();
+    });
+    button.addEventListener('pointerleave', () => {
+      this.hovered = false;
+      this.updateCopyButton();
+    });
+    button.addEventListener('pointermove', (event: TuiPointerEvent) => {
+      if (this.domPressed && (event.buttons & 1) === 0) this.endDomPress();
+    });
+    button.addEventListener('pointerdown', (event: TuiPointerEvent) => {
+      if (event.button !== 'left') return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.startDomPress(button);
+    });
+    button.addEventListener('click', (event: TuiPointerEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.copySource();
+    });
+    this.copyButton = button;
+    this.updateCopyButton();
+    row.append(button);
+    return row;
   }
 
   private copyLabel(): string {
@@ -166,18 +358,68 @@ export class MermaidBlock implements Component {
     return t('tui.messages.mermaidCopySource');
   }
 
+  private startDomPress(button: Element): void {
+    this.releaseDomPress?.();
+    this.domPressed = true;
+    this.hovered = true;
+    let root: Element = button;
+    while (root.parent !== null) root = root.parent;
+    const onRelease = (): void => {
+      this.endDomPress();
+    };
+    root.addEventListener('pointerup', onRelease, { capture: true, once: true });
+    this.releaseDomPress = () => root.removeEventListener('pointerup', onRelease, { capture: true });
+    this.updateCopyButton();
+  }
+
+  private endDomPress(): void {
+    this.releaseDomPress?.();
+    this.releaseDomPress = undefined;
+    if (!this.domPressed) return;
+    this.domPressed = false;
+    this.updateCopyButton();
+  }
+
+  private updateCopyButton(): void {
+    const button = this.copyButton;
+    if (button === undefined) return;
+    button.textContent = this.copyLabel();
+    const pressedLook = this.domPressed && this.hovered;
+    button.style.color = themeColor(COPY_STATE_TONE[this.copyState]);
+    button.style.backgroundColor = pressedLook
+      ? PRESSED_BACKGROUND
+      : this.hovered
+        ? HOVER_BACKGROUND
+        : undefined;
+    button.style.bold = pressedLook || undefined;
+  }
+
+  private showsCopyButton(): boolean {
+    return this.options.copySource === true && isMarkdownAltScreenActive();
+  }
+
+  private styledCopyLabel(label: string): string {
+    const tone = COPY_STATE_TONE[this.copyState];
+    return this.copyState === 'idle' && this.pressed
+      ? currentTheme.boldFg(tone, label)
+      : currentTheme.fg(tone, label);
+  }
+
+  private setCopyState(state: CopyState): void {
+    this.copyState = state;
+    this.updateCopyButton();
+    this.options.onVisualStateChange?.();
+    requestMarkdownRender();
+  }
+
   private copySource(): void {
     void copyTextToClipboard(this.fenceBody).then(
       () => {
-        this.copyState = 'copied';
-        this.options.onVisualStateChange?.();
-        requestMarkdownRender();
         if (this.copyRevertTimer !== undefined) this.clock.clearTimeout(this.copyRevertTimer);
+        this.setCopyState('copied');
         const revertTimer = this.clock.setTimeout(() => {
           this.copyRevertTimer = undefined;
-          this.copyState = 'idle';
-          this.options.onVisualStateChange?.();
-          requestMarkdownRender();
+          this.setCopyState('idle');
         }, COPIED_REVERT_MS);
         // Only the system clock's handle is unref'd: the acknowledgement must
         // not keep the process alive. An injected clock owns liveness itself and
@@ -186,9 +428,11 @@ export class MermaidBlock implements Component {
         this.copyRevertTimer = revertTimer;
       },
       () => {
-        this.copyState = 'failed';
-        this.options.onVisualStateChange?.();
-        requestMarkdownRender();
+        if (this.copyRevertTimer !== undefined) {
+          clearTimeout(this.copyRevertTimer);
+          this.copyRevertTimer = undefined;
+        }
+        this.setCopyState('failed');
       },
     );
   }

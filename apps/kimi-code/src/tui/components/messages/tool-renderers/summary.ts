@@ -10,18 +10,16 @@
  */
 
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rendering';
-import { currentTheme } from '#/tui/theme';
 import { shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
 
 import { CappedMarkdownComponent } from './capped-markdown';
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
 import { outcomeRow, outcomeRows } from './outcome';
 import { renderTruncated } from './truncated';
-import { isSpilledToolOutput, CardOnly, type ResultRenderer } from './types';
+import { CardOnly, dimPaddedText, isSpilledToolOutput, type ResultRenderer } from './types';
 
 interface Glance {
   readonly samples: string;
@@ -62,7 +60,7 @@ function withGlance(
             : '';
         out.push(
           ctx.expanded
-            ? new CardOnly(new Text(currentTheme.dim(`${parts.samples}${tail}`), 2, 0))
+            ? new CardOnly(dimPaddedText(`${parts.samples}${tail}`, 2))
             : outcomeRow(OUTCOME_ROW_INDENT, parts.samples, tail),
         );
       }
@@ -71,7 +69,7 @@ function withGlance(
       if (options?.markdownExpanded === true && shouldRenderToolResultsAsMarkdown()) {
         out.push(new CappedMarkdownComponent(result.output, Number.MAX_SAFE_INTEGER));
       } else {
-        out.push(new Text(currentTheme.dim(result.output), 4, 0));
+        out.push(dimPaddedText(result.output, 4));
       }
     }
     return out;

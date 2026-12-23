@@ -16,6 +16,9 @@ import {
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { Span } from '@moonshot-ai/pi-tui/dom';
+
 import { t } from '#/i18n';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 
@@ -28,10 +31,12 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
+import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
 import {
   FeedbackInputDialogComponent,
   type FeedbackInputDialogResult,
 } from '../components/dialogs/feedback-input-dialog';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
@@ -181,6 +186,60 @@ export function promptFeedbackAttachment(
             ...(scroll > 0 ? [`  ${t('tui.statusMessages.feedbackPreviewPrevious')}`] : []),
             '',
             `  ${t('tui.statusMessages.feedbackPreviewZipHint')}`,
+          ];
+        },
+        elements: () => {
+          if (session === undefined) {
+            return [
+              indented(2, singleLine(t('tui.statusMessages.feedbackPreviewUnavailable'))),
+            ];
+          }
+          if (session.files.length === 0) {
+            return [
+              indented(2, singleLine(t('tui.statusMessages.feedbackPreviewEmpty'))),
+              blankRow(),
+              indented(2, singleLine(t('tui.statusMessages.feedbackPreviewZipHint'))),
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + FEEDBACK_PREVIEW_ROWS);
+          const last = scroll + shown.length;
+          return [
+            indented(
+              2,
+              singleLine(
+                t('tui.statusMessages.feedbackPreviewCount', {
+                  count: session.files.length,
+                  from: scroll + 1,
+                  to: last,
+                }),
+              ),
+            ),
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              const link = new Span(absolute);
+              link.href = pathToFileURL(absolute).href;
+              const row = singleLine('');
+              row.append(link);
+              return indented(2, row);
+            }),
+            ...(last < session.files.length
+              ? [
+                  (() => {
+                    const more = singleLine('');
+                    more.append(
+                      t('tui.statusMessages.feedbackPreviewMore', {
+                        count: session.files.length - last,
+                      }),
+                    );
+                    return indented(2, more);
+                  })(),
+                ]
+              : []),
+            ...(scroll > 0
+              ? [indented(2, singleLine(t('tui.statusMessages.feedbackPreviewPrevious'), { userSelect: 'none' }))]
+              : []),
+            blankRow(),
+            indented(2, singleLine(t('tui.statusMessages.feedbackPreviewZipHint'))),
           ];
         },
         invalidate: () => {
@@ -351,10 +410,27 @@ export function runModelSelector(
   host: SlashCommandHost,
   modelDict: Record<string, ModelAlias>,
 ): Promise<{ alias: string; thinking: ThinkingEffort } | undefined> {
+  const firstAlias = Object.keys(modelDict)[0] ?? '';
+  const caps = modelDict[firstAlias]?.capabilities ?? [];
+  const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
+  const ui = host.state.ui;
+  if (ui instanceof TuiDomScreen) {
+    return new Promise((resolve) => {
+      new ModelPickerDialog(ui, host.state, {
+        models: modelDict,
+        providers: host.state.appState.availableProviders,
+        currentValue: firstAlias,
+        currentThinkingEffort: initialThinking ? 'on' : 'off',
+        onSelect: ({ alias, thinking }) => {
+          resolve({ alias, thinking });
+        },
+        onCancel: () => {
+          resolve(undefined);
+        },
+      }).open();
+    });
+  }
   return new Promise((resolve) => {
-    const firstAlias = Object.keys(modelDict)[0] ?? '';
-    const caps = modelDict[firstAlias]?.capabilities ?? [];
-    const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
     const selector = new ModelSelectorComponent({
       models: modelDict,
       currentValue: firstAlias,

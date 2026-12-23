@@ -14,6 +14,8 @@ import {
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+
 import { createKimiCodeUserAgent } from '#/cli/version';
 import { t } from '#/i18n';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
@@ -36,6 +38,7 @@ import {
   type CustomRegistryImportResult,
   type CustomRegistryImportValue,
 } from '../components/dialogs/custom-registry-import';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import {
   ProviderFormDialogComponent,
   type ProviderFormDialogOptions,
@@ -545,6 +548,28 @@ async function mountProviderModelSelector(
   )?.[0];
   const firstNewProvider =
     firstNewAlias === undefined ? undefined : stateModels[firstNewAlias]?.provider;
+  if (host.state.ui instanceof TuiDomScreen) {
+    new ModelPickerDialog(host.state.ui, host.state, {
+      models: stateModels,
+      providers: stateConfig.providers,
+      currentValue: host.state.appState.model,
+      selectedValue: firstNewAlias,
+      currentThinkingEffort: currentEffortId(
+        host.state.appState.thinkingEffort,
+        host.state.appState.persistent ?? false,
+      ),
+      initialTabId: firstNewProvider ?? providerIds[0],
+      onSelect: ({ alias, thinking }) => {
+        void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
+          host.showError(
+            t('tui.commands.provider.setDefaultModelFailed', { error: formatErrorMessage(error) }),
+          );
+        });
+      },
+      onCancel: () => {},
+    }).open();
+    return;
+  }
   const selector = new TabbedModelSelectorComponent({
     models: stateModels,
     providers: stateConfig.providers,

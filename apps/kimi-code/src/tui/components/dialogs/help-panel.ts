@@ -154,7 +154,6 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     this.scrollTop = next;
     return true;
   }
-
   protected applyInput(data: string): void {
     const printable = decodeKittyPrintable(data) ?? data;
     if (
@@ -293,6 +292,13 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     );
     const scrollNote = singleLine('', { color: themeColor('textMuted') });
     const elements: HelpElements = { root: ruledFrame(), content, scrollRow: indented(1, scrollNote), scrollNote };
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.scrolls()) return;
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      this.scrollTop += event.deltaY;
+      this.updateElements();
+    });
     elements.root.append(content, elements.scrollRow);
     return elements;
   }
