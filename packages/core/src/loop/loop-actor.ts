@@ -422,7 +422,8 @@ class LoopActor implements Loop {
     this.shouldQueueTaskNotification = options.shouldQueueTaskNotification;
     this.hasRunningBackgroundTasks = options.hasRunningBackgroundTasks;
     this.llmObserver = options.llmObserver;
-    this.abortGraceMs = options.abortGraceMs ?? 2_500;
+    // Wait past the 5s shell stop grace so cancelled Bash calls can deliver partial output.
+    this.abortGraceMs = options.abortGraceMs ?? 6_000;
     this.onListenerError = options.onListenerError;
     this.hook = options.hook ?? {};
     this.policy = createPolicyRegistry();

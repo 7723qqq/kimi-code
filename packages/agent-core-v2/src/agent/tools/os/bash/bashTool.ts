@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
 
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { abortedToolOutput } from '#/_base/utils/abort';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   acquireOrWhenReady,
@@ -41,7 +42,13 @@ import {
   killSpawnedProcess,
   normalizeTimeoutMs,
 } from '../shell/shellToolResults';
-import { type BashInput, BashInputSchema, DEFAULT_BACKGROUND_TIMEOUT_S, IBashTool } from './bash';
+import {
+  type BashInput,
+  BashInputSchema,
+  DEFAULT_BACKGROUND_TIMEOUT_S,
+  IBashTool,
+  isBashUserCancellation,
+} from './bash';
 import bashDescriptionTemplate from './bash.md?raw';
 import { ProcessTask } from './process-task';
 
@@ -64,6 +71,12 @@ const TIMEOUT_KILLS_WITH_BACKGROUND =
 
 const TIMEOUT_KILLS =
   'Set `timeout` for possibly long-running commands. A command that hits its timeout is killed.';
+
+interface BashExecutionState {
+  builder?: ToolOutputAccumulator;
+  detached: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
 
 export class BashTool implements IBashTool {
   declare readonly _serviceBrand: undefined;
@@ -122,6 +135,7 @@ export class BashTool implements IBashTool {
   resolveExecution(args: BashInput): ToolExecution {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
+    const state: BashExecutionState = { detached: args.run_in_background === true };
     return {
       description: args.run_in_background
         ? `Starting background: ${preview}`
@@ -151,7 +165,35 @@ export class BashTool implements IBashTool {
           onForegroundTaskStart,
           expectedGeneration,
           { taskId, useOutputFile },
+          state,
         ),
+      stopping: ({ reason, abandon }) => {
+        if (state.timer !== undefined) return;
+        const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+        state.timer = setTimeout(() => {
+          state.timer = undefined;
+          const builder = state.builder;
+          if (
+            state.detached ||
+            builder === undefined ||
+            builder.nChars === 0 ||
+            !isBashUserCancellation(reason)
+          ) {
+            abandon();
+            return;
+          }
+          const message = abortedToolOutput(this.name, reason);
+          if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+            abandon(builder.error(message));
+            return;
+          }
+          abandon({
+            ...builder.error(''),
+            spill: { totalChars: builder.totalChars, separateNotice: message },
+          });
+        }, graceMs);
+        state.timer.unref?.();
+      },
     };
   }
 
@@ -220,6 +262,7 @@ export class BashTool implements IBashTool {
     onForegroundTaskStart?: (taskId: string) => void,
     expectedGeneration?: string,
     outputContext?: { taskId?: string; useOutputFile?: () => ExternalToolOutput | undefined },
+    stopState?: BashExecutionState,
   ): Promise<ExecutableToolResult> {
     const validationError = this.results.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
@@ -266,6 +309,7 @@ export class BashTool implements IBashTool {
         : undefined;
 
     const builder = new ToolOutputAccumulator();
+    if (stopState !== undefined) stopState.builder = builder;
     let proc: IHostProcess;
     try {
       proc = lease.track(
@@ -376,6 +420,7 @@ export class BashTool implements IBashTool {
       const release = await this.tasks.waitForForegroundRelease(taskId);
       if (release === 'detached' || release === 'timeout_detached') {
         collectForegroundOutput = false;
+        if (stopState !== undefined) stopState.detached = true;
         const labels =
           release === 'timeout_detached'
             ? {
@@ -401,11 +446,16 @@ export class BashTool implements IBashTool {
         proc,
         builder,
         foregroundTimeoutMs,
+        signal.aborted,
       );
     } finally {
       collectForegroundOutput = false;
       unsubExternal?.dispose();
       if (sizeHandle !== undefined) clearInterval(sizeHandle);
+      if (stopState?.timer !== undefined) {
+        clearTimeout(stopState.timer);
+        stopState.timer = undefined;
+      }
     }
   }
 }

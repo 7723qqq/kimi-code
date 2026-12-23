@@ -1,7 +1,20 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { type AgentTool } from '#/tool/toolContract';
+
+export const BASH_INTERRUPTED_BY_USER = 'Interrupted by user';
+
+export function isBashUserCancellation(reason: unknown): boolean {
+  if (isUserCancellation(reason) || reason === userCancellationReason().message) return true;
+  return (
+    typeof reason === 'object' &&
+    reason !== null &&
+    'userCancelled' in reason &&
+    reason.userCancelled === true
+  );
+}
 
 export const DEFAULT_TIMEOUT_S = 60;
 export const MAX_TIMEOUT_S = 5 * 60;

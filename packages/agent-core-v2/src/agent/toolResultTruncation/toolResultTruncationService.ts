@@ -95,13 +95,19 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
             .join('\n')
         : '';
     const shapedChars = shapedCharCount(redactedOutput.output, TOOL_RESULT_MAX_LINE_CHARS);
+    const shaped = shapeOutput(redactedOutput.output, TOOL_RESULT_MAX_LINE_CHARS);
     const totalChars = spill?.totalChars ?? rawText.length;
-    const suffix = spill?.suffix ?? '';
 
     const saved =
       spill?.outputPath !== undefined
         ? { outputPath: spill.outputPath, preservedChars: totalChars }
         : await this.saveToolResult(input.toolName, input.toolCallId, retainedText);
+    const keepInline = saved !== undefined && shapedChars <= DEFAULT_TOOL_RESULT_MAX_CHARS;
+    const suffix = spill?.suffix ?? '';
+    const remaining = keepInline
+      ? dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output))
+      : suffix;
+    const footer = [spill?.separateNotice, remaining].filter(Boolean).join('\n');
     if (saved === undefined) {
       const fallback = renderUnpersistedToolResult(
         input.toolName,
@@ -109,20 +115,18 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         retainedText,
         totalChars,
         DEFAULT_TOOL_RESULT_MAX_CHARS,
-        suffix,
+        footer,
         digestNote,
       );
       return { ...rest, output: mergeSpillPointer(result.output, fallback), truncated: true } as T;
     }
 
-    if (shapedChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
-      const shaped = shapeOutput(redactedOutput.output, TOOL_RESULT_MAX_LINE_CHARS);
-      const inlineSuffix = dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output));
+    if (keepInline) {
       const pointerText = renderAppendedSpillPointer(
         saved.outputPath,
         saved.preservedChars,
         totalChars,
-        inlineSuffix,
+        footer,
         shaped.hasMedia,
       );
       const note = digestNote.length > 0 ? `${digestNote}\n${pointerText}` : pointerText;
@@ -140,7 +144,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
       saved.preservedChars,
       totalChars,
       DEFAULT_TOOL_RESULT_MAX_CHARS,
-      suffix,
+      footer,
       hasMediaPart(result.output),
       digestNote,
     );

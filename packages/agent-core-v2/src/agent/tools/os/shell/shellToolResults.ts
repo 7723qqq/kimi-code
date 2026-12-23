@@ -8,6 +8,7 @@ import { outputNextStep, outputSizeLine } from '#/tool/outputPointer';
 import { DEFAULT_TOOL_RESULT_MAX_CHARS, type ExecutableToolResult } from '#/tool/toolContract';
 
 import {
+  BASH_INTERRUPTED_BY_USER,
   DEFAULT_BACKGROUND_TIMEOUT_S,
   DEFAULT_TIMEOUT_S,
   MAX_BACKGROUND_TIMEOUT_S,
@@ -103,25 +104,26 @@ export class ShellToolResults {
     proc: IHostProcess,
     builder: ToolOutputAccumulator,
     foregroundTimeoutMs: number,
+    signalAborted = false,
   ): Promise<ExecutableToolResult> {
     const current = this.tasks.getTask(taskId);
     const exitCode = current?.kind === 'process' ? current.exitCode : proc.exitCode;
+    const stopReason =
+      current?.status === 'failed' || current?.status === 'killed' ? current.stopReason : undefined;
+    const externalStop =
+      current?.status === 'killed' && stopReason !== undefined && !signalAborted;
     let result: ToolOutputAccumulatorResult;
     if (current?.status === 'timed_out') {
       const timeoutLabel = formatTimeoutLabel(foregroundTimeoutMs);
       result = builder.error(`Command killed by timeout (${timeoutLabel})`, {
         brief: `Killed by timeout (${timeoutLabel})`,
       });
-    } else if (
-      current?.status === 'killed' &&
-      current.stopReason === userCancellationReason().message
-    ) {
-      result = builder.error('Interrupted by user', { brief: 'Interrupted by user' });
-    } else if (
-      (current?.status === 'failed' || current?.status === 'killed') &&
-      current.stopReason !== undefined
-    ) {
-      result = builder.error(current.stopReason, { brief: current.stopReason });
+    } else if (stopReason === userCancellationReason().message && !externalStop) {
+      result = builder.error(BASH_INTERRUPTED_BY_USER, { brief: BASH_INTERRUPTED_BY_USER });
+    } else if (externalStop && stopReason !== userCancellationReason().message) {
+      result = { isError: true, output: stopReason };
+    } else if (stopReason !== undefined) {
+      result = this.stopReasonResult(builder, stopReason);
     } else if (exitCode === 0) {
       result = builder.ok('Command executed successfully.');
     } else {
@@ -131,6 +133,24 @@ export class ShellToolResults {
       });
     }
     return this.addForegroundOutputReference(taskId, result, builder.totalChars);
+  }
+
+  private stopReasonResult(
+    builder: ToolOutputAccumulator,
+    reason: string,
+  ): ToolOutputAccumulatorResult {
+    if (builder.totalChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+      return builder.error(reason, { brief: reason });
+    }
+    const base = builder.error('');
+    return {
+      ...base,
+      spill: {
+        ...base.spill,
+        totalChars: builder.totalChars,
+        separateNotice: reason,
+      },
+    };
   }
 
   async addForegroundOutputReference(
@@ -152,6 +172,7 @@ export class ShellToolResults {
     return {
       ...result,
       spill: {
+        ...result.spill,
         outputPath: output.outputPath,
         totalChars,
         suffix: existingSuffix !== undefined ? `${existingSuffix}\n${taskInfo}` : taskInfo,

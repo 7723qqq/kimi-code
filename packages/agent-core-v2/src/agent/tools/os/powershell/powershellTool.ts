@@ -341,6 +341,7 @@ export class PowerShellTool implements IPowerShellTool {
         proc,
         builder,
         foregroundTimeoutMs,
+        signal.aborted,
       );
     } finally {
       collectForegroundOutput = false;

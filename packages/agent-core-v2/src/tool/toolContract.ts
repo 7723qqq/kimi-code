@@ -14,6 +14,7 @@ export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;
 export interface ToolResultSpill {
   readonly outputPath?: string;
   readonly totalChars?: number;
+  readonly separateNotice?: string;
   readonly suffix?: string;
 }
 

@@ -206,7 +206,8 @@ export class LegacyExecutableToolAdapter<Input = unknown> implements ExecutableT
   }
 
   stopping(context: ToolStoppingContext<LegacyToolFields, LegacyToolPreparation>): void {
-    const prepared = context.snapshot().prepared;
+    const snapshot = context.snapshot();
+    const prepared = snapshot.prepared;
     if (prepared?.kind !== 'execute') {
       context.abandon(undefined, prepared?.durationMs ?? 0);
       return;
@@ -223,9 +224,17 @@ export class LegacyExecutableToolAdapter<Input = unknown> implements ExecutableT
     stopping({
       reason: context.reason,
       abandon: (result) => {
-        context.abandon(
-          result === undefined ? undefined : legacyResult(result, this.name),
-          this.measure(prepared),
+        if (result === undefined) {
+          context.abandon(undefined, this.measure(prepared));
+          return;
+        }
+        void this.finalize(snapshot.id, result, snapshot.args).then(
+          (finalized) => {
+            context.abandon(legacyResult(finalized, this.name), this.measure(prepared));
+          },
+          () => {
+            context.abandon(legacyResult(result, this.name), this.measure(prepared));
+          },
         );
       },
     });
