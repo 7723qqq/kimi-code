@@ -83,3 +83,5 @@ export * from './useGoalActions';
 export * from './useTaskActions';
 export * from './useWorkspaceFiles';
 export * from './useFileDiffs';
+export * from './usePromptPrediction';
+export * from './useInteractionNotifications';

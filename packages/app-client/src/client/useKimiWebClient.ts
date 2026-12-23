@@ -6,6 +6,7 @@ import {
   useSidebarTabs,
 } from '@moonshot-ai/app-core';
 
+
 import {
   isBusinessMembershipRevokedCode,
   isDaemonApiError,
@@ -108,6 +109,8 @@ import {
 } from '../composables/useModelProvider';
 import { useModelSwitching } from '../composables/useModelSwitching';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
+import { usePromptPrediction } from '../composables/usePromptPrediction';
+import { useInteractionNotifications } from '../composables/useInteractionNotifications';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionActivity } from '../composables/useSessionActivity';
@@ -234,7 +237,6 @@ import type {
   AppAgentState,
   AppAgentUsage,
   AppEvent,
-  AppApprovalRequest,
   AppCatalogProvider,
   AppConfig,
   AppGoal,
@@ -758,46 +760,30 @@ const {
   mapSendAuthFailure,
 } = useChatGate();
 
-function hasEmptyPromptPredictionInput(sessionId: string): boolean {
-  const editor = liveComposerEditorFor(composerSessionScope(sessionId));
-  if (editor !== undefined) {
-    return (
-      editor.getText().trim().length === 0 && editor.getAttachmentInventory().activeIds.size === 0
-    );
-  }
-  if ((safeGetString(draftStorageKey(sessionId)) ?? '').trim().length > 0) return false;
-  const snapshot = safeGetJson<{ attachmentOrder?: unknown }>(draftSnapshotStorageKey(sessionId));
-  return !Array.isArray(snapshot?.attachmentOrder) || snapshot.attachmentOrder.length === 0;
-}
+const {
+  isUserWatching,
+  markInteractionNotified,
+  clearInteractionNotified,
+  forgetInteractionNotifications,
+  onMainTurnEnd,
+  onQuestionRequested,
+  onApprovalRequested,
+} = useInteractionNotifications();
 
-function canUsePromptPrediction(sessionId: string): boolean {
-  return (
-    rawState.experimentalFlags?.['prompt_prediction'] === true &&
-    sessionId === rawState.activeSessionId &&
-    rawState.mainView === 'chat' &&
-    !rawState.sessionLoading &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible' &&
-    !modeStore().planMode &&
-    !modeStore().planArmed &&
-    !modeStore().goalMode &&
-    !hasPendingLocalWork(sessionId) &&
-    (rawState.approvalsBySession[sessionId] ?? []).length === 0 &&
-    (rawState.questionsBySession[sessionId] ?? []).length === 0
-  );
-}
+const {
+  promptPrediction,
+  promptPredictionHasTurn,
+  promptPredictionPending,
+  acceptPromptPrediction,
+  handlePromptPredictionInput,
+  handlePromptPredictionSubmit,
+  handlePredictionTurnStarted,
+  reducePredictionTurnEnded,
+  handlePredictionTurnsRemoved,
+  observePromptPrediction,
+} = usePromptPrediction();
 
-const promptPredictionController = createPromptPrediction({
-  api: getKimiWebApi,
-  activeSessionId: () => rawState.activeSessionId,
-  isActiveSession: (sessionId) => sessionId === rawState.activeSessionId,
-  canPredict: canUsePromptPrediction,
-  hasEmptyInput: hasEmptyPromptPredictionInput,
-});
-
-watchEffect(() => {
-  promptPredictionController.refresh();
-});
+observePromptPrediction();
 
 function conversationConnection(): ReturnType<typeof getEventConn> {
   connectEventsIfNeeded();
@@ -958,19 +944,6 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
   }
 }
 
-const notifiedInteractionIdsBySession = new Map<string, Set<string>>();
-
-function markInteractionNotified(sessionId: string, interactionId: string): boolean {
-  let notified = notifiedInteractionIdsBySession.get(sessionId);
-  if (notified === undefined) {
-    notified = new Set();
-    notifiedInteractionIdsBySession.set(sessionId, notified);
-  }
-  if (notified.has(interactionId)) return false;
-  notified.add(interactionId);
-  return true;
-}
-
 function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   connectionStore().noteSessionEvent(meta.sessionId);
   const requestedAgentId =
@@ -1006,7 +979,7 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
     scheduleSessionRowRefresh(meta.sessionId);
     onQuestionRequested(meta.sessionId, appEvent.question);
   } else if (appEvent.type === 'interactionEnded') {
-    notifiedInteractionIdsBySession.get(meta.sessionId)?.delete(appEvent.interactionId);
+    clearInteractionNotified(meta.sessionId, appEvent.interactionId);
   }
 
   if (
@@ -1702,8 +1675,8 @@ function onMainPage(
   }
   const tail = entry.view.turns.findLast((turn) => turn.kind === 'agent');
   if (tail !== undefined) {
-    if (tail.status === 'running') promptPredictionController.handleTurnStarted(sessionId);
-    else promptPredictionController.reduceTurnEnded(sessionId, tail);
+    if (tail.status === 'running') handlePredictionTurnStarted(sessionId);
+    else reducePredictionTurnEnded(sessionId, tail);
   }
   if (
     initial ||
@@ -1719,7 +1692,8 @@ function onMainPage(
 }
 
 function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]): void {
-  promptPredictionController.handleTurnsRemoved(entry.sessionId, turnIds);
+  promptStore().settleContinueTurnStart(entry.sessionId);
+  handlePredictionTurnsRemoved(entry.sessionId, turnIds);
   const phases = turnPhasesOf(entry);
   for (const turnId of turnIds) phases.delete(turnId);
   clearTurnFileHistorySession(entry.sessionId);
@@ -1727,7 +1701,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  promptPredictionController.handleTurnStarted(entry.sessionId);
+  handlePredictionTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
 }
@@ -1741,7 +1715,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
   pruneEchoedPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
-  promptPredictionController.reduceTurnEnded(sessionId, turn);
+  reducePredictionTurnEnded(sessionId, turn);
   if (
     isBusinessMembershipRevokedCode(turn.error?.provider_error_code) &&
     isLocalManagedSession(sessionId)
@@ -2732,99 +2706,34 @@ async function exportSessionWithToast(id?: string): Promise<void> {
   }
 }
 
-function isUserWatching(sid: string): boolean {
-  return (
-    sid === rawState.activeSessionId &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible' &&
-    document.hasFocus()
-  );
+let stopKimiClient: (() => void) | null = null;
+
+export function startKimiClient(): () => void {
+  if (stopKimiClient !== null) return stopKimiClient;
+  for (const key of LEGACY_PREFERENCE_KEYS) safeRemove(key);
+  const stopPageEvents = listenToPageEvents();
+  const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency()];
+  const stopFollowingOnboarded = followOnboarding();
+  const uninstallStoreHooks = installStoreHooks();
+  sessionViewsStore().ensureSessionTimeClock();
+  const stop = (): void => {
+    if (stopKimiClient !== stop) return;
+    stopKimiClient = null;
+    stopPageEvents();
+    for (const stopObserver of stopObservers) stopObserver();
+    stopFollowingOnboarded();
+    uninstallStoreHooks();
+    sessionViewsStore().stopSessionTimeClock();
+    workspaceBoot.cancel();
+  };
+  stopKimiClient = stop;
+  return stop;
 }
 
-function isWindowHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState !== 'visible';
-}
-
-function onMainTurnEnd(
-  sid: string,
-  status: 'idle' | 'aborted',
-  opts: {
-    firstTurn: boolean;
-    promptId?: string;
-    ratingTurnId?: string;
-    continuation?: ConversationContinuation;
-  },
-): void {
-  const goalActive = rawState.goalBySession[sid]?.status === 'active';
-
-  if (opts.firstTurn) {
-    sessionListStore().maybeGenerateSessionTitle(sid);
-  }
-  if (opts.ratingTurnId !== undefined) {
-    sessionRatingStore().noteMainTurnEnded(sid, opts.ratingTurnId, () => isUserWatching(sid));
-  }
-
-  const readOptions =
-    sid === rawState.activeSessionId
-      ? sessionReadScope.options(sid)
-      : sessionReadScope.offscreenOptions(sid);
-  void loadGitStatus(sid, readOptions);
-  void sessionInfoStore().refresh(sid, readOptions);
-  refreshSessionWarnings(sid, readOptions);
-  void modelsStore().loadSkillsForSession(sid, readOptions);
-  if (sid === rawState.activeSessionId) {
-    const diffRoot = filesStore().selectedDiffRoot;
-    if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
-    if (status === 'idle' && !goalActive && isWindowHidden()) {
-      sessionViewsStore().markUnread(sid);
-    }
-  } else if (status === 'idle' && !goalActive) {
-    sessionViewsStore().markUnread(sid);
-  }
-
-  const hasPendingApproval = (rawState.approvalsBySession[sid] ?? []).length > 0;
-  const hasPendingQuestion = (rawState.questionsBySession[sid] ?? []).length > 0;
-  if (
-    !goalActive &&
-    shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)
-  ) {
-    notificationsStore().maybeNotifyCompletion(sid, {
-      isUserWatching: isUserWatching(sid),
-      sessionTitle: rawState.sessions.find((s) => s.id === sid)?.title ?? '',
-      promptId: opts.promptId,
-      onClick: () => {
-        void sessionSelection.selectSession(sid, { source: 'notification' });
-      },
-    });
-  }
-}
-
-function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
-  const first = question.questions[0];
-  const header = first?.header?.trim() ?? '';
-  const questionText = first?.question?.trim() ?? '';
-  const preview = header && questionText ? `${header}: ${questionText}` : questionText || header;
-
-  notificationsStore().maybeNotifyQuestion({
-    isUserWatching: isUserWatching(sid),
-    sessionTitle: rawState.sessions.find((s) => s.id === sid)?.title ?? '',
-    questionPreview: preview,
-    questionId: question.questionId,
-    onClick: () => {
-      void sessionSelection.selectSession(sid, { source: 'notification' });
-    },
-  });
-}
-
-function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
-  notificationsStore().maybeNotifyApproval({
-    isUserWatching: isUserWatching(sid),
-    sessionTitle: rawState.sessions.find((s) => s.id === sid)?.title ?? '',
-    toolName: approval.toolName,
-    approvalId: approval.approvalId,
-    onClick: () => {
-      void sessionSelection.selectSession(sid, { source: 'notification' });
-    },
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    stopKimiClient?.();
+    taskClock.dispose();
   });
 }
 
@@ -2966,35 +2875,12 @@ export function useKimiWebClient() {
     goalModeAvailable,
     goalMode,
     queued,
-    promptPrediction: computed(() => {
-      const current = promptPredictionController.suggestion.value;
-      return current !== null && canUsePromptPrediction(current.sessionId) ? current : null;
-    }),
-    promptPredictionHasTurn: computed(() => {
-      const target = promptPredictionController.predictionTarget.value;
-      if (target === undefined || target.sessionId !== rawState.activeSessionId) return false;
-      if (
-        promptPredictionController.active.value !== undefined ||
-        promptPredictionController.suggestion.value !== null
-      )
-        return true;
-      return promptPredictionController.canAttemptPrediction();
-    }),
-    promptPredictionPending: computed(() => {
-      const current = promptPredictionController.active.value;
-      return current !== undefined &&
-        canUsePromptPrediction(current.sessionId) &&
-        hasEmptyPromptPredictionInput(current.sessionId)
-        ? { sessionId: current.sessionId, parked: current.parked }
-        : null;
-    }),
-    acceptPromptPrediction: (key: 'tab' | 'right') => promptPredictionController.accept(key),
-    handlePromptPredictionInput: () => {
-      promptPredictionController.handleInput();
-    },
-    handlePromptPredictionSubmit: (text: string) => {
-      promptPredictionController.handleSubmit(text);
-    },
+    promptPrediction,
+    promptPredictionHasTurn,
+    promptPredictionPending,
+    acceptPromptPrediction,
+    handlePromptPredictionInput,
+    handlePromptPredictionSubmit,
     warnings,
     questions,
     activity,
