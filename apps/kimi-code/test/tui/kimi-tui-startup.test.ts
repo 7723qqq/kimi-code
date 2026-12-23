@@ -19,7 +19,6 @@ import {
   type TerminalColors,
   type TerminalColorScheme,
 } from '@moonshot-ai/pi-tui';
-import { onTestFinished, vi } from 'vitest';
 
 import {
   installMsys2,
@@ -324,20 +323,34 @@ function makeDriver(harness: ReturnType<typeof makeHarness>, input: KimiTUIStart
   return driver;
 }
 
+async function waitFor(assertion: () => void, timeoutMs = 1000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
+
 function captureColorTracking(driver: StartupDriver) {
   const queries: Array<(colors: TerminalColors) => void> = [];
   const schemeListeners: Array<(scheme: TerminalColorScheme) => void> = [];
-  const stopListening = vi.fn<() => void>();
-  vi.spyOn(driver.state.ui, 'queryTerminalColors').mockImplementation(
+  const stopListening = mock<() => void>(() => {});
+  spyOn(driver.state.ui, 'queryTerminalColors').mockImplementation(
     () => new Promise<TerminalColors>((resolve) => queries.push(resolve)),
   );
-  vi.spyOn(driver.state.ui, 'onTerminalColorSchemeChange').mockImplementation((listener) => {
+  spyOn(driver.state.ui, 'onTerminalColorSchemeChange').mockImplementation((listener) => {
     schemeListeners.push(listener);
     return stopListening;
   });
-  const setNotifications = vi
-    .spyOn(driver.state.ui, 'setTerminalColorSchemeNotifications')
-    .mockImplementation(() => {});
+  const setNotifications = spyOn(
+    driver.state.ui,
+    'setTerminalColorSchemeNotifications',
+  ).mockImplementation(() => {});
   return { queries, schemeListeners, stopListening, setNotifications };
 }
 
@@ -2152,39 +2165,40 @@ describe('KimiTUI startup', () => {
       makeStartupInput({}, { theme: 'auto' }),
     ) as unknown as ThemeTrackingDriver;
     const tracking = captureColorTracking(driver);
-    onTestFinished(() => {
+    try {
+      driver.refreshTerminalThemeTracking();
+
+      expect(tracking.setNotifications).toHaveBeenLastCalledWith(true);
+      expect(tracking.queries).toHaveLength(1);
+      tracking.queries[0]?.({ background: { r: 0x28, g: 0x2c, b: 0x34 } });
+      await waitFor(() => expect(driver.state.ui.requestRender).toHaveBeenCalled());
+      expect(driver.state.theme.palette).toBe(getBuiltInPalette('dark'));
+
+      tracking.schemeListeners[0]?.('light');
+      expect(tracking.queries).toHaveLength(2);
+      tracking.queries[1]?.({ background: { r: 0xfa, g: 0xfb, b: 0xfc } });
+      await waitFor(() => expect(driver.state.theme.palette).toBe(getBuiltInPalette('light')));
+      expect(driver.state.appState.theme).toBe('auto');
+    } finally {
       driver.state.theme.setTerminalBackground(undefined);
-    });
-
-    driver.refreshTerminalThemeTracking();
-
-    expect(tracking.setNotifications).toHaveBeenLastCalledWith(true);
-    expect(tracking.queries).toHaveLength(1);
-    tracking.queries[0]?.({ background: { r: 0x28, g: 0x2c, b: 0x34 } });
-    await vi.waitFor(() => expect(driver.state.ui.requestRender).toHaveBeenCalled());
-    expect(driver.state.theme.palette).toBe(getBuiltInPalette('dark'));
-
-    tracking.schemeListeners[0]?.('light');
-    expect(tracking.queries).toHaveLength(2);
-    tracking.queries[1]?.({ background: { r: 0xfa, g: 0xfb, b: 0xfc } });
-    await vi.waitFor(() => expect(driver.state.theme.palette).toBe(getBuiltInPalette('light')));
-    expect(driver.state.appState.theme).toBe('auto');
+    }
   });
 
   it('tracks terminal background for explicit themes without changing their palette', async () => {
     const harness = makeHarness();
     const driver = makeDriver(harness, makeStartupInput()) as unknown as ThemeTrackingDriver;
     const tracking = captureColorTracking(driver);
-    onTestFinished(() => {
-      driver.state.theme.setTerminalBackground(undefined);
-    });
     const palette = driver.state.theme.palette;
 
-    driver.refreshTerminalThemeTracking();
+    try {
+      driver.refreshTerminalThemeTracking();
 
-    tracking.queries[0]?.({ background: { r: 0xfa, g: 0xfb, b: 0xfc } });
-    await vi.waitFor(() => expect(driver.state.ui.requestRender).toHaveBeenCalledOnce());
-    expect(driver.state.theme.palette).toBe(palette);
+      tracking.queries[0]?.({ background: { r: 0xfa, g: 0xfb, b: 0xfc } });
+      await waitFor(() => expect(driver.state.ui.requestRender).toHaveBeenCalledTimes(1));
+      expect(driver.state.theme.palette).toBe(palette);
+    } finally {
+      driver.state.theme.setTerminalBackground(undefined);
+    }
   });
 
   it('stops the previous tracking when tracking starts again', () => {
