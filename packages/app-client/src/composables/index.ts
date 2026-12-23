@@ -95,3 +95,6 @@ export * from './useKimiEvents';
 export * from './useKimiConnection';
 export * from './useSessionAdmin';
 export * from './useSessionToasts';
+export * from './useWorkspaceBoot';
+export * from './useStoreHooks';
+export * from './usePermissionDefaults';

@@ -234,6 +234,7 @@ import { clearTurnFileHistorySession } from './turnFileHistory';
 import type { ExtendedState, ManagedMembership } from './types';
 import { useSessionAdmin } from '../composables/useSessionAdmin';
 import { useSessionToasts } from '../composables/useSessionToasts';
+import { usePermissionDefaults } from '../composables/usePermissionDefaults';
 import { useTaskOutputStream } from './useTaskOutputStream';
 
 const MAIN_AGENT_ID = 'main';
@@ -1250,7 +1251,6 @@ const {
   activeWorkspaceTrustLoading,
   ensureWorkspaceTrust,
   trustWorkspace,
-  observeWorkspace,
   observeActiveWorkspace,
 } = useWorkspaceTrustState();
 
@@ -1277,14 +1277,8 @@ async function deleteWorkspace(id: string): Promise<void> {
   }
 }
 
-watch(
-  () => rawState.config,
-  (config) => {
-    if (config === null) return;
-    permissionsStore().setDaemonDefault(permissionModeFromConfig(config.defaultPermissionMode));
-  },
-  { immediate: true },
-);
+const { observeDaemonPermissionDefault } = usePermissionDefaults();
+observeDaemonPermissionDefault();
 
 watch(
   () =>
@@ -1629,7 +1623,7 @@ export function startKimiClient(): () => void {
     stopFollowingOnboarded();
     uninstallStoreHooks();
     sessionViewsStore().stopSessionTimeClock();
-    workspaceBoot.cancel();
+    cancelWorkspaceBoot();
   };
   stopKimiClient = stop;
   return stop;
@@ -1761,10 +1755,10 @@ export function useKimiWebClient() {
     dangerousBypassAuth,
     experimentalFlags,
     clearDangerousBypassAuth,
-    initialized: workspaceBoot.initialized,
+    initialized,
     connectIssue,
-    bootStage: workspaceBoot.bootStage,
-    bootRetries: workspaceBoot.bootRetries,
+    bootStage,
+    bootRetries,
     permission,
     thinking,
     planMode,
