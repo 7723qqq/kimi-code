@@ -57,7 +57,9 @@
       "test/task-clock.test.ts",
       "test/worktree-session-events.test.ts",
       "test/gitStatusRefreshOrder.test.ts",
-      "test/worktreeRecoveryStatus.test.ts"
+      "test/worktreeRecoveryStatus.test.ts",
+      "test/useConversations.test.ts",
+      "test/useMainConversation.test.ts"
     ]
   }
 }

@@ -62,6 +62,7 @@ export * from './usePinnedOrdering';
 export * from './useWarningActions';
 export * from './useApprovalActions';
 export * from './useDebugContextOverlay';
+export * from './useMainConversation';
 export * from './useGoalActions';
 export * from './useTaskActions';
 export * from './useWorkspaceFiles';
