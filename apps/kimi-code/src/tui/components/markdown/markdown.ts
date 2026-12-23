@@ -10,6 +10,7 @@ import {
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { AnsiComponentElement, Box, DOM_ELEMENT, type DomComponent, type Element } from '@moonshot-ai/pi-tui/dom';
 
 import type { KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { getMarkdownMermaidMode, type MermaidRenderMode } from '#/tui/utils/markdown-options';
@@ -71,16 +72,18 @@ interface MarkdownStructure {
   transient: boolean;
 }
 
-export class Markdown extends Container {
+export class Markdown extends Container implements DomComponent {
   private sourceText: string;
   private readonly paddingX: number;
   private readonly paddingY: number;
-  private readonly theme: MarkdownTheme;
+  private theme: MarkdownTheme;
   private readonly defaultTextStyle?: DefaultTextStyle;
   private readonly options: KimiMarkdownOptions;
   private structure: MarkdownStructure | undefined;
   private prose: PiMarkdown | undefined;
   private childCache: { width: number; refs: Component[]; childLines: (readonly string[])[]; lines: string[] } | undefined;
+  private element: Box | undefined;
+  private readonly childElements = new WeakMap<Component, Element>();
 
   constructor(
     text: string,
@@ -102,12 +105,25 @@ export class Markdown extends Container {
   setText(text: string): void {
     this.sourceText = text;
     this.structure = undefined;
+    this.childCache = undefined;
+    if (this.element !== undefined) this.updateElement(this.element);
+  }
+
+  setTheme(theme: MarkdownTheme): void {
+    this.theme = theme;
+    this.structure = undefined;
+    this.childCache = undefined;
+    for (const child of this.children) {
+      if (child instanceof PiMarkdown) child.setTheme(theme);
+    }
+    if (this.element !== undefined) this.updateElement(this.element);
   }
 
   override invalidate(): void {
     this.structure = undefined;
     this.childCache = undefined;
     super.invalidate();
+    if (this.element !== undefined) this.updateElement(this.element);
   }
 
   private renderChildren(width: number): string[] {
@@ -148,6 +164,36 @@ export class Markdown extends Container {
     });
   }
 
+  [DOM_ELEMENT](): Box {
+    if (this.element === undefined) {
+      this.element = new Box();
+      this.updateElement(this.element);
+    }
+    return this.element;
+  }
+
+  private updateElement(element: Box): void {
+    this.ensureStructure();
+    const hasText = this.sourceText.trim() !== '';
+    element.style.paddingTop = hasText ? this.paddingY : 0;
+    element.style.paddingBottom = element.style.paddingTop;
+    const children = hasText ? this.children.map((child) => this.childElement(child)) : [];
+    const current = element.children;
+    if (children.length !== current.length || children.some((child, index) => child !== current[index])) {
+      element.replaceChildren(...children);
+    }
+  }
+
+  private childElement(child: Component): Element {
+    if (child instanceof PiMarkdown) return child[DOM_ELEMENT]();
+    let element = this.childElements.get(child);
+    if (element === undefined) {
+      element = new AnsiComponentElement(child);
+      this.childElements.set(child, element);
+    }
+    return element;
+  }
+
   private ensureStructure(): void {
     const mode = getMarkdownMermaidMode();
     const transient = (this.theme as KimiMarkdownTheme).transient === true;
@@ -160,41 +206,37 @@ export class Markdown extends Container {
       return;
     }
     this.structure = { text: this.sourceText, mode, transient };
-    if (mode === 'off' || transient || !MAY_CONTAIN_MERMAID_RE.test(this.sourceText)) {
-      const prose = this.prose;
-      if (prose !== undefined && this.children.length === 1 && this.children[0] === prose) {
-        prose.setText(this.sourceText);
-        return;
+    const segments: MermaidSegment[] =
+      mode === 'off' || transient
+        ? [{ kind: 'prose', source: this.sourceText, spacedBefore: true }]
+        : splitMermaidSegments(this.sourceText);
+    const previous = this.children;
+    const children: Component[] = [];
+    for (const [index, segment] of segments.entries()) {
+      if (index > 0 && !segment.spacedBefore) {
+        const kept = previous[children.length];
+        children.push(kept instanceof Spacer ? kept : new Spacer(1));
       }
-      this.clear();
-      const created = new PiMarkdown(
-        this.sourceText,
-        this.paddingX,
-        0,
-        this.theme,
-        this.defaultTextStyle,
-        this.options,
-      );
-      this.prose = created;
-      this.addChild(created);
-      return;
+      children.push(this.segmentComponent(segment, previous[children.length]));
     }
-    this.clear();
-    this.prose = undefined;
-    for (const [index, segment] of splitMermaidSegments(this.sourceText).entries()) {
-      if (index > 0 && !segment.spacedBefore) this.addChild(new Spacer(1));
-      this.addChild(
-        segment.kind === 'prose'
-          ? new PiMarkdown(
-              segment.source,
-              this.paddingX,
-              0,
-              this.theme,
-              this.defaultTextStyle,
-              this.options,
-            )
-          : new MermaidBlock(segment.body, segment.raw, this.paddingX, this.theme, this.options),
-      );
+    this.children = children;
+  }
+
+  private segmentComponent(segment: MermaidSegment, previous: Component | undefined): Component {
+    if (segment.kind === 'mermaid') {
+      return new MermaidBlock(segment.body, segment.raw, this.paddingX, this.theme, this.options);
     }
+    if (previous instanceof PiMarkdown) {
+      previous.setText(segment.source);
+      return previous;
+    }
+    return new PiMarkdown(
+      segment.source,
+      this.paddingX,
+      0,
+      this.theme,
+      this.defaultTextStyle,
+      this.options,
+    );
   }
 }

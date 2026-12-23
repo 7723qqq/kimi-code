@@ -26,6 +26,7 @@ import {
   truncateToWidth,
   visibleWidth,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { currentTheme } from '#/tui/theme';
 import { DialogMouse, mouseDispatch } from '#/tui/utils/mouse';
@@ -46,6 +47,58 @@ export function formatActionHint(keys: string, label: string, state: ActionHintS
   return `${keyPart} ${currentTheme.fg('text', label)}`;
 }
 
+export interface ScrollFrameBoxOptions {
+  readonly borderColor?: (text: string) => string;
+  readonly title?: string;
+  readonly paddingLeft?: number;
+  readonly onPointerEnter?: () => boolean;
+}
+
+export class ScrollFrameBox extends Box {
+  private readonly leftInset: number;
+  private readonly onPointerEnter: (() => boolean) | undefined;
+
+  constructor(
+    private readonly scrollView: OverflowScrollView,
+    options: ScrollFrameBoxOptions = {},
+  ) {
+    const paddingLeft = options.paddingLeft ?? 0;
+    super({
+      border: true,
+      borderColor: options.borderColor,
+      title: options.title,
+      ...(paddingLeft > 0 ? { padding: { left: paddingLeft } } : {}),
+    });
+    setLegacyUserSelect(this, 'contain');
+    this.leftInset = 1 + paddingLeft;
+    this.onPointerEnter = options.onPointerEnter;
+    this.addChild(scrollView);
+  }
+
+  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+    if (event.type === 'move') {
+      if (this.onPointerEnter?.() === true) {
+        return { handled: true, render: true, target: mouseTarget(this, event) };
+      }
+      return undefined;
+    }
+    if (event.type === 'wheel' && this.isEdge(event)) {
+      const delta = event.wheelDelta ?? 0;
+      const moved = delta !== 0 && this.scrollView.scrollBy(delta) !== delta;
+      return { handled: true, render: moved, target: mouseTarget(this, event) };
+    }
+    return undefined;
+  }
+
+  private isEdge(event: TuiMouseEvent): boolean {
+    return (
+      event.y < 1 ||
+      event.y >= event.height - 1 ||
+      event.x < this.leftInset ||
+      event.x >= event.width - 1
+    );
+  }
+}
 export interface ViewerFooterItem {
   readonly keys: string;
   readonly label: string;

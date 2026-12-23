@@ -118,6 +118,13 @@ describe('ThinkingComponent', () => {
     expect(component.hasHiddenContent()).toBe(false);
   });
 
+  it('takes a bare carriage return as a line break when it leaves out trailing blank lines', () => {
+    const component = new ThinkingComponent('line1\nline2\r', true, 'live');
+    const lines = component.render(80).map((line) => strip(line).trimEnd());
+
+    expect(lines).toEqual(['', '● Thinking', '  line1', '  line2']);
+  });
+
   it('expands live thinking when setExpanded(true) is called', () => {
     const component = new ThinkingComponent(longThinking, true, 'live');
     component.setExpanded(true);
@@ -279,6 +286,20 @@ describe('ThinkingComponent', () => {
     expect(out).toContain('line3');
     expect(out).not.toContain('more lines');
     expect(component.hasHiddenContent()).toBe(false);
+  });
+
+  it('shows a thought with only blank text like an empty one, with nothing to expand', () => {
+    const empty = new ThinkingComponent('', true, 'finalized');
+    for (const text of ['   ', '\n\n\n\n\n']) {
+      const blank = new ThinkingComponent(text, true, 'finalized');
+      expect(blank.render(80)).toEqual(empty.render(80));
+      expect(blank.renderRowDetail(80)).toEqual(empty.renderRowDetail(80));
+      expect(blank.hasHiddenContent()).toBe(false);
+
+      const updated = new ThinkingComponent('step', true, 'finalized');
+      updated.setText(text);
+      expect(updated.render(80)).toEqual(empty.render(80));
+    }
   });
 
   it('collapses once folding saves at least one row', () => {

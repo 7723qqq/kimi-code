@@ -1,4 +1,7 @@
-import { expect, describe, it, setSystemTime } from "bun:test";
+import { describe, expect, it, setSystemTime } from "bun:test";
+import assert from "node:assert";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
@@ -42,6 +45,12 @@ class InputOverlay {
 	}
 
 	invalidate(): void {}
+}
+
+function showTranscript(tui: TuiAltScreen, text: string): ScrollView {
+	const transcript = new ScrollView(new Text(text, 0, 0));
+	tui.setLayoutRoot(transcript);
+	return transcript;
 }
 
 class RecordingTerminal extends VirtualTerminal {
@@ -2395,6 +2404,29 @@ describe("TuiAltScreen", () => {
 		expect(copied).toStrictEqual(["alpha\nbeta"]);
 		expect(terminal.getViewport().some((line) => line.includes("Copied!"))).toBeTruthy();
 
+		tui.stop();
+	});
+
+	it("lets go of a transcript it had a selection in once the selection is reset and the transcript is replaced", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { copyOnSelect: false });
+		tui.addLayoutEffect(() => {});
+		const replaced = new WeakRef(showTranscript(tui, "alpha beta"));
+		tui.start();
+		await terminal.waitForRender();
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;4;1M");
+		terminal.sendInput("\x1b[<0;4;1m");
+		tui.renderNow();
+		assert.strictEqual(tui.hasActiveSelection(), true);
+
+		tui.resetTextSelection();
+		showTranscript(tui, "gamma");
+		tui.renderNow();
+		await gc({ execution: "async" });
+		assert.strictEqual(replaced.deref(), undefined);
 		tui.stop();
 	});
 

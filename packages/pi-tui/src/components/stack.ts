@@ -102,7 +102,7 @@ function resolveMaxSize(entry: StackSizing): number {
 	return Math.max(0, Math.floor(resolved ?? Number.MAX_SAFE_INTEGER));
 }
 
-function clampSize(size: number, entry: StackSizing): number {
+export function clampSize(size: number, entry: StackSizing): number {
 	const min = Math.max(0, Math.floor(entry.minSize ?? 0));
 	const max = Math.max(min, resolveMaxSize(entry));
 	return Math.max(min, Math.min(max, Math.max(0, Math.floor(size))));
