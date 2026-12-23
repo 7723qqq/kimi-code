@@ -36,6 +36,7 @@ export const subscribeMessageSchema = z.object({
   agent_ids: z.array(z.string().min(1)).min(1).optional(),
   transcript: transcriptGradeSpecSchema.optional(),
   transcript_since: z.record(z.string(), transcriptSeqSchema).optional(),
+  debug_context: z.boolean().optional(),
 });
 
 export const unsubscribeMessageSchema = z.object({

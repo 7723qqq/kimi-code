@@ -12,7 +12,9 @@ import {
   createConversationState,
   openTurn,
   settleOrphanTurns,
+  undoConversationTurns,
 } from '../../src/services/conversation/conversationFold';
+import { withModelContext } from '../../src/services/conversation/modelContext';
 
 function fold(messages: readonly ContextMessage[]): ReturnType<typeof createConversationState> {
   const state = createConversationState('main');
@@ -549,5 +551,56 @@ describe('conversation fold tool lookup', () => {
     applyMessage(state, { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'second result' }], toolCalls: [] }, 5000);
     expect(state.turns[0]!.items[1]).not.toHaveProperty('output');
     expect(state.turns[1]!.items[1]).toMatchObject({ output: 'second result', outcome: 'completed' });
+  });
+});
+
+describe('model context for the debug view', () => {
+  const tools = [{ name: 'Lookup', description: 'Look up a value.', parameters: { type: 'object' } }];
+
+  it('records hidden reminders, bundled skills/hooks, and snapshots and clears them on undo/clear', () => {
+    const state = createConversationState('main', undefined, true);
+    applyConversationRecord(state, { type: 'profile.bind', time: 1, agentId: 'main', systemPrompt: 'You are helpful.', thinkingEffort: 'off', disallowedTools: [] });
+    applyConversationRecord(state, { type: 'llm.tools_snapshot', time: 2, agentId: 'main', hash: 'tools-1', tools });
+    applyMessage(state, user(undefined, 'session start', { kind: 'injection', variant: 'session_start' }), 3);
+    state.pendingPrompt = { promptId: 'p1' };
+    applyMessage(state, {
+      role: 'user',
+      id: 'p1',
+      origin: { kind: 'user', skillActivations: [{ activationId: 'act-1', skillName: 'review', skillPath: '/home/example/skills/review' }] },
+      content: [
+        { type: 'text', text: 'full review skill instructions' },
+        { type: 'text', text: 'check this diff' },
+        { type: 'text', text: 'and this', meta: { source: 'user prompt submit hook' } },
+      ],
+      toolCalls: [],
+    }, 4);
+    applyMessage(state, user(undefined, 'plan mode', { kind: 'injection', variant: 'plan_mode' }), 5);
+    applyConversationRecord(state, { type: 'config.update', time: 6, agentId: 'main', modelAlias: 'other' });
+    const unchanged = state.modelContextSnapshot;
+    applyConversationRecord(state, { type: 'config.update', time: 7, agentId: 'main', systemPrompt: 'You are helpful.' });
+    expect(state.modelContextSnapshot).toBe(unchanged);
+
+    const turn = state.turns[0]!;
+    const entries = state.modelContext[turn.turn_id]!;
+    expect(entries.map(({ at, item }) => [at, item.source, item.name, item.text])).toEqual([
+      [0, 'reminder', 'session_start', 'session start'],
+      [1, 'skill', 'review', 'full review skill instructions'],
+      [1, 'hook', 'UserPromptSubmit', 'and this'],
+      [1, 'reminder', 'plan_mode', 'plan mode'],
+    ]);
+    expect(withModelContext(turn, entries).items.map((item) => item.item_id)).toEqual(['ctx_0', 'p1', 'ctx_1', 'ctx_2', 'ctx_3']);
+
+    applyConversationRecord(state, { type: 'turn.ended', time: 7, agentId: 'main', turnId: 0, reason: 'completed' });
+    applyMessage(state, user(undefined, 'between turns', { kind: 'injection', variant: 'session_start' }), 8);
+    expect(state.pendingModelContext).toHaveLength(1);
+    undoConversationTurns(state, 1);
+    expect(state.turns).toEqual([]);
+    expect(state.modelContext).toEqual({});
+    expect(state.pendingModelContext).toEqual([]);
+    expect(state.modelContextSnapshot).toEqual({ system_prompt: 'You are helpful.', tools });
+
+    applyConversationRecord(state, { type: 'config.update', time: 9, agentId: 'main', systemPrompt: 'You are terse.' });
+    applyConversationRecord(state, { type: 'context.clear', time: 10, agentId: 'main' });
+    expect(state.modelContextSnapshot).toEqual({ system_prompt: 'You are terse.', tools });
   });
 });

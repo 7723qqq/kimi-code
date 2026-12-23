@@ -49,7 +49,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
+import { useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionsStore, workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -118,8 +118,10 @@ const screenshotShortcutKeys = computed(() =>
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
+const modelContext = client.activeModelContext;
 const approvals = client.pendingApprovals;
 const tasks = client.tasks;
 const todos = client.todos;
@@ -973,10 +975,13 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoVisible"
+      :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
+      :debug-context-active="showDebugContext"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
+      @toggle-debug-context="toggleDebugContext"
     />
     <div
       v-else-if="!mobile"
@@ -1181,6 +1186,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
               :turn-failed="turnFailed"
               :turn-error="turnError"
               :turn-retry="turnRetry"
+              :model-context="modelContext"
               @resume-turn="handleResumeTurn"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"

@@ -502,6 +502,32 @@ describe('`kimi web` opens the browser', () => {
     expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:58627');
   });
 
+  it('opens the page locked into debug mode when KIMI_CODE_DEBUG=1 is set, keeping the token in the fragment', async () => {
+    const prev = process.env['KIMI_CODE_DEBUG'];
+    process.env['KIMI_CODE_DEBUG'] = '1';
+    try {
+      const { handleWebCommand } = await import('#/cli/sub/web/run');
+      const { stdout, stderr } = makeIo();
+      const withToken = mock();
+      const withoutToken = mock();
+
+      await handleWebCommand(
+        { port: '58627', open: true },
+        { startServerForeground: makeRunner().runner, resolveToken: () => 'tok-xyz', openUrl: withToken, stdout, stderr },
+      );
+      await handleWebCommand(
+        { port: '58627', open: true },
+        { startServerForeground: makeRunner().runner, resolveToken: () => undefined, openUrl: withoutToken, stdout, stderr },
+      );
+
+      expect(withToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1#token=tok-xyz');
+      expect(withoutToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1');
+    } finally {
+      if (prev === undefined) delete process.env['KIMI_CODE_DEBUG'];
+      else process.env['KIMI_CODE_DEBUG'] = prev;
+    }
+  });
+
   it('opens localhost rather than the wildcard bind address', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const { runner } = makeRunner('http://0.0.0.0:58627');

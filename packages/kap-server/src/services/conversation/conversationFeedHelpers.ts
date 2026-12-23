@@ -1,12 +1,16 @@
 import type {
   ConversationItem,
   ConversationMessage,
-  ConversationTurn,
   ConversationTurnHeader,
-  ConversationTurnsPage,
   TurnsFailedMessage,
   TurnsMessage,
 } from '../../protocol/conversation';
+import type {
+  DebugConversationItem,
+  DebugConversationTurn,
+  ModelContextItem,
+  ModelContextSnapshot,
+} from './modelContext';
 
 type Unframed<T> = T extends unknown
   ? Omit<T, 'session_id' | 'agent_id' | 'event_created_at'>
@@ -16,15 +20,28 @@ export type ConversationEvent = Unframed<
   Exclude<ConversationMessage, TurnsMessage | TurnsFailedMessage>
 >;
 
+export type ModelContextEvent =
+  | { readonly type: 'item.ended'; readonly turn_id: string; readonly item: ModelContextItem }
+  | ({ readonly type: 'model_context.snapshot' } & ModelContextSnapshot);
+
+export type FeedEvent = ConversationEvent | ModelContextEvent;
+
+export function isModelContextEvent(event: FeedEvent): event is ModelContextEvent {
+  return (
+    event.type === 'model_context.snapshot' ||
+    (event.type === 'item.ended' && event.item.type === 'model_context')
+  );
+}
+
 export const CONVERSATION_PAGE_BYTES = 1024 * 1024;
 export const CONVERSATION_PAGE_ENVELOPE_BYTES = 4 * 1024;
 
-export function headerOf(turn: ConversationTurn): ConversationTurnHeader {
+export function headerOf(turn: DebugConversationTurn): ConversationTurnHeader {
   const { items: _items, ...header } = turn;
   return header;
 }
 
-export function turnBytes(turn: ConversationTurn): number {
+export function turnBytes(turn: DebugConversationTurn): number {
   return Buffer.byteLength(JSON.stringify(turn)) + 1;
 }
 
@@ -50,18 +67,18 @@ function canonicalJson(value: unknown): string | undefined {
   );
 }
 
-export async function sliceConversationPage(
-  turns: readonly ConversationTurn[],
+export async function sliceConversationPage<T extends DebugConversationTurn>(
+  turns: readonly T[],
   before: number | undefined,
   limit: number,
-  prepareTurn: (turn: ConversationTurn) => Promise<ConversationTurn>,
-): Promise<ConversationTurnsPage> {
+  prepareTurn: (turn: T) => Promise<T>,
+): Promise<{ turns: T[]; has_more: boolean }> {
   const end =
     before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal >= before);
   const stop = end === -1 ? turns.length : end;
   const start = Math.max(0, stop - limit);
   const selected = turns.slice(start, stop);
-  const page: ConversationTurn[] = [];
+  const page: T[] = [];
   let bytes = 0;
   for (const rawTurn of selected.toReversed()) {
     const remaining = CONVERSATION_PAGE_BYTES - CONVERSATION_PAGE_ENVELOPE_BYTES - bytes;
@@ -76,14 +93,22 @@ export async function sliceConversationPage(
 }
 
 export function emitItemChange(
-  emit: (event: ConversationEvent) => void,
+  emit: (event: FeedEvent) => void,
   turnId: string,
   before: ConversationItem | undefined,
   after: ConversationItem,
 ): void {
   if (after.status === 'ended') {
-    if (before?.status !== 'ended' || !sameJson(before, after)) {
+    if (before?.status !== 'ended') {
       emit({ type: 'item.ended', turn_id: turnId, item: after });
+      return;
+    }
+    if (!sameJson(before, after)) {
+      if (sameJson({ ...before, debug: undefined }, { ...after, debug: undefined })) {
+        emit({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set: { debug: after.debug } });
+      } else {
+        emit({ type: 'item.ended', turn_id: turnId, item: after });
+      }
     }
     return;
   }
@@ -99,7 +124,7 @@ export function emitItemChange(
 }
 
 export function emitTurnUpdates(
-  emit: (event: ConversationEvent) => void,
+  emit: (event: FeedEvent) => void,
   previous: ConversationTurnHeader,
   header: ConversationTurnHeader,
 ): void {
@@ -118,9 +143,9 @@ export function emitTurnUpdates(
 }
 
 export function diffConversationTurns(
-  sentById: Map<string, ConversationTurn>,
-  next: readonly ConversationTurn[],
-  emit: (event: ConversationEvent) => void,
+  sentById: Map<string, DebugConversationTurn>,
+  next: readonly DebugConversationTurn[],
+  emit: (event: FeedEvent) => void,
   opts?: {
     onRemoved?: (gone: ReadonlySet<string>) => void;
     resolveEarlierItem?: (
@@ -128,10 +153,10 @@ export function diffConversationTurns(
       itemId: string,
     ) => ConversationItem | undefined;
     resolveCurrentItem?: (item: ConversationItem) => ConversationItem;
-    onTurnSettled?: (turn: ConversationTurn) => void;
+    onTurnSettled?: (turn: DebugConversationTurn) => void;
   },
 ): void {
-  const changed: [ConversationTurn | undefined, ConversationTurn][] = [];
+  const changed: [DebugConversationTurn | undefined, DebugConversationTurn][] = [];
   let matched = 0;
   for (const turn of next) {
     const before = sentById.get(turn.turn_id);
@@ -161,7 +186,9 @@ export function diffConversationTurns(
     ) {
       emit({ type: 'turn.started', turn: header });
     }
-    const previousItems = new Map(before?.items.map((item) => [item.item_id, item]));
+    const previousItems = new Map<string, DebugConversationItem>(
+      before?.items.map((item) => [item.item_id, item]),
+    );
     const keptItems = new Set(turn.items.map((item) => item.item_id));
     for (const itemId of previousItems.keys()) {
       if (!keptItems.has(itemId)) {
@@ -171,9 +198,14 @@ export function diffConversationTurns(
     for (const rawItem of turn.items) {
       const old = previousItems.get(rawItem.item_id);
       if (old === rawItem) continue;
+      if (rawItem.type === 'model_context') {
+        if (old === undefined) emit({ type: 'item.ended', turn_id: turn.turn_id, item: rawItem });
+        continue;
+      }
+      const prev = old?.type === 'model_context' ? undefined : old;
       const earlier = opts?.resolveEarlierItem
-        ? opts.resolveEarlierItem(old, rawItem.item_id)
-        : old;
+        ? opts.resolveEarlierItem(prev, rawItem.item_id)
+        : prev;
       const current = opts?.resolveCurrentItem ? opts.resolveCurrentItem(rawItem) : rawItem;
       if (earlier !== undefined && sameJson(earlier, current)) continue;
       emitItemChange(emit, turn.turn_id, earlier, current);

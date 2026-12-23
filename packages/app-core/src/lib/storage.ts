@@ -51,6 +51,7 @@ export const STORAGE_KEYS = {
   locale: LOCALE_STORAGE_KEY,
   clientId: 'kimi-web.client-id',
   debug: 'kimi-web.debug',
+  debugContextHidden: 'kimi-web.debug-context-hidden',
   openInDefaultTarget: 'kimi-web.open-in.default-target',
   openInLastTarget: 'kimi-web.open-in.last-target',
   sidebarCollapsed: 'kimi-web.sidebar-collapsed',

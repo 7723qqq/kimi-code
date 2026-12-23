@@ -239,6 +239,7 @@ export class WsConnectionV1 implements BroadcastTarget {
       agent_ids: requestedAgentIds,
       transcript,
       transcript_since: transcriptSince,
+      debug_context: debugContext,
     } = parsed.data;
     const agentIds =
       requestedAgentIds ??
@@ -262,7 +263,9 @@ export class WsConnectionV1 implements BroadcastTarget {
           return;
         }
         if (this.closed) return;
-        const ok = await this.broadcaster.subscribeAgents(sid, this, agentIds);
+        const ok = await this.broadcaster.subscribeAgents(sid, this, agentIds, {
+          debugContext: debugContext === true,
+        });
         if (this.closed) {
           this.broadcaster.unsubscribeAgents(sid, this, agentIds);
           this.broadcaster.unsubscribe(sid, this);

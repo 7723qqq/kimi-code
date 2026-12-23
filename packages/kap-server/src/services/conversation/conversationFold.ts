@@ -8,7 +8,7 @@ import { LOOP_MAX_STEPS_EXCEEDED_ERROR_CODE } from '@moonshot-ai/agent-core-v2/h
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { turnModelStepSchema, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
+import { annotateBundledSkillParts, isSkillActivationPart, stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 
@@ -45,6 +45,12 @@ import {
   type ToolInteraction,
 } from './conversationItems';
 import { parseTaskNotifications, plainTaskNotification } from './taskNotifications';
+import {
+  modelContextToolsOf,
+  type ModelContextEntry,
+  type ModelContextItem,
+  type ModelContextSnapshot,
+} from './modelContext';
 
 export interface TurnEnd {
   readonly outcome: ConversationOutcome;
@@ -97,6 +103,7 @@ interface UndoAnchor {
   readonly turnId: string;
   readonly itemCount: number;
   readonly stepCount: number;
+  readonly contextCount: number;
 }
 
 export interface ConversationState {
@@ -125,6 +132,10 @@ export interface ConversationState {
   stepNextBlock: Record<string, number>;
   superseded: Record<string, number>;
   compaction?: CompactionDetails;
+  modelContext: Record<string, ModelContextEntry[]>;
+  pendingModelContext: ModelContextItem[];
+  modelContextSeq: number;
+  modelContextSnapshot: ModelContextSnapshot;
 }
 
 export function createConversationState(
@@ -153,11 +164,14 @@ export function createConversationState(
     stepParts: {},
     stepNextBlock: {},
     superseded: {},
+    modelContext: {},
+    pendingModelContext: [],
+    modelContextSeq: 0,
+    modelContextSnapshot: {},
   };
 }
 
 export const COMPLETED: TurnEnd = { outcome: 'completed' };
-const HIDDEN_ORIGIN_KINDS: ReadonlySet<string> = new Set(['injection']);
 const TASK_ORIGIN_KINDS: ReadonlySet<string> = new Set([
   'task',
   'background_task',
@@ -169,6 +183,7 @@ const TURN_OPENING_SYSTEM_TRIGGERS: ReadonlySet<string> = new Set([
 ]);
 
 export function applyConversationRecord(state: ConversationState, record: WireRecord): void {
+  if (applyModelContextSnapshot(state, record)) return;
   const time = numberField(record.time) ?? state.clock;
   state.clock = time;
   if (state.fork !== undefined) {
@@ -308,8 +323,10 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
     case 'full_compaction.cancel':
       cancelCompaction(state, record, time);
       return;
-    case 'context.clear':
+    case 'context.clear': {
+      const snapshot = state.modelContextSnapshot;
       Object.assign(state, createConversationState(state.agentId, undefined, state.debug));
+      state.modelContextSnapshot = snapshot;
       state.openTurnId = undefined;
       state.pendingPrompt = undefined;
       state.latestPromptId = undefined;
@@ -317,11 +334,32 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       state.compaction = undefined;
       state.clock = time;
       return;
+    }
     case 'context.undo': {
       const count = record['count'];
       if (typeof count === 'number' && isValidUndoCount(count)) undoConversationTurns(state, count);
       return;
     }
+  }
+}
+
+function applyModelContextSnapshot(state: ConversationState, record: WireRecord): boolean {
+  switch (record.type) {
+    case 'profile.bind':
+    case 'config.update': {
+      const systemPrompt = record['systemPrompt'];
+      if (typeof systemPrompt === 'string' && systemPrompt !== state.modelContextSnapshot.system_prompt) {
+        state.modelContextSnapshot = { ...state.modelContextSnapshot, system_prompt: systemPrompt };
+      }
+      return true;
+    }
+    case 'llm.tools_snapshot': {
+      const tools = modelContextToolsOf(record['tools']);
+      if (tools !== undefined) state.modelContextSnapshot = { ...state.modelContextSnapshot, tools };
+      return true;
+    }
+    default:
+      return false;
   }
 }
 
@@ -427,6 +465,7 @@ export function undoConversationTurns(state: ConversationState, count: number): 
     const turn = state.turns[index]!;
     const steps = state.steps[turn.turn_id] ?? [];
     turn.items.splice(anchor.itemCount);
+    state.modelContext[turn.turn_id]?.splice(anchor.contextCount);
     steps.splice(anchor.stepCount);
     turn.steps = turn.steps.filter((summary) =>
       steps.some((step) => step.ended && step.index === summary.index),
@@ -446,6 +485,7 @@ export function undoConversationTurns(state: ConversationState, count: number): 
   state.nextOrdinal = (state.turns.at(-1)?.ordinal ?? -1) + 1;
   for (const turnId of removed) {
     delete state.steps[turnId];
+    delete state.modelContext[turnId];
     state.feedbackAttribution.delete(turnId);
     delete state.implicitlyEnded[turnId];
     delete state.provisionalEnds[turnId];
@@ -466,6 +506,7 @@ export function undoConversationTurns(state: ConversationState, count: number): 
   state.pendingSteers = 0;
   state.trailingRejectedPrompt = false;
   state.awaitingContinuationTurnNumber = undefined;
+  state.pendingModelContext = [];
   return state;
 }
 
@@ -487,10 +528,17 @@ export function applyMessage(
     applyLegacyToolResult(state, message, time);
     return;
   }
-  if (message.role !== 'user') return;
+  if (message.role !== 'user') {
+    const tools = modelContextToolsOf(message.tools);
+    if (tools !== undefined) recordModelContext(state, time, { source: 'tool_schema', text: textOf(message.content, '\n'), tools });
+    return;
+  }
   const origin = message.origin;
   const kind: string | undefined = origin?.kind;
-  if (kind !== undefined && HIDDEN_ORIGIN_KINDS.has(kind)) return;
+  if (origin?.kind === 'injection') {
+    recordModelContext(state, time, { source: 'reminder', name: origin.variant, text: textOf(message.content, '\n') });
+    return;
+  }
   const pending = state.pendingPrompt;
   if (
     pending !== undefined &&
@@ -510,8 +558,10 @@ export function applyMessage(
   if (
     (origin?.kind === 'skill_activation' || origin?.kind === 'plugin_command') &&
     origin.trigger !== 'user-slash'
-  )
+  ) {
+    recordModelContext(state, time, { source: 'skill', name: origin.skillName, path: origin.skillPath, text: textOf(message.content, '\n') });
     return;
+  }
   const notification = kind !== undefined && TASK_ORIGIN_KINDS.has(kind);
   const open = openTurn(state);
   if (notification && (state.pendingPrompt === undefined || steered)) {
@@ -528,27 +578,76 @@ export function applyMessage(
         turnId: turn.turn_id,
         itemCount: turn.items.length,
         stepCount: state.steps[turn.turn_id]?.length ?? 0,
+        contextCount: state.modelContext[turn.turn_id]?.length ?? 0,
       });
     }
     turn.items.push(
       userMessage(message.id ?? nextItemId(turn), 'steer', message.id, message, time),
     );
+    recordUserMessageContext(state, turn, message, time);
     if (open === undefined) endTurn(state, turn, COMPLETED, time);
     return;
   }
   if ((kind === 'system_trigger' || kind === 'retry') && state.pendingPrompt === undefined) {
     const name = (origin as { name?: unknown } | undefined)?.name;
-    if (typeof name !== 'string' || !TURN_OPENING_SYSTEM_TRIGGERS.has(name)) return;
+    if (typeof name !== 'string' || !TURN_OPENING_SYSTEM_TRIGGERS.has(name)) {
+      recordModelContext(state, time, { source: 'trigger', name: typeof name === 'string' ? name : kind, text: textOf(message.content, '\n') });
+      return;
+    }
   }
   const owned = state.pendingPrompt !== undefined;
   const promptId = message.id ?? state.pendingPrompt?.promptId;
   const turn = owned ? startTurn(state, time) : addTurn(state, time);
   if (isUndoAnchor(message))
-    state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0 });
+    state.anchors.push({ turnId: turn.turn_id, itemCount: 0, stepCount: 0, contextCount: 0 });
   if (notification) turn.items.push(...notificationItems(turn, message, time));
-  else
+  else {
     turn.items.push(userMessage(promptId ?? nextItemId(turn), 'opener', promptId, message, time));
+    recordUserMessageContext(state, turn, message, time);
+  }
   if (!owned) endTurn(state, turn, COMPLETED, time);
+}
+
+function recordUserMessageContext(state: ConversationState, turn: ConversationTurn, message: ContextMessage, time: number): void {
+  const origin = message.origin;
+  if (origin?.kind === 'retry' || (origin?.kind === 'system_trigger' && origin.name !== 'subagent')) {
+    const name = origin.kind === 'retry' ? 'retry' : origin.name;
+    recordModelContext(state, time, { source: 'trigger', name, text: textOf(message.content, '\n') }, turn);
+    return;
+  }
+  const bundled = origin?.kind === 'user' ? origin.skillActivations ?? [] : [];
+  for (const part of annotateBundledSkillParts(message.content, bundled)) {
+    if (part.type !== 'text') continue;
+    if (isSkillActivationPart(part)) {
+      const activation = bundled.find((entry) => entry.activationId === part.meta?.['activationId']);
+      recordModelContext(state, time, { source: 'skill', name: activation?.skillName, path: activation?.skillPath, text: part.text }, turn);
+    } else if (isUserPromptSubmitHookPart(part)) {
+      recordModelContext(state, time, { source: 'hook', name: 'UserPromptSubmit', text: part.text }, turn);
+    }
+  }
+}
+
+function recordModelContext(
+  state: ConversationState,
+  time: number,
+  fields: Pick<ModelContextItem, 'source' | 'name' | 'path' | 'text' | 'tools'>,
+  turn: ConversationTurn | undefined = openTurn(state),
+): void {
+  if (fields.text.trim().length === 0 && fields.tools === undefined) return;
+  const item: ModelContextItem = {
+    type: 'model_context',
+    item_id: `ctx_${state.modelContextSeq++}`,
+    status: 'ended',
+    created_at: isoTime(time),
+    ...fields,
+  };
+  if (turn === undefined) {
+    state.pendingModelContext.push(item);
+    return;
+  }
+  const entries = state.modelContext[turn.turn_id] ?? [];
+  entries.push({ at: turn.items.length, item });
+  state.modelContext[turn.turn_id] = entries;
 }
 
 function userMessage(
@@ -1170,6 +1269,10 @@ function addTurn(
     items: [],
   };
   state.turns.push(turn);
+  if (state.pendingModelContext.length > 0) {
+    state.modelContext[turn.turn_id] = state.pendingModelContext.map((item) => ({ at: 0, item }));
+    state.pendingModelContext = [];
+  }
   return turn;
 }
 

@@ -812,7 +812,11 @@ export default {
   githubTokenFailed: 'Failed to save the GitHub token: {message}',
   debugMode: 'Debug mode',
   debugModeHint:
-    'Records REST requests, WebSocket frames, and app events. Open Inspector from the right panel',
+    'Shows per-step request timing and hidden model context inline in chat, and records REST requests, WebSocket frames, and app events while the Debug Inspector is open',
+  debugModeLockedByUrl: 'Locked by URL parameter ?debug=1',
+  debugContext: 'Show hidden context',
+  debugContextHint:
+    'Shows hidden model context inline in chat, such as reminders, skill and hook text, and tool notes, with the system prompt and tool definitions at the top of the session. Step timing stays visible either way. Also available from the chat "…" menu and its shortcut',
   exportLogBtn: 'Export log',
   archivedTitle: 'Archived sessions',
   archivedDesc:

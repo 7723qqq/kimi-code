@@ -71,8 +71,10 @@ import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toWireWorkspace } from '../../../routes/workspaces';
 import {
-  type ConversationEvent,
+  type ConversationPageOptions,
+  type FeedEvent,
 } from '../../../services/conversation/conversationFeed';
+import type { ModelContextMessage } from '../../../services/conversation/modelContext';
 import type {
   ConversationService} from '../../../services/conversation/conversationService';
 import {
@@ -124,7 +126,8 @@ export type BroadcastFrame =
   | TaskEventMessage
   | TaskListMessage
   | AgentFeedMessage
-  | ConversationMessage;
+  | ConversationMessage
+  | ModelContextMessage;
 
 export interface BroadcastTarget {
   readonly viaHostBridge?: boolean;
@@ -165,13 +168,19 @@ interface SessionState {
 
 interface AgentSubscription {
   generation: number;
+  debugContext: boolean;
   conversation?: ConversationAttachment;
 }
 
 interface ConversationAttachment {
   readonly feed: ConversationFeedLike;
   readonly listener: IDisposable;
-  pending?: ConversationEvent[];
+  readonly debugContext: boolean;
+  pending?: FeedEvent[];
+}
+
+export interface SessionSubscribeOptions {
+  readonly debugContext?: boolean;
 }
 
 const GLOBAL_SESSION_ID = '__global__';
@@ -404,6 +413,7 @@ export class SessionEventBroadcaster {
     sessionId: string,
     target: BroadcastTarget,
     agentIds: readonly string[],
+    options: SessionSubscribeOptions = {},
   ): Promise<boolean> {
     let state = this.sessions.get(sessionId);
     if (state === undefined) {
@@ -425,9 +435,17 @@ export class SessionEventBroadcaster {
       state.conversations.set(target, agents);
     }
     const added: string[] = [];
+    const debugContext = options.debugContext === true;
     for (const agentId of agentIds) {
-      if (agents.has(agentId)) continue;
-      agents.set(agentId, { generation: 0 });
+      const existing = agents.get(agentId);
+      if (existing !== undefined) {
+        if (existing.debugContext !== debugContext) {
+          releaseConversation(existing);
+          existing.debugContext = debugContext;
+        }
+        continue;
+      }
+      agents.set(agentId, { generation: 0, debugContext });
       added.push(agentId);
     }
     this.sendAgentLists(
@@ -501,11 +519,16 @@ export class SessionEventBroadcaster {
     }
     if (!current() || subscription.conversation?.feed === feed) return;
     subscription.conversation?.listener.dispose();
+    const forward = (event: FeedEvent): void => {
+      this.forwardConversation(state, target, agentId, attachment, event);
+    };
     const attachment: ConversationAttachment = {
       feed,
-      listener: feed.subscribe((event) => {
-        this.forwardConversation(state, target, agentId, attachment, event);
-      }),
+      debugContext: subscription.debugContext,
+      listener:
+        subscription.debugContext && feed.subscribeWithModelContext !== undefined
+          ? feed.subscribeWithModelContext(forward)
+          : feed.subscribe(forward),
     };
     subscription.conversation = attachment;
     void this.sendPage(state, target, agentId, attachment).catch((error: unknown) => {
@@ -547,7 +570,7 @@ export class SessionEventBroadcaster {
     target: BroadcastTarget,
     agentId: string,
     attachment: ConversationAttachment,
-    event: ConversationEvent,
+    event: FeedEvent,
   ): void {
     if (state.conversations.get(target)?.get(agentId)?.conversation !== attachment) return;
     if (attachment.pending !== undefined) attachment.pending.push(event);
@@ -560,9 +583,15 @@ export class SessionEventBroadcaster {
     agentId: string,
     attachment: ConversationAttachment,
   ): Promise<void> {
-    const pending: ConversationEvent[] = [];
+    const pending: FeedEvent[] = [];
     attachment.pending = pending;
-    const page = await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS);
+    const options: ConversationPageOptions | undefined = attachment.debugContext
+      ? { debugContext: true }
+      : undefined;
+    const page =
+      options === undefined
+        ? await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS)
+        : await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS, options);
     if (state.conversations.get(target)?.get(agentId)?.conversation !== attachment) return;
     attachment.pending = undefined;
     try {
@@ -574,6 +603,15 @@ export class SessionEventBroadcaster {
         ...page,
       });
     } catch {}
+    if (attachment.debugContext && attachment.feed.modelContextSnapshot !== undefined) {
+      const snapshot = attachment.feed.modelContextSnapshot();
+      if (snapshot.system_prompt !== undefined || snapshot.tools !== undefined) {
+        this.sendConversation(target, state.sessionId, agentId, {
+          type: 'model_context.snapshot',
+          ...snapshot,
+        });
+      }
+    }
     for (const event of pending) this.sendConversation(target, state.sessionId, agentId, event);
   }
 
@@ -581,7 +619,7 @@ export class SessionEventBroadcaster {
     target: BroadcastTarget,
     sessionId: string,
     agentId: string,
-    event: ConversationEvent,
+    event: FeedEvent,
   ): void {
     try {
       target.send({
@@ -589,7 +627,7 @@ export class SessionEventBroadcaster {
         session_id: sessionId,
         agent_id: agentId,
         event_created_at: new Date().toISOString(),
-      } as ConversationMessage);
+      } as BroadcastFrame);
     } catch {}
   }
 

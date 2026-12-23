@@ -21,6 +21,12 @@ export function buildOpenableUrl(bareOrigin: string, token: string | undefined):
   return token === undefined ? `${base}/` : `${base}/#token=${token}`;
 }
 
+export function withDebugModeLock(url: string): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set('kimi_debug', '1');
+  return parsed.toString();
+}
+
 /**
  * Split a full URL into the part before `#token=` and the `#token=…` fragment
  * itself, so callers can render the fragment in a de-emphasized color. Returns

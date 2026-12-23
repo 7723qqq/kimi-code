@@ -1021,6 +1021,7 @@ export type AppEvent =
 export interface AgentTurnsQuery {
   beforeOrdinal?: number;
   pageSize?: number;
+  debugContext?: boolean;
 }
 
 export interface KimiEventHandlers {
@@ -1063,6 +1064,7 @@ export interface TaskCommandResult {
 export interface KimiEventConnection {
   subscribeConversation(sessionId: string, agentId: string): void;
   unsubscribeConversation(sessionId: string, agentIds?: string[]): void;
+  setDebugContext(enabled: boolean): void;
   watchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
   unwatchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
   stopTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult>;

@@ -10,6 +10,9 @@ function idleEventConnection(): KimiEventConnection {
   return {
     subscribeConversation: () => {},
     unsubscribeConversation: () => {},
+    setDebugContext: (enabled) => {
+      void enabled;
+    },
     watchTaskOutput: () => {},
     unwatchTaskOutput: () => {},
     stopTask: () => notScripted('connectEvents().stopTask'),

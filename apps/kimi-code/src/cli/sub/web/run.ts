@@ -45,6 +45,7 @@ import {
   buildOpenableUrl,
   isLoopbackHost,
   splitTokenFragment,
+  withDebugModeLock,
 } from './access-urls';
 import { type NetworkAddress } from './networks';
 import type {
@@ -334,7 +335,8 @@ export async function handleWebCommand(
       );
       if (opts.open === true) {
         const openOrigin = browserOpenOrigin(origin);
-        deps.openUrl(token !== undefined ? buildWebUrl(openOrigin, token) : openOrigin);
+        const url = token !== undefined ? buildWebUrl(openOrigin, token) : openOrigin;
+        deps.openUrl(process.env['KIMI_CODE_DEBUG'] === '1' ? withDebugModeLock(url) : url);
       }
     },
     onShutdown: async () => {

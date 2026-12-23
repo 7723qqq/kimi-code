@@ -10,8 +10,11 @@ import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';
 import ToolCall from './ToolCall.vue';
+import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
-import { formatDuration, renderBlockKey, turnWorkMs } from '@moonshot-ai/app-components';
+import { useAnimatedFoldBody } from './useAnimatedFoldBody';
+import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
+import { formatDuration, renderBlockKey, toolNoteCue, turnWorkMs } from '@moonshot-ai/app-components';
 import type { AssistantRenderBlock } from '@moonshot-ai/app-components';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
@@ -54,6 +57,7 @@ const emit = defineEmits<{
 const panelApi = inject(panelApiKey);
 
 const { t, locale } = useI18n();
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
 const streaming = computed(() => props.live);
 const visibleItems = computed(() => props.items.filter(block => block.kind !== 'text' || block.text));
@@ -68,35 +72,7 @@ const openKey = 'turn-fold';
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (false));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const effectiveOpen = computed(() => streaming.value || open.value);
-
-const bodyMounted = ref(effectiveOpen.value);
-const bodyOpen = ref(effectiveOpen.value);
-let unmountTimer: ReturnType<typeof setTimeout> | null = null;
-
-watch(effectiveOpen, (now) => {
-  if (now) {
-    if (unmountTimer !== null) {
-      clearTimeout(unmountTimer);
-      unmountTimer = null;
-    }
-    if (bodyMounted.value) {
-      bodyOpen.value = true;
-      return;
-    }
-    bodyMounted.value = true;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        bodyOpen.value = true;
-      });
-    });
-    return;
-  }
-  bodyOpen.value = false;
-  unmountTimer = setTimeout(() => {
-    unmountTimer = null;
-    bodyMounted.value = false;
-  }, 200);
-});
+const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -112,7 +88,6 @@ function stopTick(): void {
 }
 onUnmounted(() => {
   stopTick();
-  if (unmountTimer !== null) clearTimeout(unmountTimer);
 });
 
 watch(
@@ -225,17 +200,20 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             @open-media="emit('openMedia', $event)"
             @detach="emit('detach', $event)"
           />
-          <ToolCall
-            v-else-if="blk.kind === 'tool'"
-            :tool="blk.tool"
-            :mobile="mobile"
-            :resolve-file-path="props.resolveFilePath"
-            :resolve-image="props.resolveImage"
-            @open-media="emit('openMedia', $event)"
-            @detach="emit('detach', $event)"
-          />
+          <template v-else-if="blk.kind === 'tool'">
+            <ToolCall
+              :tool="blk.tool"
+              :mobile="mobile"
+              :resolve-file-path="props.resolveFilePath"
+              :resolve-image="props.resolveImage"
+              @open-media="emit('openMedia', $event)"
+              @detach="emit('detach', $event)"
+            />
+            <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
+          </template>
           <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items" />
-          <template v-if="blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool'"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
+          <ContextCueRow v-else-if="blk.kind === 'context'" :cue="blk.cue" />
+          <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>
     </div>

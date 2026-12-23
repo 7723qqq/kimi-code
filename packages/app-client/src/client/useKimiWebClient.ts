@@ -29,6 +29,7 @@ import {
 } from '@moonshot-ai/app-core/client';
 import {
   findPromptMessage,
+  openingItem,
   turnResult,
   undoableOpener,
   type CompactionItem,
@@ -37,6 +38,7 @@ import {
   type ConversationNotice,
   type ConversationTurn,
   type ConversationTurnHeader,
+  type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
 import { isDefaultToolEnabled, TOWER_MODE_TOOL_NAMES } from '@moonshot-ai/app-core/lib';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
@@ -106,6 +108,7 @@ import { useApprovalActions } from '../composables/useApprovalActions';
 import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
+import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { useExternalSessionSync } from '../composables/useExternalSessionSync';
@@ -933,9 +936,12 @@ function failConversations(sessionId: string, code: number, msg: string): void {
   auxiliaryConversations.failSession(sessionId, { code, msg });
 }
 
+const { showDebugContext } = useDebugContextOverlay();
+
 const auxiliaryConversations = createConversationPool({
   api: getKimiWebApi,
   connection: conversationConnection,
+  debugContext: () => showDebugContext.value,
   maxParked: 6,
   listener: {
     onChange: (entry) => {
@@ -966,6 +972,7 @@ const mainConversationProjector = createConversationProjector();
 const mainConversations = createConversationPool({
   api: getKimiWebApi,
   connection: conversationConnection,
+  debugContext: () => showDebugContext.value,
   maxParked: 3,
   retain: (entry) => hasPendingLocalWork(entry.sessionId),
   listener: {
@@ -1142,7 +1149,7 @@ function mainWaitForWaiting(sessionId: string): boolean {
 }
 
 function openerPromptId(turn: ConversationTurn | undefined): string | undefined {
-  const opener = turn?.items[0];
+  const opener = turn === undefined ? undefined : openingItem(turn);
   return opener?.type === 'user_message' && opener.placement === 'opener'
     ? opener.prompt_ids[0]
     : undefined;
@@ -1747,7 +1754,14 @@ export function connectEventsIfNeeded(): void {
       onTaskOutputFailed: taskOutputStream.fail,
     }),
   );
+  if (showDebugContext.value) getEventConn()?.setDebugContext(true);
 }
+
+watch(showDebugContext, (enabled) => {
+  mainConversations.replaceWithNextPage();
+  auxiliaryConversations.replaceWithNextPage();
+  getEventConn()?.setDebugContext(enabled);
+});
 
 function hasLoadedMessages(sessionId: string): boolean {
   return mainConversationOf(sessionId)?.loaded === true;
@@ -2175,6 +2189,7 @@ const turns = computed<ChatTurn[]>(() => {
     getFileUrl: getFileUrlById,
     getSessionMediaUrl,
     swarmMode: modeStore().swarmModeBySession[sid] ?? false,
+    debugContext: showDebugContext.value,
   };
   const base = mainConversationProjector(conversation.view.turns, options);
   const held = promptStore().heldFirstPromptBySession[sid];
@@ -2187,6 +2202,10 @@ const turns = computed<ChatTurn[]>(() => {
     ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options)),
   ];
 });
+
+const activeModelContext = computed<ModelContextSnapshot | undefined>(() =>
+  showDebugContext.value ? activeMainConversation()?.view.modelContext : undefined,
+);
 
 const promptPending = computed<boolean>(() => {
   const sid = rawState.activeSessionId;
@@ -4128,6 +4147,7 @@ export function useKimiWebClient() {
     unreadBySession,
 
     turns,
+    activeModelContext,
     sessionStats,
     tasks,
     activeAppTasks,

@@ -35,7 +35,8 @@ import {
   TurnSteer,
 } from '@moonshot-ai/agent-core-v2';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
-import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
+import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
+import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
@@ -74,15 +75,36 @@ import {
 import {
   diffConversationTurns,
   emitItemChange,
+  isModelContextEvent,
   sliceConversationPage,
   type ConversationEvent,
+  type FeedEvent,
+  type ModelContextEvent,
 } from './conversationFeedHelpers';
+import {
+  withModelContext,
+  type DebugConversationItem,
+  type DebugConversationTurn,
+  type DebugConversationTurnsPage,
+  type ModelContextEntry,
+  type ModelContextSnapshot,
+} from './modelContext';
 
-export type { ConversationEvent };
+export type { ConversationEvent, FeedEvent, ModelContextEvent };
 
 const UNDOABLE_ORIGINS: ReadonlySet<string> = new Set(['user', 'skill', 'plugin_command']);
 
 export type ConversationListener = (event: ConversationEvent) => void;
+export type ModelContextListener = (event: FeedEvent) => void;
+
+export interface ConversationPageOptions {
+  readonly debugContext?: boolean;
+}
+
+interface FeedSubscriber {
+  readonly debugContext: boolean;
+  readonly send: ModelContextListener;
+}
 
 interface LiveItem {
   readonly turnId: string;
@@ -115,6 +137,9 @@ const RECORD_EVENTS = [
   FullCompactionCancel,
   ContextClear,
   ContextUndo,
+  ProfileBind,
+  ConfigUpdate,
+  LlmToolsSnapshot,
 ];
 
 const BLOBREF_PREFIX = 'blobref:';
@@ -128,7 +153,12 @@ const COMPACTION_CANCELLED_NOTICE: Notice = {
 export class ConversationFeed implements IDisposable {
   private state: ConversationState;
   private sent: readonly ConversationTurn[] = [];
+  private sentDebug: readonly DebugConversationTurn[] = [];
+  private sentSnapshot: ModelContextSnapshot = {};
+  private debugView: { readonly state: ConversationState; readonly turns: readonly DebugConversationTurn[] } | undefined;
+  private readonly debugTurnCache = new WeakMap<ConversationTurn, { readonly entries: readonly ModelContextEntry[] | undefined; readonly turn: DebugConversationTurn }>();
   private readonly sentById = new Map<string, ConversationTurn>();
+  private readonly sentDebugById = new Map<string, DebugConversationTurn>();
   private started = false;
   private beforeReplay: ConversationState | undefined;
   private flushQueued = false;
@@ -137,7 +167,7 @@ export class ConversationFeed implements IDisposable {
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
   private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
-  private readonly listeners = new Set<ConversationListener>();
+  private readonly listeners = new Set<FeedSubscriber>();
   private readonly disposables: IDisposable[] = [];
   private undoQueue: Promise<unknown> = Promise.resolve();
   readonly ready: Promise<ConversationFeed>;
@@ -146,7 +176,7 @@ export class ConversationFeed implements IDisposable {
     private readonly handle: IAgentScopeHandle,
     fork?: ConversationFork,
   ) {
-    this.state = createConversationState(handle.id, fork, process.env['KIMI_CODE_DEBUG'] === '1');
+    this.state = createConversationState(handle.id, fork, true);
     this.ready = this.start().then(
       () => this,
       (error: unknown) => {
@@ -220,16 +250,38 @@ export class ConversationFeed implements IDisposable {
   }
 
   subscribe(listener: ConversationListener): IDisposable {
-    this.listeners.add(listener);
+    return this.addSubscriber({
+      debugContext: false,
+      send: (event) => {
+        if (!isModelContextEvent(event)) listener(event);
+      },
+    });
+  }
+
+  subscribeWithModelContext(listener: ModelContextListener): IDisposable {
+    return this.addSubscriber({ debugContext: true, send: listener });
+  }
+
+  private addSubscriber(subscriber: FeedSubscriber): IDisposable {
+    this.listeners.add(subscriber);
     return {
       dispose: () => {
-        this.listeners.delete(listener);
+        this.listeners.delete(subscriber);
       },
     };
   }
 
-  page(before: number | undefined, limit: number): Promise<ConversationTurnsPage> {
-    const turns = (this.beforeReplay ?? this.state).turns;
+  modelContextSnapshot(): ModelContextSnapshot {
+    this.flushPending();
+    return (this.beforeReplay ?? this.state).modelContextSnapshot;
+  }
+
+  page(before: number | undefined, limit: number): Promise<ConversationTurnsPage>;
+  page(before: number | undefined, limit: number, options: ConversationPageOptions): Promise<DebugConversationTurnsPage>;
+  page(before: number | undefined, limit: number, options: ConversationPageOptions = {}): Promise<DebugConversationTurnsPage> {
+    this.flushPending();
+    const state = this.beforeReplay ?? this.state;
+    const turns: readonly DebugConversationTurn[] = options.debugContext === true ? this.debugTurnsOf(state) : state.turns;
     return sliceConversationPage(
       turns.map((turn) => this.withLive(turn)),
       before,
@@ -315,8 +367,12 @@ export class ConversationFeed implements IDisposable {
       }
     });
     this.sent = this.state.turns;
+    this.sentDebug = this.debugTurnsOf(this.state);
+    this.sentSnapshot = this.state.modelContextSnapshot;
     this.sentById.clear();
     for (const turn of this.sent) this.sentById.set(turn.turn_id, turn);
+    this.sentDebugById.clear();
+    for (const turn of this.sentDebug) this.sentDebugById.set(turn.turn_id, turn);
     this.started = true;
   }
 
@@ -356,39 +412,81 @@ export class ConversationFeed implements IDisposable {
   private flush(): void {
     this.flushQueued = false;
     if (this.disposed || this.beforeReplay !== undefined) return;
-    const previous = this.sent;
+    const live = new Map(this.live);
     const next = this.state.turns;
-    if (previous === next) return;
-    this.sent = next;
+    if (this.sent !== next) {
+      this.sent = next;
+      diffConversationTurns(
+        this.sentById,
+        next,
+        (event) => {
+          this.emitTo(false, event);
+        },
+        {
+          onRemoved: (gone) => {
+            this.dropLive((entry) => gone.has(entry.turnId), false);
+            for (const [toolCallId, tool] of this.tools) {
+              if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
+            }
+          },
+          resolveEarlierItem: (old, itemId) => {
+            const liveItem = this.live.get(itemId);
+            this.live.delete(itemId);
+            return liveItem?.item ?? (old === undefined ? undefined : this.withLiveFields(old));
+          },
+          resolveCurrentItem: (item) => this.withLiveFields(item),
+          onTurnSettled: (turn) => {
+            for (const item of turn.items) {
+              if (item.type === 'tool_call' && item.status === 'ended') this.tools.delete(item.item_id);
+            }
+            this.dropLive(
+              (entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(turn, entry.stepId),
+            );
+          },
+        },
+      );
+    }
+    const nextDebug = this.debugTurnsOf(this.state);
+    if (this.sentDebug !== nextDebug) {
+      this.sentDebug = nextDebug;
+      diffConversationTurns(
+        this.sentDebugById,
+        nextDebug,
+        (event) => {
+          this.emitTo(true, event);
+        },
+        {
+          resolveEarlierItem: (old, itemId) => {
+            const liveItem = live.get(itemId);
+            return liveItem?.item ?? (old === undefined ? undefined : this.withLiveFields(old));
+          },
+          resolveCurrentItem: (item) => this.withLiveFields(item),
+        },
+      );
+    }
+    if (this.sentSnapshot !== this.state.modelContextSnapshot) {
+      this.sentSnapshot = this.state.modelContextSnapshot;
+      this.emitTo(true, { type: 'model_context.snapshot', ...this.sentSnapshot });
+    }
+  }
 
-    diffConversationTurns(
-      this.sentById,
-      next,
-      (event) => {
-        this.emit(event);
-      },
-      {
-      onRemoved: (gone) => {
-        this.dropLive((entry) => gone.has(entry.turnId), false);
-        for (const [toolCallId, tool] of this.tools) {
-          if (gone.has(tool.turnId)) this.tools.delete(toolCallId);
-        }
-      },
-      resolveEarlierItem: (old, itemId) => {
-        const live = this.live.get(itemId);
-        this.live.delete(itemId);
-        return live?.item ?? (old === undefined ? undefined : this.withLiveFields(old));
-      },
-      resolveCurrentItem: (item) => this.withLiveFields(item),
-      onTurnSettled: (turn) => {
-        for (const item of turn.items) {
-          if (item.type === 'tool_call' && item.status === 'ended') this.tools.delete(item.item_id);
-        }
-        this.dropLive(
-          (entry) => entry.turnId === turn.turn_id && !this.liveStepOpen(turn, entry.stepId),
-        );
-      },
+  private debugTurnsOf(state: ConversationState): readonly DebugConversationTurn[] {
+    if (
+      this.debugView?.state.turns === state.turns &&
+      this.debugView.state.modelContext === state.modelContext
+    ) {
+      return this.debugView.turns;
+    }
+    const turns = state.turns.map((turn) => {
+      const entries = state.modelContext[turn.turn_id];
+      const cached = this.debugTurnCache.get(turn);
+      if (cached !== undefined && cached.entries === entries) return cached.turn;
+      const merged = withModelContext(turn, entries);
+      this.debugTurnCache.set(turn, { entries, turn: merged });
+      return merged;
     });
+    this.debugView = { state, turns };
+    return turns;
   }
 
   private onStreamPart(
@@ -638,7 +736,7 @@ export class ConversationFeed implements IDisposable {
     return { turn, stepId: step.id, stepIndex: step.index };
   }
 
-  private liveStepOpen(turn: ConversationTurn, stepId: string): boolean {
+  private liveStepOpen(turn: DebugConversationTurn, stepId: string): boolean {
     if (turn.status !== 'running') return false;
     const step = this.state.steps[turn.turn_id]?.findLast((candidate) => candidate.id === stepId);
     return step !== undefined && !step.ended;
@@ -657,11 +755,14 @@ export class ConversationFeed implements IDisposable {
     return tool === undefined ? item : { ...item, ...tool.fields };
   }
 
-  private withLive(turn: ConversationTurn): ConversationTurn {
+  private withLive(turn: DebugConversationTurn): DebugConversationTurn {
     const live = [...this.live.values()]
       .filter((entry) => entry.turnId === turn.turn_id)
       .map((entry) => entry.item);
-    return { ...turn, items: [...turn.items.map((item) => this.withLiveFields(item)), ...live] };
+    const items = turn.items.map((item) =>
+      item.type === 'model_context' ? item : this.withLiveFields(item),
+    );
+    return { ...turn, items: [...items, ...live] };
   }
 
   private dropLive(match: (entry: LiveItem) => boolean, announce = true): void {
@@ -672,7 +773,7 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private async withLoadedMedia(turn: ConversationTurn): Promise<ConversationTurn> {
+  private async withLoadedMedia(turn: DebugConversationTurn): Promise<DebugConversationTurn> {
     const refs = new Map<string, Media['kind']>();
     for (const media of turn.items.flatMap(mediaOf)) {
       if (media.kind !== 'file' && media.url?.startsWith(BLOBREF_PREFIX) === true)
@@ -708,10 +809,24 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private emit(event: ConversationEvent): void {
-    for (const listener of this.listeners) {
+  private emit(event: FeedEvent): void {
+    for (const subscriber of this.listeners) {
       try {
-        listener(event);
+        subscriber.send(event);
+      } catch (error) {
+        this.handle.accessor.get(ILogService).warn('conversation listener failed', {
+          agentId: this.handle.id,
+          error,
+        });
+      }
+    }
+  }
+
+  private emitTo(debugContext: boolean, event: FeedEvent): void {
+    for (const subscriber of this.listeners) {
+      if (subscriber.debugContext !== debugContext) continue;
+      try {
+        subscriber.send(event);
       } catch (error) {
         this.handle.accessor.get(ILogService).warn('conversation listener failed', {
           agentId: this.handle.id,
@@ -759,16 +874,16 @@ function errorNotice(error: {
 }
 
 function mediaOf(
-  item: ConversationItem,
+  item: DebugConversationItem,
 ): readonly { readonly kind: Media['kind'] | 'file'; readonly url?: string }[] {
   if (item.type === 'user_message') return item.attachments;
   return item.type === 'tool_call' ? (item.media ?? []) : [];
 }
 
 function withLoadedUrls(
-  item: ConversationItem,
+  item: DebugConversationItem,
   loaded: ReadonlyMap<string, string>,
-): ConversationItem {
+): DebugConversationItem {
   const swap = <M extends { readonly url?: string; readonly media_type?: string }>(media: M): M => {
     const url = media.url === undefined ? undefined : loaded.get(media.url);
     return url === undefined ? media : { ...media, url, media_type: mediaTypeOf(url) };

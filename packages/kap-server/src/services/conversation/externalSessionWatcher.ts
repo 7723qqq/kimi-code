@@ -37,9 +37,12 @@ import {
 } from './conversationFold';
 import {
   diffConversationTurns,
+  isModelContextEvent,
   sliceConversationPage,
   type ConversationEvent,
 } from './conversationFeedHelpers';
+import type { ConversationPageOptions, FeedEvent } from './conversationFeed';
+import type { DebugConversationTurnsPage, ModelContextSnapshot } from './modelContext';
 
 const POLL_INTERVAL_MS = 450;
 
@@ -87,7 +90,10 @@ export interface ConversationFeedLike extends IDisposable {
   latestPromptId(): string | undefined;
   feedbackTurn(turnId: string, replyId?: string): FeedbackTurnAttribution | undefined;
   subscribe(listener: (event: ConversationEvent) => void): IDisposable;
+  subscribeWithModelContext?(listener: (event: FeedEvent) => void): IDisposable;
+  modelContextSnapshot?(): ModelContextSnapshot;
   page(before: number | undefined, limit: number): Promise<ConversationTurnsPage>;
+  page(before: number | undefined, limit: number, options: ConversationPageOptions): Promise<DebugConversationTurnsPage>;
   undo(turnId: string): Promise<readonly string[]>;
 }
 
@@ -277,7 +283,7 @@ export class ExternalConversationFeed implements ConversationFeedLike {
     if (emitDiff) {
       this.sent = this.state.turns;
       diffConversationTurns(this.sentById, this.sent, (event) => {
-        this.emit(event);
+        if (!isModelContextEvent(event)) this.emit(event);
       });
       const factsKey = factsKeyOf(facts);
       if (factsKey !== this.lastFactsKey) {
