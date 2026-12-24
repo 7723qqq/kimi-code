@@ -77,6 +77,7 @@ import {
   handleTitleCommand,
 } from './session';
 import type { SkillListSession } from './skills';
+import { handleEdgeCommand } from './edge';
 import { handleSuperagentCommand, type SuperAgentClient } from './superagent';
 import { handleSwarmCommand } from './swarm';
 import { handleTowerCommand } from './tower';
@@ -114,6 +115,7 @@ export {
 } from './config';
 export { handleSwarmCommand } from './swarm';
 export { handleHelloWorldCommand } from './hello-world';
+export { handleEdgeCommand } from './edge';
 export { handleSuperagentCommand } from './superagent';
 export { handleTowerCommand } from './tower';
 export { handleFeedbackCommand, showMcpServers, showStatusReport, showUsage } from './info';
@@ -630,6 +632,9 @@ async function handleBuiltInSlashCommand(
     }
     case 'workflow':
       await handleWorkflowCommand(host, args);
+      return;
+    case 'edge':
+      await handleEdgeCommand(host, args);
       return;
     case 'compact':
       await handleCompactCommand(host, args);

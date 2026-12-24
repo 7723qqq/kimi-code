@@ -1,9 +1,17 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import {
+  formatVisionDigestNote,
+  requestVisionDigest,
+} from '#/features/edgeCoProcessor/visionDigest';
 import type { Message } from '#/llm-adapter/contract/message';
 import { defineState } from '#/state/state';
 
@@ -16,6 +24,7 @@ import {
 } from './contextProjector';
 import {
   captureMediaStripSnapshot,
+  collectEvictedImageUrls,
   countMediaParts,
   degradeLeadingMediaParts,
   stripMediaPartsBySnapshot,
@@ -37,10 +46,15 @@ export const contextProjectorLastRepairSignatureKey = defineState<string | null>
 export class AgentContextProjectorService implements IAgentContextProjectorService {
   declare readonly _serviceBrand: undefined;
 
+  private readonly digestedImageUrls = new Set<string>();
+
   constructor(
     @ILogService private readonly log: ILogService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly states: IAgentStateService,
+    @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
+    @ref(IAssociativeMemoryService)
+    private readonly associativeMemory?: LiveRef<IAssociativeMemoryService>,
   ) {
     this.states.contributeState(contextProjectorLastRepairSignatureKey);
   }
@@ -83,6 +97,10 @@ export class AgentContextProjectorService implements IAgentContextProjectorServi
   ): MediaEvictionPlan | undefined {
     if (estimatedBytes <= budgetBytes) return undefined;
     const degradeCount = Math.max(0, countMediaParts(messages) - MEDIA_DEGRADE_KEEP_RECENT);
+    const evictedUrls = collectEvictedImageUrls(messages, degradeCount);
+    if (evictedUrls.length > 0) {
+      void this.digestEvictedImages(evictedUrls);
+    }
     const degraded = degradeLeadingMediaParts(messages, degradeCount);
     const degradedBytes = estimateLlmRequestBytes(degraded);
     if (degradedBytes <= budgetBytes) {
@@ -167,6 +185,37 @@ export class AgentContextProjectorService implements IAgentContextProjectorServi
       whitespace_dropped: whitespaceDropped,
       vacuous_dropped: vacuousDropped,
     });
+  }
+
+  private async digestEvictedImages(urls: readonly string[]): Promise<void> {
+    const boot = this.bootstrap?.current;
+    if (boot === undefined) return;
+    const options = resolveEdgeCoProcessorOptions(boot);
+    if (options === undefined || options.mode !== 'sidecar') return;
+    for (const url of urls) {
+      if (this.digestedImageUrls.has(url)) continue;
+      this.digestedImageUrls.add(url);
+      if (this.digestedImageUrls.size > 256) {
+        const oldest = this.digestedImageUrls.values().next().value;
+        if (oldest !== undefined) this.digestedImageUrls.delete(oldest);
+      }
+      try {
+        const digest = await requestVisionDigest(options, url);
+        if (digest !== undefined) {
+          this.log.info('vision digest captured before media eviction', {
+            sha256: digest.sha256,
+            cacheHit: digest.cacheHit,
+            status: digest.digest.status,
+          });
+          const memory = this.associativeMemory?.current;
+          if (memory !== undefined && digest.digest.summary.trim().length > 0) {
+            await memory.writeNote(formatVisionDigestNote(digest), 'project', 'tool');
+          }
+        }
+      } catch (error) {
+        this.log.warn('vision digest before media eviction failed', { error });
+      }
+    }
   }
 }
 

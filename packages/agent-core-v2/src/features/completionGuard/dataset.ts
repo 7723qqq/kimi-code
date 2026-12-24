@@ -1,3 +1,4 @@
+import { computeShapedReward } from './edgeJudge';
 import type { GuardAuditEvent, ViolationCode } from './types';
 
 const DEFAULT_DISCOUNT_GAMMA = 0.7;
@@ -29,6 +30,9 @@ export interface CompletionPreferencePair {
   readonly consecutiveFails: number | undefined;
   readonly cacheReadBefore: number | undefined;
   readonly cacheReadAfter: number | undefined;
+  readonly lazyViolation?: boolean;
+  readonly maskedVerify?: boolean;
+  readonly shapedReward?: number;
 }
 
 export interface ExportPreferenceOptions {
@@ -153,6 +157,24 @@ export function exportPreferencePairs(
         continue;
       }
 
+      const pairViolations = intercept.violations ?? [];
+      const lazyViolation = pairViolations.some(
+        (code) =>
+          code === 'oracle_tampering' ||
+          code === 'stub_or_skeleton_added' ||
+          code === 'test_cheating_in_diff' ||
+          code === 'hallucinated_pass',
+      );
+      const maskedVerify = pairViolations.includes('test_cheating_in_diff');
+      const shapedReward =
+        reward !== undefined
+          ? computeShapedReward({
+              baseReward: reward,
+              lazyViolation,
+              maskedVerify,
+              reworkSteps: intercept.consecutiveNoProgress ?? 0,
+            })
+          : undefined;
       pairs.push({
         ts: intercept.ts,
         agentId: intercept.agentId,
@@ -160,7 +182,7 @@ export function exportPreferencePairs(
         model: intercept.model,
         turnId: intercept.turnId,
         interceptStep: intercept.step,
-        violations: intercept.violations ?? [],
+        violations: pairViolations,
         objective: intercept.objective,
         hostVerifyInjected: intercept.hostVerifyInjected === true,
         rejectedThinking: intercept.originalThinkingTail,
@@ -176,6 +198,9 @@ export function exportPreferencePairs(
         consecutiveFails: intercept.consecutiveNoProgress,
         cacheReadBefore: intercept.cacheReadBefore,
         cacheReadAfter: ev.cacheReadAfter,
+        lazyViolation,
+        maskedVerify,
+        shapedReward,
       });
     }
   }

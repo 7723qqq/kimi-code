@@ -42,7 +42,11 @@ import {
 } from './microCompactionOps';
 import { ICompletionGuardService } from '#/features/completionGuard/completionGuard';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import type { IEdgeCoProcessorClient } from '#/features/edgeCoProcessor/types';
 import { distillToolOutput } from '#/features/returnShaping/distiller';
+import { distillFactCardConstraintsAsync } from '#/features/returnShaping/edgeFactCard';
 import {
   loadEpochManifestSync,
   saveEpochManifestSync,
@@ -90,6 +94,9 @@ export class AgentMicroCompactionService
   private readonly frozenProjector = new FrozenReturnProjector();
   private readonly cacheHitTracker = new AdaptiveCacheHitTracker();
   private lastObservedUsageSig: string | undefined;
+  private edgeClient: IEdgeCoProcessorClient | undefined;
+  private edgeResolved = false;
+  private edgeResolvedAt = 0;
 
   constructor(
     @IFlagService private readonly flags: IFlagService,
@@ -541,6 +548,7 @@ export class AgentMicroCompactionService
             if (this.frozenFactCards.length > 8) {
               this.frozenFactCards.splice(0, this.frozenFactCards.length - 8);
             }
+            void this.enrichFactCardWithEdge(card, receipts);
           }
         }
       }
@@ -729,6 +737,43 @@ export class AgentMicroCompactionService
       truncatedToolResultTokensBefore,
       truncatedToolResultTokensAfter,
     };
+  }
+
+  private ensureEdgeClient(): IEdgeCoProcessorClient | undefined {
+    const boot = this.bootstrap?.current;
+    if (boot === undefined) return undefined;
+    if (this.edgeClient !== undefined) return this.edgeClient;
+    const now = this.clock.now().getTime();
+    if (this.edgeResolved && now - this.edgeResolvedAt < 30_000) {
+      return undefined;
+    }
+    this.edgeResolved = true;
+    this.edgeResolvedAt = now;
+    const options = resolveEdgeCoProcessorOptions(boot);
+    if (options === undefined) return undefined;
+    this.edgeClient = createHttpEdgeCoProcessorClient(options);
+    return this.edgeClient;
+  }
+
+  private async enrichFactCardWithEdge(
+    card: ReturnType<typeof buildFactCard>,
+    receipts: ReturnType<typeof collectReturnReceipts>['receipts'],
+  ): Promise<void> {
+    const client = this.ensureEdgeClient();
+    if (client === undefined) return;
+    try {
+      const enriched = await distillFactCardConstraintsAsync(client, card, receipts);
+      if (enriched === card) return;
+      const idx = this.frozenFactCards.findIndex((entry) => entry === card);
+      if (idx !== -1) {
+        this.frozenFactCards[idx] = enriched;
+      }
+    } catch (error) {
+      this.edgeClient = undefined;
+      this.edgeResolved = true;
+      this.edgeResolvedAt = this.clock.now().getTime();
+      this.log.warn('return shaping edge FactCard distillation failed', { error });
+    }
   }
 }
 

@@ -4,13 +4,14 @@ import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/index';
 import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import {
-  IAgentCheckpointService,
+import { IAgentCheckpointService,
   ITEM_ROLLBACK_MODES,
   ITEM_ROLLBACK_STATUSES,
   type ItemRollbackMode,
   type ItemSnapshot,
 } from '#/agent/checkpoint/checkpointService';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -60,6 +61,19 @@ import { runGoalCheck } from './checks';
 import { detectRealBlocker } from './classifier';
 import { captureWorkspaceGitState } from './gitDiffCapture';
 import { evaluateOracleGate } from './oracleGate';
+import {
+  DEFAULT_NPU_FAST_HIGH,
+  DEFAULT_NPU_FAST_LOW,
+  detectMaskedVerifyCommand,
+  formatVerifySummaryForEdge,
+  hasInProcessNpuRiskGate,
+  judgeAntiLazyStop,
+  judgeRiskGateOnNpu,
+  judgeSpinBrake,
+  resolveEdgeGuardMode,
+  resolveEdgeGuardThresholds,
+  resolveNpuRiskGateUrl,
+} from './edgeJudge';
 import { checkWiringAndOrphans } from './workGraph';
 import { inferInferredVerify, inferredVerifyToGoalCheckResult } from './implicitVerify';
 import type { CompletionGuardDiagnostics, ICompletionGuardService } from './completionGuard';
@@ -284,6 +298,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     @ref(IAgentLoopService) private readonly loop?: LiveRef<IAgentLoopService>,
     @ref(IProviderCatalogService) private readonly providerCatalog?: LiveRef<IProviderCatalogService>,
     @ref(IAgentCheckpointService) private readonly checkpoints?: LiveRef<IAgentCheckpointService>,
+    @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
   ) {
     super();
     if (loop !== undefined || providerCatalog !== undefined) {
@@ -961,6 +976,179 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       });
     }
 
+    const boot = this.bootstrap?.current;
+    let edgeAuditFields: {
+      readonly edgeGuardMode?: 'shadow' | 'warn' | 'block';
+      readonly edgeRisky?: boolean;
+      readonly edgeConfidence?: number;
+      readonly edgeSource?: 'deterministic' | 'npu' | 'gpu';
+      readonly edgeEscalated?: boolean;
+      readonly edgeFix?: string;
+      readonly edgeSpinLoop?: boolean;
+      readonly edgeSpinRedirect?: string;
+    } = {};
+    if (boot !== undefined) {
+      const edgeGuardMode = resolveEdgeGuardMode(boot);
+      if (edgeGuardMode !== 'off') {
+        const maskedVerify = detectMaskedVerifyCommand(state.lastVerifyCmd);
+        const edgeOpts = resolveEdgeCoProcessorOptions(boot);
+        const npuUrl = resolveNpuRiskGateUrl(boot);
+        const { warnConfidence, blockConfidence } = resolveEdgeGuardThresholds(boot);
+        const refs =
+          auditTargetFiles.length > 0 ? auditTargetFiles.slice(0, 6) : ['receipt:verify'];
+        const summary = formatVerifySummaryForEdge(
+          state.lastVerifyCmd,
+          state.lastVerifyExit,
+          state.lastVerifyTail,
+          refs,
+        );
+        let edgeVerdict: Awaited<ReturnType<typeof judgeAntiLazyStop>>;
+        let npuVerdict: Awaited<ReturnType<typeof judgeRiskGateOnNpu>>;
+        let spinVerdict: Awaited<ReturnType<typeof judgeSpinBrake>>;
+        let resolvedSource: 'deterministic' | 'npu' | 'gpu' | undefined = maskedVerify
+          ? 'deterministic'
+          : undefined;
+        let risky = maskedVerify;
+        let confidence = maskedVerify ? 1.0 : 0;
+        let escalated = false;
+        if (
+          !maskedVerify &&
+          (npuUrl !== undefined || hasInProcessNpuRiskGate()) &&
+          summary.length > 0
+        ) {
+          try {
+            npuVerdict = await judgeRiskGateOnNpu(npuUrl, summary);
+            if (npuVerdict !== undefined) {
+              const highClean = npuVerdict.riskProb <= DEFAULT_NPU_FAST_LOW;
+              const highRisk = npuVerdict.riskProb >= DEFAULT_NPU_FAST_HIGH;
+              if (highClean || highRisk) {
+                resolvedSource = 'npu';
+                risky = highRisk;
+                confidence = highRisk ? npuVerdict.riskProb : 1 - npuVerdict.riskProb;
+              } else {
+                escalated = true;
+              }
+            }
+          } catch (error) {
+            this.logger.warn('completionGuard NPU risk gate failed open', { error });
+          }
+        }
+        const hasVerifyOrEdit = state.lastVerifyCmd !== undefined || auditTargetFiles.length > 0;
+        if (
+          !maskedVerify &&
+          hasVerifyOrEdit &&
+          (resolvedSource === undefined || escalated) &&
+          edgeOpts !== undefined &&
+          edgeOpts.mode === 'sidecar'
+        ) {
+          try {
+            edgeVerdict = await judgeAntiLazyStop(edgeOpts, summary, refs);
+            if (edgeVerdict !== undefined) {
+              resolvedSource = 'gpu';
+              risky = edgeVerdict.risky;
+              confidence = edgeVerdict.confidence;
+            }
+          } catch (error) {
+            this.logger.warn('completionGuard edge anti-lazy check failed open', { error });
+          }
+        }
+        const repeatLoopThreshold = Math.max(2, policy.repeatActionThreshold - 1);
+        const hasRepeatSignal =
+          state.repeatedAction !== undefined &&
+          state.repeatedAction.count >= repeatLoopThreshold;
+        const hasRepeatedVerifyFailure =
+          hasRepeatSignal &&
+          state.lastVerifyExit !== undefined &&
+          state.lastVerifyExit !== 0;
+        if (
+          (hasRepeatSignal || hasRepeatedVerifyFailure) &&
+          edgeOpts !== undefined &&
+          edgeOpts.mode === 'sidecar'
+        ) {
+          const traceLines = [
+            state.repeatedAction === undefined
+              ? undefined
+              : `Repeated action (${String(state.repeatedAction.count)}x): ${state.repeatedAction.toolName} ${state.repeatedAction.signature}`,
+            summary.length > 0 ? summary : undefined,
+            state.lastErrorText === undefined ? undefined : `Last error: ${state.lastErrorText.slice(0, 300)}`,
+          ].filter((line): line is string => line !== undefined && line.length > 0);
+          if (traceLines.length > 0) {
+            try {
+              spinVerdict = await judgeSpinBrake(edgeOpts, traceLines.join('\n'));
+            } catch (error) {
+              this.logger.warn('completionGuard edge spin brake failed open', { error });
+            }
+          }
+        }
+        const edgeFix =
+          edgeVerdict?.fix !== undefined && edgeVerdict.fix.trim().length > 0
+            ? edgeVerdict.fix.trim().slice(0, 240)
+            : undefined;
+        const edgeSpinRedirect =
+          spinVerdict?.redirect !== undefined && spinVerdict.redirect.trim().length > 0
+            ? spinVerdict.redirect.trim().slice(0, 240)
+            : undefined;
+        if (resolvedSource !== undefined || spinVerdict !== undefined) {
+          edgeAuditFields = {
+            edgeGuardMode,
+            ...(resolvedSource === undefined
+              ? {}
+              : {
+                  edgeRisky: risky,
+                  edgeConfidence: Number(confidence.toFixed(4)),
+                  edgeSource: resolvedSource,
+                }),
+            ...(escalated ? { edgeEscalated: true } : {}),
+            ...(edgeFix === undefined ? {} : { edgeFix }),
+            ...(spinVerdict === undefined
+              ? {}
+              : {
+                  edgeSpinLoop: spinVerdict.loopOrDrift,
+                  ...(edgeSpinRedirect === undefined ? {} : { edgeSpinRedirect }),
+                }),
+          };
+        }
+        if (spinVerdict?.loopOrDrift === true) {
+          const spinMsg = edgeSpinRedirect ?? 'Repeated action loop detected; change approach before continuing.';
+          this.logger.info('completionGuard edge spin brake finding', {
+            mode: edgeGuardMode,
+            redirect: spinMsg,
+            repeatedAction: state.repeatedAction,
+          });
+          if (edgeGuardMode === 'warn' || edgeGuardMode === 'block') {
+            this.memory.recordNote(`[edge-spin] ${spinMsg}`);
+          }
+        }
+        if (risky) {
+          const msg = maskedVerify
+            ? `Masked verification command detected: ${state.lastVerifyCmd ?? ''}`
+            : (edgeVerdict?.fix || edgeVerdict?.summary || 'Edge anti-lazy judge flagged this stop.'); // oxlint-disable-line typescript/prefer-nullish-coalescing -- falsy fallback matches the tool default
+          this.logger.info('completionGuard edge anti-lazy finding', {
+            mode: edgeGuardMode,
+            source: resolvedSource,
+            maskedVerify,
+            confidence,
+            severity: edgeVerdict?.severity ?? 'error',
+            summary: edgeVerdict?.summary ?? msg,
+          });
+          if (edgeGuardMode === 'warn' && confidence >= warnConfidence) {
+            this.memory.recordNote(`[edge-warn] ${msg}`);
+          } else if (edgeGuardMode === 'block' && (maskedVerify || confidence >= blockConfidence)) {
+            violations.unshift({
+              code: 'test_cheating_in_diff',
+              message: msg,
+              details: {
+                source: resolvedSource ?? 'edge_judge',
+                maskedVerify,
+                confidence,
+                severity: edgeVerdict?.severity ?? 'error',
+              },
+            });
+          }
+        }
+      }
+    }
+
     if (violations.length === 0) {
       if (authoritativeGreen && this.checkpoints?.current !== undefined) {
         const nextKey = this.nextSnapshotKey(event.turnId);
@@ -983,6 +1171,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         kind: policy.mode === 'observe' ? 'observe_allow' : 'allow_done',
         remainingAfter: goalCheck?.ok ? (goalCheck.redCount ?? 0) : goalCheck?.redCount,
         verifySource,
+        ...edgeAuditFields,
       });
       this.clearTurn(event.turnId);
       return undefined;
@@ -1014,6 +1203,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         remainingBefore: goalCheck?.redCount,
         cacheReadBefore: state.lastAssistantUsage?.inputCacheRead,
         verifySource,
+        ...edgeAuditFields,
       });
       return undefined;
     }

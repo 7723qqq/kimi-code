@@ -103,3 +103,15 @@ tools/review/.zig-cache/
 # Bun desktop backend build output
 apps/desktop/build/backend/
 /apps/kimi-code/native/superagent-host/
+
+# Local installer backup artifacts (can exceed GitHub's 100 MB blob limit)
+/.install/
+
+# Rust build output for the standalone edge AI sidecar and native addon
+/rust/memory-llm/target/
+/rust/memory-llm/native/target/
+
+# Python bytecode and leftover patch reject files
+**/__pycache__/
+*.pyc
+*.rej

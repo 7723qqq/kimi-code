@@ -7,6 +7,7 @@ export interface EmbeddingsOptions {
 
 export interface EmbeddingsClient {
   embed(texts: readonly string[]): Promise<readonly (readonly number[])[]>;
+  rerank?(query: string, documents: readonly string[]): Promise<readonly number[]>;
 }
 
 export const EMBEDDINGS_URL_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_URL';
@@ -14,8 +15,19 @@ export const EMBEDDINGS_API_KEY_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_A
 export const EMBEDDINGS_MODEL_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_MODEL';
 export const EMBEDDINGS_TIMEOUT_MS_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_TIMEOUT_MS';
 export const EMBEDDINGS_RERANKER_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_RERANKER';
+export const INTERFERENCE_THRESHOLD_ENV = 'KIMI_CODE_ASSOCIATIVE_MEMORY_INTERFERENCE_THRESHOLD';
 export const DEFAULT_EMBEDDINGS_MODEL = 'text-embedding-3-small';
 const DEFAULT_EMBEDDINGS_TIMEOUT_MS = 5_000;
+
+export function resolveInterferenceThreshold(env: {
+  getEnv(name: string): string | undefined;
+}): number | undefined {
+  const raw = env.getEnv(INTERFERENCE_THRESHOLD_ENV);
+  if (raw === undefined || raw.trim().length === 0) return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0 || value >= 1) return undefined;
+  return value;
+}
 
 export function resolveEmbeddingsReranker(env: {
   getEnv(name: string): string | undefined;
@@ -78,6 +90,27 @@ export function createHttpEmbeddingsClient(options: EmbeddingsOptions): Embeddin
         data?: readonly { embedding?: readonly number[] }[];
       };
       return (payload.data ?? []).map((entry) => entry.embedding ?? []);
+    },
+    async rerank(query, documents) {
+      if (documents.length === 0) return [];
+      const response = await fetch(`${options.baseUrl}/rerank`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query, documents }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) {
+        throw new Error(`rerank request failed with status ${String(response.status)}`);
+      }
+      const payload = (await response.json()) as {
+        scores?: readonly { index?: number; score?: number }[];
+      };
+      const out = documents.map(() => 0);
+      for (const entry of payload.scores ?? []) {
+        if (entry.index === undefined || entry.score === undefined) continue;
+        if (entry.index >= 0 && entry.index < out.length) out[entry.index] = entry.score;
+      }
+      return out;
     },
   };
 }

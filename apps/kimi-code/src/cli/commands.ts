@@ -12,6 +12,7 @@ import type { InstallIntent, UpdateChannel } from './update/types';
 import { registerAcpCommand } from './sub/acp';
 import { registerAppCommand } from './sub/app';
 import { registerDoctorCommand } from './sub/doctor-command';
+import { registerEdgeCommand } from './sub/edge';
 import { EXEC_SERVER_COMMAND } from './exec-server';
 import { registerExportCommand } from './sub/export';
 import { registerForkCommand } from './sub/fork';
@@ -150,6 +151,7 @@ export function createProgram(
   registerSuperAgentCommand(program);
   registerLoginCommand(program);
   registerDoctorCommand(program);
+  registerEdgeCommand(program);
   registerVisCommand(program);
   registerInstallDesktopCommand(program);
   registerSpecInstallCheckCommand(program);

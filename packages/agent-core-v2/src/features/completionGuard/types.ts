@@ -195,4 +195,12 @@ export interface GuardAuditEvent {
   readonly rollbackCount?: number;
   readonly patchBackupPath?: string;
   readonly restoredFilesCount?: number;
+  readonly edgeGuardMode?: 'shadow' | 'warn' | 'block';
+  readonly edgeRisky?: boolean;
+  readonly edgeConfidence?: number;
+  readonly edgeSource?: 'deterministic' | 'npu' | 'gpu';
+  readonly edgeEscalated?: boolean;
+  readonly edgeFix?: string;
+  readonly edgeSpinLoop?: boolean;
+  readonly edgeSpinRedirect?: string;
 }

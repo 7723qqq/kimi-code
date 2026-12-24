@@ -103,6 +103,27 @@ export function countMediaParts(messages: readonly Message[]): number {
   );
 }
 
+export function collectEvictedImageUrls(
+  messages: readonly Message[],
+  count: number,
+): readonly string[] {
+  let remaining = count;
+  if (remaining <= 0) return [];
+  const urls: string[] = [];
+  for (const message of messages) {
+    for (const part of message.content) {
+      if (remaining === 0) return urls;
+      if (!isDegradableMediaPart(part)) continue;
+      remaining -= 1;
+      const candidate = part as MediaPart;
+      if (candidate.type === 'image_url' && candidate.imageUrl.url.length > 0) {
+        urls.push(candidate.imageUrl.url);
+      }
+    }
+  }
+  return urls;
+}
+
 export function degradeLeadingMediaParts(
   messages: readonly Message[],
   count: number,

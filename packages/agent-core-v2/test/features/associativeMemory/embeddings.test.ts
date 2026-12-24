@@ -9,8 +9,10 @@ import {
   EMBEDDINGS_RERANKER_ENV,
   EMBEDDINGS_TIMEOUT_MS_ENV,
   EMBEDDINGS_URL_ENV,
+  INTERFERENCE_THRESHOLD_ENV,
   resolveEmbeddingsOptions,
   resolveEmbeddingsReranker,
+  resolveInterferenceThreshold,
 } from '#/features/associativeMemory/embeddings';
 import type { MemoryCode } from '#/features/associativeMemory/types';
 import { averageDense, cosineDense } from '#/features/associativeMemory/vector';
@@ -112,12 +114,14 @@ describe('createHttpEmbeddingsClient', () => {
   it('posts to the embeddings endpoint and parses the vectors', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const original = globalThis.fetch;
-    globalThis.fetch = (async (url: string, init: RequestInit) => {
+    globalThis.fetch = ((url: string, init: RequestInit) => {
       calls.push({ url, init });
-      return new Response(JSON.stringify({ data: [{ embedding: [1, 2] }, { embedding: [3, 4] }] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: [{ embedding: [1, 2] }, { embedding: [3, 4] }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
     }) as typeof fetch;
     try {
       const client = createHttpEmbeddingsClient({
@@ -159,6 +163,44 @@ describe('createHttpEmbeddingsClient', () => {
       const vectors = await client.embed(['a']);
       expect(vectors).toEqual([[1, 2]]);
       expect(calls[0]?.headers).toEqual({ 'content-type': 'application/json' });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+  it('resolves a valid interference threshold and ignores invalid values', () => {
+    expect(resolveInterferenceThreshold(envOf({}))).toBeUndefined();
+    expect(resolveInterferenceThreshold(envOf({ [INTERFERENCE_THRESHOLD_ENV]: '0.02' }))).toBe(0.02);
+    expect(resolveInterferenceThreshold(envOf({ [INTERFERENCE_THRESHOLD_ENV]: '0' }))).toBeUndefined();
+    expect(resolveInterferenceThreshold(envOf({ [INTERFERENCE_THRESHOLD_ENV]: '1' }))).toBeUndefined();
+    expect(resolveInterferenceThreshold(envOf({ [INTERFERENCE_THRESHOLD_ENV]: 'bad' }))).toBeUndefined();
+  });
+
+  it('posts to the rerank endpoint and orders scores by index', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            scores: [
+              { index: 1, score: 0.0004 },
+              { index: 0, score: 0.3895 },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    }) as typeof fetch;
+    try {
+      const client = createHttpEmbeddingsClient({
+        baseUrl: 'http://127.0.0.1:8091/v1',
+        apiKey: '',
+        model: 'bge-small-zh-v1.5-fp16',
+      });
+      const scores = await client.rerank!('query', ['doc-a', 'doc-b']);
+      expect(scores).toEqual([0.3895, 0.0004]);
+      expect(calls[0]?.url).toBe('http://127.0.0.1:8091/v1/rerank');
     } finally {
       globalThis.fetch = original;
     }

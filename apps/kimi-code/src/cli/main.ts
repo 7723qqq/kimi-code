@@ -95,6 +95,11 @@ export async function handleMainCommand(
     process.exit(0);
   }
 
+  if (process.platform === 'win32') {
+    const { attachRunningEdgeStackEnv } = await import('../utils/edge-stack');
+    await attachRunningEdgeStackEnv().catch(() => false);
+  }
+
   if (validated.uiMode === 'print') {
     scheduleStaleAssetCacheCleanup();
     const { runPrompt } = await import('./run-prompt');

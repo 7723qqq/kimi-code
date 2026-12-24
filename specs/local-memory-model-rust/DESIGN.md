@@ -1,299 +1,269 @@
-# 本地多模态训推一体记忆模型与 Rust 框架调研及设计草案
+# 本地双模边缘协处理器与 Rust 运行时设计方案（记忆 / 小审查 / 思考修改）
 
-> **文档状态**：v0.2（持续迭代的活文档 / Living Document）  
+> **文档状态**：v0.4.1（持续迭代的活文档 / Living Document）  
 > **更新日期**：2026-12-24  
 > **适用项目**：`kimi-code`（关联 `packages/agent-core-v2` 与 `rust/`）
 
----
+## 0. 文档定位与核心范式转变（v0.3 → v0.4）
 
-## 0. 文档目的与核心目标
+v0.3 把本模块误设计成了“带 1M 上下文、能聊能蒸馏的生成式小 LLM Sidecar”。**v0.4 彻底纠偏**：它从来不是主力输出模型，而是类似 **Jev / `Jev-Mem`（`arXiv:2609.23986v1`）但可扩展短生成** 的 **Hybrid System-One 边缘协处理器**。
 
-探索在 `kimi-code` 中引入**本地 10B 以下小模型**作为项目记忆模型的基座，并构建一套**基于 Rust 的多模态、训练与推理一体（训推一体）**的本地记忆引擎，实现：
-1. 离线/低延迟承接记忆抽取、概念打标、冲突归并（reconcile）与多模态（UI 截图/报错图）记忆理解；
-2. 支持在使用过程中对项目记忆进行轻量增量学习（如睡眠期 LoRA / 条件记忆更新），并热加载服务推理；
-3. 与仓库现有 `rust/` workspace 协同，尽量减少外部运行时依赖。
+用一个 **`1.7B–4B` 共享基座 + 多任务轻量 LoRA 槽位**，通过**双模统一接口**替代 `kimi-code` 中的多种边缘小模块：
 
----
-
-## 1. `kimi-code` 现有记忆体系盘点与接入边界
-
-基于 `fork-features/guides/memory-and-context.md` 与 `packages/agent-core-v2` 现状：
-
-| 现有模块 | 路径 | 当前机制 | 小模型接入定位 |
+| 运行模式 | 定位 | 典型任务 | 输出形态与目标延迟 |
 | --- | --- | --- | --- |
-| **Associative Memory** | `src/features/associativeMemory/` | 原子编码、激活扩散、衰减、去重、`energyReranker`、`embeddings.ts`（支持本地 loopback HTTP） | **高优先接入**：接管 `service.ts` 已预留的 `labelConcept`（`labelSource: 'llm'`）及 `reconsolidate` 语义冲突判断 |
-| **Return Shaping** | `src/features/returnShaping/` | 记录 `read/verify/search/edit` 回执、生成 `FactCard`、Epoch 调度 | **高优先接入**：Epoch 结束时异步蒸馏零散回执为高密度结构化 `FactCard` |
-| **Project Memory** | `src/app/memory/` | 基于 `node:sqlite`（`memory.sqlite`）的项目持久记忆与定期 reconcile | **高优先接入**：定期后台去重、淘汰过时事实与跨会话归并 |
-| **Agent Knowledge** | `src/agent/knowledge/` | SQLite 存储 `coding-style` / `pitfall` / `architecture` / `workflow` | **中优先接入**：从反复踩坑会话中自动提炼工程知识候选 |
-| **Context Projector** | `src/agent/contextProjector/` | 历史媒体保留（`MEDIA_DEGRADE_KEEP_RECENT = 2`）与降级驱逐 | **多模态联动**：驱逐前由本地多模态小模型提取视觉记忆/特征缓存 |
-| **Git Memory** | `src/features/gitMemory/` | 确定性 Git 历史提取，`bun run check:git-memory` 强门禁 | **严禁接入（硬红线）**：保持严格零 LLM 依赖 |
+| **Mode A：`decide`**<br>（类 Jev 0-token） | 单次 prefill 直接读 logits / 校准概率，**无解码循环** | - 记忆冲突二判（`Noul`）<br>- 去重 / 合并 / 淘汰（`Choice`: `keep \| merge \| evict \| supersede`）<br>- 检索路由、相关性打分、证据停止门控（`Score` / `Noul`）<br>- 工具执行 / 写入前的风险预审门禁<br>- 主模型推理轨迹是否跑偏/重复的快速检测 | 结构化概率分布 + 校准置信度<br>**几十毫秒** |
+| **Mode B：`edit_short`**<br>（有界短生成） | 短上下文（通常 `256–4K`）+ `llguidance` 约束解码，**严格限制输出长度** | - **记忆模块**：`labelConcept`（2–5 词）、`FactCard` / `VisionDigest` 紧凑摘要与合并提案<br>- **小审查（Micro-Review）**：diff / 结论核验，输出带 `sourceRefs` 的问题清单与最小修正提示<br>- **思考修改（Thought Edit）**：剪枝、压缩、纠偏主 System-Two 模型的中间推理片段 | 紧凑 JSON / 短补丁 / 短标签<br>**亚秒~2 秒** |
 
-**三条工程红线**：
-- **不破坏 `git-memory` 零 LLM 门禁**；
-- **不用生成式 LLM 替代专用 Embedding / EBM Reranker**：高频向量召回继续走专用小 Embedding 模型 + `energyReranker`；
-- **防范小模型幻觉与长思考延迟**：记忆写入任务必须严格限定为“基于给定上下文的 Grounded Extraction”，强制 JSON Schema / Grammar 约束，常规写入显式关闭深度思考（如 `/no_think`）。
+**为什么双模彻底改变了工程复杂度**：
+- 绝不承载主力长文/代码生成，也**不需要 128K–1M KV cache**；
+- `decide` 热路径**零 JSON 解析崩溃、零 schema 违规**；
+- 训练聚焦**短序列（`256–2K`）+ 小 rank LoRA / 校准分类头**，彻底绕开 128K 序列或 GDN/QSA chunk-parallel 反向内核的泥潭。
 
 ---
 
-## 2. 10B 以下开源小模型基座调研（2026-12 基线）
+## 1. `kimi-code` 现有代码对接与硬红线
 
-### 2.1 官方主线小模型对比
+已核实的仓库现状约束：
 
-| 模型 | 参数量 | 支持模态 | 原生上下文 | 协议 | 核心特点与定位 |
-| --- | --- | --- | --- | --- | --- |
-| **Qwen3.5-9B / 4B / 2B** | 0.8B–9B | 文本 + 图像 + 视频 | 262K | Apache 2.0 | 10B 以下综合推理天花板（9B GPQA Diamond 81.7%、MMLU-Pro 82.5%）；支持 `/think` 与 `/no_think` 切换；中英文与代码能力最强；**综合首选**（9B 4-bit 约 6.6GB，4B 约 3.3GB） |
-| **Gemma 4 E4B / E2B** | ~4.5B / ~2.3B 有效参数 | 文本 + 图像 + 视频帧 + 音频 | 128K | Apache 2.0 | 端侧全模态标杆；支持 30 秒内原生语音理解；支持按需调节单图视觉 Token 预算（70–1120 tokens/图）；E4B 4-bit 仅占 ~2.5GB 磁盘、4–5GB 运行内存；**极低资源与多模态备选** |
-| **IBM Granite 4.2 8B / 3B**（含 4.1 8B） | 3B / 8B | 文本 | 128K（可扩展至 512K） | Apache 2.0 | 专注企业级 RAG、代码与工具调用（4.1 8B HumanEval 87.2%；4.2 8B 推理模式 GPQA 64.14%） |
-| **Ministral 3 8B / 3B** | 8.4B / 3.4B (+0.4B 视觉) | 文本 + 图像 | 256K | Apache 2.0 | 单卡与端侧友好，工具调用稳健 |
-| **Phi-4-mini** | 3.8B | 文本 | 128K | MIT | 极小体积下的快速结构化 JSON 抽取与分类 |
+| 现有模块 | 路径 | 已核实关键细节 | 双模协处理器接入方式 |
+| --- | --- | --- | --- |
+| **Desktop Rust Workspace** | `rust/Cargo.toml` | `members = ["desktop-spike", "desktop"]`, `exclude = ["port-conversation"]`, `resolver = "2"`；钉死 `gpui-kit = "0.13"`, `gpui-webview = "0.13"`, `wry = "0.57"` | **`rust/memory-llm` 必须作为独立 Cargo Workspace**，绝不污染桌面端编译图 |
+| **Associative Memory** | `src/features/associativeMemory/embeddings.ts` | Loopback（`localhost`, `::1`, `127.x.x.x`）免 API Key；`DEFAULT_EMBEDDINGS_TIMEOUT_MS = 5_000`；环境变量 `KIMI_CODE_ASSOCIATIVE_MEMORY_EMBEDDINGS_{URL,API_KEY,MODEL,TIMEOUT_MS,RERANKER}` | **Mode A**：`reconsolidate` 冲突二判（`Noul`）与 `Atom` 权重/路由；**Mode B**：`labelConcept`（`labelSource: 'llm'`） |
+| **Project Memory** | `src/app/memory/memoryStore.ts` | `node:sqlite`（`DatabaseSync`），`STORE_FILE = 'memory.sqlite'`，`RECONCILE_INTERVAL_MS = 600_000`，`BEGIN IMMEDIATE` 事务，内置倒排索引（`PostingRow` + `tokenize`）与 `fingerprint` | **Mode A**：候选保留/合并/淘汰；**Mode B**：合并提案；**TS 侧保持唯一写入口** |
+| **Return Shaping** | `src/features/returnShaping/types.ts` | `FactCard`（`verifiedChanges` 要求 `verifyExit: 0`、`eliminatedHypotheses` 含 `errorSig`、`establishedConstraints`、`openFacts`）+ `EpochFoldDecision`（`soft_watermark` / `hard_watermark` / `cache_missed`） | **Mode B**：Epoch 折叠异步蒸馏 `FactCard`；同时作为自监督训练信号源 |
+| **Context Projector** | `src/agent/contextProjector/` | `MEDIA_DEGRADE_KEEP_RECENT = 2` 历史媒体驱逐 | 驱逐前调用冻结视觉塔（`ort` / `fastembed-rs`）生成 `VisionDigest` + SHA-256 缓存 |
+| **Git Memory** | `src/features/gitMemory/` | `bun run check:git-memory` 强门禁 | **严禁接入（硬红线）**：保持严格零 LLM |
+| **代码规范门禁** | `packages/agent-core-v2` | `bun run check:no-comments` | 新增 TS 客户端/胶水代码严禁包含注释 |
 
-### 2.2 Qwen3.5 强力第三方/生态后训练版本
+### 五条工程硬红线
 
-- **Agentic 与工具调用特化派（最贴合 `kimi-code`）**：
-  - `agentscope-ai/CoPaw-Flash-9B`：阿里 AgentScope 团队基于 Qwen3.5-9B 做的 Agentic 专项微调，长程多步工具调用与 Schema 稳定性明显优于原生 9B。
-  - `ykarout/Qwen3.5-9b-Opus-Openclaw-Distilled`：融合 `CoPaw-9B` 与 Claude Opus 4.6 推理蒸馏，且提供合并视觉权重的 GGUF。
-  - `OmniCoder-2-9B`（如 `mradermacher/OmniCoder-2-9B-i1-GGUF`）：面向编程与代码工具环境的 9B 微调版。
-- **Claude Opus 推理蒸馏派**：
-  - `Jackrong/Qwen3.5-9B-Claude-4.6-Opus-Reasoning-Distilled`（及后续 `Jackrong/Qwen3.5-9B-Neo` / `4B-Neo`）：显著改善原生 Qwen3.5 过度发散/重复思考问题。*注意：初版 Opus 蒸馏为纯文本且微调上下文窗为 16K，长历史需切片。*
-  - `TeichAI/Qwen3.5-4B-Claude-Opus-Reasoning-Distill`：4B 档位代表性蒸馏版。
-- **企业级微调飞轮参考**：
-  - Datadog 微调 Qwen3.5-9B 做生产告警归因：达到教师模型 87% Recall@5、成本约 5%；Nodus 测算 `Qwen3.5-9B` QLoRA 显存约 14.4GB（单张 24GB 卡可训）。
-
-### 2.3 Qwen4 现状与第三方量化评估
-
-- **官方现状**：截至 2026-12，仅发布 API 闭源旗舰 `Qwen4-Max` 与首个开源权重 `Qwen4-35B-A3B`（Apache 2.0，35B 总参 / 3B 激活 + 20B Engram 嵌入表 + 2B MTP，1M 原生上下文）。`Qwen4-4B / 9B / 27B` 尚无官方权重。
-- **Unsloth 动态量化 + SSD 卸载**（`unsloth/Qwen4-35B-A3B-GGUF`）：
-  - 支持将 20B Engram 表自动卸载至 SSD（省约 30% VRAM）+ `--moe-cache-mib` GPU 缓存热专家。
-  - `UD-IQ4_XS`（32GB）/ `UD-Q4_K_XL`（36.2GB）：**8GB 显存 + 32GB 系统内存**即可运行，关闭思考模式解码约 ~95 tok/s（16GB 显存约 127 tok/s）。
-  - `UD-IQ3_XXS`（28.7GB）可在 18GB 内存 + 20GB SSD 跑通；`UD-IQ2_XXS`（23.4GB）在 12GB RAM+VRAM 可启动（精度折损大，不推荐用于 JSON 记忆抽取）。
-  - **结论**：适合作为高配开发机/团队内网的“旗舰记忆基座档”，不适合作为普通笔记本的默认常驻 Sidecar；同时避坑社区个人非官方剪枝版（如 `AGofficial/Qwen4-9b`）。
+1. **严守 `git-memory` 零 LLM** 与 `packages/agent-core-v2` 无注释门禁。
+2. **专用 Embedding / EBM Reranker 不被替代**：高频向量召回仍走专用小 Embedding + `energyReranker`。
+3. **单一写入者（Single-Writer Ownership）**：`memory.sqlite` 仅由 TS 侧写入，避免 Windows 下跨进程 `SQLITE_BUSY`；Rust 侧仅做无状态计算与 Adapter 托管，TS 校验 `fingerprint` 后以 `BEGIN IMMEDIATE` 落库。
+4. **Grounded 校验**：`edit_short`（记忆抽取 / 小审查）输出必须带 `sourceRefs`（回执 ID / 路径 / 行号区间），写入前由 TS 确定性校验真实存在；`decide` 决策结果记录概率、置信度与阈值追踪（对齐 `Jev-Mem`）。
+5. **快慢双速记忆严格隔离**（对标 *Dual-Layer Agentic Memory*, `arXiv:2608.22215v2` & *Raw-RAG*, `arXiv:2610.30755v1` & *Sleep-time Compute*, `arXiv:2504.13171`）：
+   - **非参数记忆（`memory.sqlite` + `associativeMemory` + 睡眠期离线上下文重写）** 是最强基线，承接一切**易变事实**，保证 O(1) 更新与彻底删除；
+   - **参数记忆（LoRA）** 仅固化**稳定技能、审查规则、项目术语与风格**（防止 `Partial Absorption` 拒答变错答与 `Parametric Interference` 对答变错答）。
 
 ---
 
-## 3. Rust 训推一体 LLM 框架生态调研
+## 2. 基座模型选型：双锚点规划（2026-12-24 核实）
 
-目标约束：**纯 Rust / 跨平台（含 Windows）/ 训练与推理一体 / 支持多模态扩展**。
+### 2.1 近期主力基座：讯飞 `Spark-X2.6-4B` / `1.7B`（Apache 2.0）
 
-| 框架 | 定位 | 训练能力 | 多模态支持 | GPU 后端（Windows 友好度） | 优缺点总结 |
-| --- | --- | --- | --- | --- | --- |
-| **`Burn` (0.22+ / 0.23-pre)** | **纯 Rust 通用深度学习框架（训推一体唯一主力）** | 原生 Autodiff、`burn-train`、0.22 起支持 **LoRA / QLoRA**、优化器与图捕获 | 底层支持，需自写 VLM 组装代码 | `CubeCL` 统一覆盖 **CUDA / Vulkan / Metal / ROCm / WebGPU / CPU**（Windows 极友好） | 真正纯 Rust 训推一体；短板是**无官方一等 GGUF 加载器**（主走 SafeTensors/ONNX），新架构需手写模型定义 |
-| **`Candle` (0.11)** | 轻量 ML 框架（推理优先） | 偏弱（靠 `candle-lora` 可做轻量微调） | 较好（内置多模态模型实现） | CUDA / Metal / CPU（Windows 缺 Vulkan） | 原生读 SafeTensors/GGUF、单二进制轻巧；不适合重训练 |
-| **`mistral.rs`** | Rust LLM 推理与服务引擎 | **不支持训练**（仅支持推理期挂载 LoRA） | **最强**（开箱支持主流视觉/多模态模型） | CUDA / Metal / CPU | Rust 推理侧最成熟，但无法独自承担训练 |
-| **`tch-rs` (0.27)** | PyTorch C++ (`libtorch`) 绑定 | 完整 PyTorch 训练能力 | 完整 | CUDA / CPU | 非纯 Rust，Windows 打包分发 `libtorch` 动态库沉重 |
-| **`PMetal` / 早期工具** | 垂直/实验项目 | `PMetal` 支持 LoRA/QLoRA/DPO/GRPO；`lorasmith`/`finetorch` 早期 | 视具体项目 | `PMetal` **仅限 Apple Silicon** | 不满足 Windows 跨平台或生态尚未成熟（`dfdx` 已停更） |
+| 属性 | `Spark-X2.6-4B` | `Spark-X2.6-1.7B` | 工程意义与避坑 |
+| --- | --- | --- | --- |
+| **发布时间** | 2026-10-21 | 2026-10-27 | 基于 `Spark-X2.5` 后训练升级 |
+| **架构标识** | `model_type: "spark2_5"`（`Spark2_5ForCausalLM`） | 同上 | 无 GDN / QSA / MoE / Engram / 4-stream HC |
+| **参数 / 层数** | **4.11B**（BF16 ~`7.66 GiB`），**36 层** | **~1.71B**（BF16 ~`3.42 GB`），**28 层** | 边缘常驻体积理想；Q4 约 `1.2–2.8 GiB` |
+| **注意力配比** | **`9 × (3 sliding_512 + 1 full)`**（27 滑窗 / 9 全局） | **`7 × (3 sliding_512 + 1 full)`**（21 滑窗 / 7 全局，2026-12-24 已核实 raw `config.json`） | 仅 1/4 层维护全长 KV |
+| **隐藏维 / MLP** | `hidden=2560`, `inter=10240`, **`hidden_act="gelu"`** | `hidden=2048`, `inter=6656`, **`hidden_act="gelu"`** | **GELU-gated，不是 SwiGLU** |
+| **GQA / 门控** | `16 Q / 4 KV`, `head_dim=256`, **`headwise_attn_output_gate=true`** | `8 Q / 2 KV`, `head_dim=256`, **`headwise_attn_output_gate=true`** | 必须实现 sigmoid headwise 输出门控 |
+| **RoPE / 词表** | Full: `theta=5M, partial=0.25`；Sliding: `theta=10K, partial=1.0`；`vocab=131,072`, **`tie_word_embeddings=true`** | 同 4B（Full: `theta=5M, partial=0.25`；Sliding: `theta=10K, partial=1.0`；`vocab=131,072`, `tie_word_embeddings=true`, `rms_norm_eps=1e-6`, `bos/eos/pad=0/1/2`） | **双 RoPE 参数**；Chat 模板非 ChatML（`<｜start▁of▁sentence｜><|System|>` / `<|User|>` / `<|Bot|></think>`） |
+| **思考控制** | 原生 `none` / `low` / `high` | 同上 | Mode A / 短抽取强制 `none` |
+| **模态 / 运行时** | **纯文本**；`llama.cpp >= b10828` 原生支持；`transformers==4.57.1` 需 `trust_remote_code=True` | 同上 | 视觉统一外挂冻结编码器（`ort` + `fastembed-rs` / `usls`） |
 
----
+**`Spark-X2.6-4B` 精确 KV cache 账（BF16，`4,096 B/tok/layer` + 固定滑窗 `54.00 MiB`）**：
+- **边缘工作窗口 `4K`**：`~0.19 GiB`（完全可忽略——这就是为什么双模协处理器不在乎 1M 账）
+- 参考边界：`32K = 1.18 GiB` | `128K = 4.55 GiB` | `256K = 9.05 GiB` | `1M = 36.05 GiB`（远大于 `7.66 GiB` 权重，**严禁在端侧盲开 1M**）。
 
-## 4. DeepSeek 近期开源生态与架构启发（2026-12）
+### 2.2 预留槽位：`Qwen4` 家族现状与真实结构
 
-- **`deepseek-recipe`（Rust + Python bindings）**：官方置顶的 Rust 组件库（带 Axum API 示例），可参考其 Rust LLM 服务端工程结构。
-- **`deepseek-harness`（`dsh`，TypeScript / MIT）**：基于 Cordis 的“万物皆插件”本地 Agent 运行时。其社区记忆插件（`dsh-project-memory`、`dsh-engram`、OpenViking）验证了多项关键工程机制，可直接借鉴进 `kimi-code`：
-  - 记忆注入文本防自注入消毒（防止记忆内容提前闭合注入标签 / 回写死循环）；
-  - 失败保留 + 指数退避重试 + 磁盘死信队列（不再“失败即丢”）；
-  - 按会话长度自动放大异步 commit 间隔，避免长会话把后台队列打爆；
-  - per-session 串行 drain 链与 session disposal 终局提交。
-- **底层算子/推理栈**：`DeepInfer`、`DeepJIT`（xPU JIT 编译）、`DeepSelect`（DSA 稀疏注意力 TopK 核）、`TileKernels`、`FlashMLA`、`DeepEP`（含 Ascend）、`DeepGEMM`、`3FS`（偏集群高吞吐）。
-- **模型与论文启发**：
-  - `DeepSeek-V4.1-Flash-1214`（552B MoE，MIT，原生多模态 + 1M 上下文）：可作为云端主模型或**离线记忆蒸馏的教师模型**。
-  - **《Conditional Memory via Scalable Lookup》（条件记忆 / 记忆分离架构）**：将静态知识记忆从计算参数中剥离为可扩展的 O(1) 查表原语（类似 Engram 思路）。
-
----
-
-## 5. 目标架构草案：Rust 多模态训推一体记忆引擎
-
-### 5.1 核心设计原则
-
-1. **双速记忆（Dual-Speed Memory）**：
-   - **快记忆（实时/确定性）**：继续复用 `memory.sqlite` + `associative-memory`（零延迟写入、可审计、可随时删改）。
-   - **慢记忆（睡眠期/Epoch 巩固）**：后台空闲时消费高价值 `FactCard`、用户纠正与踩坑样本，批量更新轻量参数（LoRA / 条件记忆层），并混入通用 Replay Buffer 防止灾难性遗忘。
-2. **按项目隔离可插拔记忆层**：
-   - 每个代码库维护独立权重文件（如 `project.lora` 或条件记忆表），切换项目毫秒级热切换，彻底隔离跨项目污染并支持一键回滚。
-3. **多模态冻结视觉塔 + 特征缓存**：
-   - 冻结 Vision Encoder（不做视觉侧反向传播），图片入库时一次性前向提取视觉特征/结构化描述缓存；训练期仅更新语言主干 LoRA 或轻量记忆层，大幅压缩显存与实现复杂度。
-4. **前台优先资源治理**：
-   - 通过 `tokio` 优先级队列控制后台记忆任务：前台主对话进行时自动让出 GPU/CPU，空闲窗口再触发巩固训练。
-
-### 5.2 两条候选工程路线（待拍板）
-
-- **路线 A（纯 Rust `Burn 0.22+` 单引擎一体）**：
-  - 选定一个固定小基座（首版建议 1.7B–4B 标准架构），在 `Burn` 内统一实现前向推理 + QLoRA/条件记忆反向训练 + `CubeCL` 跨平台 GPU 加速。
-  - 优点：纯 Rust 单二进制、Windows Vulkan/CUDA 全覆盖、可控性极高；缺点：需要手写/维护基座模型定义与 SafeTensors 加载。
-- **路线 B（Rust 统一运行时：推理与训练解耦、体验一体）**：
-  - 推理层内嵌 `llama-cpp-2` 或 `mistral.rs`（Day-0 享受 Qwen3.5 / Gemma 4 / Qwen4 多模态与高速 GGUF 推理 + LoRA 热挂载）；
-  - 训练层用 `Burn` 专注做极简 LoRA / 条件记忆层 Trainer，训练产出标准 Adapter 后通知推理层热切换。
-  - 优点：能第一时间用上最新最强多模态基座；缺点：需维护推理/训练两套权重格式对齐。
+- **官方开源现状（截至 2026-12-24）**：**仅有 `Qwen/Qwen4-35B-A3B`**（2026-12-03/04 发布，Apache 2.0，多模态 + 1M 上下文）；`Qwen4-Max` 为闭源 API；**官方 `Qwen4-4B / 9B / 27B` 尚未发布**（仅在部分推理引擎 PR 中出现字符串；避坑社区零训练剪枝版）。
+- **`Qwen4-35B-A3B` 真实存储参数陷阱**：BF16 safetensors 清单实为 **`56.82B`（`105.84 GiB`）**，不是单纯 35B：
+  - MoE 主干 `35.0B`（激活 `3B–3.8B`，256 experts，top-8 routed + 1 shared）；
+  - Layer-2 **Engram / PLE N-gram 查找表 `20.48B`**（BF16 `38.15 GiB` / Q8 `19.07 GiB` / Q4 `9.54 GiB`，可卸载至 Host RAM / NVMe）；
+  - **MTP** 投机层 `~2B` + **视觉塔 `0.45B`**；
+  - 40 层结构：`10 × (3 × Gated DeltaNet + 1 × QSA 稀疏注意力)` + **4-stream 门控残差（`hc_count=4, hc_lowrank=256`）**。
+- **在方案中的定位**：
+  - **不是**普通开发机常驻边缘协处理器（体量不匹配）；
+  - **高配 / 团队内网档可选**（`UD-Q4_K_XL` / `UD-IQ4_XS` 配合 `--load-mode mmap -ot per_layer_token_embd=CPU` 可跑进 24 GB VRAM；Unsloth 注意力 LoRA 可压进 8 GB VRAM + 32 GB RAM）；
+  - 在 Rust trait 层预留 `ModelFamilySlot`（含 `Gdn` / `Qsa` / `HyperConnection4` / `EngramTable` 扩展点），等官方 `Qwen4-4B` 发布后平滑接入。
 
 ---
 
-## 6. 与 `kimi-code` 现有代码的深度对接点（精确到模块与数据结构）
+## 3. Windows + CUDA 13.x 与 Rust 训推生态核实（2026-12-24）
 
-结合仓库实际源码，现有记忆管线已经具备极佳的神经启发式结构，Rust 记忆模型不需要推倒重来，而是精准嵌入以下四个对接点：
+### 3.1 CUDA Toolkit 真实版本与 Windows 工具链
 
-### 6.1 对接 `associativeMemory`（图谱语义增强 + 训练信号源）
+- 最新正式版：**`CUDA Toolkit 13.5 Update 1`（`13.5.1`）**（2026-12-09 发布，`nvcc 13.5.79`）。
+- **重要破坏性变化**：
+  - `CUDA 13.0` 起已放弃 Maxwell / Pascal / Volta（计算能力 `< 7.5`），旧卡停留在 CUDA 12.x + R580；
+  - **Windows 自 CUDA 13.1 起不再捆绑驱动**，`13.5` 新特性需单独安装 `R620+`（兼容旧 13.x 需 `>= 580`）；
+  - **VS 2026（`18.x` / MSVC `195x`）文档与现实存在落差**：安装指南 Table 1 标为 **YES**，但 Table 3 漏了 `v180` `.props` 路径；社区在 `nvcc 13.4.59` 上实测出现过 `Host compiler targets unsupported OS`（`13.5.79` 是否彻底修复待本地验证）。
 
-- **概念命名（`service.ts`）**：`Concept` 类型已定义 `labelSource: 'deterministic_v1' | 'llm'`，`labelConcept(id, label)` 现成可用。后台异步批量读取 `labelSource === 'deterministic_v1'` 且 `load` 较高的概念簇，用本地小模型生成高质量语义标签并回写。
-- **语义冲突二判（`train.ts`）**：现有的 `hebbianConnect()` 通过 `contradiction(candidate, existing)` 创建 `supersede` 和 `inhibits` 边，目前默认走纯规则 `memorySeparationDecision`。小模型可在离线阶段对高相似度、低确信度的 `Atom` 对做语义矛盾复核，补充规则漏掉的隐式冲突。
-- **训练采样优先级（`types.ts`）**：`Atom` 已携带 `replayPriority`、`confidence`、`validFrom` / `validUntil`、`pinned` 与 `suppressed` 字段，天然可直接作为睡眠期巩固训练的样本权重与过滤条件（`suppressed` / 过期原子不进正样本，被 `supersede` 的旧原子可构造成负样本）。
+### 3.2 推理、视觉与约束解码栈
 
-### 6.2 对接 `returnShaping`（零人工标注的自监督/偏好数据飞轮）
+| 组件 | 当前核实状态 | 选型定位与真实注意点 |
+| --- | --- | --- |
+| **`llama.cpp`（`llama-cpp-2` / `llama-cpp-4`）** | 官方发布 **`Windows x64 (CUDA 13) - CUDA 13.5 DLLs`** 与 Vulkan 预编译包；`spark2_5` 自 `b10828` 支持；动态运行时 LoRA（`/lora-adapters`、`llama_set_adapters_lora`） | **Windows 主力推理后端**（CUDA / Vulkan / CPU / Metal 全通）。注：`#19217 / #21552 / #25960 / #22186` 均已被 `stale / not planned` 自动关单（无关联验证修复 PR），需在自建压测里验证 LoRA 切换显存稳定性；不支持视觉层（`mmproj`）LoRA |
+| **`mistral.rs` (`v0.9.5`)** | 原生 PEFT SafeTensors 动态 LoRA + `llguidance`；Linux 有预编译 CUDA 包 | **Windows 暂不作为默认主后端**：**无 Windows 预编译 CUDA 包**（仅源码编译，`sm_80` 起步）、**无 Vulkan/WGPU**，存在活跃 Windows LLP64 bug **`#2575`**（Rotary CUDA kernel 把 `int64` 当 32 位 `c_long` 传）、`#2598`（Windows CPU zip 下载失败）、`#2569`（多 LoRA batch 线性变慢） |
+| **`llguidance`**（纯 Rust） | 亚毫秒级 JSON Schema → Token Mask 编译 | **Mode B（`edit_short`）标配**；Mode A（`decide`）直接读 logits，不经过 `llguidance` |
+| **`ort` (`2.0.0-rc.15`) + `fastembed-rs` / `usls`** | 冻结视觉/Embedding 分离方案（`SigLIPv2` / `Qwen3-VL-Embedding-2B`），CPU DLL 约 20 MB | **多模态解耦方案**。注意：**DirectML 已进入维护/弃用状态**，转向 Windows ML IHV EP / WebGPU EP / CPU |
+| **`Candle` (`0.11.1`)** | 偏推理；无 Vulkan/DirectML | 不作主栈；**`#3605`** 显示 `candle-flash-attn-v3` 在 CUDA 13.x 下编不过 |
 
-`returnShaping/types.ts` 中的 `FactCard` 结构天然就是极高质量的记忆训练数据集：
+### 3.3 训练栈真实边界（`Burn` / `CubeCL` vs 外部 PyTorch/Unsloth）
 
-- **`verifiedChanges`（`VerifiedChangeEntry[]`）**：经过 `verifyExit: 0` 验证通过的代码改动摘要 → **高置信度正样本**。
-- **`eliminatedHypotheses`（`EliminatedHypothesis[]`）**：试错后被证伪的假设 + `errorSig` → **天然避坑/负样本**（可用于 DPO/对比学习，或作为 `pitfall` 知识抽取源）。
-- **`establishedConstraints`**：会话中确立的硬约束 → **高权重系统约束样本**。
-- **触发时机**：复用 `EpochFoldDecision`（如 `soft_watermark` / `hard_watermark` / `cache_missed`）在 Epoch 折叠时同步触发异步蒸馏与脱敏落盘（复用 `returnShaping/redact.ts` 确保敏感信息不进训练集）。
+先区分**“AI 可折叠的代码实现”**与**“框架/编译器的真实硬墙”**：
 
-### 6.3 对接 `app/memory`（`memory.sqlite` 定期语义归并）
+- **AI 可快速折叠（附 PyTorch 数值对拍单测）**：
+  - `Spark-X2.6` 4 个非标层（`headwise_attn_output_gate`、GELU-gated MLP、`tie_word_embeddings`、双 RoPE）；
+  - `burn#6462` 绕行：~30 行自定义 factored `LoraLinear`（`x @ base + scale * ((x @ a) @ b)`），省掉每步 dense 组合的 ~2× 显存开销；
+  - `burn#6464` 绕行：将 LoRA `A` 初始化改为 HF PEFT 的 `kaiming_uniform_(a=sqrt(5))`；
+  - `burn#6450` 绕行：在 `CrossEntropyLoss` / `gather` 边界校验 index 范围或改用 `pad_tokens`（避开 `-100` 在 CUDA 抛 `700` 污染设备、在 Vulkan 静默把 loss 减半）；
+  - `burn-store` 手写 PEFT `adapter_config.json` + key remapper 导出器。
+- **即使有 AI 也客观存在的底层硬墙**：
+  - **`cudarc v0.19.10` 天花板**：crates.io 最新版最高支持到 **`CUDA 13.4`（`cuda-13040`）**，尚未支持 `13.5`；`burn-cuda` 的 `main` README 仍滞后写着 CUDA 12.x；
+  - **多 worker DataLoader 显存池未回收**：`burn#4792` 的 `#5073`（`v0.22.0`）仅修了跨 epoch 复用持久化 worker；**`burn#6505`** 证实重建多 worker `DataLoader` 时，每线程的 CUDA stream 内存池仍不回收；
+  - **Windows `f16` 编译与精度坑**：`burn#6692`（Windows 11 + CUDA 13.2 下 `f16` attention 编译卡几分钟）、`burn#6584`（`f16` conv 直接 `f16` 累加）；`burn#6673`（Vulkan + `fusion` + `f16` 下 `is_nan` 漏检，不影响 CUDA）；
+  - **反向吞吐墙（`arXiv:2609.25008v1`）**：Burn 实测反向吞吐约理论 matmul 峰值的 **~3%**（比 PyTorch 慢 **36.5×**），多 B 规模开 `fusion` 曾触发 segfault（`#4347`）；`cubek-attention-backward` 仍在 `0.4.0-pre` 朴素实现阶段，**无 GDN / QSA chunk-parallel 反向内核**。
+- **已澄清的误判（不再作为阻塞项）**：`cubecl#2451` 仅限 Chrome WebGPU + 手动补丁强开 `subgroups`（原生 Windows DX12/Vulkan 均 `0/99`）；`cubecl#2323` 原单为 Linux x86_64 故意超显存分配。
 
-- `memoryStore.ts` 目前以 `RECONCILE_INTERVAL_MS = 600_000`（10 分钟）周期执行 `reconcile()`，表结构含 `scope`、`scope_id`、`type`、`title`、`body`、`fingerprint`、`updated_at`。
-- Rust 侧可在空闲窗口直接以只读/事务方式扫描同一份 `memory.sqlite`（遵循 `BEGIN IMMEDIATE` 与项目现有文件锁原语），提出合并/淘汰提案，由 TS 侧或统一写锁落库。
-
-### 6.4 通信协议与环境变量规范
-
-- 沿用 `associativeMemory/embeddings.ts` 的 loopback 设计习惯（支持 `127.0.0.1` / `::1` 免 API Key、可配置超时与优雅降级），同时暴露：
-  1. **OpenAI 兼容接口**（`/v1/chat/completions`、`/v1/embeddings`）：方便零改动接入现有工具或切回 Ollama / 云端模型做 AB 对比；
-  2. **Memory 专用 RPC 接口**（`/v1/memory/extract`、`/v1/memory/reconcile`、`/v1/memory/consolidate`、`/v1/memory/adapters`）：承载结构化 Schema 约束、项目 Adapter 热切换与睡眠训练调度。
+**工程决策**：将训练抽象在 `ConsolidationTrainer` trait 后，同时支持：
+1. **短序列轻任务 Trainer（Burn，可选 feature `burn-train`）**：仅用于 `256–2K` 短序列的分类/校准头与小 rank Language-Only LoRA 验证（固定长驻 worker、禁用 `f16` fusion、pin `CUDA 13.4` 匹配 `cudarc`）；
+2. **外部重训练后端（Python `Unsloth` / `LLaMA-Factory` / PyTorch）**：当需要高吞吐多任务 LoRA 批训（如 `memory` / `micro-review` / `thought-edit`）或大卡 `Qwen4` 时无缝接管，统一导出标准 **PEFT `adapter_model.safetensors` → F16 GGUF LoRA** 给 Rust 运行时加载。
 
 ---
 
-## 7. Rust Workspace 工程结构与核心抽象（`rust/` 扩展设计）
-
-当前 `rust/Cargo.toml` 为 `resolver = "2"`，包含 `members = ["desktop-spike", "desktop"]`。建议新增独立成员 `memory-llm`（内部拆分为清晰子模块，避免污染桌面端 UI 编译时间）：
+## 4. 独立 Rust Workspace 与双模核心契约（`rust/memory-llm/`）
 
 ```text
 rust/
-├── Cargo.toml                  # 新增 "memory-llm" 成员（或独立 workspace）
+├── Cargo.toml                  # 维持 ["desktop-spike", "desktop"]，零污染
 ├── desktop/
-└── memory-llm/
-    ├── Cargo.toml              # features: ["burn-wgpu", "burn-cuda", "llama-cpp", "vision"]
+└── memory-llm/                 # 独立 Cargo workspace（独立 sidecar 二进制）
+    ├── Cargo.toml              # features: ["llama-cuda", "llama-vulkan", "mistralrs-metal", "ort-vision", "burn-train"]
     └── src/
-        ├── lib.rs
-        ├── backend/            # 推理与算子抽象层（Burn / llama-cpp-2 / HTTP）
-        ├── structured/         # serde + schemars -> JSON Grammar 约束解码与重试
-        ├── vision/             # 冻结视觉塔前向推理 + 磁盘视觉特征缓存
-        ├── trainer/            # Burn 0.22+ QLoRA / 条件记忆层训练器 + ReplayBuffer
-        ├── adapter/            # 按 scopeKey 隔离的 Adapter 注册表、原子切换与回滚
-        ├── scheduler/          # tokio 优先级调度器（前台优先、空闲巩固、有界队列）
-        └── server/             # Axum loopback HTTP + 指标/健康检查（参考 deepseek-recipe）
+        ├── main.rs             # Sidecar CLI、idleUnloadMs 显存回收、优雅退出
+        ├── backend/            # llama.cpp (Windows CUDA 13.5 / Vulkan) + mistral.rs (macOS/Linux) + OpenAI HTTP 代理
+        ├── mode_decide/        # Mode A: 单次 prefill logits 提取、softmax/sigmoid 温度校准、Noul/Choice/Score
+        ├── mode_edit/          # Mode B: schemars -> llguidance 有界短生成、输出 token 硬上限
+        ├── vision/             # ort / fastembed-rs 冻结视觉塔 + SHA-256 LRU 缓存
+        ├── adapter/            # 共享基座多任务槽位（memory / micro-review / thought-edit / project-style）
+        ├── trainer/            # ConsolidationTrainer (Burn 短序列可选 + 外部 PyTorch/Unsloth 桥接)
+        ├── scheduler/          # 前台抢占、有界队列、dead_letter.jsonl、per-session 串行 drain
+        └── server/             # Axum loopback HTTP (127.0.0.1 / ::1)
 ```
 
-### 7.1 核心 Trait 草案
+### 核心 Trait 草案
 
 ```rust
-/// 统一生成与结构化抽取后端
-pub trait MemoryModelBackend: Send + Sync {
-    fn generate_structured<T: serde::de::DeserializeOwned + schemars::JsonSchema>(
+pub enum TaskSlot {
+    Memory,
+    MicroReview,
+    ThoughtEdit,
+    ProjectStyle(String), // scope_key
+}
+
+pub enum DecisionQuestion {
+    Noul { id: String, prompt: String },
+    Choice { id: String, prompt: String, options: Vec<String> },
+    Score { id: String, prompt: String, levels: Vec<String> },
+}
+
+pub struct DecisionAnswer {
+    pub id: String,
+    pub probs: Vec<f32>,
+    pub selected: Option<usize>,
+    pub expected_score: Option<f32>,
+    pub confidence: f32,
+}
+
+pub trait EdgeCoProcessorBackend: Send + Sync {
+    /// Mode A: 类 Jev 单次前向零生成决策
+    fn decide(
         &self,
-        req: StructuredRequest,
+        slot: &TaskSlot,
+        state: &str,
+        questions: &[DecisionQuestion],
+    ) -> impl Future<Output = Result<Vec<DecisionAnswer>, EngineError>> + Send;
+
+    /// Mode B: 有界短生成（记忆蒸馏 / 小审查 / 思考修改）
+    fn edit_short<T: serde::de::DeserializeOwned + schemars::JsonSchema>(
+        &self,
+        slot: &TaskSlot,
+        req: ShortEditRequest,
     ) -> impl Future<Output = Result<T, EngineError>> + Send;
 
-    fn active_adapter(&self) -> Option<&AdapterId>;
-    fn swap_adapter(&self, adapter: Option<&AdapterHandle>) -> Result<(), EngineError>;
-}
-
-/// 冻结视觉塔 + 特征缓存（避免训练期重复编码图片）
-pub trait VisionEncoder: Send + Sync {
-    fn encode_image(&self, image_bytes: &[u8], token_budget: u16) -> Result<VisionEmbedding, EngineError>;
-}
-
-/// 睡眠期巩固训练器（Burn QLoRA 或轻量条件记忆层）
-pub trait ConsolidationTrainer: Send + Sync {
-    fn train_epoch(
-        &self,
-        scope_key: &str,
-        base_adapter: Option<&AdapterHandle>,
-        samples: &[MemoryTrainingSample],
-        replay: &[MemoryTrainingSample],
-        cancel: CancellationToken,
-    ) -> impl Future<Output = Result<CandidateAdapter, TrainError>> + Send;
+    fn swap_adapter(&self, slot: &TaskSlot, manifest: Option<&AdapterManifest>) -> Result<(), EngineError>;
+    fn unload_weights(&self) -> Result<(), EngineError>;
 }
 ```
 
-### 7.2 资源治理与有界增长契约（对齐 `CONVENTIONS.md`）
+### Loopback HTTP 端点（对齐 `embeddings.ts` 规范）
 
-- **调度状态机**：`Idle` → `ForegroundBusy`（主对话活跃，立刻暂停/取消低优先级训练 `CancellationToken` 并释放临时显存）→ `Consolidating`（空闲超过阈值且新样本达标，启动睡眠期微调）→ `ShadowEval`（验证通过后原子切换）→ `HotSwapping`。
-- **有界队列与背压**：参考 `deepseek-harness` 社区插件教训，对异步蒸馏与训练队列设置硬上限（如最大 128 个待处理 Epoch）、磁盘死信队列（`dead_letter.jsonl`）以及**会话长度感知的节流间隔**，防止长会话打爆后台队列。
-- **自注入防护**：所有回写进 Prompt 的记忆块做标签边界消毒，且标记 `source = memory-context`，禁止记忆注入内容再次回流到训练集。
+- 仅绑定 `127.0.0.1` / `::1`，复用 `5_000ms` 基础超时、熔断与降级策略（Sidecar 挂掉/超时时主对话零阻塞，回退确定性规则）：
+  - `POST /v1/decide`：Mode A 批量并行决策（`Noul` / `Choice` / `Score` + 置信度）；
+  - `POST /v1/memory/label`、`POST /v1/memory/distill`、`POST /v1/memory/reconcile`：记忆替代；
+  - `POST /v1/review/check`：小审查（可先内部过 Mode A 门禁，可疑时切 Mode B 返回带 `sourceRefs` 的问题清单）；
+  - `POST /v1/thought/edit`：思考修改（Mode A 检出跑偏/重复/冗余后，Mode B 压缩为精简修正提示）；
+  - `POST /v1/vision/digest`：冻结视觉塔摘要 + SHA-256 缓存；
+  - `GET/POST /v1/adapters`、`GET /health`、`POST /v1/unload`。
 
----
+### 防御原语（复用 DeepSeek 开源机制）
 
-## 8. 多模态训推一体训练闭环与防遗忘机制
-
-### 8.1 数据管线（端到端零人工标注）
-
-```text
-[FactCard (verifiedChanges / eliminatedHypotheses / establishedConstraints)]
-[AssociativeMemory (high-confidence Atoms + supersede/inhibits pairs)]
-[ContextProjector (驱逐前的 UI 截图 -> 冻结视觉塔 -> 视觉特征/摘要缓存)]
-        │
-        ▼  脱敏 (redact) + 去重 + 质量打分
-[scopeKey 专属训练池 (JSONL, 有界保留最近 N 条)]
-        │  + 混入 20%~30% 通用代码/JSON 指令 ReplayBuffer
-        ▼  后台空闲窗口触发 (CancellationToken 可随时抢占)
-[Burn QLoRA Trainer / 条件记忆层更新]
-        │
-        ▼  Shadow Eval（保留验证集 + JSON Schema 100% 合法率门禁）
-[通过 -> 原子更新 current_adapter 指针 & 推理热切换 | 失败 -> 丢弃并告警]
-```
-
-### 8.2 两种参数更新机制对比（按阶段演进）
-
-| 机制 | 更新对象 | 单项目增量体积 | 训练显存开销 | 遗忘风险 | 推荐阶段 |
-| --- | --- | --- | --- | --- | --- |
-| **Per-Project QLoRA（Burn 0.22+）** | 语言主干 Attention（Q/V/O）+ MLP Down（rank 8–16），视觉塔完全冻结 | ~15–60 MB | 中（4B 模型开启梯度检查点约 6–8GB） | 低（需 20–30% Replay Buffer） | **主力落地形态** |
-| **轻量条件记忆层（借鉴 DeepSeek Conditional Memory / Engram）** | 冻结语言与视觉主干，仅训练挂载在中间层/输出前的 Key-Value 记忆查找表与门控 | ~5–20 MB | **极低（< 2GB 额外显存）** | **极低（主干零改动）** | **探索/极低配形态** |
-
-### 8.3 Shadow Eval 质量门禁与一键回滚
-
-- 每次巩固训练产出的是 `candidate_adapter`，绝不直接覆盖线上权重。
-- 自动运行轻量回归测试（30–50 条）：
-  1. **格式门禁**：JSON Schema 合法率必须 = 100%；
-  2. **回归门禁**：最近已验证的 `verifiedChanges` 问答召回率不下降；
-  3. **通用能力门禁**：少量通用代码指令样本困惑度（Perplexity）漂移不超过阈值。
-- 保留最近 3 个历史 Checkpoint（`v_{n-2}`, `v_{n-1}`, `v_n`），支持命令行/UI 一键回滚或清空单项目 Adapter。
+1. **注入边界消毒**：回写主 Prompt 的记忆/修正文本强制转义容器边界标签；
+2. **禁止自回流（防 Model Collapse）**：`source = memory-context` 与小模型二次摘要严禁进入训练集；仅采集原始用户纠偏、`verifyExit: 0` 的 `verifiedChanges` 与真实 `eliminatedHypotheses`；
+3. **磁盘死信 + 指数退避 + 会话长度节流 + per-session 串行 drain 链**；
+4. **Adapter 版本隔离**：强校验 `(base_model_sha256, tokenizer_sha256, schema_version)`，基座升级自动标 `stale` 回退裸基座；
+5. **Shadow Eval 4 重门禁 + 3 版本回滚**：格式合法率 `100%`、编造引用幻觉率 `= 0%`、任务回归不跌、`decide` 校准误差（ECE）与通用短指令 PPL 不劣化。
 
 ---
 
-## 9. 硬件显存预算与分阶段落地里程碑
+## 5. 多任务 LoRA 训练与数据飞轮（`Spark-X2.6` 试点 + `Kev 1.0` 配方）
 
-### 9.1 本地硬件分档建议
-
-| 硬件档位 | 推荐推理基座 | 推荐本地训练形态 | 备注 |
-| --- | --- | --- | --- |
-| **8GB VRAM（如 RTX 4060 / 5060）** | `Qwen3.5-4B` (4-bit ~3.3GB) 或 `Gemma 4 E4B` (~2.5GB) | 冻结视觉塔 + 2B/4B QLoRA（Gradient Checkpointing）或条件记忆层 | 需严格在空闲窗口触发训练，避免与 IDE 争显存 |
-| **16GB VRAM（如 RTX 4080 / 5080）** | `CoPaw-Flash-9B` / `Qwen3.5-9B` (4-bit ~6.6GB) | `Qwen3.5-4B` 全速 QLoRA 或 `9B` 低 rank QLoRA | 兼顾高质量抽取与流畅后台巩固 |
-| **24GB+ VRAM / 32–48GB Mac** | `Qwen3.5-9B` (Q6/Q8) 或 Unsloth `Qwen4-35B-A3B` (4-bit + SSD Engram) | `Qwen3.5-9B` QLoRA（~14.4GB）流畅训练 | 高配开发机 / 团队内网记忆服务首选 |
-| **无独显 / 核显轻薄本** | `Gemma 4 E2B/E4B` 或 `Qwen3.5-2B/4B`（Vulkan/CPU） | 仅启用快记忆（SQLite + 联想图谱）或极轻量条件记忆层 | 不强行跑重度 QLoRA，保证电池与散热体验 |
-
-### 9.2 分阶段实施路线（Phase 0 → Phase 3）
-
-- **Phase 0：接口抽象与基座评测（1–2 周）**
-  - 在 `agent-core-v2` 中抽离统一的 `IMemoryLlmClient`（先走本地 OpenAI 兼容端点），接入 `labelConcept` 和 `FactCard` 蒸馏；
-  - 构造 50–100 条真实 `kimi-code` 评测样本，对比 `Qwen3.5-4B`、`CoPaw-Flash-9B`、`Gemma 4 E4B` 的抽取准确率、JSON 稳定性和延迟。
-- **Phase 1：Rust 推理运行时与结构化约束落地（2–3 周）**
-  - 在 `rust/memory-llm` 落地 Axum loopback 服务 + 优先级调度器 + 有界队列/死信队列 + JSON Schema 约束解码；
-  - 验证推理层嵌入式运行（`llama-cpp-2` 或 `mistral.rs`）在 Windows 上的打包体积与显存回收。
-- **Phase 2：多模态视觉记忆联动（2 周）**
-  - 对接 `context-projector` 媒体驱逐钩子：驱逐 UI 截图前调用冻结视觉塔生成结构化视觉记忆与特征缓存；
-  - 在 `memory.sqlite` / 联想图谱中建立图文关联索引。
-- **Phase 3：Burn 0.22+ 训推一体睡眠巩固闭环（3–4 周）**
-  - 实现 `FactCard` + `Atom` → 脱敏 JSONL 样本导出与 `ReplayBuffer` 管理；
-  - 在 `Burn` 中实现按 `scopeKey` 隔离的 QLoRA（或条件记忆层）巩固训练 + Shadow Eval 门禁 + 原子热切换与回滚。
+- **一基座多适配器**：显存常驻 1 份量化基座（**当前试点锁定 `Spark-X2.6-4B` / `1.7B`**，禁用旧代 `Qwen3`；对照基准可选 `Kev-4B / Qwen3.5-4B` 与纯决策档 `Nemotron 3.5 Decision 8B`），按需挂载 `memory` / `micro-review` / `thought-edit` / `project-style` 小 LoRA（单适配器仅数十 MB）。
+- **直接复用 `Kev 1.0`（2026-12-23，Apache 2.0）的在线巩固配方**：
+  - **结构**：冻结主干 + **LoRA `r=16, α=32`** + **两层投影 pointer head**（Mode A 直接拿选项末尾 token 对问题末尾 token 打分）；
+  - **最小有效批次（防噪声）**：`Kev` 实证 **400 条以内涨点落在噪声内**，而 `1,050` 条（`67.7% → 73.6%`）至 `5,219` 条（`0.804 → 0.904`）才稳定收益；后台巩固必须攒够批次并混入 `25%–30%` `ReplayBuffer` 后触发；
+  - **强制温度校准（Temperature Scaling）**：每轮微调结束在留出验证集拟单参数温度 `T`（对齐 `Kev-9B` 的 `T = 2.19`），防止“边用边训”越训越盲目自信导致门禁阈值失效。
+- **数据来源**：
+  - `memory`：`FactCard`（`verifiedChanges` / `eliminatedHypotheses` / `establishedConstraints`）+ `Atom` 冲突对 + 用户显式纠偏；
+  - `micro-review`：真实编辑后 `verifyExit != 0` 的失败 diff → 最小定位提示样本；
+  - `thought-edit`：长会话中重复兜圈、无效工具尝试的推理片段 → 精简纠偏提示样本；
+  - 经 `returnShaping/redact.ts` 脱敏。
+- **Research Track（低优先级 / 范式参考）**：
+  - DeepSeek Engram（`arXiv:2601.07372v2`）：条件 N-gram 查找表（仅作预训练/外挂研究支线及未来 `Qwen4-4B` 槽位参考）；
+  - **MiniMax-M4 / `Forge V2` `MOPD`（`arXiv:2612.11484`）**：`Scale-Out → Scale-In` 多教师在线蒸馏（单卡版可用 1 份冻结 `4B` 基座 + `M` 个 `59 MB` `TaskSlot` 教师 LoRA + 裸基座 `disable_adapter()` 锚定教师，以 top-$K$ Reverse KL 合并）；
+  - **MiniMax Code（`arXiv:2612.13801`）**：非对称模型协作降注意力税 + 前缀复用降 token 税（同题验证）；
+  - **Finance Last Exam（`arXiv:2612.10511`）**：原子二判检查 + 硬红线门禁（对齐本方案 `Noul` 门禁与 Shadow Eval）。
 
 ---
 
-## 10. 待决事项与后续扩充清单（TODO）
+## 6. 硬件分档与带 Go/No-Go 门禁的路线图
 
-- [ ] **硬件基线确认**：明确你主力开发机及目标用户的显存/内存基线，决定默认档位是 `4B` 还是 `9B`。
-- [ ] **Phase 0 评测集落地**：从当前 `kimi-code` 真实开发会话中抽取首批 `FactCard` / `Atom` / 截图样本，建立可复现评测脚本。
-- [ ] **路线 A vs. 路线 B 拍板**：决定 Phase 1 推理层是否先用 `llama-cpp-2` / `mistral.rs` 抢跑多模态与最新模型，还是直接全栈 `Burn` 写固定小基座。
-- [ ] **条件记忆层算法验证**：在 `Burn` 里做一个极简 Demo，对比“纯 QLoRA”与“冻结主干 + 条件记忆查找表”在项目事实记忆召回与显存占用上的差异。
-- [ ] **TS ↔ Rust 边界细化**：确认 `agent-core-v2` 与 `rust/memory-llm` 是走 localhost HTTP（对齐 `embeddings.ts`）还是 N-API / IPC。
+### 6.1 本地硬件分档
+
+| 档位 | 推荐基座与后端 | 推荐形态 |
+| --- | --- | --- |
+| **8 GB VRAM（RTX 4060/5060）** | `Spark-X2.6-4B` Q4（~3.2 GiB，默认不挂 draft）或 `1.7B-Q8_0` + `1.7B-DSpark`（~3.3 GiB）+ `llama.cpp` CUDA 13.5 | 全开 Mode A + Mode B（短窗口 `<= 4K`）；冻结 `ort` 视觉塔按需加载 |
+| **16 GB VRAM（RTX 4070 Ti SUPER / 4080 / 5080）** | **`Spark-X2.6-4B-Q4_K_M` + `4B-DSpark`**（实测 `~4.9 GiB` VRAM，上游 `b13689` 原生 `--spec-type draft-dspark`）+ `llama.cpp` CUDA 13.5 | **默认启用 DSpark 投机解码**（`FactCard` JSON 实测 **`1.63×` 提速**，Mode A 零拖累）+ 常驻多任务 LoRA 槽位 + 空闲窗口巩固 |
+| **24 GB+ VRAM / 48 GB Mac** | `Spark-X2.6-4B` + `4B-DSpark`（主）或 `Qwen4-35B-A3B` `UD-Q4_K_XL`（内网/高配可选） | 全功能双模 + DSpark + 高配档多任务微调流水线 |
+| **无独显 / AMD·Intel 核显** | `Spark-X2.6-1.7B` Q4 + `llama.cpp` Vulkan / CPU（关闭 DSpark） | 以 Mode A 零生成为主 + 低频 Mode B；关闭本地训练 |
+
+### 6.2 分阶段实施路线
+
+| 阶段 | 核心交付 | Go / No-Go 退出门禁 |
+| --- | --- | --- |
+| **Phase 0：`Spark-X2.6` 试点与双模评测**（1–2 周） | 1. `agent-core-v2` 抽离 `IEdgeCoProcessorClient`（`decide` + `edit_short`）与 `sourceRefs` 校核；<br>2. 用 `llama-server` 跑 **`Spark-X2.6-1.7B / 4B`** 测真实会话构造的 100 条评测集（含记忆二判、小审查、思考压缩），按需加测 `Kev-4B / Qwen3.5-4B` 对照 | 1. Mode A 二判/路由准确率达标、ECE 可用、P95 `< 200ms`；<br>2. Mode B 引用幻觉率 `= 0%`、P95 `< 2s`；<br>3. `check:git-memory` / `check:no-comments` 全绿 |
+| **Phase 1：Rust Sidecar（`llama.cpp` + `llguidance`）**（2–3 周） | 建独立 `rust/memory-llm` workspace，落地 `/v1/decide`（logits 提取与温度校准）、`/v1/memory/*`、`/v1/review/check`、`/v1/thought/edit`、动态 LoRA 热切、空闲 `unload_weights`、死信队列与 TS 单一写入口 | 1. Windows CUDA 13.5 / Vulkan 冷启动与 VRAM 100% 回收稳定；<br>2. 强杀/超时下主对话 0 阻塞、0 `SQLITE_BUSY`；<br>3. LoRA 反复切换压测无显著内存泄漏 |
+| **Phase 2：冻结视觉塔联动**（1–2 周） | 接入 `ort` / `fastembed-rs`（`SigLIPv2` / `Qwen3-VL-Embedding-2B`），挂接 `contextProjector` 驱逐钩子 + SHA-256 缓存 | 1. 报错截图关键文本召回 `>= 85%`；<br>2. 同图缓存命中 `100%`，单图端到端 `< 2s` |
+| **Phase 3：多任务 LoRA 飞轮（条件触发）**（2–3 周） | 按 `memory` / `micro-review` / `thought-edit` / `project-style` 建立脱敏数据集（单轮巩固 `>= 1,000` 条避开 400 条噪声下限）、`ConsolidationTrainer`（外部 PyTorch/Unsloth 主线 + 可选 Burn 短序列实验路径）、温度校准与 4 重 Shadow Eval | 1. 相比裸基座+非参数上下文净提升 `>= 8pp`；<br>2. 4 重门禁与 ECE 校准全绿；<br>3. 前台抢占 `< 1s` 让出 GPU |
 
 ---
+
+## 7. 待决事项
+
+- [x] **确认主力机环境**：`RTX 4070 Ti SUPER`（16,376 MiB 显存，CC 8.9）、驱动 `621.47`、CUDA UMD `13.5`、`rustc/cargo 1.100.1`、`Python 3.14.6`、RAM `63.3 GB`；已装 **Visual Studio 2026 (`18`)**（`Enterprise` MSVC `14.52.37025` + `BuildTools` MSVC `14.51.36231`），未装 `nvcc` / CUDA Toolkit（官方 `llama.cpp b13689` CUDA 13.5 预编译包自带 DLL 可直跑）。
+- [x] **启动 `Spark-X2.6-1.7B / 4B` 试点**（魔搭镜像下载，上游 `llama.cpp b13689` 已内置 `draft-dspark`、`--sleep-idle-seconds`、`--reasoning [on|off|auto]`）：已核对两款 raw `config.json` 与 `chat_template.jinja`，并跑通 21 条冒烟基准（详见 `PLAN.md` §1.3）。
+- [ ] **构建首批 100 条双模评测集**：在 21 条冒烟验证基础上扩充至 `Noul` 冲突二判（使用语义标签避开 `Yes/No` 尾词偏置）、`Choice` 淘汰合并、小审查 diff（加 `minItems: 1` / closed `enum` 约束 `sourceRefs`）、思考修改片段。
+- [x] **验证 `llama.cpp` Windows CUDA 13.5 动态 LoRA 压测与真实训练导出（2026-12-24，`b13689`）**：① 两个合成 rank-16 F16 LoRA GGUF（`B=0`）在裸跑与 `+DSpark` 下各完成 500 次热切换，VRAM 漂移 `-1 / +19 MiB`，250→500 次 RSS 仅 `+0.3 / +0.1 MiB`；② 已用 PyTorch/PEFT 对 `Spark-X2.6-1.7B` 完成真实 `r=16, α=32` 训练（1,200 样本，102.4s，6.05 GiB VRAM）并导出 280 tensor（30.2 MB）GGUF LoRA 热加载验证：`Choice` `56% → 92%`（`ECE 0.404 → 0.080`），`thought-edit` `65% → 80%` 且 DSpark 接受率 `18.4% → 27.3%`；同时实测到未入训的 `FactCard` 任务 DSpark 接受率从 `48.2%` 降至 `15.8%`，证实必须按 `TaskSlot` 隔离或纳入多任务 Replay 并监控 DSpark 回归（详见 `PLAN.md` §1.7）。
 
 ## 变更日志
 
-- **v0.2 (2026-12-24)**：结合 `kimi-code` 源码深入扩充：补齐 `associativeMemory` / `returnShaping` / `memoryStore` 的精确对接点、`rust/memory-llm` 目录与核心 Trait 草案、零人工标注训练数据飞轮、QLoRA vs. 条件记忆层对比、Shadow Eval 回滚门禁、硬件显存分档表及 Phase 0–3 实施路线。
-- **v0.1 (2026-12-24)**：初版成稿，汇总 10B 以下小模型与第三方后训练调研、Qwen4 现状、Rust 训推一体框架对比、DeepSeek 近期开源启发及 `kimi-code` 记忆引擎初步架构草案。
+- **v0.4.1 (2026-12-24)**：拍板以 **`Spark-X2.6-1.7B / 4B`** 启动 Phase 0 试点（禁用旧代 `Qwen3`）；补充 **`Kev 1.0`（2026-12-23）LoRA `r=16, α=32` + 两层投影 pointer head + 温度校准** 在线巩固配方与 **400 条噪声下限**；注明 `Kev-4B / Qwen3.5-4B` 与 `Nemotron 3.5 Decision 8B` 仅作可选对照。
+- **v0.4 (2026-12-24)**：全面重构产品定位为**“类 Jev 但非纯决策的共享基座双模边缘协处理器”**（Mode A: 0-token `Noul`/`Choice`/`Score`；Mode B: 有界短生成），统一覆盖记忆替代、小审查与思考修改三大模块及多任务 LoRA 槽位；替换为双子代理核实的 **`Spark-X2.6-4B / 1.7B`** 精确参数与 KV 账、**`Qwen4-35B-A3B` 真实 `56.82B` 存储参数与无官方 4B/9B 现状**；修正为 **`llama.cpp` Windows CUDA 13.5 / Vulkan 主力推理**，并如实列出 **`CUDA 13.5.1` / `cudarc 0.19.10 (13.4)` / `burn#6450` / `burn#6505` / `burn#6692` / `arXiv:2609.25008v1` / `mistral.rs#2575`** 等真实工程边界；补齐已核实的 `kimi-code` 源码文件与硬门禁约束。
+- **v0.3 (2026-12-24)**：初轮论文与生态补充版（部分问题状态与模型定位已在 v0.4 纠偏）。
+- **v0.2 (2026-12-24)**：扩充 `kimi-code` 对接点、`rust/memory-llm` 目录与 Trait 草案。
+- **v0.1 (2026-12-24)**：初版调研草案。

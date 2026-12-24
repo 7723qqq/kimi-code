@@ -1,4 +1,5 @@
 export * from './distiller';
+export * from './edgeFactCard';
 export * from './epochManifest';
 export * from './epochScheduler';
 export * from './factCard';

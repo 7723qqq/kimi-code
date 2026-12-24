@@ -50,8 +50,13 @@ import {
   EMBEDDINGS_MODEL_ENV,
   resolveEmbeddingsOptions,
   resolveEmbeddingsReranker,
+  resolveInterferenceThreshold,
   type EmbeddingsClient,
 } from './embeddings';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import type { IEdgeCoProcessorClient } from '#/features/edgeCoProcessor/types';
+import { proposeConceptLabelWithEdge, shouldSupersedeWithEdge } from './edgeHooks';
 import { encodeAtoms } from './encode';
 import { resolveEnergyReranker } from './energyReranker';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from './flag';
@@ -70,6 +75,7 @@ import type {
   AssociativeMemoryList,
   AssociativeMemoryStats,
   Atom,
+  Concept,
   Cooccurrence,
   Edge,
   HardRule,
@@ -246,6 +252,10 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
   private embeddingsResolved = false;
   private embeddingsResolvedAt = 0;
   private embeddingsBlockedLogged = false;
+  private edgeClient: IEdgeCoProcessorClient | undefined;
+  private edgeResolved = false;
+  private edgeResolvedAt = 0;
+  private readonly labelingInFlight = new Set<string>();
   private embeddingReranker: RecallReranker | null | undefined = undefined;
   private embeddingRerankerWarned = false;
   private lastMaintainedAt = 0;
@@ -495,6 +505,54 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       for (const concept of cluster.concepts) void store.putConcept(concept);
       for (const edge of cluster.edges) void store.putEdge(edge);
     });
+    const candidates = cluster.concepts
+      .filter(
+        (concept) =>
+          concept.labelSource === 'deterministic_v1' && !this.labelingInFlight.has(concept.id),
+      )
+      .slice(0, 2);
+    if (candidates.length > 0) {
+      for (const concept of candidates) {
+        void this.labelConceptWithEdge(store, concept);
+      }
+    }
+  }
+
+  private async labelConceptWithEdge(
+    store: AssociativeMemoryStore,
+    concept: Concept,
+  ): Promise<void> {
+    const edgeOpts = resolveEdgeCoProcessorOptions(this.bootstrap);
+    if (edgeOpts === undefined) return;
+    if (edgeOpts.mode === 'sidecar') {
+      try {
+        const health = await fetch(`${edgeOpts.baseUrl}/health`, {
+          signal: AbortSignal.timeout(250),
+        });
+        if (!health.ok) return;
+        const payload = (await health.json()) as { readonly upstreamRunning?: boolean };
+        if (payload.upstreamRunning === false) return;
+      } catch {
+        return;
+      }
+    }
+    const edge = this.ensureEdgeClient();
+    if (edge === undefined) return;
+    this.labelingInFlight.add(concept.id);
+    try {
+      const texts = concept.atomIds
+        .map((atomId) => store.getAtom(atomId)?.text)
+        .filter((text): text is string => text !== undefined && text.length > 0);
+      const proposed = await proposeConceptLabelWithEdge(edge, texts);
+      if (proposed !== undefined) {
+        await this.labelConcept(concept.id, proposed);
+      }
+    } catch (error) {
+      this.backoffEdgeClient();
+      this.log.warn('associative memory edge concept labeling failed', { error });
+    } finally {
+      this.labelingInFlight.delete(concept.id);
+    }
   }
 
   private async persistSchemaLinks(
@@ -1052,13 +1110,15 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       ASSOCIATIVE_MEMORY_PARAMS,
     );
     let newAtoms = encoded;
+    let embeddings: EmbeddingsClient | undefined;
     try {
-      const embeddings = await this.ensureEmbeddings();
+      embeddings = await this.ensureEmbeddings();
       if (embeddings !== undefined && newAtoms.length > 0) {
         const vectors = await embeddings.embed(newAtoms.map((atom) => atom.text));
         newAtoms = newAtoms.map((atom, index) => ({ ...atom, denseVector: vectors[index] }));
       }
     } catch (error) {
+      embeddings = undefined;
       this.backoffEmbeddings();
       this.log.warn('associative memory embeddings failed during reconsolidation', { error });
     }
@@ -1067,6 +1127,34 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     const updatable =
       mismatch > ASSOCIATIVE_MEMORY_PARAMS.reconsolidateNovelThreshold &&
       mismatch < ASSOCIATIVE_MEMORY_PARAMS.reconsolidateMergeThreshold;
+    let edgeSupersedeDecision: boolean | undefined;
+    if (updatable && newAtoms[0] !== undefined) {
+      const interferenceThreshold = resolveInterferenceThreshold(this.bootstrap);
+      let skipEdgeByInterference = false;
+      if (interferenceThreshold !== undefined && embeddings?.rerank !== undefined) {
+        try {
+          const scores = await embeddings.rerank(target.text, [text]);
+          const score = scores[0];
+          if (score !== undefined && score < interferenceThreshold) {
+            edgeSupersedeDecision = false;
+            skipEdgeByInterference = true;
+          }
+        } catch (error) {
+          this.log.warn('associative memory interference rerank failed', { error });
+        }
+      }
+      if (!skipEdgeByInterference) {
+        const edge = this.ensureEdgeClient();
+        if (edge !== undefined) {
+          try {
+            edgeSupersedeDecision = await shouldSupersedeWithEdge(edge, target.text, text);
+          } catch (error) {
+            this.backoffEdgeClient();
+            this.log.warn('associative memory edge reconsolidation check failed', { error });
+          }
+        }
+      }
+    }
     const existingEdges = store.edgesFrom(new Set(newAtoms.map((atom) => atom.id)));
     const existingEdgesById = new Map(existingEdges.map((edge) => [edge.id, edge]));
     const trained = hebbianConnect(
@@ -1079,7 +1167,8 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
       (candidate, existing) =>
         updatable &&
         existing.id === target.id &&
-        cosine(candidate.vector, existing.vector) > RECONSOLIDATE_THRESHOLD,
+        (edgeSupersedeDecision ??
+          cosine(candidate.vector, existing.vector) > RECONSOLIDATE_THRESHOLD),
     );
     let superseded = false;
     const supersededAuditIds: string[] = [];
@@ -1533,6 +1622,26 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     this.embeddingsClient = undefined;
     this.embeddingsResolved = true;
     this.embeddingsResolvedAt = this.now();
+  }
+
+  private backoffEdgeClient(): void {
+    this.edgeClient = undefined;
+    this.edgeResolved = true;
+    this.edgeResolvedAt = this.now();
+  }
+
+  private ensureEdgeClient(): IEdgeCoProcessorClient | undefined {
+    if (this.edgeClient !== undefined) return this.edgeClient;
+    const now = this.now();
+    if (this.edgeResolved && now - this.edgeResolvedAt < EMBEDDINGS_RETRY_MS) {
+      return undefined;
+    }
+    this.edgeResolved = true;
+    this.edgeResolvedAt = now;
+    const options = resolveEdgeCoProcessorOptions(this.bootstrap);
+    if (options === undefined) return undefined;
+    this.edgeClient = createHttpEdgeCoProcessorClient(options);
+    return this.edgeClient;
   }
 
   private async ensureEmbeddings(): Promise<EmbeddingsClient | undefined> {

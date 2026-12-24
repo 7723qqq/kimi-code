@@ -73,6 +73,15 @@ function advisorArgCompletions(): readonly ArgCompletionSpec[] {
   ];
 }
 
+function edgeArgCompletions(): readonly ArgCompletionSpec[] {
+  return [
+    { value: 'status', description: 'Show NPU and GPU edge stack status' },
+    { value: 'start', description: 'Start NPU memory server and lazy GPU sidecar' },
+    { value: 'stop', description: 'Stop edge stack and release GPU VRAM' },
+    { value: 'mode', description: 'Set guard mode (off|shadow|warn|block)' },
+  ];
+}
+
 /** Argument autocompletion for the `/goal` command (subcommands). */
 export function goalArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
   const nextMatch = argumentPrefix.match(/^next\s+(\S*)$/i);
@@ -105,6 +114,11 @@ export function towerArgumentCompletions(argumentPrefix: string): AutocompleteIt
 /** Argument autocompletion for the `/advisor` command (subcommands). */
 export function advisorArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
   return completeLeadingArg(advisorArgCompletions(), argumentPrefix);
+}
+
+/** Argument autocompletion for the `/edge` command (subcommands). */
+export function edgeArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
+  return completeLeadingArg(edgeArgCompletions(), argumentPrefix);
 }
 
 /** Argument autocompletion for the `/add-dir` command. */
@@ -301,6 +315,17 @@ export const BUILTIN_SLASH_COMMANDS = [
     },
     priority: 80,
     argumentHint: '<name> [args...] | list | status <runId> | cancel <runId>',
+    availability: 'always',
+  },
+  {
+    name: 'edge',
+    aliases: [],
+    get description() {
+      return t('tui.slashCommands.edge');
+    },
+    priority: 80,
+    argumentHint: '[status|start|stop|mode <off|shadow|warn|block>]',
+    completeArgs: edgeArgumentCompletions,
     availability: 'always',
   },
   {
