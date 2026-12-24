@@ -24,6 +24,7 @@ export interface LlmRecoveryProposal {
   readonly action: string;
   readonly rewrite?: LlmRequestRewrite;
   readonly beforeNextAttempt?: () => void;
+  readonly delayMs?: number;
 }
 
 export type LlmRecoveryEntry = LlmRecoveryProposal & LlmRecoveryRecord & {

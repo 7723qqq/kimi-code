@@ -3,6 +3,7 @@ import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@goo
 import type { LlmFetch, ResolvedEndpoint } from '@moonshot-ai/core/llm/endpoint';
 import { headersToRecord, requestIdFromHeader } from '@moonshot-ai/core/llm/protocol/kit/http';
 import { defineProtocol } from '@moonshot-ai/core/llm/protocol/protocol';
+import { onAbort } from '@moonshot-ai/core/utils/abort';
 
 import { getGoogleGenAIModelCapability } from './capability';
 import { attachResponseHeaders, createDecoder, decodeError, replay } from './decode';
@@ -92,21 +93,22 @@ function createAbortException(): DOMException {
 }
 
 async function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  let onAbort: (() => void) | undefined;
+  if (signal.aborted) {
+    void work.catch(() => undefined);
+    throw createAbortException();
+  }
+  let rejectAbort!: (reason: unknown) => void;
   const aborted = new Promise<never>((_, reject) => {
-    if (signal.aborted) {
-      reject(createAbortException());
-      return;
-    }
-    onAbort = () => {
-      reject(createAbortException());
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
+    rejectAbort = reject;
   });
+  const abortListener = onAbort(signal, () => rejectAbort(createAbortException()));
   try {
     return await Promise.race([work, aborted]);
+  } catch (error) {
+    void work.catch(() => undefined);
+    throw error;
   } finally {
-    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort);
+    abortListener[Symbol.dispose]();
   }
 }
 
@@ -152,6 +154,7 @@ export const googleGenAIProtocol = defineProtocol({
   client: createClient,
   send: async (client: GenAIClient, request: Request, signal) => {
     try {
+      if (signal.aborted) throw createAbortException();
       const response = await raceAbort(
         modelsOf(client).generateContent({
           ...request.params,
@@ -171,6 +174,7 @@ export const googleGenAIProtocol = defineProtocol({
   },
   sendStream: async (client: GenAIClient, request: Request, signal) => {
     try {
+      if (signal.aborted) throw createAbortException();
       const stream = await raceAbort(
         modelsOf(client).generateContentStream({
           ...request.params,

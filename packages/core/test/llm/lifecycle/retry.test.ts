@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { mergeLlmPolicies } from '#/llm/policy/policy';
 import type { LlmRecovery } from '#/llm/policy/recovery';
 import type { LlmRemoteErrorMessage } from '#/llm/response';
 
@@ -378,5 +379,132 @@ describe('LLM retry boundaries', () => {
     expect(call?.arguments).toBe('{"path":"a.ts","offset":10}');
     expect(call?.argumentsError).toBeUndefined();
     expect(result.events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('routes a validator rejection through recoveries within one generate', async () => {
+    let sends = 0;
+    const protocol = {
+      ...openAIProtocol,
+      sendStream: async () => {
+        sends += 1;
+        return successfulStream(
+          sends === 1 ? 'draft summary' : 'final summary',
+          { 'x-request-id': sends === 1 ? 'req-draft' : 'req-final' },
+        );
+      },
+      decodeError,
+    };
+
+    const seen: string[] = [];
+    const result = await runGenerate(protocol, {
+      module: testModule(),
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        validate: ({ message, finish }) => {
+          const text = message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
+          seen.push(`${text}|${String(finish?.finishReason)}`);
+          if (!text.includes('draft')) return undefined;
+          return {
+            kind: 'empty_response',
+            message: 'draft rejected',
+            finishReason: null,
+            rawFinishReason: null,
+            retryable: true,
+          };
+        },
+        recoveries: [{
+          propose: ({ error }) => (
+            error.message === 'draft rejected'
+              ? { strategy: 'test-validate', action: 'retry' }
+              : undefined
+          ),
+        }],
+      },
+    });
+
+    expect(doneOutcome(result.outcome).message.content).toEqual([{ type: 'text', text: 'final summary' }]);
+    expect(sends).toBe(2);
+    expect(seen).toEqual(['draft summary|completed', 'final summary|completed']);
+    expect(
+      result.events.some(
+        (event) => event.type === 'llm.retry' && event.reason === 'recovery' && event.strategy === 'test-validate',
+      ),
+    ).toBe(true);
+  });
+
+  it('never backs off on a validator rejection that no recovery takes, even when retries remain', async () => {
+    let sends = 0;
+    const protocol = {
+      ...openAIProtocol,
+      sendStream: async () => {
+        sends += 1;
+        return successfulStream('bad', { 'x-request-id': `req-${String(sends)}` });
+      },
+      decodeError,
+    };
+
+    const result = await runGenerate(protocol, {
+      module: testModule(),
+      policy: {
+        retry: { maxAttemptsPerStep: 5, infiniteRetry: true },
+        validate: () => ({ kind: 'provider', message: 'terminal summary error', retryable: true }),
+      },
+    });
+
+    expect(sends).toBe(1);
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { kind: 'provider', message: 'terminal summary error' },
+    });
+    expect(result.events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+
+  it('waits the delay a recovery asks for before the next attempt and stops when cancelled during it', async () => {
+    let sends = 0;
+    const protocol = {
+      ...openAIProtocol,
+      sendStream: async () => {
+        sends += 1;
+        throw httpError(500, 'boom');
+      },
+      decodeError,
+    };
+    const controller = new AbortController();
+    const delayed: LlmRecovery = {
+      propose: () => {
+        queueMicrotask(() => controller.abort('stop while waiting'));
+        return { strategy: 'test-delay', action: 'retry', delayMs: 60_000 };
+      },
+    };
+
+    const result = await runGenerate(protocol, {
+      module: testModule(),
+      signal: controller.signal,
+      policy: { retry: { maxAttemptsPerStep: 1 }, recoveries: [delayed] },
+    });
+
+    expect(sends).toBe(1);
+    expect(result.outcome.type).toBe('aborted');
+    expect(result.events.filter((event) => event.type === 'llm.retry')).toHaveLength(1);
+  });
+
+  it('merges validators across policies so the base validator answers first', () => {
+    const merged = mergeLlmPolicies(
+      { validate: () => undefined },
+      {
+        validate: ({ message }) => ({
+          kind: 'unknown',
+          message: message.content.length === 0 ? 'empty' : 'later',
+          retryable: false,
+        }),
+      },
+    );
+    expect(
+      merged?.validate?.({
+        message: { role: 'assistant', content: [], toolCalls: [] } as never,
+        finish: undefined,
+        request: {} as never,
+      }),
+    ).toMatchObject({ message: 'empty' });
   });
 });

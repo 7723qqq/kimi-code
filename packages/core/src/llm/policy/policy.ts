@@ -1,8 +1,16 @@
 import { estimateUsedContextTokens } from '@moonshot-ai/core/llm/context-usage';
-import type { ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { SettledAssistantMessage, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { isAbortError, toLlmErrorMessage } from '@moonshot-ai/core/llm/protocol/errors';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
-import type { LlmErrorMessage, LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '@moonshot-ai/core/llm/response';
+import type {
+  FinishInfo,
+  LlmErrorMessage,
+  LlmOutcome,
+  LlmRunEvent,
+  LlmRunRequested,
+  LlmRunStarted,
+} from '@moonshot-ai/core/llm/response';
+import { onAbort } from '@moonshot-ai/core/utils/abort';
 import { sha256Hex } from '@moonshot-ai/core/utils/hash';
 import { log } from '@moonshot-ai/core/utils/log';
 
@@ -29,11 +37,20 @@ import { settleLlmRequest } from './settle';
 
 export type LlmPolicyList<T> = readonly T[] | (() => readonly T[]);
 
+export interface LlmValidateContext {
+  readonly message: SettledAssistantMessage;
+  readonly finish: FinishInfo | undefined;
+  readonly request: LlmRequest;
+}
+
+export type LlmResponseValidator = (ctx: LlmValidateContext) => LlmErrorMessage | undefined;
+
 export interface LlmPolicy {
   readonly resolvers?: LlmPolicyList<LlmResolver>;
   readonly recoveries?: LlmPolicyList<LlmRecovery>;
   readonly retryables?: LlmPolicyList<LlmRetryable>;
   readonly retry?: LlmRetryOptions;
+  readonly validate?: LlmResponseValidator;
 }
 
 export interface LlmRunControl {
@@ -65,12 +82,34 @@ export function mergeLlmPolicies(
     : extra.retry === undefined
       ? base.retry
       : { ...base.retry, ...extra.retry };
+  const validate = mergeValidators(base.validate, extra.validate);
   return {
     resolvers: mergePolicyLists(base.resolvers, extra.resolvers),
     recoveries: mergePolicyLists(base.recoveries, extra.recoveries),
     retryables: mergePolicyLists(base.retryables, extra.retryables),
     ...(retry === undefined ? {} : { retry }),
+    ...(validate === undefined ? {} : { validate }),
   };
+}
+
+function mergeValidators(
+  base: LlmResponseValidator | undefined,
+  extra: LlmResponseValidator | undefined,
+): LlmResponseValidator | undefined {
+  if (base === undefined) return extra;
+  if (extra === undefined) return base;
+  return (ctx) => base(ctx) ?? extra(ctx);
+}
+
+function rejectionOf(
+  request: LlmRequest,
+  result: LlmOutcome,
+  validate: LlmResponseValidator | undefined,
+): Extract<LlmOutcome, { type: 'failed' }> | undefined {
+  if (result.type !== 'done' || validate === undefined) return undefined;
+  const error = validate({ message: result.message, finish: result.finish, request });
+  if (error === undefined) return undefined;
+  return { ...result, type: 'failed', error };
 }
 
 export interface LlmRequesterExecution {
@@ -92,16 +131,26 @@ function delay(ms: number, signal: AbortSignal): Promise<boolean> {
   if (bounded <= 0) return Promise.resolve(true);
   return new Promise((resolve) => {
     const timer = setTimeout(finish, bounded);
-    const onAbort = () => {
+    const abortListener = onAbort(signal, finish);
+    function finish(): void {
       clearTimeout(timer);
-      finish();
-    };
-    function finish() {
-      signal.removeEventListener('abort', onAbort);
+      abortListener[Symbol.dispose]();
       resolve(!signal.aborted);
     }
-    signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function failedAttemptOf(result: Extract<LlmOutcome, { type: 'failed' }>) {
+  return {
+    error: result.error,
+    message: result.message,
+    usage: result.usage,
+    headers: result.headers,
+    finish: result.finish,
+    messageId: result.messageId,
+    requestId: result.requestId,
+    timing: result.timing,
+  };
 }
 
 function abortedOf(
@@ -321,7 +370,7 @@ async function runAttempts(
     );
     let encodedRequest: unknown;
     let warmTransportReset = false;
-    const result = await settleLlmRequest(resolvedRequest, {
+    const settled = await settleLlmRequest(resolvedRequest, {
       signal,
       onEvent,
       onEncoded: (value) => {
@@ -331,6 +380,8 @@ async function runAttempts(
         warmTransportReset = true;
       },
     });
+    const rejection = rejectionOf(resolvedRequest, settled, policy.validate);
+    const result = rejection ?? settled;
     if (result.type === 'done') {
       for (const entry of confirmOnSuccess) recoveries.record(request, entry);
       return result;
@@ -364,21 +415,17 @@ async function runAttempts(
         reason: 'recovery',
         strategy: proposal.strategy,
         action: proposal.action,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...failedAttemptOf(result),
       };
       log.info({ ...retry, error: logSafeError(result.error) }, 'llm event');
       onEvent?.(retry);
+      if (proposal.delayMs !== undefined && !(await delay(proposal.delayMs, signal))) {
+        return abortedOf(result, signal.reason);
+      }
       continue;
     }
 
-    if (shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
+    if (rejection === undefined && shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
       const delayMs = clampRetryDelayMs(
         readRetryAfterMs(result.error) ?? (policy.retry?.backoffDelayMs ?? retryBackoffDelay)(attempt - 1),
       );
@@ -389,14 +436,7 @@ async function runAttempts(
         nextAttempt: attempt + 1,
         maxAttempts,
         delayMs,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...failedAttemptOf(result),
       };
       log.info({ ...retry, error: logSafeError(result.error) }, 'llm event');
       onEvent?.(retry);
