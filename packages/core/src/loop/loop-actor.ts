@@ -5,7 +5,7 @@ import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { createPolicyRegistry, type PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import type { ToolExecutionResponse, ToolResult } from '@moonshot-ai/core/tool/types';
-import { createAbortScope, withAbort, type AbortScope } from '@moonshot-ai/core/utils/abort';
+import { createAbortScope, onAbort, withAbort, type AbortScope } from '@moonshot-ai/core/utils/abort';
 import { log } from '@moonshot-ai/core/utils/log';
 import { waitEvent, type WaitOpts } from '@moonshot-ai/core/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolContext, LoopToolExecutor } from './create-loop';
@@ -640,9 +640,8 @@ class LoopActor implements Loop {
     const turns = this.completedTurns.splice(0);
     for (const turn of turns) {
       if (turn.completion === undefined) continue;
-      if (turn.signal !== undefined && turn.onAbort !== undefined) {
-        turn.signal.removeEventListener('abort', turn.onAbort);
-      }
+      turn.abortListener?.[Symbol.dispose]();
+      turn.abortListener = undefined;
       turn.completion.resolve(turn.outcome ?? { type: 'aborted' });
     }
   }
@@ -1261,16 +1260,15 @@ class LoopActor implements Loop {
         completion,
         ...(signal === undefined ? {} : { signal }),
       });
+      this.record({ type: 'prompt.submitted', message });
+      this.activate(turn);
       if (signal !== undefined) {
-        turn.onAbort = () => {
+        turn.abortListener = onAbort(signal, () => {
           if (this.turn !== turn || !this.open()) return;
           this.post({ type: 'abort.requested', turn, reason: signal.reason, continueAfterAbort: false });
           this.kickGuarded();
-        };
-        signal.addEventListener('abort', turn.onAbort, { once: true });
+        });
       }
-      this.record({ type: 'prompt.submitted', message });
-      this.activate(turn);
       this.kick();
       return completion.promise;
     } catch (error) {

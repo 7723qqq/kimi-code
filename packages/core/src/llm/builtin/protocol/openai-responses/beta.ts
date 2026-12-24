@@ -5,6 +5,7 @@ import { headersToRecord } from '@moonshot-ai/core/llm/protocol/kit/http';
 import type { ProtocolReply } from '@moonshot-ai/core/llm/protocol/protocol';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
+import { onAbort } from '@moonshot-ai/core/utils/abort';
 
 import { asRawObject, replay, type RawChunk, type RawResponse } from './decode';
 
@@ -161,15 +162,14 @@ async function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   }
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
+      abortListener[Symbol.dispose]();
       resolve();
     }, ms);
     timer.unref?.();
-    const onAbort = (): void => {
+    const abortListener = onAbort(signal, () => {
       clearTimeout(timer);
       reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
+    });
   });
 }
 

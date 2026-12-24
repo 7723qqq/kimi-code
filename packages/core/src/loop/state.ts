@@ -71,7 +71,7 @@ export interface LiveTurn extends LoopTurn {
   cancelledBeforeStart?: boolean;
   readonly completion?: TurnCompletion;
   readonly signal?: AbortSignal;
-  onAbort?: () => void;
+  abortListener?: Disposable;
   abortGrace?: ReturnType<typeof setTimeout>;
   continueAfterAbort?: boolean;
   filtered?: boolean;

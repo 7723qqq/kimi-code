@@ -8,7 +8,7 @@ import {
   invalidToolArgsMessage,
   parseToolCallArguments,
 } from '../tool/args';
-import { abortedToolOutput, isUserCancellation } from '../utils/abort';
+import { abortedToolOutput, isUserCancellation, onAbort } from '../utils/abort';
 import { clock } from '../utils/clock';
 import { log, type LogContext } from '../utils/log';
 import { now } from '../utils/now';
@@ -999,10 +999,11 @@ class CallControl<TContext> {
     return new Promise<ToolResult>((resolve, reject) => {
       let done = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let abortListener: Disposable | undefined;
       const abortSignal = signal;
       const cleanup = (): void => {
         if (timer !== undefined) clearTimeout(timer);
-        abortSignal?.removeEventListener('abort', onAbort);
+        abortListener?.[Symbol.dispose]();
       };
       const finish = (complete: () => void): void => {
         if (done) return;
@@ -1010,12 +1011,13 @@ class CallControl<TContext> {
         cleanup();
         complete();
       };
-      const onAbort = (): void => finish(() => reject(abortSignal?.reason));
       if (delay !== undefined) {
         timer = setTimeout(() => finish(() => reject(new ToolTimeoutError(delay))), delay);
         timer.unref?.();
       }
-      abortSignal?.addEventListener('abort', onAbort, { once: true });
+      if (abortSignal !== undefined) {
+        abortListener = onAbort(abortSignal, () => finish(() => reject(abortSignal.reason)));
+      }
       completion.then(
         (result) => finish(() => resolve(result)),
         (error: unknown) => finish(() => reject(error)),
