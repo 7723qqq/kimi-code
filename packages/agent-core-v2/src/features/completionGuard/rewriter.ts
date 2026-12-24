@@ -23,6 +23,7 @@ import type {
   Violation,
   WorkState,
 } from './types';
+import { suggestedVerifyCommand, verifyCommandCoversFiles } from './verifyScope';
 
 export const DISCARDED_SUMMARY_PLACEHOLDER =
   '[draft summary discarded before verification]';
@@ -46,22 +47,23 @@ function buildVerifyHint(
   goalCheck: GoalCheckResult | undefined,
   goalCheckCmd?: string,
 ): string {
-  if (state.lastVerifyCmd !== undefined && state.lastVerifyCmd.trim().length > 0) {
-    return state.lastVerifyCmd.trim();
+  const files = state.editedFiles;
+  const lastVerifyCmd = state.lastVerifyCmd?.trim() ?? '';
+  if (
+    lastVerifyCmd.length > 0 &&
+    (files.length === 0 || verifyCommandCoversFiles(lastVerifyCmd, files))
+  ) {
+    return lastVerifyCmd;
   }
   const trimmedGoalCmd = goalCheckCmd?.trim() ?? '';
-  if (trimmedGoalCmd.length > 0 && goalCheckMatchesEdits(trimmedGoalCmd, state.editedFiles)) {
+  if (
+    trimmedGoalCmd.length > 0 &&
+    (files.length === 0 || goalCheckMatchesEdits(trimmedGoalCmd, files))
+  ) {
     return trimmedGoalCmd;
   }
-  if (state.editedFiles.some((f) => f.endsWith('.rs'))) {
-    return 'cargo check / cargo test';
-  }
-  if (state.editedFiles.some((f) => f.endsWith('.ts') || f.endsWith('.tsx'))) {
-    return 'bun test';
-  }
-  if (state.editedFiles.some((f) => f.endsWith('.py'))) {
-    return 'pytest';
-  }
+  const suggested = suggestedVerifyCommand(files);
+  if (suggested !== undefined) return suggested;
   if (trimmedGoalCmd.length > 0) {
     return trimmedGoalCmd;
   }
@@ -69,6 +71,77 @@ function buildVerifyHint(
     return 'the configured verification / goal-check command';
   }
   return 'the relevant build/test verification command';
+}
+
+export interface StepGuidanceInput {
+  readonly state: WorkState;
+  readonly policy: EffectiveGuardPolicy;
+  readonly goalCheck?: GoalCheckResult;
+  readonly remainingCount?: number;
+  readonly activeItemLabel?: string;
+  readonly findings?: readonly InvariantFinding[];
+}
+
+export function buildStepGuidance(input: StepGuidanceInput): string | undefined {
+  const { state, policy } = input;
+  const lang = policy.rewriteLanguage;
+  const verifyHint = buildVerifyHint(state, input.goalCheck, policy.checks.goalCheckCmd);
+  const edited = formatEditedShort(state.editedFiles);
+  const lineNote =
+    state.unverifiedLines > 0
+      ? lang === 'zh'
+        ? `（约 ${state.unverifiedLines} 行）`
+        : ` (~${state.unverifiedLines} lines)`
+      : '';
+  const hasUnverified = state.editedFiles.length > 0;
+  const hasFailed = state.lastVerifyExit !== undefined && state.lastVerifyExit !== 0;
+  const parts: string[] = [];
+  if (hasFailed) {
+    const errorLine = extractErrorHeadline(state.lastVerifyTail);
+    const errorLoc = extractErrorLocation(state.lastVerifyTail);
+    if (lang === 'zh') {
+      const locPart = errorLoc !== undefined ? `，位置 ${errorLoc}` : '';
+      const errPart = errorLine !== undefined ? `：${errorLine}` : '';
+      parts.push(
+        `进度检查：上次验证失败（exit ${state.lastVerifyExit}${locPart}${errPart}）。先修复该问题，再重跑 ${verifyHint}。`,
+      );
+    } else {
+      const locPart = errorLoc !== undefined ? ` at ${errorLoc}` : '';
+      const errPart = errorLine !== undefined ? `: ${errorLine}` : '';
+      parts.push(
+        `Progress check: last verification failed (exit ${state.lastVerifyExit}${locPart}${errPart}). Fix that first, then re-run ${verifyHint}.`,
+      );
+    }
+  } else if (hasUnverified) {
+    if (lang === 'zh') {
+      parts.push(
+        `进度检查：已修改 ${edited}${lineNote}，尚未验证。下一步：运行 ${verifyHint} 验证这些改动，验证后再总结。`,
+      );
+    } else {
+      parts.push(
+        `Progress check: edited ${edited}${lineNote}, not verified yet. Next: run ${verifyHint} to verify these edits before summarizing.`,
+      );
+    }
+  }
+  const remaining = input.remainingCount ?? 0;
+  if (remaining > 0 || input.activeItemLabel !== undefined) {
+    const itemPart =
+      input.activeItemLabel !== undefined ? ` (current: ${input.activeItemLabel})` : '';
+    const zhItemPart =
+      input.activeItemLabel !== undefined ? `（当前：${input.activeItemLabel}）` : '';
+    if (lang === 'zh') {
+      parts.push(`目标进度：仍有 ${remaining > 0 ? `${remaining} 项` : '未完成项'}${zhItemPart}。`);
+    } else {
+      parts.push(
+        `Goal progress: ${remaining > 0 ? `${remaining} item(s)` : 'unfinished item(s)'} remain${itemPart}.`,
+      );
+    }
+  }
+  for (const finding of input.findings ?? []) {
+    if (finding.code === 'unverified_line_budget') continue;
+    parts.push(`Guard(${finding.code}): ${finding.message}`);
+  }
+  return parts.length === 0 ? undefined : parts.join(' ');
 }
 
 const ANSI_ESCAPE_RE = /\u001B\[[0-9;]*[A-Za-z]/g;

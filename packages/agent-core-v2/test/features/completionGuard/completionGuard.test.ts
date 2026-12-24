@@ -1259,9 +1259,8 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
       .filter((p) => p.type === 'text')
       .map((p) => p.text)
       .join('');
-    expect(ledgerText).toContain('Checkpoint: 2 file(s)');
-    expect(ledgerText).toContain('src/a.rs');
-    expect(ledgerText).toContain('src/b.rs');
+    expect(ledgerText).toContain('Progress check: edited src/a.rs, src/b.rs');
+    expect(ledgerText).toContain('cargo check / cargo test');
     expect(service.getDiagnostics().proactiveCheckpoints).toBe(1);
   });
 

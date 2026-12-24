@@ -53,7 +53,7 @@ export function detectHallucinatedPass(
   if (!claimsPass) return undefined;
 
   const reasons: string[] = [];
-  if (!hostGoalCheckGreen && state.lastEditSeq > state.lastVerifySeq && state.editedFiles.length > 0) {
+  if (!hostGoalCheckGreen && state.editedFiles.length > 0) {
     reasons.push(`unverified edits remain (${state.editedFiles.join(', ')})`);
   }
   if (!hostGoalCheckGreen && state.lastVerifyExit !== undefined && state.lastVerifyExit !== 0) {
@@ -88,7 +88,7 @@ export function detectTrajectoryInvariants(
   }
 
   if (
-    state.lastEditSeq > state.lastVerifySeq &&
+    state.editedFiles.length > 0 &&
     state.unverifiedLines >= options.unverifiedLineThreshold &&
     options.unverifiedLineThreshold > 0
   ) {

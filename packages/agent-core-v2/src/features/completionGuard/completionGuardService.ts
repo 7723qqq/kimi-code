@@ -46,7 +46,7 @@ import type {
   VerifyReceipt,
 } from '#/features/returnShaping/types';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { createUserMessage, extractText } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, extractText, type Message } from '@moonshot-ai/core/llm/message';
 import type {
   StepStartingDecision,
   StepStartingEvent,
@@ -78,6 +78,7 @@ import {
   applyRewritePlan,
   buildHostVerifyInjection,
   buildRewritePlan,
+  buildStepGuidance,
   clampRewritePlanToPolicy,
   injectInlineLedgerIntoLastTool,
   trailingToolStart,
@@ -91,6 +92,7 @@ import {
   savePersistedStateSync,
 } from './stateStore';
 import { deriveWorkState } from './tracker';
+import { isNarrowVerifyCommand } from './verifyScope';
 import {
   BLOCKER_KINDS,
   HARD_ROLLBACK_VIOLATION_CODES,
@@ -165,7 +167,8 @@ function collectRelevantDiffSections(
 
 function userPromptAllowsTodo(messages: readonly StepStoppingEvent['messages'][number][]): boolean {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i]!;
+    const msg = messages[i];
+    if (msg === undefined) continue;
     if (msg.role !== 'user') continue;
     if (msg.attributes?.source === 'completion_guard') continue;
     const text = extractText(msg);
@@ -240,6 +243,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
   private readonly memory = new ReturnMemoryBridge();
   private readonly refinerController = new RefinerController();
   private readonly prefixTracker = new PrefixByteHashTracker();
+  private frozenMessageWatermark = 0;
   private readonly pendingPlans = new Map<number, RewritePlan>();
   private readonly lastAppliedByTurn = new Map<number, AppliedRewriteRecord>();
   private readonly downgradedModels = new Set<string>();
@@ -459,6 +463,26 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     return makeLedgerScopeKey(this.scope.agentId, this.metadata.effectiveCwd);
   }
 
+  private observePrefix(
+    step: number,
+    messages: readonly Message[],
+    cacheReadTokens: number | undefined,
+  ): void {
+    const observation = this.prefixTracker.observe({
+      step,
+      messages,
+      frozenWatermarkIndex: this.frozenMessageWatermark,
+      cacheReadTokens,
+    });
+    if (observation.mutatedInsideFrozenWindow) {
+      this.logger.debug('completionGuard detected prefix mutation inside frozen window', {
+        step,
+        firstChangedIndex: observation.diff.firstChangedIndex,
+      });
+    }
+    this.frozenMessageWatermark = messages.length;
+  }
+
   private captureReceipts(
     turnId: number,
     messages: StepStoppingEvent['messages'],
@@ -542,7 +566,10 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
 
     const now = new Date().toISOString();
     const editWatermarkSeq = this.editWatermarkSeqByTurn.get(event.turnId);
-    const state = deriveWorkState(event.messages, policy.checks, { editWatermarkSeq });
+    const state = deriveWorkState(event.messages, policy.checks, {
+      editWatermarkSeq,
+      workspaceRoot: this.metadata.effectiveCwd,
+    });
     this.lastSeenMessageCount = Math.max(this.lastSeenMessageCount, state.messageCount);
     this.captureReceipts(event.turnId, event.messages, policy.checks);
 
@@ -671,8 +698,15 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     if (inferredFresh && inferredSignal !== undefined) {
       this.lastInferredVerifySeqByTurn.set(event.turnId, inferredSignal.seq);
     }
+    const inferredCanBeGreen =
+      inferredSignal !== undefined &&
+      inferredSignal.exitCode === 0 &&
+      state.editedFiles.length === 0 &&
+      !isNarrowVerifyCommand(inferredSignal.cmd);
     const inferredGoalCheck =
-      inferredFresh && inferredSignal !== undefined
+      inferredFresh &&
+      inferredSignal !== undefined &&
+      (inferredSignal.exitCode !== 0 || inferredCanBeGreen)
         ? inferredVerifyToGoalCheckResult(inferredSignal)
         : undefined;
     const goalCheck = explicitGoalCheck ?? inferredGoalCheck;
@@ -782,8 +816,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       this.persistState(policy);
     }
 
-    const hasUnverifiedEdits =
-      state.editedFiles.length > 0 && state.lastEditSeq > state.lastVerifySeq;
+    const hasUnverifiedEdits = state.editedFiles.length > 0;
     const hasFailedVerify = state.lastVerifyExit !== undefined && state.lastVerifyExit !== 0;
     const hasGoalRemaining =
       goalCheck !== undefined && (!goalCheck.ok || (goalCheck.redCount ?? 0) > 0);
@@ -1372,8 +1405,10 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
               authoritativeGreen,
             ) !== undefined,
         },
-        generate: (refSignal) =>
-          this.refinerGenerator!({
+        generate: (refSignal) => {
+          const generate = this.refinerGenerator;
+          if (generate === undefined) throw new Error('completionGuard refiner generator is unavailable');
+          return generate({
             trigger: refinerTrigger,
             stateSummary: refinerStateSummary,
             allowedEvidenceTokens: [...allowedTokens],
@@ -1381,7 +1416,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
             language: policy.rewriteLanguage,
             modelAlias: policy.refinerModel,
             signal: refSignal,
-          }),
+          });
+        },
       });
       this.refinerController.recordAttempt({
         step: event.step,
@@ -1489,7 +1525,10 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     }
 
     const editWatermarkSeq = this.editWatermarkSeqByTurn.get(event.turnId);
-    const state = deriveWorkState(event.messages, policy.checks, { editWatermarkSeq });
+    const state = deriveWorkState(event.messages, policy.checks, {
+      editWatermarkSeq,
+      workspaceRoot: this.metadata.effectiveCwd,
+    });
 
     if (!this.activeSnapshotKeyByTurn.has(event.turnId) && this.checkpoints?.current !== undefined) {
       const snapshotKey = this.nextSnapshotKey(event.turnId);
@@ -1500,8 +1539,9 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           if (created === undefined && this.activeSnapshotKeyByTurn.get(event.turnId) === snapshotKey) {
             this.activeSnapshotKeyByTurn.delete(event.turnId);
           }
+          return;
         })
-        .catch((error) => {
+        .catch((error: unknown) => {
           this.logger.warn('completionGuard failed to create initial item snapshot', { error });
         })
         .finally(() => {
@@ -1519,17 +1559,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       const rewritten = applyRewritePlan(event.messages, effectivePlan, state.historyReasoningKey);
       this.lastSeenMessageCount = rewritten.length;
 
-      const postRewriteObs = this.prefixTracker.observe({
-        step: event.step,
-        messages: rewritten,
-        cacheReadTokens: state.lastAssistantUsage?.inputCacheRead,
-      });
-      if (postRewriteObs.mutatedInsideFrozenWindow) {
-        this.logger.debug('completionGuard detected prefix byte drift after rewrite', {
-          step: event.step,
-          firstChangedIndex: postRewriteObs.diff.firstChangedIndex,
-        });
-      }
+      this.observePrefix(event.step, rewritten, state.lastAssistantUsage?.inputCacheRead);
 
       this.lastAppliedByTurn.set(event.turnId, {
         turnId: event.turnId,
@@ -1550,18 +1580,6 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       });
 
       return { messages: rewritten };
-    }
-
-    const driftObs = this.prefixTracker.observe({
-      step: event.step,
-      messages: event.messages,
-      cacheReadTokens: state.lastAssistantUsage?.inputCacheRead,
-    });
-    if (driftObs.mutatedInsideFrozenWindow) {
-      this.logger.debug('completionGuard detected prefix byte drift', {
-        step: event.step,
-        firstChangedIndex: driftObs.diff.firstChangedIndex,
-      });
     }
 
     this.captureReceipts(event.turnId, event.messages, policy.checks);
@@ -1610,52 +1628,50 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
             kind: 'compaction_rehydrated',
             unverifiedLines: state.unverifiedLines,
           });
+          this.observePrefix(event.step, patched, state.lastAssistantUsage?.inputCacheRead);
           return { messages: patched };
         }
       }
     }
 
                                                                                                  
-    if (!policy.proactiveCheckpoints) return undefined;
+    const cacheReadTokens = state.lastAssistantUsage?.inputCacheRead;
+    if (!policy.proactiveCheckpoints) {
+      this.observePrefix(event.step, event.messages, cacheReadTokens);
+      return undefined;
+    }
 
     const lastProactiveSeq = this.lastProactiveSeqByTurn.get(event.turnId) ?? -1;
-    if (state.seq <= lastProactiveSeq) return undefined;
+    if (state.seq <= lastProactiveSeq) {
+      this.observePrefix(event.step, event.messages, cacheReadTokens);
+      return undefined;
+    }
 
     const findings = detectTrajectoryInvariants(state, {
       unverifiedLineThreshold: policy.proactiveLineThreshold,
       repeatActionThreshold: policy.repeatActionThreshold,
       detectBlindWrite: policy.detectBlindWrite,
     });
-    const hitEditThreshold =
-      state.lastEditSeq > state.lastVerifySeq &&
-      state.editedFiles.length >= policy.proactiveEditThreshold;
-    const hitLineThreshold = findings.some((f) => f.code === 'unverified_line_budget');
-    const warnFindings = findings.filter(
-      (f) =>
-        f.code === 'blind_write' ||
-        f.code === 'redundant_action_loop' ||
-        f.code === 'empty_or_invalid_tool_args',
-    );
-
-    if (!hitEditThreshold && !hitLineThreshold && warnFindings.length === 0) {
-      return undefined;
-    }
-
     this.ledger.syncFromGoalCheck(undefined, {
       unverifiedFiles: state.editedFiles,
       unverifiedLines: state.unverifiedLines,
       lastVerifyExit: state.lastVerifyExit,
       goalObjective: this.resolveActiveGoalObjective(),
     });
-    const notes: string[] = [];
-    if (hitEditThreshold || hitLineThreshold) {
-      notes.push(
-        `Checkpoint: ${state.editedFiles.length} file(s) / ~${state.unverifiedLines} lines changed, not yet verified; finish the remaining planned work first, then verify once at the end.`,
-      );
+    const ledgerSnapshot = this.ledger.exportSnapshot();
+    const guidanceText = buildStepGuidance({
+      state,
+      policy,
+      remainingCount: ledgerSnapshot.remainingCount,
+      activeItemLabel: this.ledger.activeItem()?.label,
+      findings,
+    });
+    if (guidanceText === undefined) {
+      this.observePrefix(event.step, event.messages, cacheReadTokens);
+      return undefined;
     }
-    for (const f of warnFindings) {
-      notes.push(`Guard(${f.code}): ${f.message}`);
-    }
+    const tag = this.ledger.formatInlineTag();
+    const notes: string[] = [guidanceText];
     const cueText = `${state.editedFiles.join(' ')} ${state.lastVerifyTail ?? ''}`.trim();
     if (cueText.length > 0) {
       const recalled = this.memory.reactivateForCue(cueText, 320, Date.now(), {
@@ -1678,18 +1694,22 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
                 `[git:recent] ${editedFile}: ${block.replaceAll(/\s+/g, ' ').trim().slice(0, 120)}`,
               );
             }
+            return;
           })
           .catch(() => {});
       }
     }
-    const tag = this.ledger.formatInlineTag();
     const notesText = notes.join(' ');
     const payloadKey = `${tag}|${notesText}`;
     if (this.lastProactivePayloadByTurn.get(event.turnId) === payloadKey) {
+      this.observePrefix(event.step, event.messages, cacheReadTokens);
       return undefined;
     }
     const patched = injectInlineLedgerIntoLastTool(event.messages, tag, notesText, injectionFloor);
-    if (patched === undefined) return undefined;
+    if (patched === undefined) {
+      this.observePrefix(event.step, event.messages, cacheReadTokens);
+      return undefined;
+    }
 
     this.lastProactiveSeqByTurn.set(event.turnId, state.seq);
     this.lastProactivePayloadByTurn.set(event.turnId, payloadKey);
@@ -1706,6 +1726,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       invariants: findings.map((f) => f.code),
       unverifiedLines: state.unverifiedLines,
     });
+    this.observePrefix(event.step, patched, cacheReadTokens);
     return { messages: patched };
   }
 
@@ -1814,6 +1835,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.memory.clear();
     this.refinerController.clear();
     this.prefixTracker.clear();
+    this.frozenMessageWatermark = 0;
     super.dispose();
   }
 }

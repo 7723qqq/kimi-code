@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { extractText, type Message } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { basename } from 'pathe';
@@ -5,6 +6,7 @@ import { basename } from 'pathe';
 import { classifyToolCall, extractEditedPath, extractShellCommand, extractToolExitCode } from './classifier';
 import type { EffectiveChecksConfig } from './completionGuardConfig';
 import type { RepeatedActionInfo, WorkState } from './types';
+import { isVerifiableEditTarget, verifyCommandCoversFile } from './verifyScope';
 
 const MAX_TAIL_CHARS = 600;
 
@@ -62,8 +64,9 @@ function collectShellReadPaths(cmd: string): string[] {
 }
 
 function normalizeActionSignature(name: string, rawArgs: string | null): string {
-  const compact = (rawArgs ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, 140);
-  return `${name}:${compact}`;
+  const compact = (rawArgs ?? '').replaceAll(/\s+/g, ' ').trim();
+  const digest = createHash('sha256').update(compact).digest('hex').slice(0, 16);
+  return `${name}:${digest}`;
 }
 
 const INVALID_ARG_ERROR_RE =
@@ -72,6 +75,7 @@ const INVALID_ARG_ERROR_RE =
 interface PendingCallMeta {
   readonly kind: 'edit' | 'verify' | 'other';
   readonly target: string | undefined;
+  readonly verifiableTargets: readonly string[];
   readonly cmd: string | undefined;
   readonly seq: number;
   readonly estimatedLines: number;
@@ -80,6 +84,7 @@ interface PendingCallMeta {
 
 export interface DeriveWorkStateOptions {
   readonly editWatermarkSeq?: number;
+  readonly workspaceRoot?: string;
 }
 
 export function deriveWorkState(
@@ -88,6 +93,9 @@ export function deriveWorkState(
   options?: DeriveWorkStateOptions,
 ): WorkState {
   const watermarkSeq = options?.editWatermarkSeq;
+  const workspaceRoot = options?.workspaceRoot;
+  const unverifiedLinesByTarget = new Map<string, number>();
+  let unverifiedLines = 0;
   let seq = 0;
   const editedFiles = new Set<string>();
   const allEditedFiles = new Set<string>();
@@ -96,7 +104,6 @@ export function deriveWorkState(
   const blindWrites = new Set<string>();
   const actionCountsSinceEdit = new Map<string, { toolName: string; count: number }>();
 
-  let unverifiedLines = 0;
   let lastEditSeq = 0;
   let lastVerifySeq = 0;
   let lastVerifyExit: number | undefined;
@@ -104,6 +111,38 @@ export function deriveWorkState(
   let lastVerifyTail: string | undefined;
   let lastErrorText: string | undefined;
   let invalidToolArgErrors = 0;
+
+  const addUnverifiedLines = (target: string, amount: number): void => {
+    if (amount <= 0) return;
+    unverifiedLinesByTarget.set(target, (unverifiedLinesByTarget.get(target) ?? 0) + amount);
+    unverifiedLines += amount;
+  };
+
+  const clearVerifiedTargets = (cmd: string | undefined): void => {
+    if (cmd === undefined || cmd.trim().length === 0) {
+      editedFiles.clear();
+      blindWrites.clear();
+      unverifiedLinesByTarget.clear();
+      unverifiedLines = 0;
+      invalidToolArgErrors = 0;
+      lastErrorText = undefined;
+      return;
+    }
+    const cleared: string[] = [];
+    for (const file of editedFiles) {
+      if (verifyCommandCoversFile(cmd, file, { workspaceRoot })) cleared.push(file);
+    }
+    for (const file of cleared) {
+      editedFiles.delete(file);
+      blindWrites.delete(file);
+      unverifiedLinesByTarget.delete(file);
+    }
+    let remaining = 0;
+    for (const file of editedFiles) remaining += unverifiedLinesByTarget.get(file) ?? 0;
+    unverifiedLines = remaining;
+    invalidToolArgErrors = 0;
+    lastErrorText = undefined;
+  };
 
   let lastAssistantIndex = -1;
   let lastAssistantText = '';
@@ -172,24 +211,30 @@ export function deriveWorkState(
             shellEdits !== undefined
               ? shellEdits.estimatedLines
               : estimateEditedLines(call.arguments);
+          const verifiableTargets = targets.filter((target) =>
+            isVerifiableEditTarget(target, workspaceRoot),
+          );
           if (!beforeWatermark) {
-            lastEditSeq = seq;
-            unverifiedLines += est;
-            for (const target of targets) {
-              editedFiles.add(target);
-              allEditedFiles.add(target);
-              if (target.startsWith('<')) continue;
-              const stem = stemOfPath(target);
-              if (!readFiles.has(target) && !readStems.has(stem)) {
-                blindWrites.add(target);
-              } else {
-                blindWrites.delete(target);
+            for (const target of targets) allEditedFiles.add(target);
+            if (verifiableTargets.length > 0) {
+              lastEditSeq = seq;
+              const perTarget = Math.max(1, Math.ceil(est / verifiableTargets.length));
+              for (const target of verifiableTargets) {
+                editedFiles.add(target);
+                addUnverifiedLines(target, perTarget);
+                const stem = stemOfPath(target);
+                if (!readFiles.has(target) && !readStems.has(stem)) {
+                  blindWrites.add(target);
+                } else {
+                  blindWrites.delete(target);
+                }
               }
             }
           }
           callsById.set(call.id, {
             kind: classified.kind,
             target: targets[0],
+            verifiableTargets,
             cmd: classified.cmd,
             seq,
             estimatedLines: est,
@@ -206,6 +251,7 @@ export function deriveWorkState(
           callsById.set(call.id, {
             kind: classified.kind,
             target: classified.target,
+            verifiableTargets: [],
             cmd: classified.cmd,
             seq,
             estimatedLines: 0,
@@ -230,7 +276,8 @@ export function deriveWorkState(
       if (meta?.isEdit) {
         const reportedLines = parseWroteLines(text);
         if (reportedLines !== undefined && reportedLines > meta.estimatedLines) {
-          unverifiedLines += reportedLines - meta.estimatedLines;
+          const target = meta.verifiableTargets[0];
+          if (target !== undefined) addUnverifiedLines(target, reportedLines - meta.estimatedLines);
         }
         if (!isFailure) {
           actionCountsSinceEdit.clear();
@@ -260,11 +307,7 @@ export function deriveWorkState(
         if (exitCode !== undefined) {
           lastVerifyExit = exitCode;
           if (exitCode === 0) {
-            editedFiles.clear();
-            blindWrites.clear();
-            unverifiedLines = 0;
-            invalidToolArgErrors = 0;
-            lastErrorText = undefined;
+            clearVerifiedTargets(meta.cmd);
           }
         } else if (message.attributes?.isError === true) {
           lastVerifyExit = 1;
@@ -275,11 +318,7 @@ export function deriveWorkState(
             ) || /^\s*[1-9]\d*\s+(?:fail|failed|failures?)\b/im.test(text);
           lastVerifyExit = hasFailureText ? 1 : 0;
           if (!hasFailureText) {
-            editedFiles.clear();
-            blindWrites.clear();
-            unverifiedLines = 0;
-            invalidToolArgErrors = 0;
-            lastErrorText = undefined;
+            clearVerifiedTargets(meta.cmd);
           }
         }
       }

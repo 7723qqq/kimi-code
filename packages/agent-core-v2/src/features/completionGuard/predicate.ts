@@ -27,11 +27,7 @@ export function evaluateCompletion(
   const violations: Violation[] = [];
   const authoritativeGreen = isAuthoritativeGreenGoalCheck(goalCheck);
 
-  if (
-    !authoritativeGreen &&
-    state.lastEditSeq > state.lastVerifySeq &&
-    state.editedFiles.length > 0
-  ) {
+  if (!authoritativeGreen && state.editedFiles.length > 0) {
     violations.push({
       code: 'unverified_edits',
       message: `Modified code has not been verified since the latest edit (${state.editedFiles.join(', ')})`,
