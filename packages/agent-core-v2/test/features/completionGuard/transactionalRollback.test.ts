@@ -20,7 +20,7 @@ import {
   type CompletionGuardConfig,
   resolveEffectivePolicy,
 } from '#/features/completionGuard/completionGuardConfig';
-import { formatRollbackReceipt } from '#/features/completionGuard/rewriter';
+import { buildRewritePlan, formatRollbackReceipt } from '#/features/completionGuard/rewriter';
 import { deriveWorkState } from '#/features/completionGuard/tracker';
 import {
   CHEAT_HARD_CODES,
@@ -426,5 +426,51 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
     expect(internal.editWatermarkSeqByTurn.has(21)).toBe(false);
 
     service.dispose();
+  });
+
+  it('does not let green hostVerify mask a rollback receipt or orphan_unwired_module nudge', () => {
+    const policy = resolveEffectivePolicy(
+      { enabled: true, mode: 'msg_only', checks: { goalCheckCmd: 'bun test' } },
+      'openai',
+      'gpt-test',
+    );
+    const state = deriveWorkState([], policy.checks);
+    const plan = buildRewritePlan({
+      turnId: 1,
+      targetStep: 2,
+      state,
+      policy,
+      violations: [{ code: 'stub_or_skeleton_added', message: 'stub added' }],
+      goalCheck: { ok: true, redCount: 0, exitCode: 0, stdoutTail: '1 pass', stderrTail: '', timedOut: false, error: undefined },
+      hostVerify: { command: 'bun test', toolName: 'Bash', exitCode: 0, outputText: '1 pass', redCount: 0, timedOut: false },
+      rollbackReceipt: {
+        status: ITEM_ROLLBACK_STATUSES.ROLLED_BACK,
+        itemId: 'item-1',
+        violationCodes: ['stub_or_skeleton_added'],
+        restoredTracked: [],
+        removedUntracked: ['src/draft.ts'],
+        attempt: 1,
+        maxAttempts: 2,
+      },
+      progressSig: 'sig',
+      consecutiveNoProgress: 0,
+    });
+    expect(plan.userNudge).toContain('Rollback receipt 1/2');
+    expect(plan.userNudge).toContain('src/draft.ts');
+    expect(plan.userNudge).not.toContain('Host ran bun test');
+
+    const orphanPlan = buildRewritePlan({
+      turnId: 1,
+      targetStep: 2,
+      state,
+      policy,
+      violations: [{ code: 'orphan_unwired_module', message: 'src/draft.ts is not imported anywhere' }],
+      goalCheck: { ok: true, redCount: 0, exitCode: 0, stdoutTail: '1 pass', stderrTail: '', timedOut: false, error: undefined },
+      hostVerify: { command: 'bun test', toolName: 'Bash', exitCode: 0, outputText: '1 pass', redCount: 0, timedOut: false },
+      progressSig: 'sig',
+      consecutiveNoProgress: 0,
+    });
+    expect(orphanPlan.userNudge).toContain('not imported anywhere');
+    expect(orphanPlan.userNudge).not.toContain('Host ran bun test');
   });
 });

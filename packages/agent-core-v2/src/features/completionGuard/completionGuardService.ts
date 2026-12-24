@@ -1251,14 +1251,24 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       this.persistState(policy);
     }
 
-    const hostVerify = policy.injectHostVerifyResult
-      ? buildHostVerifyInjection(
-          goalCheck,
-          policy.checks.goalCheckCmd,
-          event.messages,
-          policy.checks,
-        )
-      : undefined;
+    const hasStructuralGate =
+      rollbackReceipt !== undefined ||
+      violations.some(
+        (v) =>
+          v.code === 'oracle_tampering' ||
+          v.code === 'stub_or_skeleton_added' ||
+          v.code === 'test_cheating_in_diff' ||
+          v.code === 'orphan_unwired_module',
+      );
+    const hostVerify =
+      policy.injectHostVerifyResult && !hasStructuralGate
+        ? buildHostVerifyInjection(
+            goalCheck,
+            policy.checks.goalCheckCmd,
+            event.messages,
+            policy.checks,
+          )
+        : undefined;
 
     const activeEliminated = this.memory
       .recentFactCards(4)

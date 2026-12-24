@@ -637,6 +637,15 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
 
   const hostVerify = input.hostVerify;
   const hostVerifyAlreadyRan = hostVerify !== undefined;
+  const hasStructuralGate =
+    input.rollbackReceipt !== undefined ||
+    violations.some(
+      (v) =>
+        v.code === 'oracle_tampering' ||
+        v.code === 'stub_or_skeleton_added' ||
+        v.code === 'test_cheating_in_diff' ||
+        v.code === 'orphan_unwired_module',
+    );
   return {
     turnId: input.turnId,
     targetStep: input.targetStep,
@@ -666,15 +675,8 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
         )
       : undefined,
     userNudge: includeUserNudge
-      ? hostVerifyAlreadyRan
-        ? hostVerify.timedOut
-          ? policy.rewriteLanguage === 'zh'
-            ? `[宿主执行 ${hostVerify.command} 超时] 不要盲目改代码；先确认命令为何挂起或缩小验证范围，再继续。`
-            : `[Host command ${hostVerify.command} timed out] Do not blindly edit code to fix a timeout; diagnose why it hung or run a narrower check.`
-          : policy.rewriteLanguage === 'zh'
-            ? `[宿主已执行 ${hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
-            : `[Host ran ${hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
-        : buildUserNudge(
+      ? hasStructuralGate
+        ? buildUserNudge(
             violations,
             policy.rewriteLanguage,
             state,
@@ -683,6 +685,23 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
             input.activeItemLabel,
             input.rollbackReceipt,
           )
+        : hostVerifyAlreadyRan
+          ? hostVerify.timedOut
+            ? policy.rewriteLanguage === 'zh'
+              ? `[宿主执行 ${hostVerify.command} 超时] 不要盲目改代码；先确认命令为何挂起或缩小验证范围，再继续。`
+              : `[Host command ${hostVerify.command} timed out] Do not blindly edit code to fix a timeout; diagnose why it hung or run a narrower check.`
+            : policy.rewriteLanguage === 'zh'
+              ? `[宿主已执行 ${hostVerify.command}] 请勿重复运行验证；直接修复/补齐上述输出中的失败项或剩余项。`
+              : `[Host ran ${hostVerify.command}] Do NOT re-run verification before editing; directly fix/port the failing or remaining item(s) shown above.`
+          : buildUserNudge(
+              violations,
+              policy.rewriteLanguage,
+              state,
+              verifyCmd,
+              goalCheck,
+              input.activeItemLabel,
+              input.rollbackReceipt,
+            )
       : undefined,
     useThinkingRewrite,
     usePrefillOnly,
