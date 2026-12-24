@@ -121,6 +121,11 @@ export class FeedbackService implements IFeedbackService {
     const effectiveModelAlias = modelAlias ?? input.model ?? undefined;
     const target = await this.resolveTarget(effectiveModelAlias, true);
     if (target.kind !== 'custom' && target.kind !== 'managed') return target;
+    const preview =
+      input.info === undefined ? await this.previewSession(input.sessionId) : undefined;
+    const info =
+      input.info ??
+      (preview?.requestId === undefined ? undefined : { request_id: preview.requestId });
     const body: SubmitFeedbackBody = {
       session_id: input.sessionId,
       content: input.content,
@@ -128,7 +133,7 @@ export class FeedbackService implements IFeedbackService {
       os: input.os,
       model: input.model,
       contact: input.contact,
-      info: input.info,
+      info,
     };
     const result =
       target.kind === 'custom'

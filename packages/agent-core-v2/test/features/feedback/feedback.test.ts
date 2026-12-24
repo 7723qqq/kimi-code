@@ -98,6 +98,38 @@ describe('FeedbackService', () => {
     expect(request?.headers['x-custom-gateway']).toBe('internal');
   });
 
+  it('attaches the latest session request_id on submit when caller info is omitted', async () => {
+    const svc = service({
+      providers: {
+        acme: {
+          type: 'kimi',
+          baseUrl: 'https://registry.example.test/v1',
+          apiKey: 'YOUR_API_KEY',
+          feedbackUrl: at('/registry/v1/feedback'),
+        },
+      },
+      models: {
+        'acme/k3': { provider: 'acme', model: 'k3', maxContextSize: 131072 },
+      },
+      sessionExport: {
+        preview: async () => ({
+          sessionId: 's1',
+          sessionDir: '/tmp/s1',
+          files: ['state.json'],
+          requestId: 'req_latest_4876',
+        }),
+      },
+    });
+
+    await expect(svc.submit(SUBMIT, 'acme/k3')).resolves.toEqual({ kind: 'ok', feedbackId: 1 });
+    await expect(
+      svc.submit({ ...SUBMIT, info: { source: 'caller' } }, 'acme/k3'),
+    ).resolves.toEqual({ kind: 'ok', feedbackId: 2 });
+    const [autoRequest, explicitRequest] = services.requests('feedback');
+    expect(autoRequest?.json).toMatchObject({ info: { request_id: 'req_latest_4876' } });
+    expect(explicitRequest?.json).toMatchObject({ info: { source: 'caller' } });
+  });
+
   it('honors defaultModel, defaultProvider, and providerId precedence over provider', async () => {
     const svc = service({
       defaultModel: 'default-alias',

@@ -10,6 +10,7 @@ import { IProjectService } from '#/app/project/project';
 import { ErrorCodes, Error2 } from '#/errors';
 import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IWireService } from '#/wire/wire';
 import {
@@ -118,6 +119,7 @@ export class SessionExportService implements ISessionExportService {
       files: files.map((file) =>
         relative(liveSummary.sessionDir, file).split(/[\\/]/).join('/'),
       ),
+      requestId: liveSummary.lastRequestId,
     };
   }
 
@@ -165,6 +167,17 @@ export class SessionExportService implements ISessionExportService {
       );
     }
 
+    try {
+      const lastRequestId = handle.accessor
+        .get(ISessionRequestAttributionService)
+        .of('main').lastRequestId;
+      if (lastRequestId !== undefined) {
+        exportSummary = { ...exportSummary, lastRequestId };
+      }
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+    }
+
     return exportSummary;
   }
 
@@ -194,6 +207,7 @@ export class SessionExportService implements ISessionExportService {
 
 export interface ExportSessionDirectorySummary extends ExportSessionManifestSummary {
   readonly sessionDir: string;
+  readonly lastRequestId?: string;
 }
 
 export async function exportSessionDirectory(input: {

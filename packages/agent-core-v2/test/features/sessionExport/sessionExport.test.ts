@@ -32,6 +32,7 @@ import {
   type TestInstantiationService,
 } from '#/_base/di/test';
 import { ILogService, type ILogService as LogService } from '#/_base/log/log';
+import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import { openZipSource, type ZipSource } from '#/features/sessionExport/file-source';
@@ -1105,6 +1106,48 @@ describe('sessionExport', () => {
     });
   });
 
+  it('returns the live session lastRequestId from preview when request attribution is present', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
+    const sessionDir = join(tmp, 'sessions', 'ws_live', 'ses_preview_req');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(join(sessionDir, 'state.json'), '{}\n', 'utf-8');
+    const liveHandle = liveSessionHandle({
+      meta: {
+        id: 'ses_preview_req',
+        title: 'Preview request',
+        createdAt: 1,
+        updatedAt: 2,
+        archived: false,
+      },
+      sessionLog: stubLog(),
+      agentWire: { flush: async () => {} },
+      requestAttribution: {
+        _serviceBrand: undefined,
+        of: () => ({ lastRequestId: 'req_from_live_4876' }),
+        noteUserInput: () => {},
+        noteActiveRequest: () => {},
+        noteSubagentDispatch: () => ({}),
+        clear: () => {},
+      } as never,
+    });
+    ix = createTestServices(tmp, {
+      summary: {
+        id: 'ses_preview_req',
+        projectId: 'ws_live',
+        title: 'Preview request',
+        createdAt: 1,
+        updatedAt: 2,
+        archived: false,
+      },
+      lifecycleHandle: liveHandle,
+    });
+
+    await expect(ix.get(ISessionExportService).preview!('ses_preview_req')).resolves.toMatchObject({
+      sessionId: 'ses_preview_req',
+      requestId: 'req_from_live_4876',
+    });
+  });
+
   it('flushes live session and agent state before packaging', async () => {
     const tmp = await mkdtemp(join(tmpdir(), 'session-export-test-'));
     const sessionDir = join(tmp, 'sessions', 'ws_live', 'ses_live');
@@ -1378,17 +1421,22 @@ function liveSessionHandle(options: {
   readonly meta: SessionMeta;
   readonly sessionLog: LogService;
   readonly agentWire: Pick<ReturnType<typeof stubAgentWire>, 'flush'>;
+  readonly requestAttribution?: unknown;
 }): ISessionScopeHandle {
   const agentHandle = testAgentHandle(options.agentWire);
   const lifecycle = stubAgentLifecycle([agentHandle]);
+  const entries: Array<readonly [ServiceIdentifier<unknown>, unknown]> = [
+    [ISessionMetadata, stubSessionMetadata(options.meta)],
+    [ILogService, options.sessionLog],
+    [IAgentLifecycleService, lifecycle],
+  ];
+  if (options.requestAttribution !== undefined) {
+    entries.push([ISessionRequestAttributionService, options.requestAttribution]);
+  }
   return {
     id: options.meta.id,
     kind: LifecycleScope.Session,
-    accessor: accessorFrom([
-      [ISessionMetadata, stubSessionMetadata(options.meta)],
-      [ILogService, options.sessionLog],
-      [IAgentLifecycleService, lifecycle],
-    ]),
+    accessor: accessorFrom(entries),
     dispose: () => {},
   };
 }
