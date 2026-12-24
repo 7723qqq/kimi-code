@@ -118,4 +118,30 @@ describe('deepseek-v4.1-flash payloads captured from the live endpoint', () => {
     });
     expect(warnings).toEqual([]);
   });
+
+  it('splits prompt_tokens_details.cache_write_tokens into inputCacheCreation', () => {
+    const first = parseOpenAIUsage({
+      prompt_tokens: 2609,
+      completion_tokens: 10,
+      prompt_tokens_details: { cache_write_tokens: 2560 },
+    });
+    expect(first).toMatchObject({
+      inputCacheRead: 0,
+      inputCacheCreation: 2560,
+      inputOther: 49,
+      output: 10,
+    });
+
+    const mixed = parseOpenAIUsage({
+      prompt_tokens: 2609,
+      completion_tokens: 10,
+      prompt_tokens_details: { cached_tokens: 1000, cache_write_tokens: 1500 },
+    });
+    expect(mixed).toMatchObject({
+      inputCacheRead: 1000,
+      inputCacheCreation: 1500,
+      inputOther: 109,
+      output: 10,
+    });
+  });
 });

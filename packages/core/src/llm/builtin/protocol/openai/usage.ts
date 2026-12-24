@@ -55,11 +55,12 @@ export function parseOpenAIUsage(
     );
   }
   const miss = split.kind === 'split' ? split.miss : undefined;
+  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
   return {
-    inputOther: miss ?? Math.max(promptTokens - split.cached, 0),
+    inputOther: miss ?? Math.max(promptTokens - split.cached - cacheWrite, 0),
     output: usage.completion_tokens ?? 0,
     inputCacheRead: split.cached,
-    inputCacheCreation: 0,
+    inputCacheCreation: cacheWrite,
     raw: usage as Record<string, unknown>,
   };
 }
