@@ -12,6 +12,8 @@ import {
 export {
   ACTIVATION_TIERS,
   ActivationTierSchema,
+  CHEAT_ROLLBACK_POLICIES,
+  CheatRollbackPolicySchema,
   CompletionGuardChecksSchema,
   CompletionGuardConfigSchema,
   CompletionGuardModeSchema,
@@ -19,6 +21,7 @@ export {
   DEFAULT_GOAL_CHECK_TIMEOUT_MS,
   DEFAULT_GOAL_RED_REGEX,
   DEFAULT_MAX_ATTEMPTS_PER_ITEM,
+  DEFAULT_MAX_ROLLBACKS_PER_ITEM,
   DEFAULT_MAX_STOPS_WITHOUT_PROGRESS,
   DEFAULT_PROACTIVE_EDIT_THRESHOLD,
   DEFAULT_PROACTIVE_LINE_THRESHOLD,
@@ -35,6 +38,7 @@ export {
 } from './completionGuardConfig';
 export type {
   ActivationTier,
+  CheatRollbackPolicy,
   CompletionGuardChecks,
   CompletionGuardConfig,
   CompletionGuardMode,

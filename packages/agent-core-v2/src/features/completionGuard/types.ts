@@ -1,7 +1,28 @@
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
+import type { ItemRollbackStatus } from '#/agent/checkpoint/checkpointService';
+
 import type { CompletionGuardMode, RewriteLanguage } from './completionGuardConfig';
 import type { InvariantCode } from './invariants';
+
+export const HARD_ROLLBACK_VIOLATION_CODES = [
+  'oracle_tampering',
+  'stub_or_skeleton_added',
+  'test_cheating_in_diff',
+] as const;
+
+export type HardRollbackViolationCode = (typeof HARD_ROLLBACK_VIOLATION_CODES)[number];
+
+export interface RollbackReceipt {
+  readonly status: ItemRollbackStatus;
+  readonly itemId: string;
+  readonly violationCodes: readonly ViolationCode[];
+  readonly restoredTracked: readonly string[];
+  readonly removedUntracked: readonly string[];
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly patchBackupPath?: string;
+}
 
 export type ViolationCode =
   | 'unverified_edits'
@@ -110,6 +131,7 @@ export interface RewritePlan {
   readonly ledgerInlineTag: string | undefined;
   readonly quarantinedItemId: string | undefined;
   readonly activeItemLabel: string | undefined;
+  readonly rollbackReceipt?: RollbackReceipt | undefined;
   readonly progressSig: string;
   readonly consecutiveNoProgress: number;
   readonly remainingBefore: number | undefined;
@@ -131,6 +153,7 @@ export type GuardAuditEventKind =
   | 'proactive_ledger_injected'
   | 'compaction_rehydrated'
   | 'item_quarantined'
+  | 'item_rolled_back'
   | 'invariant_warning'
   | 'auto_downgrade_msg_only'
   | 'auto_downgrade_from_prefill'
@@ -168,4 +191,8 @@ export interface GuardAuditEvent {
   readonly cacheReadAfter?: number;
   readonly verifySource?: VerifySource;
   readonly reason?: string;
+  readonly rollbackStatus?: ItemRollbackStatus;
+  readonly rollbackCount?: number;
+  readonly patchBackupPath?: string;
+  readonly restoredFilesCount?: number;
 }

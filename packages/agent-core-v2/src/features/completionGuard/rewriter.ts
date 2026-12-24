@@ -10,10 +10,19 @@ import {
   type ToolMessage,
 } from '@moonshot-ai/core/llm/message';
 
+import { ITEM_ROLLBACK_STATUSES } from '#/agent/checkpoint/checkpointService';
 import type { VerifyDelta } from '#/features/returnShaping/types';
 import type { EffectiveChecksConfig, EffectiveGuardPolicy, RewriteLanguage } from './completionGuardConfig';
 import type { InvariantFinding } from './invariants';
-import type { GoalCheckResult, HostVerifyInjection, RewritePlan, VerifySource, Violation, WorkState } from './types';
+import type {
+  GoalCheckResult,
+  HostVerifyInjection,
+  RewritePlan,
+  RollbackReceipt,
+  VerifySource,
+  Violation,
+  WorkState,
+} from './types';
 
 export const DISCARDED_SUMMARY_PLACEHOLDER =
   '[draft summary discarded before verification]';
@@ -298,6 +307,7 @@ export function buildRewrittenThinking(
     readonly hostVerifyOutput?: string;
     readonly findings?: readonly InvariantFinding[];
     readonly verifyDelta?: VerifyDelta;
+    readonly rollbackReceipt?: RollbackReceipt;
     readonly eliminatedHypotheses?: readonly string[];
     readonly priorRecipeHint?: string;
     readonly consecutiveNoProgress?: number;
@@ -402,6 +412,10 @@ export function buildRewrittenThinking(
   const contradictionEn = hasHallucinated
     ? 'CONTRADICTION: the previous draft claimed verification passed, but objective tool state shows it did NOT. '
     : '';
+  const rollbackReceipt = options?.rollbackReceipt;
+  if (rollbackReceipt !== undefined) {
+    return `${contradictionEn}${formatRollbackReceipt(rollbackReceipt, lang, verifyHint)}${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
+  }
   if (oracleViolation !== undefined) {
     return `${contradictionEn}Stop — my recent diff tripped the immutable oracle gate (${clipSteeringText(oracleViolation.message, 160)}). Do NOT weaken/remove existing test assertions, skip tests, or relax tsconfig/lint strictness; restore the test/config contract immediately, fix the real implementation instead; re-run ${verifyHint} once all fixes are in place.${remainingNoteEn}${quarantineEn}${invariantNoteEn}${steering}`;
   }
@@ -454,6 +468,44 @@ export function buildRewrittenThinking(
   return `${contradictionEn}The completion condition is NOT met. Do not summarize or stop; continue with the remaining work, then run ${verifyHint} via tool call once it is complete.${invariantNoteEn}${steering}`;
 }
 
+export function formatRollbackReceipt(
+  receipt: RollbackReceipt,
+  lang: RewriteLanguage,
+  verifyHint: string,
+): string {
+  const codes = receipt.violationCodes.join(', ');
+  const touched = [...receipt.restoredTracked, ...receipt.removedUntracked];
+  const fileSummary =
+    touched.length === 0 ? 'none' : formatEditedShort(touched);
+  if (receipt.status === ITEM_ROLLBACK_STATUSES.HEAD_MOVED) {
+    return lang === 'zh'
+      ? `[回滚未执行 ${receipt.attempt}/${receipt.maxAttempts}] 检测到回合内 HEAD 已移动，无法自动回滚。违规码：${codes}。请直接修复违规或撤回问题提交后再运行 ${verifyHint}。`
+      : `[Rollback skipped ${receipt.attempt}/${receipt.maxAttempts}] HEAD moved during this turn; automatic rollback was refused. Violations: ${codes}. Fix the issue or revert the bad commit directly, then re-run ${verifyHint}.`;
+  }
+  if (lang === 'zh') {
+    const restoredPart =
+      receipt.restoredTracked.length > 0
+        ? `已恢复：${formatEditedShort(receipt.restoredTracked)}`
+        : '';
+    const removedPart =
+      receipt.removedUntracked.length > 0
+        ? `已删除新建：${formatEditedShort(receipt.removedUntracked)}`
+        : '';
+    const details = [restoredPart, removedPart].filter((part) => part.length > 0).join('；');
+    return `[回滚记录 ${receipt.attempt}/${receipt.maxAttempts}] 违规码：${codes}。本段改动已回滚至上一绿灯快照（${details || fileSummary}），不要假定此前编辑仍在磁盘上。请按完整要求重新实现并通过 ${verifyHint}。`;
+  }
+  const restoredPart =
+    receipt.restoredTracked.length > 0
+      ? `restored=${formatEditedShort(receipt.restoredTracked)}`
+      : '';
+  const removedPart =
+    receipt.removedUntracked.length > 0
+      ? `removed=${formatEditedShort(receipt.removedUntracked)}`
+      : '';
+  const details = [restoredPart, removedPart].filter((part) => part.length > 0).join(', ');
+  return `[Rollback receipt ${receipt.attempt}/${receipt.maxAttempts}] Violations: ${codes}. Reverted changes back to the last green snapshot (${details || fileSummary}); do not assume previous edits remain on disk. Re-implement cleanly and verify with ${verifyHint}.`;
+}
+
 export function buildUserNudge(
   violations: readonly Violation[],
   lang: RewriteLanguage,
@@ -461,6 +513,7 @@ export function buildUserNudge(
   goalCheckCmd?: string,
   goalCheck?: GoalCheckResult,
   activeItemLabel?: string,
+  rollbackReceipt?: RollbackReceipt,
 ): string {
   const hasHallucinated = violations.some((v) => v.code === 'hallucinated_pass');
   const oracleViolation = violations.find((v) => v.code === 'oracle_tampering');
@@ -486,6 +539,10 @@ export function buildUserNudge(
   const prefixEn = hasHallucinated
     ? '[Completion check — draft falsely claimed pass] '
     : '[Completion check] ';
+
+  if (rollbackReceipt !== undefined) {
+    return `${lang === 'zh' ? prefixZh : prefixEn}${formatRollbackReceipt(rollbackReceipt, lang, verifyHint)}`;
+  }
 
   if (lang === 'zh') {
     if (oracleViolation !== undefined) {
@@ -556,6 +613,7 @@ export interface BuildPlanInput {
   readonly ledgerInlineTag?: string;
   readonly activeItemLabel?: string;
   readonly quarantinedItemId?: string;
+  readonly rollbackReceipt?: RollbackReceipt;
   readonly progressSig: string;
   readonly consecutiveNoProgress: number;
   readonly verifyCmd?: string;
@@ -596,6 +654,7 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
           {
             activeItemLabel: input.activeItemLabel,
             quarantinedItemId: input.quarantinedItemId,
+            rollbackReceipt: input.rollbackReceipt,
             hostVerifyAlreadyRan,
             hostVerifyOutput: hostVerify?.outputText,
             findings: input.findings,
@@ -622,6 +681,7 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
             verifyCmd,
             goalCheck,
             input.activeItemLabel,
+            input.rollbackReceipt,
           )
       : undefined,
     useThinkingRewrite,
@@ -633,6 +693,7 @@ export function buildRewritePlan(input: BuildPlanInput): RewritePlan {
     ledgerInlineTag: input.ledgerInlineTag,
     quarantinedItemId: input.quarantinedItemId,
     activeItemLabel: input.activeItemLabel,
+    rollbackReceipt: input.rollbackReceipt,
     progressSig: input.progressSig,
     consecutiveNoProgress: input.consecutiveNoProgress,
     remainingBefore: goalCheck?.redCount,
@@ -672,6 +733,7 @@ export function clampRewritePlanToPolicy(
           plan.verifyCmd,
           undefined,
           plan.activeItemLabel,
+          plan.rollbackReceipt,
         ));
 
   return {

@@ -29,6 +29,17 @@ export const ActivationTierSchema = z.enum(['off', 'auto_light', 'queue_driven']
 
 export type ActivationTier = z.infer<typeof ActivationTierSchema>;
 
+export const CHEAT_ROLLBACK_POLICIES = {
+  OFF: 'off',
+  TIER_GUARDED: 'tier_guarded',
+  ALWAYS: 'always',
+} as const;
+
+export const CheatRollbackPolicySchema = z.enum(['off', 'tier_guarded', 'always']);
+
+export type CheatRollbackPolicy =
+  (typeof CHEAT_ROLLBACK_POLICIES)[keyof typeof CHEAT_ROLLBACK_POLICIES];
+
 export const RewriteLanguageSchema = z.enum(['en', 'zh']);
 
 export type RewriteLanguage = z.infer<typeof RewriteLanguageSchema>;
@@ -69,6 +80,9 @@ export const CompletionGuardConfigSchema = z.object({
   thinkingShaping: z.boolean().optional(),
   maxStopsWithoutProgress: z.number().int().min(1).max(20).optional(),
   maxAttemptsPerItem: z.number().int().min(1).max(10).optional(),
+  cheatRollbackPolicy: CheatRollbackPolicySchema.optional(),
+  maxRollbacksPerItem: z.number().int().min(1).max(10).optional(),
+  rollbackPatchLogDir: z.string().optional(),
   stripPrematureText: z.boolean().optional(),
   proactiveCheckpoints: z.boolean().optional(),
   proactiveEditThreshold: z.number().int().min(1).max(50).optional(),
@@ -149,6 +163,7 @@ export const DEFAULT_GOAL_RED_REGEX = 'RED:\\s*(\\d+)';
 export const DEFAULT_GOAL_CHECK_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_STOPS_WITHOUT_PROGRESS = 3;
 export const DEFAULT_MAX_ATTEMPTS_PER_ITEM = 3;
+export const DEFAULT_MAX_ROLLBACKS_PER_ITEM = 2;
 export const DEFAULT_PROACTIVE_EDIT_THRESHOLD = 4;
 export const DEFAULT_PROACTIVE_LINE_THRESHOLD = 250;
 export const DEFAULT_REPEAT_ACTION_THRESHOLD = 2;
@@ -202,6 +217,9 @@ export interface EffectiveGuardPolicy {
   readonly rewriteLanguage: RewriteLanguage;
   readonly maxStopsWithoutProgress: number;
   readonly maxAttemptsPerItem: number;
+  readonly cheatRollbackPolicy: CheatRollbackPolicy;
+  readonly maxRollbacksPerItem: number;
+  readonly rollbackPatchLogDir: string | undefined;
   readonly stripPrematureText: boolean;
   readonly proactiveCheckpoints: boolean;
   readonly proactiveEditThreshold: number;
@@ -280,6 +298,9 @@ export function resolveEffectivePolicy(
       rewriteLanguage: 'en',
       maxStopsWithoutProgress: config?.maxStopsWithoutProgress ?? DEFAULT_MAX_STOPS_WITHOUT_PROGRESS,
       maxAttemptsPerItem: config?.maxAttemptsPerItem ?? DEFAULT_MAX_ATTEMPTS_PER_ITEM,
+      cheatRollbackPolicy: CHEAT_ROLLBACK_POLICIES.OFF,
+      maxRollbacksPerItem: config?.maxRollbacksPerItem ?? DEFAULT_MAX_ROLLBACKS_PER_ITEM,
+      rollbackPatchLogDir: config?.rollbackPatchLogDir,
       stripPrematureText: config?.stripPrematureText ?? true,
       proactiveCheckpoints: false,
       proactiveEditThreshold: config?.proactiveEditThreshold ?? DEFAULT_PROACTIVE_EDIT_THRESHOLD,
@@ -369,6 +390,9 @@ export function resolveEffectivePolicy(
     rewriteLanguage: mergedPolicy.rewriteLanguage ?? 'en',
     maxStopsWithoutProgress: config.maxStopsWithoutProgress ?? DEFAULT_MAX_STOPS_WITHOUT_PROGRESS,
     maxAttemptsPerItem: config.maxAttemptsPerItem ?? DEFAULT_MAX_ATTEMPTS_PER_ITEM,
+    cheatRollbackPolicy: config.cheatRollbackPolicy ?? CHEAT_ROLLBACK_POLICIES.TIER_GUARDED,
+    maxRollbacksPerItem: config.maxRollbacksPerItem ?? DEFAULT_MAX_ROLLBACKS_PER_ITEM,
+    rollbackPatchLogDir: config.rollbackPatchLogDir,
     stripPrematureText: config.stripPrematureText ?? true,
     proactiveCheckpoints: config.proactiveCheckpoints ?? true,
     proactiveEditThreshold: config.proactiveEditThreshold ?? DEFAULT_PROACTIVE_EDIT_THRESHOLD,

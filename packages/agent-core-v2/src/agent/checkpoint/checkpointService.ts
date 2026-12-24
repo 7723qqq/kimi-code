@@ -1,7 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'pathe';
 
 import { createDecorator } from '#/_base/di/instantiation';
@@ -54,6 +54,7 @@ export const ITEM_ROLLBACK_STATUSES = {
   REFUSED_MODE: 'refused_mode',
   SNAPSHOT_NOT_FOUND: 'snapshot_not_found',
   GIT_UNAVAILABLE: 'git_unavailable',
+  HEAD_MOVED: 'head_moved',
 } as const;
 
 export type ItemRollbackStatus =
@@ -63,7 +64,11 @@ export interface ItemSnapshot {
   readonly itemId: string;
   readonly cwd: string;
   readonly createdAt: string;
+  readonly headSha: string;
   readonly baseRef: string;
+  readonly worktreeRef: string;
+  readonly indexRef: string;
+  readonly pinnedRef?: string;
   readonly usedStashCreate: boolean;
   readonly initialUntracked: readonly string[];
   readonly initialTrackedDirty: readonly string[];
@@ -72,6 +77,8 @@ export interface ItemSnapshot {
 export interface ItemRollbackOptions {
   readonly mode: ItemRollbackMode;
   readonly patchLogDir?: string;
+  readonly retainSnapshot?: boolean;
+  readonly allowAutoLightOverride?: boolean;
 }
 
 export interface ItemRollbackResult {
@@ -85,6 +92,7 @@ export interface ItemRollbackResult {
 export interface IAgentCheckpointService {
   readonly _serviceBrand: undefined;
   createItemSnapshot(itemId: string, cwd: string): Promise<ItemSnapshot | undefined>;
+  getItemSnapshot(itemId: string): ItemSnapshot | undefined;
   rollbackItemSnapshot(itemId: string, options: ItemRollbackOptions): Promise<ItemRollbackResult>;
 }
 
@@ -296,11 +304,19 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
   }
 
   async createItemSnapshot(itemId: string, cwd: string): Promise<ItemSnapshot | undefined> {
+    const previous = this.itemSnapshots.get(itemId);
     const snapshot = await createItemSnapshot(itemId, cwd);
     if (snapshot !== undefined) {
+      if (previous?.pinnedRef !== undefined) {
+        await releasePinnedRef(previous.cwd, previous.pinnedRef);
+      }
       this.itemSnapshots.set(itemId, snapshot);
     }
     return snapshot;
+  }
+
+  getItemSnapshot(itemId: string): ItemSnapshot | undefined {
+    return this.itemSnapshots.get(itemId);
   }
 
   async rollbackItemSnapshot(
@@ -317,15 +333,27 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
       };
     }
     const result = await rollbackItemSnapshot(snapshot, options);
-    if (result.status === ITEM_ROLLBACK_STATUSES.ROLLED_BACK) {
+    if (
+      result.status === ITEM_ROLLBACK_STATUSES.ROLLED_BACK &&
+      options.retainSnapshot !== true
+    ) {
       this.itemSnapshots.delete(itemId);
+      if (snapshot.pinnedRef !== undefined) {
+        await releasePinnedRef(snapshot.cwd, snapshot.pinnedRef);
+      }
     }
     return result;
   }
 
   private async clearScope(): Promise<void> {
+    const pinnedSnapshots = [...this.itemSnapshots.values()];
     this.checkpoints.clear();
     this.itemSnapshots.clear();
+    for (const snapshot of pinnedSnapshots) {
+      if (snapshot.pinnedRef !== undefined) {
+        await releasePinnedRef(snapshot.cwd, snapshot.pinnedRef);
+      }
+    }
     const keys = await this.storage.list(this.storageScope).catch(() => [] as string[]);
     for (const key of keys) {
       await this.storage.delete(this.storageScope, key).catch(() => {});
@@ -379,6 +407,59 @@ function splitNonEmptyLines(raw: string): string[] {
     .filter((line) => line.length > 0);
 }
 
+const MAX_BACKUP_UNTRACKED_BYTES = 32 * 1024;
+const PINNED_REF_PREFIX = 'refs/kimi-checkpoints/';
+
+function normalizeTrackedPath(relPath: string): string {
+  const slashes = relPath.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  return process.platform === 'win32' ? slashes.toLowerCase() : slashes;
+}
+
+function sanitizeRefSegment(value: string): string {
+  return value.replaceAll(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64) || 'item';
+}
+
+async function releasePinnedRef(cwd: string, refName: string): Promise<void> {
+  await runGitCommand(cwd, ['update-ref', '-d', refName]);
+}
+
+async function pathExistsInTree(cwd: string, treeRef: string, relPath: string): Promise<boolean> {
+  const checkRes = await runGitCommand(cwd, ['cat-file', '-e', `${treeRef}:${relPath}`]);
+  return checkRes.exitCode === 0;
+}
+
+async function buildUntrackedSyntheticDiff(
+  cwd: string,
+  relPaths: readonly string[],
+): Promise<string> {
+  const sections: string[] = [];
+  for (const relPath of relPaths) {
+    let raw: Buffer;
+    try {
+      raw = await readFile(join(cwd, relPath));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'EACCES' || code === 'EISDIR') continue;
+      throw error;
+    }
+    if (raw.byteLength === 0 || raw.byteLength > MAX_BACKUP_UNTRACKED_BYTES) continue;
+    if (raw.includes(0)) continue;
+    const text = raw.toString('utf8');
+    const trimmed = text.endsWith('\r\n')
+      ? text.slice(0, -2)
+      : text.endsWith('\n')
+        ? text.slice(0, -1)
+        : text;
+    if (trimmed.length === 0) continue;
+    const lines = trimmed.split(/\r?\n/);
+    const body = lines.map((line) => `+${line}`).join('\n');
+    sections.push(
+      `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`,
+    );
+  }
+  return sections.join('');
+}
+
 export async function createItemSnapshot(
   itemId: string,
   cwd: string,
@@ -392,7 +473,20 @@ export async function createItemSnapshot(
   const stashRes = await runGitCommand(cwd, ['stash', 'create']);
   const stashSha = stashRes.exitCode === 0 ? stashRes.stdout.trim() : '';
   const usedStashCreate = stashSha.length > 0;
-  const baseRef = usedStashCreate ? stashSha : headSha;
+  const worktreeRef = usedStashCreate ? stashSha : headSha;
+  let indexRef = headSha;
+  let pinnedRef: string | undefined;
+  if (usedStashCreate) {
+    const parentRes = await runGitCommand(cwd, ['rev-parse', '--verify', `${stashSha}^2`]);
+    if (parentRes.exitCode === 0 && parentRes.stdout.trim().length > 0) {
+      indexRef = parentRes.stdout.trim();
+    }
+    const candidateRef = `${PINNED_REF_PREFIX}${sanitizeRefSegment(itemId)}-${randomUUID().slice(0, 8)}`;
+    const pinRes = await runGitCommand(cwd, ['update-ref', candidateRef, stashSha]);
+    if (pinRes.exitCode === 0) {
+      pinnedRef = candidateRef;
+    }
+  }
 
   const untrackedRes = await runGitCommand(cwd, ['ls-files', '--others', '--exclude-standard']);
   const initialUntracked =
@@ -405,7 +499,11 @@ export async function createItemSnapshot(
     itemId,
     cwd,
     createdAt: new Date().toISOString(),
-    baseRef,
+    headSha,
+    baseRef: worktreeRef,
+    worktreeRef,
+    indexRef,
+    ...(pinnedRef === undefined ? {} : { pinnedRef }),
     usedStashCreate,
     initialUntracked,
     initialTrackedDirty,
@@ -416,7 +514,7 @@ export async function rollbackItemSnapshot(
   snapshot: ItemSnapshot,
   options: ItemRollbackOptions,
 ): Promise<ItemRollbackResult> {
-  if (options.mode === ITEM_ROLLBACK_MODES.AUTO_LIGHT) {
+  if (options.mode === ITEM_ROLLBACK_MODES.AUTO_LIGHT && options.allowAutoLightOverride !== true) {
     return {
       status: ITEM_ROLLBACK_STATUSES.REFUSED_MODE,
       restoredTracked: [],
@@ -425,57 +523,182 @@ export async function rollbackItemSnapshot(
     };
   }
 
-  const verifyRes = await runGitCommand(snapshot.cwd, ['rev-parse', '--verify', snapshot.baseRef]);
-  if (verifyRes.exitCode !== 0) {
+  const currentHeadRes = await runGitCommand(snapshot.cwd, ['rev-parse', '--verify', 'HEAD']);
+  if (currentHeadRes.exitCode !== 0) {
     return {
       status: ITEM_ROLLBACK_STATUSES.GIT_UNAVAILABLE,
       restoredTracked: [],
       removedUntracked: [],
-      reason: `Snapshot ref ${snapshot.baseRef} is no longer valid`,
+      reason: 'Unable to verify current HEAD',
+    };
+  }
+  const currentHeadSha = currentHeadRes.stdout.trim();
+  if (currentHeadSha !== snapshot.headSha) {
+    return {
+      status: ITEM_ROLLBACK_STATUSES.HEAD_MOVED,
+      restoredTracked: [],
+      removedUntracked: [],
+      reason: `HEAD moved from ${snapshot.headSha} to ${currentHeadSha}`,
     };
   }
 
-  const diffRes = await runGitCommand(snapshot.cwd, ['diff', '--no-color', snapshot.baseRef]);
-  let patchBackupPath: string | undefined;
-  if (
-    options.patchLogDir !== undefined &&
-    diffRes.exitCode === 0 &&
-    diffRes.stdout.trim().length > 0
-  ) {
-    await mkdir(options.patchLogDir, { recursive: true });
-    const safeId = snapshot.itemId.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 64);
-    const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
-    patchBackupPath = join(options.patchLogDir, `${safeId}-${stamp}.patch`);
-    await writeFile(patchBackupPath, diffRes.stdout, 'utf8');
+  const verifyWorktreeRef = await runGitCommand(snapshot.cwd, [
+    'rev-parse',
+    '--verify',
+    snapshot.worktreeRef,
+  ]);
+  const verifyIndexRef = await runGitCommand(snapshot.cwd, [
+    'rev-parse',
+    '--verify',
+    snapshot.indexRef,
+  ]);
+  if (verifyWorktreeRef.exitCode !== 0 || verifyIndexRef.exitCode !== 0) {
+    return {
+      status: ITEM_ROLLBACK_STATUSES.GIT_UNAVAILABLE,
+      restoredTracked: [],
+      removedUntracked: [],
+      reason: `Snapshot ref ${snapshot.worktreeRef} is no longer valid`,
+    };
   }
 
-  const changedTrackedRes = await runGitCommand(snapshot.cwd, [
+  const initialUntrackedSet = new Set(snapshot.initialUntracked.map(normalizeTrackedPath));
+  const patchDirPrefix =
+    options.patchLogDir === undefined
+      ? undefined
+      : normalizeTrackedPath(options.patchLogDir);
+
+  const isInsidePatchDir = (relPath: string): boolean => {
+    if (patchDirPrefix === undefined) return false;
+    const normalizedAbs = normalizeTrackedPath(join(snapshot.cwd, relPath));
+    return normalizedAbs === patchDirPrefix || normalizedAbs.startsWith(`${patchDirPrefix}/`);
+  };
+
+  const preUntrackedRes = await runGitCommand(snapshot.cwd, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+  ]);
+  const preUntracked =
+    preUntrackedRes.exitCode === 0 ? splitNonEmptyLines(preUntrackedRes.stdout) : [];
+  const newPreUntracked = preUntracked.filter(
+    (relPath) =>
+      !initialUntrackedSet.has(normalizeTrackedPath(relPath)) && !isInsidePatchDir(relPath),
+  );
+
+  const indexChangedRes = await runGitCommand(snapshot.cwd, [
+    'diff',
+    '--cached',
+    '--name-only',
+    snapshot.indexRef,
+  ]);
+  const indexChanged =
+    indexChangedRes.exitCode === 0 ? splitNonEmptyLines(indexChangedRes.stdout) : [];
+
+  const worktreeChangedRes = await runGitCommand(snapshot.cwd, [
     'diff',
     '--name-only',
-    snapshot.baseRef,
+    snapshot.worktreeRef,
   ]);
-  const changedTracked =
-    changedTrackedRes.exitCode === 0 ? splitNonEmptyLines(changedTrackedRes.stdout) : [];
-  const restoredTracked: string[] = [];
-  if (changedTracked.length > 0) {
+  const worktreeChanged =
+    worktreeChangedRes.exitCode === 0 ? splitNonEmptyLines(worktreeChangedRes.stdout) : [];
+
+  const addedToIndex: string[] = [];
+  const modifiedInIndex: string[] = [];
+  for (const relPath of indexChanged) {
+    if (await pathExistsInTree(snapshot.cwd, snapshot.indexRef, relPath)) {
+      modifiedInIndex.push(relPath);
+    } else {
+      addedToIndex.push(relPath);
+    }
+  }
+
+  const addedToWorktreeOnly: string[] = [];
+  const modifiedInWorktree: string[] = [];
+  for (const relPath of worktreeChanged) {
+    if (await pathExistsInTree(snapshot.cwd, snapshot.worktreeRef, relPath)) {
+      modifiedInWorktree.push(relPath);
+    } else {
+      addedToWorktreeOnly.push(relPath);
+    }
+  }
+
+  let patchBackupPath: string | undefined;
+  if (options.patchLogDir !== undefined) {
+    const worktreeDiffRes = await runGitCommand(snapshot.cwd, [
+      'diff',
+      '--no-color',
+      snapshot.worktreeRef,
+    ]);
+    const stagedDiffRes = await runGitCommand(snapshot.cwd, [
+      'diff',
+      '--cached',
+      '--no-color',
+      snapshot.indexRef,
+    ]);
+    const newFilesForBackup = [
+      ...new Set([...newPreUntracked, ...addedToIndex, ...addedToWorktreeOnly]),
+    ];
+    const untrackedDiff = await buildUntrackedSyntheticDiff(snapshot.cwd, newFilesForBackup);
+    const sections = [
+      worktreeDiffRes.exitCode === 0 ? worktreeDiffRes.stdout : '',
+      stagedDiffRes.exitCode === 0 && stagedDiffRes.stdout !== worktreeDiffRes.stdout
+        ? stagedDiffRes.stdout
+        : '',
+      untrackedDiff,
+    ].filter((part) => part.trim().length > 0);
+    if (sections.length > 0) {
+      await mkdir(options.patchLogDir, { recursive: true });
+      const safeId = snapshot.itemId.replaceAll(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 64);
+      const stamp = new Date().toISOString().replaceAll(/[:.]/g, '-');
+      patchBackupPath = join(options.patchLogDir, `${safeId}-${stamp}.patch`);
+      await writeFile(patchBackupPath, `${sections.join('\n')}\n`, 'utf8');
+    }
+  }
+
+  const restoredSet = new Set<string>();
+  if (addedToIndex.length > 0) {
+    const resetRes = await runGitCommand(snapshot.cwd, [
+      'reset',
+      '-q',
+      'HEAD',
+      '--',
+      ...addedToIndex,
+    ]);
+    if (resetRes.exitCode !== 0) {
+      await runGitCommand(snapshot.cwd, ['rm', '--cached', '-f', '--', ...addedToIndex]);
+    }
+  }
+  if (modifiedInIndex.length > 0) {
+    const restoreStagedRes = await runGitCommand(snapshot.cwd, [
+      'restore',
+      '--staged',
+      `--source=${snapshot.indexRef}`,
+      '--',
+      ...modifiedInIndex,
+    ]);
+    if (restoreStagedRes.exitCode === 0) {
+      for (const relPath of modifiedInIndex) restoredSet.add(relPath);
+    }
+  }
+  if (modifiedInWorktree.length > 0) {
     const restoreRes = await runGitCommand(snapshot.cwd, [
       'restore',
       '--worktree',
-      `--source=${snapshot.baseRef}`,
+      `--source=${snapshot.worktreeRef}`,
       '--',
-      ...changedTracked,
+      ...modifiedInWorktree,
     ]);
     if (restoreRes.exitCode === 0) {
-      restoredTracked.push(...changedTracked);
+      for (const relPath of modifiedInWorktree) restoredSet.add(relPath);
     } else {
       const checkoutRes = await runGitCommand(snapshot.cwd, [
         'checkout',
-        snapshot.baseRef,
+        snapshot.worktreeRef,
         '--',
-        ...changedTracked,
+        ...modifiedInWorktree,
       ]);
       if (checkoutRes.exitCode === 0) {
-        restoredTracked.push(...changedTracked);
+        for (const relPath of modifiedInWorktree) restoredSet.add(relPath);
       }
     }
   }
@@ -487,29 +710,23 @@ export async function rollbackItemSnapshot(
   ]);
   const currentUntracked =
     currentUntrackedRes.exitCode === 0 ? splitNonEmptyLines(currentUntrackedRes.stdout) : [];
-  const initialUntrackedSet = new Set(snapshot.initialUntracked);
-  const patchDirPrefix =
-    options.patchLogDir === undefined
-      ? undefined
-      : options.patchLogDir.replaceAll('\\', '/').replace(/\/+$/, '');
   const removedUntracked: string[] = [];
   for (const relPath of currentUntracked) {
-    if (initialUntrackedSet.has(relPath)) continue;
+    if (initialUntrackedSet.has(normalizeTrackedPath(relPath))) continue;
+    if (isInsidePatchDir(relPath)) continue;
     const absPath = join(snapshot.cwd, relPath);
-    const normalizedAbs = absPath.replaceAll('\\', '/');
-    if (
-      patchDirPrefix !== undefined &&
-      (normalizedAbs === patchDirPrefix || normalizedAbs.startsWith(`${patchDirPrefix}/`))
-    ) {
-      continue;
+    try {
+      await rm(absPath, { force: true });
+      removedUntracked.push(relPath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== 'ENOENT') throw error;
     }
-    await rm(absPath, { force: true }).catch(() => {});
-    removedUntracked.push(relPath);
   }
 
   return {
     status: ITEM_ROLLBACK_STATUSES.ROLLED_BACK,
-    restoredTracked,
+    restoredTracked: [...restoredSet],
     removedUntracked,
     ...(patchBackupPath === undefined ? {} : { patchBackupPath }),
   };

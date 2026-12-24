@@ -4,6 +4,13 @@ import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/index';
 import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
+import {
+  IAgentCheckpointService,
+  ITEM_ROLLBACK_MODES,
+  ITEM_ROLLBACK_STATUSES,
+  type ItemRollbackMode,
+  type ItemSnapshot,
+} from '#/agent/checkpoint/checkpointService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -57,6 +64,7 @@ import { checkWiringAndOrphans } from './workGraph';
 import { inferInferredVerify, inferredVerifyToGoalCheckResult } from './implicitVerify';
 import type { CompletionGuardDiagnostics, ICompletionGuardService } from './completionGuard';
 import {
+  CHEAT_ROLLBACK_POLICIES,
   COMPLETION_GUARD_SECTION,
   type CompletionGuardConfig,
   type EffectiveChecksConfig,
@@ -85,8 +93,10 @@ import {
 import { deriveWorkState } from './tracker';
 import {
   BLOCKER_KINDS,
+  HARD_ROLLBACK_VIOLATION_CODES,
   type GuardAuditEvent,
   type RewritePlan,
+  type RollbackReceipt,
   type VerifySource,
   type Violation,
   type ViolationCode,
@@ -114,26 +124,79 @@ function violationCodes(violations: readonly { readonly code: ViolationCode }[])
   return violations.map((v) => v.code);
 }
 
-function filterDiffToEditedFiles(diffText: string, editedFiles: readonly string[]): string {
-  if (editedFiles.length === 0) return '';
-  if (editedFiles.some((f) => f.includes('<shell-edit>') || f.startsWith('<shell'))) {
+function normalizeDiffPath(relPath: string): string {
+  const normalized = relPath.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function collectRelevantDiffSections(
+  diffText: string,
+  editedFiles: readonly string[],
+  initialUntracked: readonly string[],
+): string {
+  const hasShellEdit = editedFiles.some((f) => f.includes('<shell-edit>') || f.startsWith('<shell'));
+  if (hasShellEdit) {
     return diffText;
   }
-  const normalizedTargets = editedFiles.map((f) =>
-    f.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase(),
-  );
+  const normalizedTargets = editedFiles.map(normalizeDiffPath);
+  const initialUntrackedSet = new Set(initialUntracked.map(normalizeDiffPath));
   const sections = diffText.split(/(?=^diff --git )/m);
   const kept: string[] = [];
   for (const section of sections) {
     const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(section);
     if (match === null) continue;
-    const relPath = (match[2] ?? match[1] ?? '').trim().replaceAll('\\', '/').toLowerCase();
+    const rawPath = (match[2] ?? match[1] ?? '').trim();
+    const relPath = normalizeDiffPath(rawPath);
+    const isNewUntracked =
+      section.includes('\nnew file mode ') &&
+      section.includes('\n--- /dev/null\n') &&
+      !initialUntrackedSet.has(relPath);
+    if (isNewUntracked) {
+      kept.push(section);
+      continue;
+    }
     const matched = normalizedTargets.some(
       (t) => relPath === t || relPath.endsWith(`/${t}`) || t.endsWith(`/${relPath}`),
     );
     if (matched) kept.push(section);
   }
   return kept.join('');
+}
+
+function userPromptAllowsTodo(messages: readonly StepStoppingEvent['messages'][number][]): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    if (msg.role !== 'user') continue;
+    if (msg.attributes?.source === 'completion_guard') continue;
+    const text = extractText(msg);
+    return /\bTODO\b/i.test(text) && /(?:leave|keep|add|write|preserve|保留|留|加|写)/i.test(text);
+  }
+  return false;
+}
+
+function firstUserAnchorOf(messages: readonly StepStartingEvent['messages'][number][]): string {
+  for (const msg of messages) {
+    if (msg.role !== 'user') continue;
+    if (msg.attributes?.source === 'completion_guard') continue;
+    return extractText(msg).trim().slice(0, 80);
+  }
+  return '';
+}
+
+function isHardRollbackViolation(code: ViolationCode): boolean {
+  return (HARD_ROLLBACK_VIOLATION_CODES as readonly string[]).includes(code);
+}
+
+function resolveItemRollbackMode(policy: EffectiveGuardPolicy): ItemRollbackMode {
+  return policy.activationTier === 'queue_driven'
+    ? ITEM_ROLLBACK_MODES.QUEUE_DRIVEN
+    : ITEM_ROLLBACK_MODES.AUTO_LIGHT;
+}
+
+function shouldAttemptCheatRollback(policy: EffectiveGuardPolicy): boolean {
+  if (policy.cheatRollbackPolicy === CHEAT_ROLLBACK_POLICIES.OFF) return false;
+  if (policy.cheatRollbackPolicy === CHEAT_ROLLBACK_POLICIES.ALWAYS) return true;
+  return policy.activationTier === 'queue_driven';
 }
 
 function buildRefinerStateSummary(input: {
@@ -185,6 +248,12 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
   private readonly lastProactivePayloadByTurn = new Map<number, string>();
   private readonly lastReceiptSeqByTurn = new Map<number, number>();
   private readonly lastInferredVerifySeqByTurn = new Map<number, number>();
+  private readonly activeSnapshotKeyByTurn = new Map<number, string>();
+  private readonly pendingSnapshotByTurn = new Map<number, Promise<void>>();
+  private readonly editWatermarkSeqByTurn = new Map<number, number>();
+  private readonly rollbackCountByKey = new Map<string, number>();
+  private readonly firstAnchorByTurn = new Map<number, string>();
+  private snapshotSequence = 0;
 
   private lastSeenMessageCount = 0;
   private interceptCount = 0;
@@ -210,6 +279,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     @ref(IAssociativeMemoryService) private readonly associativeMemory?: LiveRef<IAssociativeMemoryService>,
     @ref(IAgentLoopService) private readonly loop?: LiveRef<IAgentLoopService>,
     @ref(IProviderCatalogService) private readonly providerCatalog?: LiveRef<IProviderCatalogService>,
+    @ref(IAgentCheckpointService) private readonly checkpoints?: LiveRef<IAgentCheckpointService>,
   ) {
     super();
     if (loop !== undefined || providerCatalog !== undefined) {
@@ -471,7 +541,8 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     if (!policy.active) return undefined;
 
     const now = new Date().toISOString();
-    const state = deriveWorkState(event.messages, policy.checks);
+    const editWatermarkSeq = this.editWatermarkSeqByTurn.get(event.turnId);
+    const state = deriveWorkState(event.messages, policy.checks, { editWatermarkSeq });
     this.lastSeenMessageCount = Math.max(this.lastSeenMessageCount, state.messageCount);
     this.captureReceipts(event.turnId, event.messages, policy.checks);
 
@@ -751,12 +822,29 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           blocker.reason ?? 'Deferred unfinished work with a pseudo-blocker instead of continuing.',
       });
     }
+    const pendingSnapshot = this.pendingSnapshotByTurn.get(event.turnId);
+    if (pendingSnapshot !== undefined) {
+      await pendingSnapshot;
+    }
     const auditTargetFiles = state.allEditedFiles ?? state.editedFiles;
-    if ((policy.immutableOracle || policy.diffAntiCheat) && auditTargetFiles.length > 0) {
+    const activeSnapshotKey = this.activeSnapshotKeyByTurn.get(event.turnId);
+    const activeSnapshot: ItemSnapshot | undefined =
+      activeSnapshotKey !== undefined
+        ? this.checkpoints?.current?.getItemSnapshot(activeSnapshotKey)
+        : undefined;
+    const shouldScanDiff =
+      (policy.immutableOracle || policy.diffAntiCheat) &&
+      (auditTargetFiles.length > 0 || activeSnapshot !== undefined || policy.diffAntiCheat);
+    const allowTodoComments = userPromptAllowsTodo(event.messages);
+    if (shouldScanDiff) {
       const gitState = await captureWorkspaceGitState(this.metadata.effectiveCwd, { signal });
       const scopedDiff =
         gitState.ok && gitState.diff.length > 0
-          ? filterDiffToEditedFiles(gitState.diff, auditTargetFiles)
+          ? collectRelevantDiffSections(
+              gitState.diff,
+              auditTargetFiles,
+              activeSnapshot?.initialUntracked ?? [],
+            )
           : '';
       if (scopedDiff.length > 0) {
         if (policy.immutableOracle) {
@@ -780,15 +868,13 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           }
         }
         if (policy.diffAntiCheat) {
-          const antiCheat = scanDiffAntiCheat(scopedDiff);
+          const antiCheat = scanDiffAntiCheat(scopedDiff, { allowTodoComments });
           if (antiCheat.hardViolations.length > 0) {
             const hasStub = antiCheat.hardViolations.some(
               (f) => f.code === CHEAT_HARD_CODES.STUB_OR_SKELETON,
             );
             const hasCheat = antiCheat.hardViolations.some(
-              (f) =>
-                f.code === CHEAT_HARD_CODES.SUPPRESSION_OR_SKIP ||
-                f.code === CHEAT_HARD_CODES.ASSERTION_DELETED,
+              (f) => f.code === CHEAT_HARD_CODES.SUPPRESSION_OR_SKIP,
             );
             if (hasStub) {
               violations.unshift({
@@ -818,7 +904,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
             }
           }
         }
-        if (policy.activationTier === 'queue_driven') {
+        if (policy.activationTier === 'queue_driven' && auditTargetFiles.length > 0) {
           const wiring = checkWiringAndOrphans(scopedDiff);
           if (!wiring.ok) {
             violations.unshift({
@@ -843,6 +929,16 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     }
 
     if (violations.length === 0) {
+      if (authoritativeGreen && this.checkpoints?.current !== undefined) {
+        const nextKey = this.nextSnapshotKey(event.turnId);
+        const rotated = await this.checkpoints.current.createItemSnapshot(
+          nextKey,
+          this.metadata.effectiveCwd,
+        );
+        if (rotated !== undefined) {
+          this.activeSnapshotKeyByTurn.set(event.turnId, nextKey);
+        }
+      }
       await this.emitAudit(policy, {
         ts: now,
         agentId: this.scope.agentId,
@@ -893,6 +989,133 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
                                                       
     let quarantinedItemId: string | undefined;
     let activeItemLabel = this.ledger.activeItem()?.label;
+    let rollbackReceipt: RollbackReceipt | undefined;
+    const hardViolations = violations.filter((v) => isHardRollbackViolation(v.code));
+    if (
+      hardViolations.length > 0 &&
+      shouldAttemptCheatRollback(policy) &&
+      this.checkpoints?.current !== undefined &&
+      activeSnapshotKey !== undefined
+    ) {
+      const rollbackResult = await this.checkpoints.current.rollbackItemSnapshot(
+        activeSnapshotKey,
+        {
+          mode: resolveItemRollbackMode(policy),
+          patchLogDir: policy.rollbackPatchLogDir,
+          retainSnapshot: true,
+          allowAutoLightOverride: policy.cheatRollbackPolicy === CHEAT_ROLLBACK_POLICIES.ALWAYS,
+        },
+      );
+      if (rollbackResult.status === ITEM_ROLLBACK_STATUSES.ROLLED_BACK) {
+        const nextRollbackCount = (this.rollbackCountByKey.get(activeSnapshotKey) ?? 0) + 1;
+        this.rollbackCountByKey.set(activeSnapshotKey, nextRollbackCount);
+        this.editWatermarkSeqByTurn.set(event.turnId, state.seq);
+        const hardCodes = violationCodes(hardViolations);
+        rollbackReceipt = {
+          status: rollbackResult.status,
+          itemId: activeItemLabel ?? activeSnapshotKey,
+          violationCodes: hardCodes,
+          restoredTracked: rollbackResult.restoredTracked,
+          removedUntracked: rollbackResult.removedUntracked,
+          attempt: nextRollbackCount,
+          maxAttempts: policy.maxRollbacksPerItem,
+          ...(rollbackResult.patchBackupPath === undefined
+            ? {}
+            : { patchBackupPath: rollbackResult.patchBackupPath }),
+        };
+        this.memory.recordNote(
+          `[rollback:${nextRollbackCount}/${policy.maxRollbacksPerItem}] ${hardCodes.join(', ')}`,
+        );
+        await this.emitAudit(policy, {
+          ts: now,
+          agentId: this.scope.agentId,
+          turnId: event.turnId,
+          step: event.step,
+          provider,
+          model,
+          mode: policy.mode,
+          kind: 'item_rolled_back',
+          violations: hardCodes,
+          activeItemLabel,
+          rollbackStatus: rollbackResult.status,
+          rollbackCount: nextRollbackCount,
+          patchBackupPath: rollbackResult.patchBackupPath,
+          restoredFilesCount:
+            rollbackResult.restoredTracked.length + rollbackResult.removedUntracked.length,
+        });
+        if (nextRollbackCount >= policy.maxRollbacksPerItem) {
+          const hasOtherPending = this.ledger
+            .exportSnapshot()
+            .items.some((item) => item.status === 'pending' && item.label !== activeItemLabel);
+          if (activeItemLabel !== undefined && hasOtherPending) {
+            const q = this.ledger.recordAttempt(
+              activeItemLabel,
+              1,
+              `Exceeded maxRollbacksPerItem=${policy.maxRollbacksPerItem}`,
+            );
+            if (q.quarantined !== undefined) {
+              quarantinedItemId = q.quarantined.id;
+              activeItemLabel = q.nextActive?.label;
+              this.persistState(policy);
+              const nextKey = this.nextSnapshotKey(event.turnId);
+              const rotated = await this.checkpoints.current.createItemSnapshot(
+                nextKey,
+                this.metadata.effectiveCwd,
+              );
+              if (rotated !== undefined) {
+                this.activeSnapshotKeyByTurn.set(event.turnId, nextKey);
+              }
+              await this.emitAudit(policy, {
+                ts: now,
+                agentId: this.scope.agentId,
+                turnId: event.turnId,
+                step: event.step,
+                provider,
+                model,
+                mode: policy.mode,
+                kind: 'item_quarantined',
+                quarantinedItemId,
+                activeItemLabel,
+                rollbackCount: nextRollbackCount,
+                patchBackupPath: rollbackResult.patchBackupPath,
+                reason: `Quarantined after ${nextRollbackCount} rollbacks`,
+              });
+            }
+          } else {
+            this.escalationCount += 1;
+            await this.emitAudit(policy, {
+              ts: now,
+              agentId: this.scope.agentId,
+              turnId: event.turnId,
+              step: event.step,
+              provider,
+              model,
+              mode: policy.mode,
+              kind: 'escalate_breaker',
+              violations: violationCodes(violations),
+              invariants: findings.map((f) => f.code),
+              progressSig,
+              rollbackStatus: rollbackResult.status,
+              rollbackCount: nextRollbackCount,
+              patchBackupPath: rollbackResult.patchBackupPath,
+              reason: `Exceeded maxRollbacksPerItem=${policy.maxRollbacksPerItem}`,
+            });
+            this.clearTurn(event.turnId);
+            return undefined;
+          }
+        }
+      } else if (rollbackResult.status === ITEM_ROLLBACK_STATUSES.HEAD_MOVED) {
+        rollbackReceipt = {
+          status: rollbackResult.status,
+          itemId: activeItemLabel ?? activeSnapshotKey,
+          violationCodes: violationCodes(hardViolations),
+          restoredTracked: [],
+          removedUntracked: [],
+          attempt: this.rollbackCountByKey.get(activeSnapshotKey) ?? 0,
+          maxAttempts: policy.maxRollbacksPerItem,
+        };
+      }
+    }
     if (
       activeItemLabel !== undefined &&
       violations.every((v) => v.code === 'goal_remaining' || v.code === 'hallucinated_pass')
@@ -1071,6 +1294,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       ledgerInlineTag: this.ledger.formatInlineTag(),
       activeItemLabel,
       quarantinedItemId,
+      rollbackReceipt,
       progressSig,
       consecutiveNoProgress: breakerCheck.consecutiveNoProgress,
       verifyCmd,
@@ -1254,7 +1478,29 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       return undefined;
     }
 
-    const state = deriveWorkState(event.messages, policy.checks);
+    const editWatermarkSeq = this.editWatermarkSeqByTurn.get(event.turnId);
+    const state = deriveWorkState(event.messages, policy.checks, { editWatermarkSeq });
+
+    if (!this.activeSnapshotKeyByTurn.has(event.turnId) && this.checkpoints?.current !== undefined) {
+      const snapshotKey = this.nextSnapshotKey(event.turnId);
+      this.activeSnapshotKeyByTurn.set(event.turnId, snapshotKey);
+      const task = this.checkpoints.current
+        .createItemSnapshot(snapshotKey, this.metadata.effectiveCwd)
+        .then((created) => {
+          if (created === undefined && this.activeSnapshotKeyByTurn.get(event.turnId) === snapshotKey) {
+            this.activeSnapshotKeyByTurn.delete(event.turnId);
+          }
+        })
+        .catch((error) => {
+          this.logger.warn('completionGuard failed to create initial item snapshot', { error });
+        })
+        .finally(() => {
+          if (this.pendingSnapshotByTurn.get(event.turnId) === task) {
+            this.pendingSnapshotByTurn.delete(event.turnId);
+          }
+        });
+      this.pendingSnapshotByTurn.set(event.turnId, task);
+    }
 
     const plan = this.pendingPlans.get(event.turnId);
     if (plan !== undefined) {
@@ -1310,12 +1556,26 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
 
     this.captureReceipts(event.turnId, event.messages, policy.checks);
 
+    const currentAnchor = firstUserAnchorOf(event.messages);
+    const previousAnchor = this.firstAnchorByTurn.get(event.turnId);
+    const anchorChanged =
+      previousAnchor !== undefined &&
+      currentAnchor.length > 0 &&
+      currentAnchor !== previousAnchor;
+    if (currentAnchor.length > 0) {
+      this.firstAnchorByTurn.set(event.turnId, currentAnchor);
+    }
+
     const compacted =
       policy.rehydrateAfterCompaction &&
       this.lastSeenMessageCount > 4 &&
       event.messages.length + 2 < this.lastSeenMessageCount;
     this.lastSeenMessageCount = event.messages.length;
     const injectionFloor = trailingToolStart(event.messages);
+
+    if (anchorChanged) {
+      this.editWatermarkSeqByTurn.delete(event.turnId);
+    }
 
     if (compacted) {
                                                                                                         
@@ -1494,6 +1754,21 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.ledger.restoreSnapshot(snapshot);
   }
 
+  private nextSnapshotKey(turnId: number): string {
+    this.snapshotSequence += 1;
+    const active = this.ledger.activeItem()?.id;
+    return active !== undefined && active.length > 0
+      ? `turn:${turnId}:${active}:${this.snapshotSequence}`
+      : `turn:${turnId}:seq:${this.snapshotSequence}`;
+  }
+
+  async whenSnapshotReady(turnId: number): Promise<void> {
+    const pending = this.pendingSnapshotByTurn.get(turnId);
+    if (pending !== undefined) {
+      await pending;
+    }
+  }
+
   clearTurn(turnId: number): void {
     this.pendingPlans.delete(turnId);
     this.lastAppliedByTurn.delete(turnId);
@@ -1501,6 +1776,14 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.lastProactivePayloadByTurn.delete(turnId);
     this.lastReceiptSeqByTurn.delete(turnId);
     this.lastInferredVerifySeqByTurn.delete(turnId);
+    const snapshotKey = this.activeSnapshotKeyByTurn.get(turnId);
+    if (snapshotKey !== undefined) {
+      this.rollbackCountByKey.delete(snapshotKey);
+      this.activeSnapshotKeyByTurn.delete(turnId);
+    }
+    this.editWatermarkSeqByTurn.delete(turnId);
+    this.pendingSnapshotByTurn.delete(turnId);
+    this.firstAnchorByTurn.delete(turnId);
     this.breaker.clearTurn(turnId);
   }
 
@@ -1511,6 +1794,11 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     this.lastProactivePayloadByTurn.clear();
     this.lastReceiptSeqByTurn.clear();
     this.lastInferredVerifySeqByTurn.clear();
+    this.activeSnapshotKeyByTurn.clear();
+    this.pendingSnapshotByTurn.clear();
+    this.editWatermarkSeqByTurn.clear();
+    this.rollbackCountByKey.clear();
+    this.firstAnchorByTurn.clear();
     this.breaker.clear();
     this.ledger.clear();
     this.memory.clear();

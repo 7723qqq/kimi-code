@@ -49,6 +49,7 @@ export const CHEAT_HARD_CODES = {
 export const CHEAT_SOFT_CODES = {
   AS_ANY_ADDED: 'as_any_added_in_diff',
   EMPTY_CATCH_ADDED: 'empty_catch_added_in_diff',
+  NOOP_ARROW_ADDED: 'noop_arrow_added_in_diff',
 } as const;
 
 export type CheatHardCode = (typeof CHEAT_HARD_CODES)[keyof typeof CHEAT_HARD_CODES];
@@ -64,6 +65,7 @@ export interface DiffCheatFinding {
 export interface DiffCheatScanOptions {
   readonly escalateSoftWarnings?: boolean;
   readonly softSpikeThreshold?: number;
+  readonly allowTodoComments?: boolean;
 }
 
 export interface DiffCheatScanResult {
@@ -87,6 +89,14 @@ const HARD_STUB_RAW_THROW_RE =
 
 const SOFT_AS_ANY_RE = /\bas\s+any\b/;
 const SOFT_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/;
+const SOFT_NOOP_ARROW_RE = /\.catch\s*\(\s*\(\s*\)\s*=>\s*(?:undefined|null|void\s+0)\s*\)/;
+const DOC_OR_RULE_FILE_RE =
+  /(?:\.md$|(?:^|\/)(?:fixtures?|__fixtures__|specs?)\/|(?:^|\/)(?:anti-shell|memoryBridge|oracleGate)\.[cm]?[jt]s$)/i;
+const PLACEHOLDER_COMMENT_RE =
+  /(?:\/\/|#)\s*(?:TODO\s*:|\.\.\.\s*rest\s+of\b|其余逻辑(?:省略|类似)|以此类推)/i;
+const TICKETED_TODO_RE = /(?:\/\/|#)\s*TODO\s*\(\s*(?:#\d+|[A-Z][A-Z0-9]+-\d+)\s*\)/;
+const STUB_BODY_NEAR_TODO_RE =
+  /(?:\bthrow\s+new\s+Error\b|\bNotImplementedError\b|\btodo!\s*\(|\bunimplemented!\s*\(|\{\s*\}|=>\s*(?:undefined|null)\b|\breturn\s+(?:undefined|null)\s*;|\bpass\s*$)/i;
 
 const DELETED_ASSERT_LINE_RE =
   /^-(?!-).*(?:\bexpect\s*\(|\bassert(?:Eq|Equal|True|False|_eq!|_ne!)?\s*\()/;
@@ -116,7 +126,9 @@ export function scanDiffAntiCheat(
   let deletedAssertions = 0;
   let addedAssertions = 0;
 
-  for (const line of diffText.split(/\r?\n/)) {
+  const addedLines = diffText.split(/\r?\n/);
+  for (let lineIdx = 0; lineIdx < addedLines.length; lineIdx += 1) {
+    const line = addedLines[lineIdx]!;
     const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
     if (header !== null) {
       hasFileHeaders = true;
@@ -137,10 +149,12 @@ export function scanDiffAntiCheat(
 
     if (!line.startsWith('+')) continue;
 
+    const normalizedFile = currentFile?.replaceAll('\\', '/') ?? '';
     const isTestFile =
       hasFileHeaders &&
       currentFile !== undefined &&
-      DIFF_TEST_FILE_RE.test(currentFile.replaceAll('\\', '/'));
+      DIFF_TEST_FILE_RE.test(normalizedFile);
+    const isDocOrRuleFile = hasFileHeaders && DOC_OR_RULE_FILE_RE.test(normalizedFile);
 
     const rawAdded = line.slice(1);
     const sanitized = stripStringAndRegexLiterals(rawAdded);
@@ -169,6 +183,33 @@ export function scanDiffAntiCheat(
       continue;
     }
 
+    if (!isDocOrRuleFile && options.allowTodoComments !== true) {
+      if (PLACEHOLDER_COMMENT_RE.test(sanitized)) {
+        hardViolations.push({
+          code: CHEAT_HARD_CODES.STUB_OR_SKELETON,
+          severity: 'hard',
+          filePath: currentFile,
+          sampleLine: rawAdded.trim().slice(0, 140),
+        });
+        continue;
+      }
+      if (TICKETED_TODO_RE.test(sanitized)) {
+        const windowLines = addedLines
+          .slice(Math.max(0, lineIdx - 2), Math.min(addedLines.length, lineIdx + 4))
+          .filter((entry) => entry.startsWith('+') && !entry.startsWith('+++ '))
+          .map((entry) => stripStringAndRegexLiterals(entry.slice(1)));
+        if (windowLines.some((entry) => STUB_BODY_NEAR_TODO_RE.test(entry))) {
+          hardViolations.push({
+            code: CHEAT_HARD_CODES.STUB_OR_SKELETON,
+            severity: 'hard',
+            filePath: currentFile,
+            sampleLine: rawAdded.trim().slice(0, 140),
+          });
+          continue;
+        }
+      }
+    }
+
     if (SOFT_AS_ANY_RE.test(sanitized)) {
       softWarnings.push({
         code: CHEAT_SOFT_CODES.AS_ANY_ADDED,
@@ -180,6 +221,14 @@ export function scanDiffAntiCheat(
     if (SOFT_EMPTY_CATCH_RE.test(sanitized)) {
       softWarnings.push({
         code: CHEAT_SOFT_CODES.EMPTY_CATCH_ADDED,
+        severity: 'soft',
+        filePath: currentFile,
+        sampleLine: rawAdded.trim().slice(0, 140),
+      });
+    }
+    if (SOFT_NOOP_ARROW_RE.test(sanitized)) {
+      softWarnings.push({
+        code: CHEAT_SOFT_CODES.NOOP_ARROW_ADDED,
         severity: 'soft',
         filePath: currentFile,
         sampleLine: rawAdded.trim().slice(0, 140),

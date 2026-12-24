@@ -78,10 +78,16 @@ interface PendingCallMeta {
   readonly isEdit: boolean;
 }
 
+export interface DeriveWorkStateOptions {
+  readonly editWatermarkSeq?: number;
+}
+
 export function deriveWorkState(
   messages: readonly Message[],
   checks: EffectiveChecksConfig,
+  options?: DeriveWorkStateOptions,
 ): WorkState {
+  const watermarkSeq = options?.editWatermarkSeq;
   let seq = 0;
   const editedFiles = new Set<string>();
   const allEditedFiles = new Set<string>();
@@ -156,8 +162,8 @@ export function deriveWorkState(
         }
 
         const sig = normalizeActionSignature(call.name, call.arguments);
+        const beforeWatermark = watermarkSeq !== undefined && seq <= watermarkSeq;
         if (isEdit) {
-          lastEditSeq = seq;
           const targets =
             shellEdits !== undefined && shellEdits.targets.length > 0
               ? [...shellEdits.targets]
@@ -166,16 +172,19 @@ export function deriveWorkState(
             shellEdits !== undefined
               ? shellEdits.estimatedLines
               : estimateEditedLines(call.arguments);
-          unverifiedLines += est;
-          for (const target of targets) {
-            editedFiles.add(target);
-            allEditedFiles.add(target);
-            if (target.startsWith('<')) continue;
-            const stem = stemOfPath(target);
-            if (!readFiles.has(target) && !readStems.has(stem)) {
-              blindWrites.add(target);
-            } else {
-              blindWrites.delete(target);
+          if (!beforeWatermark) {
+            lastEditSeq = seq;
+            unverifiedLines += est;
+            for (const target of targets) {
+              editedFiles.add(target);
+              allEditedFiles.add(target);
+              if (target.startsWith('<')) continue;
+              const stem = stemOfPath(target);
+              if (!readFiles.has(target) && !readStems.has(stem)) {
+                blindWrites.add(target);
+              } else {
+                blindWrites.delete(target);
+              }
             }
           }
           callsById.set(call.id, {
@@ -187,11 +196,13 @@ export function deriveWorkState(
             isEdit: true,
           });
         } else {
-          const prev = actionCountsSinceEdit.get(sig);
-          actionCountsSinceEdit.set(sig, {
-            toolName: call.name,
-            count: (prev?.count ?? 0) + 1,
-          });
+          if (!beforeWatermark) {
+            const prev = actionCountsSinceEdit.get(sig);
+            actionCountsSinceEdit.set(sig, {
+              toolName: call.name,
+              count: (prev?.count ?? 0) + 1,
+            });
+          }
           callsById.set(call.id, {
             kind: classified.kind,
             target: classified.target,
@@ -207,6 +218,9 @@ export function deriveWorkState(
 
     if (message.role === 'tool') {
       const meta = callsById.get(message.toolCallId);
+      if (meta !== undefined && watermarkSeq !== undefined && meta.seq <= watermarkSeq) {
+        continue;
+      }
       const text = extractText(message);
       const exitCode = extractToolExitCode(message);
 
