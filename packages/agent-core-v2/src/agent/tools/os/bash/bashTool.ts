@@ -11,8 +11,8 @@ import {
   pinnedGeneration,
 } from '#/agent/environmentBinding/agentEnvironment';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
-import { resolveAgentTaskConfig } from '#/agent/task/configSection';
-import { IAgentTaskService } from '#/agent/task/task';
+import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IBashParserService } from '#/app/bashParser/bashParser';

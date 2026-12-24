@@ -222,7 +222,7 @@ describe('AgentFileHistoryService', () => {
     eventBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } , promptIds: []},
       }),
       scopeCtx.agentContext,
     );

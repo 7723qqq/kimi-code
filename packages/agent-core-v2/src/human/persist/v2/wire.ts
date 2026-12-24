@@ -24,6 +24,7 @@ const CONSUMED_TYPES = new Set([
   'context.append_loop_event',
   'context.apply_compaction',
   'context.clear',
+  'context.replace',
   'context.undo',
   'turn.prompt',
   'turn.cancel',
@@ -89,6 +90,20 @@ function passesValidation(record: V2WireRecord): boolean {
     }
     case 'context.apply_compaction':
       return isValidCompactionRecord(record);
+    case 'context.replace': {
+      const start = record['start'];
+      const deleteCount = record['deleteCount'];
+      const messages = record['messages'];
+      return (
+        typeof start === 'number' &&
+        Number.isSafeInteger(start) &&
+        start >= 0 &&
+        typeof deleteCount === 'number' &&
+        Number.isSafeInteger(deleteCount) &&
+        deleteCount >= 0 &&
+        Array.isArray(messages)
+      );
+    }
     case 'turn.prompt': {
       const promptId = record['promptId'];
       return promptId === undefined || typeof promptId === 'string';

@@ -36,8 +36,8 @@ import { IEventService } from '#/app/event/event';
 import { IAgentPromptChannel } from '#/agent/loop/promptChannel';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import type { ActivatePluginCommandPayload } from '#/agent/pluginCommand/pluginCommand';
-import { IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
+import type { ActivatePluginCommandPayload } from '#/features/plugin/agent/pluginCommand/pluginCommand';
+import { IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
 import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import '#/features/reminder/reminderFeature';
 import { IAgentProfileService, type AgentConfigData } from '#/agent/profile/profile';
@@ -46,7 +46,7 @@ import type {
   RunShellCommandInput,
   RunShellCommandResult,
 } from '#/agent/shellCommand/shellCommand';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { UserToolRegistration } from '#/agent/userTool/userTool';
@@ -66,10 +66,10 @@ import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
 import type { SwarmModeTrigger } from '#/features/swarm/agent/swarm';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -108,28 +108,6 @@ import {
 import { sliceMainRecordsForFork } from '#/wire/forkTurnSlice';
 import { flattenChain } from '#/wire/tree/fork';
 
-type EmptyPayload = {};
-type CreateGoalPayload = CreateGoalInput;
-type RegisterToolPayload = UserToolRegistration;
-type RunShellCommandPayload = RunShellCommandInput;
-type ShellCommandResult = RunShellCommandResult;
-type SetModelResult = ProfileSetModelResult;
-interface BeginCompactionPayload { readonly instruction?: string }
-interface CancelPayload { readonly turnId?: number }
-interface CancelPlanPayload { readonly id?: string }
-interface CancelShellCommandPayload { readonly commandId: string }
-interface DetachTaskPayload { readonly taskId: string }
-interface EnterSwarmPayload { readonly trigger: SwarmModeTrigger }
-interface GetTaskOutputPayload { readonly taskId: string; readonly tail?: number }
-interface GetTasksPayload { readonly activeOnly?: boolean; readonly limit?: number }
-interface RunCommandPayload { readonly name: string; readonly args?: string }
-interface SetActiveToolsPayload { readonly names: readonly string[] }
-interface SetModelPayload { readonly model: string }
-interface SetPermissionPayload { readonly mode: PermissionMode }
-interface SetThinkingPayload { readonly level: string }
-interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
-interface UndoHistoryPayload { readonly count: number }
-interface UnregisterToolPayload { readonly name: string }
 import { type UsageStatus } from '#/features/usage/agent/usage';
 import { type PromptWithSkillsInput, type PromptWithSkillsResult, type SkillActivationInput } from '#/features/skill/skill';
 import { IAgentSkillService } from '#/features/skill/skillService';
@@ -137,8 +115,8 @@ import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
 import { LocalEnvironment } from '#/environment/localEnvironment';
-import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentService';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import type {
   ExecutableTool,
@@ -237,6 +215,7 @@ import {
   type ScopeSeed,
   type ServiceIdentifier,
 } from '#/index';
+import { createDefaultScopedServices } from '#/app/composition/defaultComposition';
 import { type ModelCapability } from '#/llm-adapter/contract/capability';
 import {
   isToolCall,
@@ -301,6 +280,28 @@ import {
   type WireSnapshotEntry,
 } from './snapshots';
 
+type EmptyPayload = {};
+type CreateGoalPayload = CreateGoalInput;
+type RegisterToolPayload = UserToolRegistration;
+type RunShellCommandPayload = RunShellCommandInput;
+type ShellCommandResult = RunShellCommandResult;
+type SetModelResult = ProfileSetModelResult;
+interface BeginCompactionPayload { readonly instruction?: string }
+interface CancelPayload { readonly turnId?: number }
+interface CancelPlanPayload { readonly id?: string }
+interface CancelShellCommandPayload { readonly commandId: string }
+interface DetachTaskPayload { readonly taskId: string }
+interface EnterSwarmPayload { readonly trigger: SwarmModeTrigger }
+interface GetTaskOutputPayload { readonly taskId: string; readonly tail?: number }
+interface GetTasksPayload { readonly activeOnly?: boolean; readonly limit?: number }
+interface RunCommandPayload { readonly name: string; readonly args?: string }
+interface SetActiveToolsPayload { readonly names: readonly string[] }
+interface SetModelPayload { readonly model: string }
+interface SetPermissionPayload { readonly mode: PermissionMode }
+interface SetThinkingPayload { readonly level: string }
+interface StopTaskPayload { readonly taskId: string; readonly reason?: string }
+interface UndoHistoryPayload { readonly count: number }
+interface UnregisterToolPayload { readonly name: string }
 const TEST_HOME_DIR = '/home/test';
 
 export const MOCK_PROVIDER = {
@@ -1452,7 +1453,18 @@ export class AgentTestContext {
       this.serviceOverrides,
       'app',
     );
-    this.root = createAppScope({ seeds: appSeeds });
+    this.root = createAppScope({
+      seeds: appSeeds,
+      servicesByScope: createDefaultScopedServices(
+        resolveBootstrapOptions({
+          homeDir: '/tmp/kimi-code-agent-app-v2-test',
+          cwd: this.cwd,
+          osHomeDir: TEST_HOME_DIR,
+          env: process.env,
+          clientIdentity: stubClientIdentity,
+        }),
+      ),
+    });
     const hookRunnerSeed = appSeeds.find(([id]) => id === IExternalHooksRunnerService);
     if (hookRunnerSeed !== undefined) {
       this.root.instantiation.provide(

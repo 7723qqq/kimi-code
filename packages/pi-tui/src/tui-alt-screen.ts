@@ -13,13 +13,14 @@ import {
 	AltScreenSearchIndex,
 	type AltScreenSearchMatch,
 	type AltScreenSearchResult,
+	type AltScreenSearchNavigationLabels,
 	getAltScreenSearchMatchKey,
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
 import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
-import { isKeyRelease } from "./keys.ts";
+import { isKeyRelease, matchesKey } from "./keys.ts";
 import {
 	getLayoutBoxesAt,
 	getScrollbarGeometry,
@@ -459,6 +460,8 @@ export interface TuiAltScreenOptions {
 	searchCurrentMatchStyle?: (text: string) => string;
 	/** Style a transcript search navigation button. */
 	searchNavigationButtonStyle?: (text: string, hovered: boolean) => string;
+	/** Localized labels for the transcript search navigation buttons. */
+	searchNavigationLabels?: AltScreenSearchNavigationLabels;
 	/**
 	 * Render a clickable jump-to-end label. It is centered on the last row of a follow-end
 	 * primary scroll view while that view is scrolled away from its end.
@@ -527,6 +530,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly searchMatchStyle: (text: string) => string;
 	private readonly searchCurrentMatchStyle: (text: string) => string;
 	private readonly searchNavigationButtonStyle: (text: string, hovered: boolean) => string;
+	private readonly searchNavigationLabels?: AltScreenSearchNavigationLabels;
 	private readonly scrollToEndIndicator?: () => string;
 	private readonly openUrl?: (url: string) => void;
 	private readonly onRightClickPaste?: () => void;
@@ -559,6 +563,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
 		this.searchCurrentMatchStyle = options.searchCurrentMatchStyle ?? ((text) => `\x1b[1;7m${text}\x1b[22;27m`);
 		this.searchNavigationButtonStyle = options.searchNavigationButtonStyle ?? ((text) => text);
+		this.searchNavigationLabels = options.searchNavigationLabels;
 		this.scrollToEndIndicator = options.scrollToEndIndicator;
 		this.openUrl = options.openUrl;
 		this.onRightClickPaste = options.onRightClickPaste;
@@ -655,11 +660,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const capabilities = getCapabilities();
 		this.imageProtocol = capabilities.images;
 		this.uploadedKittyImages.clear();
-		if (capabilities.images === "iterm2") {
-			this.savedCapabilities = capabilities;
-			setCapabilities({ ...capabilities, images: null });
-			this.invalidate();
-		}
 		this.clearComponentMouseGesture();
 		this.lastComponentClick = undefined;
 		this.resetRenderState();
@@ -714,11 +714,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
 		this.clearMouseTrackingReassertTimers();
-		const output = this.modes.leave(options.preserveScreen === true, this.terminal.columns, (width) =>
-			this.resolveFakeCursors(this.render(width)),
-		);
-		if (output === undefined) return;
-		this.terminal.write(output);
+		const exit = this.modes.leaveAltScreen(options.preserveScreen === true);
+		if (exit === undefined) return;
+		this.terminal.write(exit);
+		if (options.preserveScreen !== true) {
+			this.terminal.write(
+				this.modes.replayDocument(this.terminal.columns, (width) => this.resolveFakeCursors(this.render(width))),
+			);
+		}
 		if (this.savedCapabilities) {
 			setCapabilities(this.savedCapabilities);
 			this.savedCapabilities = undefined;
@@ -835,7 +838,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				before += `${this.deleteKittyImages()}\x1b[2J`;
 			}
 		} else if (imagesNeedRedraw) {
-			if (this.imageProtocol === "iterm2") before += "\x1b[2J";
+			if (this.imageProtocol === "iterm2" || this.imageProtocol === "sixel") before += "\x1b[2J";
 			else if (this.imageProtocol === "kitty") before += deleteAllKittyPlacements();
 		}
 		before += preparedKittyScreen.evictedImageDeletion;
@@ -848,7 +851,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			// so clearing or writing a covered row erases that part of the image. Draw placements after every clear
 			// and text write so nothing later intersects them. Terminals that keep images on a separate layer
 			// (Kitty, Ghostty) render the same result; text-only frames keep the interleaved output.
-			drawImagesLast: redrawImages && this.imageProtocol === "kitty" && screen.some(isImageLine),
+			drawImagesLast:
+				redrawImages &&
+				(this.imageProtocol === "kitty" || this.imageProtocol === "sixel" || this.imageProtocol === "iterm2") &&
+				screen.some(isImageLine),
 		};
 	}
 
@@ -907,6 +913,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const component = new AltScreenSearchComponent(
 			(nextQuery) => this.updateSearchQuery(nextQuery),
 			this.searchNavigationButtonStyle,
+			this.searchNavigationLabels,
 		);
 		if (sanitized !== undefined) {
 			component.setQuery(sanitized);
@@ -1249,11 +1256,13 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			if (!isRelease) this.scrollToPrompt(1);
 			return { consume: true };
 		}
-		if (!focusedOwnsNavigation && primaryScrollable && keybindings.matches(data, "tui.altScreen.top")) {
+		const unownedCtrlHome = this.getFocusedComponent() === null && matchesKey(data, "ctrl+home");
+		const unownedCtrlEnd = this.getFocusedComponent() === null && matchesKey(data, "ctrl+end");
+		if (!focusedOwnsNavigation && primaryScrollable && (keybindings.matches(data, "tui.altScreen.top") || unownedCtrlHome)) {
 			if (!isRelease) this.scrollToTop();
 			return { consume: true };
 		}
-		if (!focusedOwnsNavigation && primaryScrollable && keybindings.matches(data, "tui.altScreen.bottom")) {
+		if (!focusedOwnsNavigation && primaryScrollable && (keybindings.matches(data, "tui.altScreen.bottom") || unownedCtrlEnd)) {
 			if (!isRelease) this.scrollToBottom();
 			return { consume: true };
 		}

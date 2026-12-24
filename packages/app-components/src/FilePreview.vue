@@ -251,15 +251,55 @@ watch(imageSrc, () => {
 const imageVisible = computed(() => imageSrc.value !== null && !imageFailed.value);
 
 const PDF_VIEWER_PARAMS = '#toolbar=0&navpanes=0';
+let pdfObjectUrl: string | null = null;
 
-const pdfSrc = computed<string | null>(() => {
-  const f = props.file;
-  if (!f || contentKind.value !== 'pdf') return null;
-  if (props.mediaUrl) return `${props.mediaUrl}${PDF_VIEWER_PARAMS}`;
-  if (f.encoding === 'base64' && f.content !== '') return `data:application/pdf;base64,${f.content}${PDF_VIEWER_PARAMS}`;
-  if (props.downloadUrl) return `${props.downloadUrl}${PDF_VIEWER_PARAMS}`;
-  return null;
-});
+function revokePdfObjectUrl(): void {
+  if (pdfObjectUrl !== null) {
+    URL.revokeObjectURL(pdfObjectUrl);
+    pdfObjectUrl = null;
+  }
+}
+
+function base64ToBlob(b64: string, mime: string): Blob | null {
+  try {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+const pdfSrc = ref<string | null>(null);
+
+watch(
+  () => [props.file, contentKind.value, props.mediaUrl, props.downloadUrl] as const,
+  ([f, kind, mediaUrl, downloadUrl]) => {
+    revokePdfObjectUrl();
+    if (!f || kind !== 'pdf') {
+      pdfSrc.value = null;
+      return;
+    }
+    const appendParams = (url: string): string => (url.includes('#') ? url : `${url}${PDF_VIEWER_PARAMS}`);
+    if (mediaUrl) {
+      pdfSrc.value = appendParams(mediaUrl);
+      return;
+    }
+    if (f.encoding === 'base64' && f.content !== '') {
+      const blob = base64ToBlob(f.content, 'application/pdf');
+      if (blob) {
+        pdfObjectUrl = URL.createObjectURL(blob);
+        pdfSrc.value = appendParams(pdfObjectUrl);
+        return;
+      }
+      pdfSrc.value = f.content.length <= 1_500_000 ? `data:application/pdf;base64,${f.content}${PDF_VIEWER_PARAMS}` : (downloadUrl ? appendParams(downloadUrl) : null);
+      return;
+    }
+    pdfSrc.value = downloadUrl ? appendParams(downloadUrl) : null;
+  },
+  { immediate: true },
+);
 
 const htmlSrcdoc = computed<string>(() => {
   if (!props.file) return '';
@@ -271,29 +311,61 @@ const htmlSrcdoc = computed<string>(() => {
   ].join('');
 });
 
-function parseCsvLine(line: string): string[] {
-  const cells: string[] = [];
-  let current = '';
+const CSV_MAX_ROWS = 200;
+
+function parseCsvDocument(text: string, maxRows: number): { rows: string[][]; totalRows: number; truncated: boolean } {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
   let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!;
-    if (ch === '"' && line[i + 1] === '"') {
-      current += '"';
-      i++;
-    } else if (ch === '"') {
-      quoted = !quoted;
-    } else if (ch === ',' && !quoted) {
-      cells.push(current);
-      current = '';
+  let totalRows = 0;
+
+  const pushRow = () => {
+    totalRows += 1;
+    if (rows.length < maxRows) rows.push(row);
+    row = [];
+  };
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        quoted = false;
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"' && cell.length === 0) {
+      quoted = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(cell);
+      cell = '';
+      pushRow();
     } else {
-      current += ch;
+      cell += ch;
     }
   }
-  cells.push(current);
-  return cells;
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    pushRow();
+  }
+  return { rows, totalRows, truncated: totalRows > maxRows };
 }
 
-const csvRows = computed<string[][]>(() => lines.value.slice(0, 200).map(parseCsvLine));
+const csvParsed = computed(() =>
+  contentKind.value === 'csv'
+    ? parseCsvDocument(decodedContent.value, CSV_MAX_ROWS)
+    : { rows: [] as string[][], totalRows: 0, truncated: false },
+);
+const csvRows = computed<string[][]>(() => csvParsed.value.rows);
 
 const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.file?.path || ''));
 
@@ -390,6 +462,7 @@ function closeMenu(): void {
 }
 
 onUnmounted(() => {
+  revokePdfObjectUrl();
   if (copiedPathTimer !== null) clearTimeout(copiedPathTimer);
   copiedPathTimer = null;
   document.removeEventListener('mousedown', onMenuDocClick);
@@ -614,6 +687,9 @@ function menuDownload(): void {
 
         <!-- Body: CSV -->
         <div v-else-if="contentKind === 'csv'" class="fp-body fp-table-wrap" data-panel-content>
+          <div v-if="csvParsed.truncated" class="fp-truncated">
+            {{ t('filePreview.csvTruncatedNotice', { shown: CSV_MAX_ROWS, total: csvParsed.totalRows }) }}
+          </div>
           <table class="fp-table">
             <tbody>
               <tr v-for="(row, ri) in csvRows" :key="ri" :class="lineClass(ri + 1)" :data-line="ri + 1">

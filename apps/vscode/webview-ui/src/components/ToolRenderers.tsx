@@ -38,7 +38,11 @@ function parseArgs(args: string | null): Record<string, unknown> {
     return {};
   }
   try {
-    return JSON.parse(args);
+    const parsed: unknown = JSON.parse(args);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return { raw: args };
   } catch {
     return { raw: args };
   }

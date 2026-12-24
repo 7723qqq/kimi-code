@@ -42,7 +42,7 @@ function publishCoreTurnStarted(eventBus: IEventBus, turnId: number): void {
           role: 'user',
           content: [{ type: 'text', text: 'goal tool turn' }],
           attributes: { origin: USER_PROMPT_ORIGIN },
-        },
+        }, promptIds: [],
       },
     }),
   );

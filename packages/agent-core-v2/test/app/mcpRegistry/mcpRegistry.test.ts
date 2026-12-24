@@ -15,16 +15,16 @@ import {
   IMcpConfigStore,
   McpConfigStore,
   type GlobalMcpServerConfig,
-} from '#/app/mcpConfig/configStore';
-import { IMcpRegistryService, mcpServerConfigsEqual } from '#/app/mcpRegistry/mcpRegistry';
-import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginMcpServerEntry } from '#/app/plugin/types';
+} from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpRegistryService, mcpServerConfigsEqual } from '#/features/mcp/app/mcpRegistry/mcpRegistry';
+import { McpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistryService';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginMcpServerEntry } from '#/features/plugin/app/types';
 import { IProjectService } from '#/app/project/project';
 import { decideImplicitProject } from '#/app/project/implicitProject';
 import { projectDirAt } from '#/app/project/projectWorkDir';
 import { ErrorCodes } from '#/errors';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';

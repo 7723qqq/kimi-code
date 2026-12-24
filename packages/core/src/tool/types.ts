@@ -175,6 +175,7 @@ export interface ToolDecisionContext<
   TPrepared = unknown,
 > extends ToolPrepareContext<TArgs, TContext> {
   readonly prepared: TPrepared;
+  defer?(release: () => void): void;
 }
 
 export type ToolAbandonHandler = (reason: unknown) =>

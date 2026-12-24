@@ -30,6 +30,7 @@ import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
+import { createEmptySessionStats } from '#/tui/utils/session-stats';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 import { TurnTimeline } from '#/tui/utils/turn-timeline';
@@ -57,20 +58,30 @@ function appState(): AppState {
     sessionId: 'sess-1',
     permissionMode: 'manual',
     planMode: false,
+    specMode: false,
     inputMode: 'prompt',
     swarmMode: false,
+    helloWorldMode: false,
     towerMode: false,
     thinkingEffort: 'off',
     contextUsage: 0,
     contextTokens: 0,
     maxContextTokens: 0,
+    cacheReadTokens: 0,
+    cacheMissTokens: 0,
+    cacheOtherTokens: 0,
+    tokenSpeed: 0,
+    tokenSpeedAverage: 0,
+    sessionStats: createEmptySessionStats(),
     isCompacting: false,
     isReplaying: false,
     streamingPhase: 'idle',
     streamingStartTime: 0,
+    outputTokens: 0,
     stepRetry: null,
     theme: 'dark',
     version: '0.0.0-test',
+    locale: 'en',
     editorCommand: null,
     notifications: { enabled: true, condition: 'unfocused' },
     upgrade: { autoInstall: true },

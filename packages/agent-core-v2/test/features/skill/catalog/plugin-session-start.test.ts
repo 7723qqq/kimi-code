@@ -3,13 +3,13 @@ import { describe, expect, it } from 'bun:test';
 import type { LogContext, LogPayload } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { EnabledPluginSessionStart } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { EnabledPluginSessionStart } from '#/features/plugin/app/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 
 import { runWillBeginStepHooks, type StubLoop } from '../../../agent/loop/stubs';
-import { stubPluginService } from '../../../app/plugin/stubs';
+import { stubPluginService } from '../../../features/plugin/app/stubs';
 import { appService, logServices, skillServices, testAgent } from '../../../harness';
 import { stubSkill } from './stubs';
 
@@ -88,7 +88,14 @@ async function injectDynamic(ctx: ReturnType<typeof testAgent>): Promise<void> {
 }
 
 function lastReminder(ctx: ReturnType<typeof testAgent>): string {
-  const last = ctx.context.get().findLast((message) => message.role === 'user');
+  const last = ctx.context
+    .get()
+    .findLast(
+      (message) =>
+        message.role === 'user' &&
+        message.origin?.kind === 'injection' &&
+        message.origin.variant === 'plugin_session_start',
+    );
   return last?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
 }
 
@@ -122,7 +129,7 @@ describe('plugin session-start dynamic injection', () => {
     expect(text).toContain('TodoList');
     expect(text).toContain('body of skill');
     expect(text).toContain('</plugin_session_start>');
-    expect(ctx.context.get().at(-1)?.origin).toEqual({
+    expect(pluginSessionStartMessages(ctx).at(-1)?.origin).toEqual({
       kind: 'injection',
       variant: 'plugin_session_start',
     });

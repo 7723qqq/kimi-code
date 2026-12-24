@@ -1,7 +1,7 @@
 import { AsyncEmitter, type IWaitUntilData } from '#/_base/event';
 import { toDisposable } from '#/_base/di/lifecycle';
 import type { IAgentToolExecutorService, AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
-import type { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import type { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,

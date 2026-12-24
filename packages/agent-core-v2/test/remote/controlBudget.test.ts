@@ -11,7 +11,7 @@ import {
   PROCESS_WRITE_METHOD,
 } from '#/remote/protocol/methods';
 import { ProcessManager } from '#/remote/server/processManager';
-import type { HostProcessService } from '#/os/backends/host/hostProcessService';
+import type { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import {

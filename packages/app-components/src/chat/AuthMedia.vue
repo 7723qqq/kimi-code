@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { getKimiWebApi } from '@moonshot-ai/app-client/client';
+import { ref } from 'vue';
+import { Icon } from '@moonshot-ai/app-ui';
+import { useResolvedMedia } from './useResolvedMedia';
 
 const props = withDefaults(
   defineProps<{
     url: string;
-    kind: 'image' | 'video';
+    kind: 'image' | 'video' | 'audio';
     alt?: string;
     fileId?: string;
     sessionId?: string;
@@ -16,98 +17,114 @@ const props = withDefaults(
   { mediaClass: 'u-img', controls: true, muted: false },
 );
 
-const resolvedUrl = ref<string>(props.fileId ? '' : props.url);
 const mediaEl = ref<HTMLElement | null>(null);
-const visible = ref(!props.fileId);
-let objectUrl: string | null = null;
-let requestSeq = 0;
-let disposed = false;
-let observer: IntersectionObserver | null = null;
-
-function revoke(): void {
-  if (objectUrl !== null) {
-    URL.revokeObjectURL(objectUrl);
-    objectUrl = null;
-  }
-}
-
-async function resolve(): Promise<void> {
-  const seq = ++requestSeq;
-  revoke();
-  if (!props.fileId) {
-    resolvedUrl.value = props.url;
-    return;
-  }
-  resolvedUrl.value = '';
-  if (!visible.value) return;
-  try {
-    const blob = props.sessionId
-      ? await getKimiWebApi().getSessionMediaBlob(props.sessionId, props.fileId)
-      : await getKimiWebApi().getFileBlob(props.fileId);
-    const url = URL.createObjectURL(blob);
-    if (disposed || seq !== requestSeq) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-    objectUrl = url;
-    resolvedUrl.value = objectUrl;
-  } catch {
-    if (disposed || seq !== requestSeq) return;
-    resolvedUrl.value = '';
-  }
-}
-
-watch(() => [props.fileId, props.sessionId, props.url, visible.value] as const, resolve, { immediate: true });
-
-onMounted(() => {
-  if (typeof IntersectionObserver === 'function' && mediaEl.value) {
-    observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          visible.value = true;
-          observer?.disconnect();
-          observer = null;
-        }
-      },
-      { rootMargin: '200px' },
-    );
-    observer.observe(mediaEl.value);
-  } else {
-    visible.value = true;
-  }
-});
-
-onBeforeUnmount(() => {
-  disposed = true;
-  observer?.disconnect();
-  observer = null;
-  revoke();
-});
+const { resolvedUrl, status, markLoaded, markError } = useResolvedMedia(
+  () => ({
+    url: props.url,
+    fileId: props.fileId,
+    sessionId: props.sessionId,
+  }),
+  mediaEl,
+);
 </script>
 
 <template>
-  <video
-    v-if="kind === 'video'"
-    ref="mediaEl"
-    :class="mediaClass"
-    :src="resolvedUrl || undefined"
-    :controls="controls"
-    :muted="muted"
-    playsinline
-    preload="metadata"
-  />
-  <img
-    v-else
-    ref="mediaEl"
-    :class="[mediaClass, { 'is-resolving': !resolvedUrl }]"
-    :src="resolvedUrl || undefined"
-    :alt="alt || ''"
-    loading="lazy"
-  />
+  <template v-if="kind === 'audio'">
+    <span
+      v-if="status === 'error'"
+      ref="mediaEl"
+      :class="[mediaClass, 'auth-media-fallback']"
+      role="img"
+      :aria-label="alt || ''"
+    >
+      <Icon name="volume-off" size="sm" />
+    </span>
+    <audio
+      v-else
+      ref="mediaEl"
+      :class="mediaClass"
+      :src="resolvedUrl || undefined"
+      :controls="controls"
+      preload="metadata"
+      @loadeddata="markLoaded"
+      @error="markError"
+    />
+  </template>
+  <template v-else-if="kind === 'video'">
+    <span
+      v-if="status === 'error'"
+      ref="mediaEl"
+      :class="[mediaClass, 'auth-media-fallback']"
+      role="img"
+      :aria-label="alt || ''"
+    >
+      <Icon name="image-off" size="sm" />
+    </span>
+    <video
+      v-else
+      ref="mediaEl"
+      :class="[mediaClass, { 'is-resolving': status !== 'ready' }]"
+      :src="resolvedUrl || undefined"
+      :controls="controls"
+      :muted="muted"
+      playsinline
+      preload="metadata"
+      @loadeddata="markLoaded"
+      @error="markError"
+    />
+  </template>
+  <template v-else>
+    <span
+      v-if="status === 'error'"
+      :class="[mediaClass, 'auth-media-fallback']"
+      role="img"
+      :aria-label="alt || ''"
+    >
+      <Icon name="image-off" size="sm" />
+    </span>
+    <img
+      v-show="status !== 'error'"
+      ref="mediaEl"
+      :class="[mediaClass, { 'is-resolving': status !== 'ready' }]"
+      :src="resolvedUrl || undefined"
+      :alt="alt || ''"
+      loading="lazy"
+      @load="markLoaded"
+      @error="markError"
+    />
+  </template>
 </template>
 
 <style scoped>
 .is-resolving {
-  visibility: hidden;
+  background: linear-gradient(
+    90deg,
+    var(--color-well) 25%,
+    var(--color-fill-2, var(--color-surface-sunken)) 50%,
+    var(--color-well) 75%
+  );
+  background-size: 200% 100%;
+  animation: auth-media-shimmer 1.4s ease-in-out infinite;
+}
+.auth-media-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  border: var(--p-hairline) solid var(--color-line);
+  color: var(--color-text-faint);
+}
+@keyframes auth-media-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-resolving {
+    animation: none;
+    background: var(--color-well);
+  }
 }
 </style>

@@ -1,6 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from "#/_base/di/instantiation";
 import type { Event } from "#/_base/event";
-import { IPluginService } from "#/app/plugin/plugin";
+import { IPluginService } from "#/features/plugin/app/plugin";
 import { ISkillDiscovery } from "#/features/skill/catalog/skillDiscovery";
 import { MANAGED_PLUGIN_SKILL_SOURCE_ID, PLUGIN_SKILL_SOURCE_ID, SKILL_SOURCE_PRIORITY, type ISkillSource, type SkillContribution } from "#/features/skill/catalog/skillSource";
 

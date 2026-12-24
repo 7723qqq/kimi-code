@@ -1,0 +1,848 @@
+commit 5787b638d9485ecf2197556c7a46902c934d95aa
+Author: liruifengv <liruifeng1024@gmail.com>
+Date:   Thu Dec 17 14:57:54 2026 +0800
+
+    feat: store api.json credentials on provider registries (#6472)
+    
+    * feat(agent-core): resolve provider credentials through provider registries
+    
+    * feat(account): store api.json credentials on provider registries
+    
+    * feat(agent-core): migrate legacy api.json sources to provider registries
+    
+    * feat(kap-server): read and write registry keys through provider endpoints
+    
+    * test(agent-core): use toThrow in the registry credential conflict test
+    
+    * test(e2e): register provider registries in the cache catalog and feature map
+    
+    * fix(agent-core): keep provider registries in refresh and leave static registry providers alone
+    
+    * fix(agent-core): clear the registry key when a re-import sends an empty key
+    
+    * refactor: share provider lookup and toml entry mapping to drop duplicated blocks
+    
+    * refactor: share the provider registry schema between agent-core and node-sdk
+    
+    * fix: keep a copy of the registry key on each provider for older clients
+
+diff --git a/packages/agent-core-v2/src/features/auth/authService.ts b/packages/agent-core-v2/src/features/auth/authService.ts
+index f48eb7afa7..98b6b5a86c 100644
+--- a/packages/agent-core-v2/src/features/auth/authService.ts
++++ b/packages/agent-core-v2/src/features/auth/authService.ts
+@@ -938,6 +938,7 @@ export class AuthSummaryService implements IAuthSummaryService {
+         model,
+         provider,
+         providerName,
++        registry: this.providerService.getProviderRegistry(provider?.registry),
+       });
+       if (auth.apiKey !== undefined) return;
+       if (auth.aws !== undefined) return;
+diff --git a/packages/agent-core-v2/src/features/feedback/feedbackService.ts b/packages/agent-core-v2/src/features/feedback/feedbackService.ts
+index a96a338ccd..cdaf46eb0f 100644
+--- a/packages/agent-core-v2/src/features/feedback/feedbackService.ts
++++ b/packages/agent-core-v2/src/features/feedback/feedbackService.ts
+@@ -345,7 +345,10 @@ export class FeedbackService implements IFeedbackService {
+   ): Promise<FeedbackTarget> {
+     let auth: ResolvedModelAuthMaterial;
+     try {
+-      auth = resolveModelAuthMaterial(resolved);
++      auth = resolveModelAuthMaterial({
++        ...resolved,
++        registry: this.providerCatalog.getProviderRegistry(resolved.provider.registry),
++      });
+     } catch (error) {
+       return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
+     }
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/catalog/model/model-auth.ts b/packages/agent-core-v2/src/features/providerCatalog/catalog/model/model-auth.ts
+index 90752b2d27..bce0037c5e 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/catalog/model/model-auth.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/catalog/model/model-auth.ts
+@@ -17,7 +17,7 @@ import {
+ 
+ import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
+ import { ProtocolSchema, type Protocol } from '#/features/providerCatalog/catalog/protocol/protocol';
+-import type { ProviderConfig, ProvidersSection } from '../provider/provider';
++import type { ProviderConfig, ProviderRegistryConfig, ProvidersSection } from '../provider/provider';
+ import { explainProviderEndpoint, getProviderDefinition } from '../provider/provider-definition';
+ 
+ import type { ModelRecord, ModelsSection } from './model';
+@@ -30,6 +30,7 @@ export function resolveModelAuthMaterial(args: {
+   readonly model: ModelRecord;
+   readonly provider: ProviderConfig | undefined;
+   readonly providerName: string;
++  readonly registry?: ProviderRegistryConfig | undefined;
+ }): ResolvedModelAuthMaterial {
+   const modelApiKey = nonEmpty(args.model.apiKey);
+   if (modelApiKey !== undefined && args.model.oauth !== undefined) {
+@@ -57,7 +58,7 @@ export function resolveModelAuthMaterial(args: {
+           args.provider?.env ?? {},
+           resolveModelProtocol(args.model, args.provider),
+         );
+-  const declared = declaredProviderCredential(args.provider ?? {}, args.providerName);
++  const declared = declaredProviderCredential(args.provider ?? {}, args.providerName, args.registry);
+   if (declared.kind === 'conflict') {
+     throw new Error2(CONFIG_INVALID_ERROR_CODE, declared.message);
+   }
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/catalog/provider/provider.ts b/packages/agent-core-v2/src/features/providerCatalog/catalog/provider/provider.ts
+index 015a9c0988..e513ce3183 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/catalog/provider/provider.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/catalog/provider/provider.ts
+@@ -23,11 +23,19 @@ export interface ProviderConfig {
+   apiKeyEnv?: string;
+   oauth?: OAuthRef;
+   env?: Record<string, string>;
+-  source?: Record<string, unknown>;
++  registry?: string;
+ }
+ 
+ export type ProvidersSection = Record<string, ProviderConfig>;
+ 
++export interface ProviderRegistryConfig {
++  url: string;
++  apiKey?: string;
++  apiKeyEnv?: string;
++}
++
++export type ProviderRegistriesSection = Record<string, ProviderRegistryConfig>;
++
+ export interface ProvidersChangedEvent {
+   readonly added: readonly string[];
+   readonly removed: readonly string[];
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/catalog/providerCatalogService.ts b/packages/agent-core-v2/src/features/providerCatalog/catalog/providerCatalogService.ts
+index 87184f79df..79841ef3fe 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/catalog/providerCatalogService.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/catalog/providerCatalogService.ts
+@@ -5,6 +5,7 @@ import {
+ import {
+   apiKeyEnvMissingMessage,
+   declaredProviderCredential,
++  type DeclaredProviderCredential,
+ } from '@moonshot-ai/kimi-code-account/provider-credential';
+ 
+ import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
+@@ -57,6 +58,8 @@ import {
+ import type {
+   DefaultProviderChangedEvent,
+   ProviderConfig,
++  ProviderRegistriesSection,
++  ProviderRegistryConfig,
+   ProvidersChangedEvent,
+   ProvidersSection,
+ } from './provider/provider';
+@@ -140,6 +143,9 @@ export interface IProviderCatalogService {
+   getDefaultProviderId(): string | undefined;
+   setDefaultProviderId(id: string | undefined): Promise<void>;
+ 
++  getProviderRegistry(id: string | undefined): ProviderRegistryConfig | undefined;
++  loadProviderRegistries(registries: ProviderRegistriesSection): void;
++
+   get(id: string): Model;
+   findByName(name: string): readonly string[];
+   listModels(): Promise<readonly ModelCatalogItem[]>;
+@@ -212,6 +218,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
+   readonly onDidChangeDefaultProvider: Event<DefaultProviderChangedEvent & IWaitUntil> =
+     this.providerStore.onDidChangeDefaultId;
+ 
++  private registries: Readonly<ProviderRegistriesSection> = {};
+   private readonly catalog: ProviderCatalog = createProviderCatalogSync();
+   private readonly synced = new Map<string, DesiredBucket>();
+   private routing = new Map<string, string>();
+@@ -312,6 +319,25 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
+     return this.providerStore.setDefaultId(id);
+   }
+ 
++  getProviderRegistry(id: string | undefined): ProviderRegistryConfig | undefined {
++    return id === undefined ? undefined : this.registries[id];
++  }
++
++  loadProviderRegistries(registries: ProviderRegistriesSection): void {
++    const previous = this.registries;
++    this.registries = { ...registries };
++    const changed = new Set(
++      [...Object.keys(previous), ...Object.keys(registries)].filter(
++        (id) => !deepEqual(previous[id], registries[id]),
++      ),
++    );
++    if (changed.size === 0) return;
++    const affected = Object.entries(this.listProviderConfigs())
++      .filter(([, config]) => config.registry !== undefined && changed.has(config.registry))
++      .map(([providerId]) => providerId);
++    this.invalidate(affected);
++  }
++
+   notifyConfigChanged(): void {
+     this.resync();
+   }
+@@ -512,15 +538,24 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
+     globalDefaultModel: string | undefined,
+   ): Promise<ProviderCatalogItem> {
+     const credential = await this.resolveCredential(providerId, provider);
+-    return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
++    const view =
++      provider.registry === undefined
++        ? provider
++        : { ...provider, apiKeyEnv: this.getProviderRegistry(provider.registry)?.apiKeyEnv };
++    return toProtocolProvider(providerId, view, models, globalDefaultModel, credential);
+   }
+ 
+   private async resolveCredential(
+     providerId: string,
+     provider: CatalogProviderInfo,
+   ): Promise<ProviderCredentialState> {
+-    const declared = declaredProviderCredential(provider, providerId);
+-    const hasApiKey = hasConfiguredApiKey(provider);
++    const declared = declaredProviderCredential(
++      provider,
++      providerId,
++      this.getProviderRegistry(provider.registry),
++    );
++    const hasApiKey =
++      provider.registry === undefined ? hasConfiguredApiKey(provider) : hasDeclaredApiKey(declared);
+     const hasOAuthToken = await this.hasCachedToken(providerId, provider);
+     return {
+       hasApiKey,
+@@ -567,6 +602,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
+       model,
+       provider: providerConfig,
+       providerName,
++      registry: this.getProviderRegistry(providerConfig?.registry),
+     });
+     const credentialProvider = this.buildCredentialProvider(providerName, auth);
+ 
+@@ -956,6 +992,12 @@ function locationFromVertexAIBaseUrl(baseUrl: string | undefined): string | unde
+   }
+ }
+ 
++function hasDeclaredApiKey(declared: DeclaredProviderCredential): boolean {
++  if (declared.kind === 'inline') return true;
++  if (declared.kind === 'env') return nonEmpty(process.env[declared.apiKeyEnv]) !== undefined;
++  return false;
++}
++
+ function hasConfiguredApiKey(provider: CatalogProviderInfo): boolean {
+   if (nonEmpty(provider.apiKey) !== undefined) return true;
+   const apiKeyEnv = nonEmpty(provider.apiKeyEnv);
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts b/packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts
+index 1c0b73b8a8..ee7ffda6ee 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts
+@@ -23,8 +23,15 @@ import {
+   type ModelsSection,
+ } from '#/features/providerCatalog/catalog/model/model';
+ import type { ThinkingConfig } from '#/features/providerCatalog/catalog/model/thinking';
+-import type { OAuthRef, ProviderConfig, ProvidersSection } from '#/features/providerCatalog/catalog/provider/provider';
++import type {
++  OAuthRef,
++  ProviderConfig,
++  ProviderRegistriesSection,
++  ProviderRegistryConfig,
++  ProvidersSection,
++} from '#/features/providerCatalog/catalog/provider/provider';
+ import { ProtocolSchema } from '#/features/providerCatalog/catalog/protocol/protocol';
++import { ProviderRegistryConfigSchema } from '#/features/providerCatalog/config/providerRegistryConfig';
+ 
+ export const PROVIDERS_SECTION = 'providers';
+ 
+@@ -59,7 +66,7 @@ export const ProviderConfigSchema = z.object({
+   apiKeyEnv: z.string().optional(),
+   oauth: OAuthRefSchema.optional(),
+   env: StringRecordSchema.optional(),
+-  source: z.record(z.string(), z.unknown()).optional(),
++  registry: z.string().optional(),
+ });
+ 
+ export const ProvidersSectionSchema = z.record(z.string(), ProviderConfigSchema);
+@@ -112,15 +119,22 @@ function providerEntryFromToml(data: Record<string, unknown>): Record<string, un
+   return out;
+ }
+ 
+-export const providersToToml = (value: unknown, rawSnake: unknown): unknown => {
++function entriesToToml(
++  value: unknown,
++  rawSnake: unknown,
++  entryToToml: (entry: Record<string, unknown>, rawEntry: unknown) => Record<string, unknown>,
++): unknown {
+   if (!isPlainObject(value)) return value;
+   const rawSub = cloneRecord(rawSnake);
+   const out: Record<string, unknown> = {};
+   for (const [name, entry] of Object.entries(value)) {
+-    out[name] = isPlainObject(entry) ? providerEntryToToml(entry, rawSub[name]) : entry;
++    out[name] = isPlainObject(entry) ? entryToToml(entry, rawSub[name]) : entry;
+   }
+   return out;
+-};
++}
++
++export const providersToToml = (value: unknown, rawSnake: unknown): unknown =>
++  entriesToToml(value, rawSnake, providerEntryToToml);
+ 
+ function providerEntryToToml(
+   provider: Record<string, unknown>,
+@@ -148,6 +162,7 @@ const PROVIDER_CREDENTIAL_FIELDS = [
+   'apiKeyEnv',
+   'searchUrl',
+   'feedbackUrl',
++  'registry',
+ ] as const;
+ 
+ registerConfigSection(PROVIDERS_SECTION, ProvidersSectionSchema, {
+@@ -158,6 +173,53 @@ registerConfigSection(PROVIDERS_SECTION, ProvidersSectionSchema, {
+   toToml: providersToToml,
+ });
+ 
++export const PROVIDER_REGISTRIES_SECTION = 'providerRegistries';
++
++export { ProviderRegistryConfigSchema };
++
++export const ProviderRegistriesSectionSchema = z.record(z.string(), ProviderRegistryConfigSchema);
++
++type _AssertProviderRegistryConfig = AssertExact<
++  Equal<z.infer<typeof ProviderRegistryConfigSchema>, ProviderRegistryConfig>
++>;
++type _AssertProviderRegistriesSection = AssertExact<
++  Equal<z.infer<typeof ProviderRegistriesSectionSchema>, ProviderRegistriesSection>
++>;
++
++const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv'] as const;
++
++export const providerRegistriesFromToml = (rawSnake: unknown): unknown => {
++  if (!isPlainObject(rawSnake)) return rawSnake;
++  const out: Record<string, unknown> = {};
++  for (const [id, entry] of Object.entries(rawSnake)) {
++    out[id] = isPlainObject(entry) ? transformPlainObject(entry) : entry;
++  }
++  return out;
++};
++
++export const providerRegistriesToToml = (value: unknown, rawSnake: unknown): unknown =>
++  entriesToToml(value, rawSnake, providerRegistryEntryToToml);
++
++function providerRegistryEntryToToml(
++  registry: Record<string, unknown>,
++  rawRegistry: unknown,
++): Record<string, unknown> {
++  const out = cloneRecord(rawRegistry);
++  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
++    if (registry[key] === undefined) delete out[camelToSnake(key)];
++  }
++  for (const [key, field] of Object.entries(registry)) {
++    setDefined(out, camelToSnake(key), field);
++  }
++  return out;
++}
++
++registerConfigSection(PROVIDER_REGISTRIES_SECTION, ProviderRegistriesSectionSchema, {
++  defaultValue: {},
++  fromToml: providerRegistriesFromToml,
++  toToml: providerRegistriesToToml,
++});
++
+ export const MODELS_SECTION = 'models';
+ 
+ export const DEFAULT_MODEL_SECTION = 'defaultModel';
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/config/discoveryService.ts b/packages/agent-core-v2/src/features/providerCatalog/config/discoveryService.ts
+index 59dccccbec..7160d39b1c 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/config/discoveryService.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/config/discoveryService.ts
+@@ -6,6 +6,7 @@ import {
+   type RefreshResult,
+ } from '@moonshot-ai/kimi-code-account';
+ import { Disposable } from '#/_base/di/lifecycle';
++import { ILogService } from '#/_base/log/log';
+ import { Emitter, type Event } from '#/_base/event';
+ import { Error2 } from '#/_base/errors/errors';
+ import { IOAuthService } from '#/features/auth/auth';
+@@ -20,12 +21,14 @@ import {
+   type ModelSource,
+   type OAuthRef,
+   type ProviderConfig,
++  type ProviderRegistriesSection,
+ } from '#/features/providerCatalog/catalog/provider/provider';
+ import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
+ 
+ import {
+   DEFAULT_MODEL_SECTION,
+   MODELS_SECTION,
++  PROVIDER_REGISTRIES_SECTION,
+   PROVIDERS_SECTION,
+   THINKING_SECTION,
+ } from './configSection';
+@@ -36,6 +39,7 @@ import {
+   type RefreshProviderModelsResponse,
+   type RetiredModel,
+ } from './discovery';
++import { migrateLegacyRegistrySources } from './registryMigration';
+ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+ 
+ interface StaticExclusion {
+@@ -53,7 +57,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
+   private readonly _onDidRetireModel = this._register(new Emitter<RetiredModel>());
+   readonly onDidRetireModel: Event<RetiredModel> = this._onDidRetireModel.event;
+ 
+-  private refreshChain: Promise<unknown> = Promise.resolve();
++  private refreshChain: Promise<unknown>;
+   private readonly retiredModels = new Map<string, string>();
+ 
+   constructor(
+@@ -62,8 +66,13 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
+     @IOAuthService private readonly oauth: IOAuthService,
+     @IEventService private readonly events: IEventService,
+     @IAgentIdentity private readonly identity: IAgentIdentity,
++    @ILogService private readonly log?: ILogService,
+   ) {
+     super();
++    this.refreshChain = this.config.ready.then(
++      () => migrateLegacyRegistrySources(this.config, this.log),
++      () => undefined,
++    );
+   }
+ 
+   refreshProviderModels(
+@@ -88,6 +97,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
+     options: RefreshProviderModelsOptions,
+   ): Promise<RefreshProviderModelsResponse> {
+     await this.config.reload();
++    await migrateLegacyRegistrySources(this.config, this.log);
+     if (options.providerId !== undefined) {
+       const provider = this.providerService.getProviderConfig(options.providerId);
+       if (provider === undefined) {
+@@ -169,6 +179,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
+       getConfig: async () => this.readUserConfigShape(exclusion),
+       removeProvider: (providerId) => this.shapeWithoutProvider(providerId),
+       setConfig: (patch) => this.applyRefreshPatch(patch, exclusion),
++      staticProviderIds: new Set(Object.keys(exclusion.providers)),
+       resolveOAuthToken: (providerName, oauthRef) => this.resolveOAuthToken(providerName, oauthRef),
+       userAgent,
+     };
+@@ -182,12 +193,15 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
+     const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
+     const thinking =
+       this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
++    const providerRegistries =
++      this.config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+     const visibleModels = withoutKeys(models, exclusion.models);
+     const excludedDefaultModel = exclusion.defaultModel;
+     const excludedDefaultRecord =
+       excludedDefaultModel !== undefined ? models[excludedDefaultModel] : undefined;
+     return {
+       providers: withoutKeys(providers, exclusion.providers) as ManagedKimiConfigShape['providers'],
++      providerRegistries: structuredClone(providerRegistries),
+       models: (excludedDefaultModel !== undefined && excludedDefaultRecord !== undefined
+         ? { ...visibleModels, [excludedDefaultModel]: excludedDefaultRecord }
+         : visibleModels) as ManagedKimiConfigShape['models'],
+@@ -245,6 +259,9 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
+     }
+     await this.config.replaceSections(sections);
+     return {
++      providerRegistries: structuredClone(
++        this.config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {},
++      ),
+       providers:
+         patch.providers !== undefined
+           ? ({ ...exclusion.providers, ...patch.providers } as ManagedKimiConfigShape['providers'])
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/config/kosongConfigService.ts b/packages/agent-core-v2/src/features/providerCatalog/config/kosongConfigService.ts
+index 2608952b20..50224b83f6 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/config/kosongConfigService.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/config/kosongConfigService.ts
+@@ -6,13 +6,17 @@ import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/con
+ import { describeUnknownError } from '#/app/config/configPure';
+ import { deepEqual } from '#/app/config/sectionDiff';
+ import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
+-import { type ProvidersSection } from '#/features/providerCatalog/catalog/provider/provider';
++import {
++  type ProviderRegistriesSection,
++  type ProvidersSection,
++} from '#/features/providerCatalog/catalog/provider/provider';
+ 
+ import { IKosongConfigService } from './kosongConfig';
+ import {
+   DEFAULT_MODEL_SECTION,
+   DEFAULT_PROVIDER_SECTION,
+   MODELS_SECTION,
++  PROVIDER_REGISTRIES_SECTION,
+   PROVIDERS_SECTION,
+ } from './configSection';
+ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+@@ -42,6 +46,9 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
+ 
+   private async initialize(): Promise<void> {
+     await this.config.ready;
++    this.providerCatalog.loadProviderRegistries(
++      this.config.get<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION) ?? {},
++    );
+     this.providerCatalog.loadProviderConfigs(
+       this.config.get<ProvidersSection>(PROVIDERS_SECTION) ?? {},
+       this.config.get<string>(DEFAULT_PROVIDER_SECTION),
+@@ -91,6 +98,11 @@ export class KosongConfigService extends Disposable implements IKosongConfigServ
+           this.providerCatalog.getDefaultProviderId(),
+         );
+         break;
++      case PROVIDER_REGISTRIES_SECTION:
++        this.providerCatalog.loadProviderRegistries(
++          (e.value as ProviderRegistriesSection | undefined) ?? {},
++        );
++        break;
+       case MODELS_SECTION:
+         this.providerCatalog.loadModelRecords(
+           (e.value as ModelsSection | undefined) ?? {},
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/config/modelsDevImportService.ts b/packages/agent-core-v2/src/features/providerCatalog/config/modelsDevImportService.ts
+index 0754b44e04..d360472bc3 100644
+--- a/packages/agent-core-v2/src/features/providerCatalog/config/modelsDevImportService.ts
++++ b/packages/agent-core-v2/src/features/providerCatalog/config/modelsDevImportService.ts
+@@ -1,29 +1,39 @@
+ import {
++  allocateProviderRegistryId,
+   applyCustomRegistryEntries,
+   credentialEnvHints,
+   customRegistryReplacementKeys,
+   CustomRegistryApiError,
+   fetchCustomRegistry,
++  findProviderRegistryId,
+   reconcileProviderCredentialUpdate,
++  resolveProviderRegistryApiKey,
+   type CustomRegistryProviderEntry,
+-  type CustomRegistrySource,
++  type CustomRegistryTarget,
+   type ManagedKimiConfigShape,
+ } from '@moonshot-ai/kimi-code-account';
++import { nonEmptyString } from '@moonshot-ai/kimi-code-account/provider-credential';
+ import { Error2 } from '#/_base/errors/errors';
+ import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+ import { IConfigService } from '#/app/config/config';
+ import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
+-import { type ProviderConfig, type ProvidersSection } from '#/features/providerCatalog/catalog/provider/provider';
++import {
++  type ProviderConfig,
++  type ProviderRegistriesSection,
++  type ProvidersSection,
++} from '#/features/providerCatalog/catalog/provider/provider';
+ import { modelsDevProviderModels, resolveModelsDevImport } from './modelsDev';
+ 
+ import {
+   DEFAULT_MODEL_SECTION,
+   DEFAULT_PROVIDER_SECTION,
+   MODELS_SECTION,
++  PROVIDER_REGISTRIES_SECTION,
+   PROVIDERS_SECTION,
+   THINKING_SECTION,
+ } from './configSection';
+ import { ModelsDevImportErrors } from './errors';
++import { migrateLegacyRegistrySources } from './registryMigration';
+ import { IKosongConfigService } from './kosongConfig';
+ import {
+   IModelsDevImportService,
+@@ -211,16 +221,25 @@ export class ModelsDevImportService implements IModelsDevImportService {
+   ): Promise<ImportCustomRegistryResult> {
+     const { url } = options;
+     const config = await this.readyConfig();
+-    const initialProviders = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+-    const source: CustomRegistrySource = {
+-      kind: 'apiJson',
+-      url,
+-      apiKey: options.apiKey ?? registryKeyFromExisting(initialProviders, url) ?? '',
+-    };
++    await migrateLegacyRegistrySources(config);
++    const initialRegistries =
++      config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
++    const initialRegistryId = findProviderRegistryId(initialRegistries, url);
++    const submittedKey =
++      options.apiKey === undefined ? undefined : (nonEmptyString(options.apiKey) ?? '');
++    const registry =
++      submittedKey === undefined
++        ? initialRegistryId !== undefined
++          ? { ...initialRegistries[initialRegistryId]!, url }
++          : { url }
++        : submittedKey === ''
++          ? { url }
++          : { url, apiKey: submittedKey };
+ 
+     let entries: Record<string, CustomRegistryProviderEntry>;
+     try {
+-      entries = await fetchCustomRegistry(source, {
++      const apiKey = resolveProviderRegistryApiKey(initialRegistryId ?? url, registry);
++      entries = await fetchCustomRegistry({ url, apiKey }, {
+         fetchImpl: upstreamFetch(),
+         userAgent: await this.outboundUserAgent(),
+         signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+@@ -247,6 +266,16 @@ export class ModelsDevImportService implements IModelsDevImportService {
+ 
+     await config.reload();
+     const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
++    const registries =
++      config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
++    const currentRegistryId = findProviderRegistryId(registries, url);
++    const target: CustomRegistryTarget = {
++      id: currentRegistryId ?? allocateProviderRegistryId(registries, url),
++      registry:
++        submittedKey === undefined && currentRegistryId !== undefined
++          ? { ...registries[currentRegistryId]!, url }
++          : registry,
++    };
+     for (const entry of Object.values(entries)) {
+       if (providers[entry.id]?.oauth !== undefined) {
+         throw new Error2(
+@@ -262,14 +291,15 @@ export class ModelsDevImportService implements IModelsDevImportService {
+       config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
+     const next = {
+       providers: { ...providers },
++      providerRegistries: { ...registries },
+       models: { ...config.inspect<ModelsSection>(MODELS_SECTION).userValue },
+     } as ManagedKimiConfigShape;
+     next.defaultModel = previousDefault;
+     next['defaultProvider'] = previousDefaultProvider;
+     next.thinking = previousThinking;
+-    const replacementKeys = customRegistryReplacementKeys(next, entries, source);
++    const replacementKeys = customRegistryReplacementKeys(next, entries, target.id);
+     try {
+-      applyCustomRegistryEntries(next, entries, source);
++      applyCustomRegistryEntries(next, entries, target);
+     } catch (error) {
+       throw new Error2(
+         codes.REGISTRY_IMPORT_INVALID,
+@@ -288,6 +318,7 @@ export class ModelsDevImportService implements IModelsDevImportService {
+     }
+     const sections: Record<string, unknown> = {
+       [PROVIDERS_SECTION]: next.providers,
++      [PROVIDER_REGISTRIES_SECTION]: next.providerRegistries,
+       [MODELS_SECTION]: next.models,
+     };
+     const expectedValues: Record<string, unknown> = {};
+@@ -338,25 +369,6 @@ async function seedDefaultModelWhenUnset(config: IConfigService, alias: string):
+   await config.replace(DEFAULT_MODEL_SECTION, alias);
+ }
+ 
+-function registryKeyFromExisting(
+-  providers: ProvidersSection,
+-  url: string,
+-): string | undefined {
+-  for (const provider of Object.values(providers)) {
+-    if (!isRecord(provider)) continue;
+-    const source = provider['source'];
+-    if (isRecord(source) && source['kind'] === 'apiJson' && source['url'] === url) {
+-      const key = source['apiKey'];
+-      if (typeof key === 'string' && key.length > 0) return key;
+-    }
+-  }
+-  return undefined;
+-}
+-
+-function isRecord(value: unknown): value is Record<string, unknown> {
+-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+-}
+-
+ function truncateUpstreamMessage(err: unknown, limit = 300): string {
+   const text = err instanceof Error ? err.message : String(err);
+   return text.length > limit ? `${text.slice(0, limit)}…` : text;
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/config/providerRegistryConfig.ts b/packages/agent-core-v2/src/features/providerCatalog/config/providerRegistryConfig.ts
+new file mode 100644
+index 0000000000..2ba8026891
+--- /dev/null
++++ b/packages/agent-core-v2/src/features/providerCatalog/config/providerRegistryConfig.ts
+@@ -0,0 +1,7 @@
++import { z } from 'zod';
++
++export const ProviderRegistryConfigSchema = z.object({
++  url: z.string().min(1),
++  apiKey: z.string().optional(),
++  apiKeyEnv: z.string().optional(),
++});
+diff --git a/packages/agent-core-v2/src/features/providerCatalog/config/registryMigration.ts b/packages/agent-core-v2/src/features/providerCatalog/config/registryMigration.ts
+new file mode 100644
+index 0000000000..1ce95b10d4
+--- /dev/null
++++ b/packages/agent-core-v2/src/features/providerCatalog/config/registryMigration.ts
+@@ -0,0 +1,161 @@
++import {
++  allocateProviderRegistryId,
++  findProviderRegistryId,
++  isReservedProviderId,
++  withProviderRegistryCredential,
++} from '@moonshot-ai/kimi-code-account';
++import { nonEmptyString } from '@moonshot-ai/kimi-code-account/provider-credential';
++
++import { type ILogService } from '#/_base/log/log';
++import { type IConfigService } from '#/app/config/config';
++import {
++  type ProviderRegistriesSection,
++  type ProviderRegistryConfig,
++  type ProvidersSection,
++} from '#/features/providerCatalog/catalog/provider/provider';
++
++import { PROVIDER_REGISTRIES_SECTION, PROVIDERS_SECTION } from './configSection';
++
++interface LegacyMember {
++  readonly providerId: string;
++  readonly provider: Record<string, unknown>;
++  readonly sourceKey: string | undefined;
++}
++
++export interface LegacyRegistryMigration {
++  readonly providers: Readonly<Record<string, Record<string, unknown>>>;
++  readonly registries: Readonly<Record<string, ProviderRegistryConfig>>;
++  readonly ambiguous: ReadonlyArray<{
++    readonly registryId: string;
++    readonly providerIds: readonly string[];
++  }>;
++}
++
++export function planLegacyRegistryMigration(
++  providers: Readonly<Record<string, unknown>>,
++  registries: Readonly<Record<string, unknown>>,
++): LegacyRegistryMigration | undefined {
++  const groups = new Map<string, LegacyMember[]>();
++  for (const [providerId, provider] of Object.entries(providers)) {
++    if (!isRecord(provider) || provider['oauth'] !== undefined) continue;
++    if (isReservedProviderId(providerId)) continue;
++    const source = provider['source'];
++    if (!isRecord(source) || source['kind'] !== 'apiJson') continue;
++    const url = nonEmptyString(source['url']);
++    if (url === undefined) continue;
++    const members = groups.get(url) ?? [];
++    members.push({ providerId, provider, sourceKey: nonEmptyString(source['apiKey']) });
++    groups.set(url, members);
++  }
++  if (groups.size === 0) return undefined;
++
++  const knownRegistries: Record<string, unknown> = { ...registries };
++  const nextProviders: Record<string, Record<string, unknown>> = {};
++  const nextRegistries: Record<string, ProviderRegistryConfig> = {};
++  const ambiguous: Array<{ registryId: string; providerIds: string[] }> = [];
++  for (const [url, members] of groups) {
++    const existingId = findProviderRegistryId(knownRegistries, url);
++    const registryId = existingId ?? allocateProviderRegistryId(knownRegistries, url);
++    let registry: ProviderRegistryConfig;
++    if (existingId === undefined) {
++      const legacy = legacyRegistryCredential(url, members);
++      registry = legacy.registry;
++      knownRegistries[registryId] = registry;
++      nextRegistries[registryId] = registry;
++      if (legacy.candidates > 1) {
++        ambiguous.push({ registryId, providerIds: members.map((member) => member.providerId) });
++      }
++    } else {
++      registry = knownRegistries[existingId] as ProviderRegistryConfig;
++    }
++    for (const { providerId, provider } of members) {
++      const { source: _source, ...migrated } = provider;
++      nextProviders[providerId] = withProviderRegistryCredential(
++        { ...migrated, registry: registryId },
++        registry,
++      );
++    }
++  }
++  return { providers: nextProviders, registries: nextRegistries, ambiguous };
++}
++
++function legacyRegistryCredential(
++  url: string,
++  members: readonly LegacyMember[],
++): { readonly registry: ProviderRegistryConfig; readonly candidates: number } {
++  const declared = members.map(({ provider, sourceKey }) => {
++    const apiKeyEnv = nonEmptyString(provider['apiKeyEnv']);
++    if (apiKeyEnv !== undefined) return { apiKeyEnv } as const;
++    const apiKey = nonEmptyString(provider['apiKey']);
++    return { apiKey: apiKey ?? sourceKey, edited: apiKey !== undefined && apiKey !== sourceKey } as const;
++  });
++  const deliberate = new Set(
++    declared.flatMap((entry) =>
++      'apiKeyEnv' in entry
++        ? [`env:${entry.apiKeyEnv}`]
++        : entry.edited
++          ? [`key:${entry.apiKey ?? ''}`]
++          : [],
++    ),
++  );
++  const candidates =
++    deliberate.size > 0
++      ? deliberate.size
++      : new Set(members.map((member) => member.sourceKey ?? '')).size;
++  const env = declared.find((entry) => 'apiKeyEnv' in entry);
++  if (env !== undefined && 'apiKeyEnv' in env) {
++    return { registry: { url, apiKeyEnv: env.apiKeyEnv }, candidates };
++  }
++  const edited = declared.find((entry) => 'edited' in entry && entry.edited);
++  const chosen =
++    edited !== undefined && 'apiKey' in edited
++      ? edited.apiKey
++      : members.map((member) => member.sourceKey).find((key) => key !== undefined);
++  return { registry: chosen === undefined ? { url } : { url, apiKey: chosen }, candidates };
++}
++
++export async function migrateLegacyRegistrySources(
++  config: IConfigService,
++  log?: ILogService,
++): Promise<void> {
++  const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
++  const registries =
++    config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
++  const plan = planLegacyRegistryMigration(providers, registries);
++  if (plan === undefined) return;
++  try {
++    await config.replaceSections(
++      {
++        [PROVIDERS_SECTION]: plan.providers,
++        [PROVIDER_REGISTRIES_SECTION]: plan.registries,
++      },
++      undefined,
++      {
++        preserveUnknown: false,
++        exactKeys: {
++          [PROVIDERS_SECTION]: Object.keys(plan.providers),
++          [PROVIDER_REGISTRIES_SECTION]: Object.keys(plan.registries),
++        },
++        expectedValues: { [PROVIDERS_SECTION]: providers },
++      },
++    );
++  } catch (error) {
++    log?.warn('legacy api.json source migration failed; it will be retried', {
++      error: error instanceof Error ? error.message : String(error),
++    });
++    return;
++  }
++  log?.info('migrated legacy api.json sources to provider registries', {
++    registries: Object.keys(plan.registries),
++    providers: Object.keys(plan.providers),
++  });
++  for (const { registryId, providerIds } of plan.ambiguous) {
++    log?.warn(
++      `providers ${providerIds.join(', ')} stored different credentials for the same api.json URL; [provider_registries.${registryId}] kept one of them. Check the key in settings if refreshing this registry fails.`,
++    );
++  }
++}
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === 'object' && value !== null && !Array.isArray(value);
++}
+diff --git a/packages/agent-core-v2/src/features/web/app/webSearch/webSearchService.ts b/packages/agent-core-v2/src/features/web/app/webSearch/webSearchService.ts
+index bded25ae52..466e2fbfc5 100644
+--- a/packages/agent-core-v2/src/features/web/app/webSearch/webSearchService.ts
++++ b/packages/agent-core-v2/src/features/web/app/webSearch/webSearchService.ts
+@@ -85,7 +85,13 @@ export class WebSearchProviderService implements IWebSearchProviderService {
+     const resolved = this.modelSearchProvider(modelAlias);
+     if (resolved === undefined) return undefined;
+     const { modelId, model, providerName, provider, searchUrl } = resolved;
+-    const auth = resolveModelAuthMaterial({ modelId, model, provider, providerName });
++    const auth = resolveModelAuthMaterial({
++      modelId,
++      model,
++      provider,
++      providerName,
++      registry: this.providerCatalog.getProviderRegistry(provider.registry),
++    });
+     return new MoonshotWebSearchProvider({
+       baseUrl: searchUrl,
+       tokenProvider: this.providerTokenProvider(providerName, auth),
+diff --git a/packages/agent-core-v2/src/human/provider-catalog/catalog.ts b/packages/agent-core-v2/src/human/provider-catalog/catalog.ts
+index ac97353d78..61bf163f8b 100644
+--- a/packages/agent-core-v2/src/human/provider-catalog/catalog.ts
++++ b/packages/agent-core-v2/src/human/provider-catalog/catalog.ts
+@@ -60,7 +60,7 @@ export interface CatalogProviderInfo {
+   readonly oauth?: CatalogOAuthRef;
+   readonly env?: Readonly<Record<string, string>>;
+   readonly modelSource?: 'static' | 'discover' | 'oauth-catalog';
+-  readonly source?: Readonly<Record<string, unknown>>;
++  readonly registry?: string;
+ }
+ 
+ export interface CatalogProviderEntry {

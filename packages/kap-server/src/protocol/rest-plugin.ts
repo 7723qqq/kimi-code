@@ -51,6 +51,8 @@ export const pluginMcpServerInfoSchema = z.object({
   headerKeys: z.array(z.string()).optional(),
 });
 
+export type PluginMcpServerInfoWire = z.infer<typeof pluginMcpServerInfoSchema>;
+
 export const pluginSkillInfoSchema = z.object({
   name: z.string(),
   displayName: z.string().optional(),

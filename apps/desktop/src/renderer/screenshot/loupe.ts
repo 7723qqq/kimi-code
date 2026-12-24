@@ -9,6 +9,9 @@ export function sourcePixel(
   point: Point,
   context: { sourceSize: { width: number; height: number }; displaySize: { width: number; height: number } },
 ): Point {
+  if (context.displaySize.width <= 0 || context.displaySize.height <= 0 || context.sourceSize.width <= 0 || context.sourceSize.height <= 0) {
+    return { x: 0, y: 0 };
+  }
   return {
     x: Math.max(0, Math.min(context.sourceSize.width - 1, Math.floor(point.x * context.sourceSize.width / context.displaySize.width))),
     y: Math.max(0, Math.min(context.sourceSize.height - 1, Math.floor(point.y * context.sourceSize.height / context.displaySize.height))),

@@ -219,7 +219,9 @@ class ScreenshotMosaic extends FabricObject {
       this.pixels ??= document.createElement('canvas');
       this.pixels.width = Math.max(1, Math.ceil(width / this.pixelSize));
       this.pixels.height = Math.max(1, Math.ceil(height / this.pixelSize));
-      this.pixels.getContext('2d')!.drawImage(this.frame, 0, 0, this.pixels.width, this.pixels.height);
+      const pctx = this.pixels.getContext('2d');
+      if (pctx === null) return;
+      pctx.drawImage(this.frame, 0, 0, this.pixels.width, this.pixels.height);
       this.cachedPixelSize = this.pixelSize;
     }
     const center = this.getCenterPoint();

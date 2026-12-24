@@ -4,9 +4,13 @@
 use crate::prelude::*;
 
 pub fn path_basename(path: &str) -> String {
-    path.trim_end_matches(['/', '\\'])
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return path.to_string();
+    }
+    trimmed
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(path)
+        .unwrap_or(trimmed)
         .to_string()
 }

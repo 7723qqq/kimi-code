@@ -2,6 +2,7 @@ import type { Event } from '../event';
 import type { CascadeEngine } from './cascadeEngine';
 import type { SyncDescriptor, SyncDescriptor0 } from './descriptors';
 import type { DisposableStore, IDisposable } from './lifecycle';
+import type { ScopedServices } from './scope';
 import type { ServiceCollection } from './serviceCollection';
 
 export type DependencyKind = 'instance' | 'collection' | 'ref';
@@ -180,6 +181,7 @@ export interface IInstantiationService {
     ...args: GetLeadingNonServiceArgs<ConstructorParameters<Ctor>>
   ): R;
   createChild(services: ServiceCollection, store?: DisposableStore): IInstantiationService;
+  scopedServicesFor?(kind: string): ScopedServices | undefined;
   provide<T>(
     id: ServiceIdentifier<T>,
     instanceOrDescriptor: T | SyncDescriptor<T>,

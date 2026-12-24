@@ -123,7 +123,7 @@ import type { PluginNodeRunner } from '@moonshot-ai/agent-core-v2/app/bootstrap/
 
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
 }
 
 export interface ServerStartOptions {
@@ -254,7 +254,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
         skillDirs: opts.skillDirs,
         displayName: opts.hostIdentity.displayName,
-        replyStyleGuide: opts.hostIdentity.replyStyleGuide,
+        replyRendering: opts.hostIdentity.replyRendering,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         pluginNodeRunner: opts.pluginNodeRunner,
         clientKind: opts.clientKind,

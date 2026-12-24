@@ -10,6 +10,8 @@ export interface FakeProviderOptions {
   readonly modelName?: string;
   readonly maxContextSize?: number;
   readonly capabilities?: readonly string[];
+  readonly supportEfforts?: readonly string[];
+  readonly defaultEffort?: string;
   readonly apiKey?: string;
 }
 
@@ -42,6 +44,8 @@ export function fakeModelConfig(model: FakeModelEndpoint, options: FakeProviderO
         model: options.modelName ?? FAKE_PROVIDER_DEFAULTS.modelName,
         maxContextSize: options.maxContextSize ?? FAKE_PROVIDER_DEFAULTS.maxContextSize,
         capabilities: options.capabilities,
+        supportEfforts: options.supportEfforts,
+        defaultEffort: options.defaultEffort,
       },
     },
   };

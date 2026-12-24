@@ -51,11 +51,11 @@ const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pres
 
 type CopyState = 'idle' | 'copied' | 'failed';
 
-const COPY_STATE_LABEL: Readonly<Record<CopyState, string>> = {
-  idle: '[Copy Source]',
-  copied: '[Copied]',
-  failed: '[Copy failed]',
-};
+function copyStateLabel(state: CopyState): string {
+  if (state === 'copied') return t('tui.messages.mermaidCopied');
+  if (state === 'failed') return t('tui.messages.mermaidCopyFailed');
+  return t('tui.messages.mermaidCopySource');
+}
 
 const COPY_STATE_TONE: Readonly<Record<CopyState, ColorToken>> = {
   idle: 'accent',
@@ -143,6 +143,9 @@ export class MermaidBlock implements DomComponent {
   invalidate(): void {
     this.layout = undefined;
     this.drawResult = undefined;
+    if (this.domBody?.kind === 'art') {
+      this.domBody = undefined;
+    }
     if (this.codeMarkdown !== undefined) {
       this.codeMarkdown.invalidate();
       if (this.domBody?.kind === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
@@ -207,7 +210,7 @@ export class MermaidBlock implements DomComponent {
       content.push(...this.codeMarkdown.render(contentWidth));
     }
     if (showButton) {
-      const label = truncateToWidth(COPY_STATE_LABEL[this.copyState], contentWidth, '…');
+      const label = truncateToWidth(copyStateLabel(this.copyState), contentWidth, '…');
       content.push(this.styledCopyLabel(label));
     }
 
@@ -298,7 +301,7 @@ export class MermaidBlock implements DomComponent {
       };
     } else {
       const reason =
-        draw.status === 'error' ? COULD_NOT_DRAW_MESSAGE : undrawnDiagramReason(this.fenceBody);
+        draw.status === 'error' ? couldNotDrawMessage() : undrawnDiagramReason(this.fenceBody);
       const warning = new TextBlock(reason);
       Object.assign(warning.style, {
         color: themeColor('warning'),
@@ -318,7 +321,7 @@ export class MermaidBlock implements DomComponent {
   private buildCopyRow(): Box {
     const row = new Box();
     Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
-    const button = new TextBlock(COPY_STATE_LABEL[this.copyState]);
+    const button = new TextBlock(copyStateLabel(this.copyState));
     Object.assign(button.style, {
       userSelect: 'none',
       textWrap: 'nowrap',
@@ -429,7 +432,7 @@ export class MermaidBlock implements DomComponent {
       },
       () => {
         if (this.copyRevertTimer !== undefined) {
-          clearTimeout(this.copyRevertTimer);
+          this.clock.clearTimeout(this.copyRevertTimer);
           this.copyRevertTimer = undefined;
         }
         this.setCopyState('failed');

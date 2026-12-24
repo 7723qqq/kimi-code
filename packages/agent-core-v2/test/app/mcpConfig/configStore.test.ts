@@ -7,7 +7,7 @@ import {
   IMcpConfigStore,
   McpConfigStore,
   type GlobalMcpServerConfig,
-} from '#/app/mcpConfig/configStore';
+} from '#/features/mcp/app/mcpConfig/configStore';
 import { ErrorCodes } from '#/errors';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';

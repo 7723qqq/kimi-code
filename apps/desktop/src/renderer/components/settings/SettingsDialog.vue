@@ -13,7 +13,7 @@ import {
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { useConfirmDialog, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
+import { useAccount, usePlugins } from '@moonshot-ai/app-client/composables';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import {
   configStore,
@@ -126,10 +126,13 @@ import RemoteControlPanel from '../remote-control/RemoteControlPanel.vue';
 import DockIconPicker from './DockIconPicker.vue';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import PlanUsageCard from './PlanUsageCard.vue';
+import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
+import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
 import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
 import ShortcutsPanel from './ShortcutsPanel.vue';
+import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
 
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
 const providerCatalog = modelsStore();
 
 const { vibrancy, setVibrancy } = useVibrancy();
@@ -519,6 +522,8 @@ const props = defineProps<{
   highlightKey?: SettingsHighlightKey;
   initialBrowserSection?: BrowserSettingsSection;
   initialShortcutAction?: ShortcutActionId;
+  initialPluginsView?: 'marketplace' | 'installed';
+  initialPluginId?: string;
   serverVersion?: string;
 }>();
 
@@ -1047,10 +1052,13 @@ async function requestClose(): Promise<void> {
 }
 
 const bodyRef = ref<HTMLElement | null>(null);
-const fontPage = useSettingsSubpage<FontTarget>(() => bodyRef.value);
-const fontPageTarget = fontPage.page;
+const settingsSubpage = useSettingsSubpage<FontTarget | 'quotaResetHistory'>(() => bodyRef.value);
+const fontPageTarget = computed<FontTarget | null>(() =>
+  settingsSubpage.page.value === 'quotaResetHistory' ? null : settingsSubpage.page.value,
+);
+const quotaResetHistoryOpen = computed(() => settingsSubpage.page.value === 'quotaResetHistory');
 watch(activeTab, () => {
-  fontPage.reset();
+  settingsSubpage.reset();
   globalAgentsMdSettingRef.value?.reset();
   defaultToolsSettingRef.value?.reset();
 });
@@ -1082,6 +1090,27 @@ async function saveGitHubToken(): Promise<void> {
 }
 
 const showPlanUpgrade = computed(() => signedIn.value && client.managedMembership.value === 'free');
+const planUsageCardRef = ref<InstanceType<typeof PlanUsageCard> | null>(null);
+const quotaResetPlanUnsupported = computed(
+  () => showPlanUpgrade.value || planUsageCardRef.value?.isFreeAccountError === true,
+);
+const quotaResetAccountKey = computed(
+  () => `${props.managedUserInfo?.userId ?? ''}:${props.managedUserInfo?.workspaceName ?? ''}`,
+);
+const account = useAccount();
+const quotaResetCards = useQuotaResetCards({
+  api: account,
+  signedIn,
+  active: computed(() => activeTab.value === 'account'),
+  locale,
+  accountKey: quotaResetAccountKey,
+  t,
+  onQuotaChanged: async () => {
+    if (!showPlanUpgrade.value) {
+      await planUsageCardRef.value?.reload();
+    }
+  },
+});
 
 const archivedItems = ref<AppSession[]>([]);
 const archivedLoading = ref(false);
@@ -1214,7 +1243,9 @@ defineExpose({ confirmDiscard });
     height="fixed"
     :panel-class="'settings-dialog'"
     :panel-style="
-      fontPage.fitHeight.value === null ? undefined : { height: `${fontPage.fitHeight.value}px` }
+      settingsSubpage.fitHeight.value === null
+        ? undefined
+        : { height: `${settingsSubpage.fitHeight.value}px` }
     "
     :padded="false"
     level="grouped"
@@ -1272,7 +1303,7 @@ defineExpose({ confirmDiscard });
               v-if="fontPageTarget"
               :key="fontPageTarget"
               :target="fontPageTarget"
-              @back="fontPage.back()"
+              @back="settingsSubpage.back()"
             />
             <div v-show="!fontPageTarget" class="panel-sections">
               <section class="sec">
@@ -1381,10 +1412,10 @@ defineExpose({ confirmDiscard });
                       @update:model-value="onFontScale($event as FontScale)"
                     />
                   </div>
-                  <FontSettingsRow target="ui" @open="fontPage.open" />
-                  <FontSettingsRow target="transcript" @open="fontPage.open" />
-                  <FontSettingsRow target="code" @open="fontPage.open" />
-                  <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
+                  <FontSettingsRow target="ui" @open="settingsSubpage.open" />
+                  <FontSettingsRow target="transcript" @open="settingsSubpage.open" />
+                  <FontSettingsRow target="code" @open="settingsSubpage.open" />
+                  <FontSettingsRow v-if="desktopBridge" target="terminal" @open="settingsSubpage.open" />
                 </div>
               </section>
 
@@ -1566,51 +1597,65 @@ defineExpose({ confirmDiscard });
           </section>
 
           <section v-show="activeTab === 'account'" class="panel">
-            <section class="sec">
-              <h3 class="sec-title">{{ t('settings.account') }}</h3>
-              <div class="settings-group">
-                <div class="account-row">
-                  <Avatar
-                    :src="props.managedUserInfo?.avatar"
-                    size="lg"
-                    shape="circle"
-                    aria-hidden="true"
-                  />
-                  <span class="account-meta">
-                    <span class="account-name-row">
-                      <span class="account-name">{{ accountName }}</span>
-                      <Badge
-                        v-if="accountLevel"
-                        class="account-level"
-                        variant="neutral"
-                        size="sm"
-                        >{{ accountLevel }}</Badge
-                      >
-                    </span>
-                    <span class="account-sub">{{ accountSubtitle }}</span>
-                  </span>
-                  <Button
-                    v-if="signedIn && !rcMode"
-                    variant="secondary"
-                    danger
-                    @click="emit('logout')"
-                    >{{ t('sidebar.signOut') }}</Button
-                  >
-                  <Button
-                    v-else-if="!signedIn"
-                    variant="primary"
-                    @click="emit('login')"
-                    >{{ t('sidebar.signIn') }}</Button
-                  >
-                </div>
-              </div>
-            </section>
-            <PlanUpgradeCard v-if="showPlanUpgrade" />
-            <PlanUsageCard
-              v-else-if="signedIn"
-              :on-fetch-usage="props.onFetchUsage"
-              :active="activeTab === 'account'"
+            <QuotaResetHistoryPage
+              v-if="quotaResetHistoryOpen"
+              :controller="quotaResetCards"
+              @back="settingsSubpage.back()"
             />
+            <div v-show="!quotaResetHistoryOpen">
+              <section class="sec">
+                <h3 class="sec-title">{{ t('settings.account') }}</h3>
+                <div class="settings-group">
+                  <div class="account-row">
+                    <Avatar
+                      :src="props.managedUserInfo?.avatar"
+                      size="lg"
+                      shape="circle"
+                      aria-hidden="true"
+                    />
+                    <span class="account-meta">
+                      <span class="account-name-row">
+                        <span class="account-name">{{ accountName }}</span>
+                        <Badge
+                          v-if="accountLevel"
+                          class="account-level"
+                          variant="neutral"
+                          size="sm"
+                          >{{ accountLevel }}</Badge
+                        >
+                      </span>
+                      <span class="account-sub">{{ accountSubtitle }}</span>
+                    </span>
+                    <Button
+                      v-if="signedIn && !rcMode"
+                      variant="secondary"
+                      danger
+                      @click="emit('logout')"
+                      >{{ t('sidebar.signOut') }}</Button
+                    >
+                    <Button
+                      v-else-if="!signedIn"
+                      variant="primary"
+                      @click="emit('login')"
+                      >{{ t('sidebar.signIn') }}</Button
+                    >
+                  </div>
+                </div>
+              </section>
+              <PlanUpgradeCard v-if="showPlanUpgrade" />
+              <PlanUsageCard
+                v-else-if="signedIn"
+                ref="planUsageCardRef"
+                :on-fetch-usage="props.onFetchUsage"
+                :active="activeTab === 'account' && !quotaResetHistoryOpen"
+              />
+              <QuotaResetCardsSection
+                v-if="signedIn"
+                :controller="quotaResetCards"
+                :plan-unsupported="quotaResetPlanUnsupported"
+                @open-history="settingsSubpage.open('quotaResetHistory', $event)"
+              />
+            </div>
           </section>
 
           <section v-show="activeTab === 'agent'" class="panel">
@@ -2530,7 +2575,7 @@ defineExpose({ confirmDiscard });
           </section>
 
           <section v-if="activeTab === 'plugins'" class="panel">
-            <PluginsPanel />
+            <PluginsPanel :initial-view="props.initialPluginsView" :initial-plugin-id="props.initialPluginId" />
           </section>
 
           <section v-if="activeTab === 'worktrees'" class="panel">

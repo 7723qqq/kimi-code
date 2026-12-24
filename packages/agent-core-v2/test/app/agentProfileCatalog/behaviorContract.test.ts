@@ -45,6 +45,29 @@ it('does not replace execution with feasibility debate or self-selected scope re
   expect(clause.full).toContain('Do not replace requested work with a smaller target');
 });
 
+it('puts the hardest work first instead of padding with easy fixes', () => {
+  const clause = behaviorContractClause('hardest_first');
+  expect(clause.full).toContain('Put the hardest work first');
+  expect(clause.full).toContain('hardest, highest-risk, deepest in the dependency chain');
+  expect(clause.full).toContain('identify and rank the real difficulties and root causes');
+  expect(clause.full).toContain('never pick off easy small fixes to pad progress');
+  expect(clause.full).toContain('instead of starting with copy edits, a single added null check');
+});
+
+it('requires stating a blocker on the hardest item before working around it', () => {
+  const clause = behaviorContractClause('hardest_first');
+  expect(clause.full).toContain('external dependency');
+  expect(clause.full).toContain('the user has not authorized it');
+  expect(clause.full).toContain('state the blocker and its impact before acting');
+});
+
+it('forbids dressing up completion with local tests or easy items', () => {
+  const clause = behaviorContractClause('hardest_first');
+  expect(clause.full).toContain('honestly separate the core difficulties you conquered');
+  expect(clause.full).toContain('passing local unit tests or completing low-difficulty items');
+  expect(clause.full).toContain('must not dress up the overall completion state');
+});
+
 it('requires reading code before editing and reading a module before reusing it', () => {
   const clause = behaviorContractClause('tools_and_repository_context');
   expect(clause.full).toContain('Grep and Glob locate code');

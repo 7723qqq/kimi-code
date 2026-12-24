@@ -10,7 +10,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
 import { PROMPT_OPTIMIZER_SECTION } from './configSection';
 import {

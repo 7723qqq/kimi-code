@@ -4,7 +4,7 @@ import { hasUnresolvedSessionReferences, resolveSessionReferences, withSessionRe
 
 import { computed, watch, type ComputedRef } from 'vue';
 import { DaemonApiError, isSessionOccupiedError } from '@moonshot-ai/app-core/api';
-import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, FetchProviderModelsInput, FetchProviderModelsResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, ThinkingLevel, UpdateProviderInput } from '@moonshot-ai/app-core/api';
+import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, FetchProviderModelsInput, FetchProviderModelsResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, QuotaResetCardActionOptions, QuotaResetCardEligibilityResult, QuotaResetCardsQuery, QuotaResetCardsResult, QuotaResetCardUseResult, ThinkingLevel, UpdateProviderInput } from '@moonshot-ai/app-core/api';
 import { fetchProviderModels as fetchProviderModelsWithApi, logError, logWarn, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { attachmentsToContent } from './attachmentsToContent';
 import { newPromptId } from './promptId';
@@ -678,6 +678,36 @@ export function useModelProviderState(
     }
   }
 
+  async function listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult> {
+    try {
+      return await api.listQuotaResetCards(query);
+    } catch (err) {
+      return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult> {
+    try {
+      return await api.getQuotaResetCardEligibility(cardId, options);
+    } catch (err) {
+      return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult> {
+    try {
+      return await api.useQuotaResetCard(cardId, options);
+    } catch (err) {
+      return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   function setThinking(level: ThinkingLevel): void {
     const next = applyThinkingLevel(level);
     void persistSessionProfile({ thinking: next });
@@ -721,6 +751,9 @@ export function useModelProviderState(
     cancelOAuthLogin,
     getOAuthRegion,
     getUsage,
+    listQuotaResetCards,
+    getQuotaResetCardEligibility,
+    useQuotaResetCard,
     setThinking,
   };
 }

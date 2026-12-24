@@ -12,7 +12,7 @@ import {
 } from '#/agent/contextMemory/contextOps';
 import { isUndoAnchor, isValidUndoCount } from '#/agent/contextMemory/conversationTime';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { UserPromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';

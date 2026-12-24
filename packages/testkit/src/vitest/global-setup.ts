@@ -1,18 +1,6 @@
-interface ViteTransformResult {
-  readonly deps?: readonly string[] | null;
-  readonly dynamicDeps?: readonly string[] | null;
-}
+import type { TestProject } from 'vitest/node';
 
-interface ViteEnvironment {
-  transformRequest(url: string): Promise<ViteTransformResult | null>;
-}
-
-interface TestProject {
-  readonly name: string;
-  readonly vite: {
-    readonly environments: Readonly<Record<string, ViteEnvironment | undefined>>;
-  };
-}
+type ViteEnvironment = TestProject['vite']['environments'][string];
 
 interface TransformedGraph {
   readonly transformed: ReadonlySet<string>;
@@ -27,26 +15,20 @@ export async function warmModuleGraph(
   await Promise.all(
     environments.map(async (name) => {
       const environment = project.vite.environments[name];
-      if (environment === undefined) {
-        throw new Error(`Project ${project.name} has no Vite environment named ${name}.`);
-      }
+      if (environment === undefined) throw new Error(`Project ${project.name} has no Vite environment named ${name}.`);
       const graph = await transformGraph(environment, entries);
       for (const entry of entries) {
         const id = moduleId(entry);
         if (graph.transformed.has(id)) continue;
-        throw new Error(
-          `Vite could not transform ${entry} in the ${name} environment of project ${project.name}.`,
-          { cause: graph.failures.get(id) },
-        );
+        throw new Error(`Vite could not transform ${entry} in the ${name} environment of project ${project.name}.`, {
+          cause: graph.failures.get(id),
+        });
       }
     }),
   );
 }
 
-async function transformGraph(
-  environment: ViteEnvironment,
-  entries: readonly string[],
-): Promise<TransformedGraph> {
+async function transformGraph(environment: ViteEnvironment, entries: readonly string[]): Promise<TransformedGraph> {
   const visited = new Set<string>();
   const transformed = new Set<string>();
   const failures = new Map<string, unknown>();

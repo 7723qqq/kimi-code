@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { StatusDot, Tooltip } from '@moonshot-ai/app-ui';
+import { computed, ref, watch } from 'vue';
+import { Icon, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { useBrowserReceipt } from '../browserReceipts';
 
@@ -8,6 +8,10 @@ const props = defineProps<{ sessionId: string; receiptId: string; variant: 'row'
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
 const root = ref<HTMLElement | null>(null);
 const { state, receipt } = useBrowserReceipt(() => ({ sessionId: props.sessionId, receiptId: props.receiptId }), root);
+const imgFailed = ref(false);
+watch(() => receipt.value?.url, () => {
+  imgFailed.value = false;
+});
 
 const RATIO_MIN = 0.6;
 const RATIO_MAX = 2.4;
@@ -29,7 +33,7 @@ const zoom = computed(() => {
 
 const shape = computed(() => {
   const current = receipt.value;
-  if (!current) return undefined;
+  if (!current || current.width <= 0 || current.height <= 0) return undefined;
   const actual = current.width / current.height;
   const shown = Math.min(RATIO_MAX, Math.max(RATIO_MIN, actual));
   const across = Math.min(1, actual / shown);
@@ -51,7 +55,13 @@ function open(event: MouseEvent): void {
   const current = receipt.value;
   if (!current) return;
   emit('openMedia', {
-    media: { kind: 'image', url: current.url, mimeType: 'image/jpeg' },
+    media: {
+      kind: 'image',
+      url: current.url,
+      mimeType: current.mimeType,
+      dimensions: `${current.width}x${current.height}`,
+      name: props.label,
+    },
     originImg: (event.currentTarget as HTMLElement).querySelector('img'),
   });
 }
@@ -59,10 +69,10 @@ function open(event: MouseEvent): void {
 
 <template>
   <span v-if="state === 'idle' || state === 'loading'" ref="root" class="brt brt-pending" :class="`brt-${variant}`" aria-hidden="true" />
-  <Tooltip v-else-if="state === 'ready' && receipt && shape" :text="label">
+  <Tooltip v-else-if="state === 'ready' && receipt && shape && !imgFailed" :text="label">
     <button type="button" class="brt" :class="`brt-${variant}`" :style="shape.frame" :aria-label="label" @click.stop="open">
       <span class="brt-canvas" :style="shape.canvas">
-        <img class="brt-img" :src="receipt.url" alt="" />
+        <img class="brt-img" :src="receipt.url" alt="" @error="imgFailed = true" />
         <span
           v-if="variant === 'row' && receipt.point"
           class="brt-dot"
@@ -82,7 +92,9 @@ function open(event: MouseEvent): void {
       <span v-if="live" class="brt-live" aria-hidden="true"><StatusDot status="running" /></span>
     </button>
   </Tooltip>
-  <span v-else-if="state === 'missing' && variant === 'frame'" class="brt brt-frame brt-missing" aria-hidden="true" />
+  <span v-else-if="(state === 'missing' || imgFailed) && variant === 'frame'" class="brt brt-frame brt-missing" aria-hidden="true">
+    <Icon name="image-off" size="sm" />
+  </span>
 </template>
 
 <style scoped>
@@ -150,8 +162,32 @@ button.brt:focus-visible {
   box-shadow: var(--browser-shot-mark-halo);
   pointer-events: none;
 }
+.brt-pending {
+  background: linear-gradient(
+    90deg,
+    var(--color-fill-2) 25%,
+    var(--color-surface-sunken) 50%,
+    var(--color-fill-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: brt-shimmer 1.4s ease-in-out infinite;
+}
 .brt-missing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: var(--color-surface-sunken);
+  color: var(--color-text-faint);
+}
+@keyframes brt-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brt-pending {
+    animation: none;
+    background: var(--color-fill-2);
+  }
 }
 .brt-live {
   position: absolute;

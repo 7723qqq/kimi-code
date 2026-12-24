@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
+import { t } from '#/i18n';
 import { npmPackageDir } from '../../../scripts/postinstall/reach.mjs';
 import { ensureKimiCommand } from '../../../scripts/postinstall/takeover.mjs';
 import { getHostPackageRoot } from '../version';
@@ -18,7 +19,7 @@ export async function checkNpmUpdateTarget(
     !existsSync(installed) ||
     realpathSync(installed) !== realpathSync(root)
   ) {
-    throw new Error('The npm prefix does not match the running installation.');
+    throw new Error(t('tui.statusMessages.npmPrefixMismatch'));
   }
   const bin = join(prefix, 'bin', 'kimi');
   const current = lstatSync(bin, { throwIfNoEntry: false });
@@ -30,7 +31,7 @@ export async function checkNpmUpdateTarget(
   ) {
     return;
   }
-  throw new Error(`Refusing to replace ${bin}. Check the existing command first.`);
+  throw new Error(t('tui.statusMessages.npmRefusingReplace', { bin }));
 }
 
 export function verifyNpmUpdate(version: string, root = getHostPackageRoot()): void {
@@ -40,7 +41,11 @@ export function verifyNpmUpdate(version: string, root = getHostPackageRoot()): v
   };
   if (pkg.name !== NPM_PACKAGE_NAME || pkg.version !== version) {
     throw new Error(
-      `npm exited successfully but ${root} does not contain ${NPM_PACKAGE_NAME}@${version}.`,
+      t('tui.statusMessages.npmInstallVerifyFailed', {
+        root,
+        package: NPM_PACKAGE_NAME,
+        version,
+      }),
     );
   }
   ensureKimiCommand(join(root, 'dist', 'main.mjs'), process.env['PATH'] ?? '', { fix: false });

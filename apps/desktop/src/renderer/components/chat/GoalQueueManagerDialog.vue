@@ -90,7 +90,7 @@ function close(): void {
             {{ t('commands.goal.queue.completionCriterionHint') }}
           </p>
           <div class="goal-queue-actions">
-            <Button variant="ghost" :disabled="busy" @click="cancelEdit()">
+            <Button variant="outline" :disabled="busy" @click="cancelEdit()">
               {{ t('commands.goal.queue.cancel') }}
             </Button>
             <Button variant="primary" :disabled="busy || draft.trim().length === 0" @click="saveEdit()">
@@ -108,23 +108,23 @@ function close(): void {
           </p>
           <div class="goal-queue-actions">
             <Button
-              variant="ghost"
+              variant="outline"
               :disabled="busy || !canMoveUp(index)"
               @click="emit('move', goal.id, 'up')"
             >
               {{ t('commands.goal.queue.moveUp') }}
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               :disabled="busy || !canMoveDown(index)"
               @click="emit('move', goal.id, 'down')"
             >
               {{ t('commands.goal.queue.moveDown') }}
             </Button>
-            <Button variant="ghost" :disabled="busy" @click="startEdit(goal)">
+            <Button variant="outline" :disabled="busy" @click="startEdit(goal)">
               {{ t('commands.goal.queue.edit') }}
             </Button>
-            <Button variant="ghost" :disabled="busy" @click="emit('remove', goal.id)">
+            <Button variant="secondary" danger :disabled="busy" @click="emit('remove', goal.id)">
               {{ t('commands.goal.queue.delete') }}
             </Button>
           </div>
@@ -132,7 +132,7 @@ function close(): void {
       </li>
     </ul>
     <template #foot>
-      <Button variant="ghost" @click="close()">{{ t('commands.goal.queue.close') }}</Button>
+      <Button variant="secondary" @click="close()">{{ t('commands.goal.queue.close') }}</Button>
     </template>
   </Dialog>
 </template>

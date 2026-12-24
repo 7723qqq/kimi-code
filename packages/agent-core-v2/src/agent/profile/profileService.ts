@@ -26,8 +26,12 @@ import { IBuiltinAgentProfileLoader } from "#/app/agentProfileCatalog/builtinAge
 import { loadCuratedAdaptation } from "#/app/agentProfileCatalog/modelAdaptations";
 import { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import { IConfigService } from "#/app/config/config";
+import {
+  IModelSystemPromptService,
+  type ModelSystemPrompt,
+} from "#/app/modelSystemPrompt/modelSystemPrompt";
 import { IProviderDiscoveryService } from "#/features/providerCatalog/config/discovery";
-import { IPluginService } from "#/app/plugin/plugin";
+import { IPluginService } from "#/features/plugin/app/plugin";
 import { LifecycleScope } from "#/app/scopes";
 import { ITelemetryService } from "#/app/telemetry/telemetry";
 import { ErrorCodes, Error2 } from "#/errors";
@@ -57,7 +61,7 @@ import { type ThinkingEffort } from "#human/llm/thinking";
 import { IAgentProfileService, ProfileError, ProfileErrors } from "./profile";
 import { isToolActive, isToolActiveComposed, findInactiveToolPatterns, literalToolNames, type InactiveToolPattern } from "#/agent/toolPolicy/evaluate";
 import { IEventBus } from "#/app/event/eventBus";
-import { CompactionCompleted } from "#/agent/fullCompaction/compactionOps";
+import { CompactionCompleted } from "#/features/compaction/compactionOps";
 import { MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";
 import { IProtocolAdapterRegistry } from "#/llm-adapter/protocol/protocol";
 import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
@@ -181,6 +185,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
     @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
+    @IModelSystemPromptService private readonly modelSystemPrompt?: IModelSystemPromptService,
   ) {
     super();
     this.register();
@@ -495,13 +500,28 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (input.excludeDynamicSections !== undefined) {
       this.excludeDynamicSectionsOverride = input.excludeDynamicSections;
     }
-    const context = await this.buildSystemPromptContext(profile, {
-      pendingModelAlias: alias,
-      excludeDynamicSections: input.excludeDynamicSections,
-    });
+    const [modelSystemPrompt, baseContext] = await Promise.all([
+      this.resolveModelSystemPrompt(model),
+      this.buildSystemPromptContext(profile, {
+        pendingModelAlias: alias,
+        excludeDynamicSections: input.excludeDynamicSections,
+      }),
+    ]);
+    const context = {
+      ...baseContext,
+      builtinInstructions: modelSystemPrompt?.systemPrompt,
+    };
     this.assertBindable(profile.name);
     const currentProfileName = this.profileName;
     const rendered = renderAgentProfilePrompt(profile, context);
+    if (modelSystemPrompt !== undefined && rendered.builtinInstructionsApplied === true) {
+      this.telemetry.track2('model_system_prompt_applied', {
+        model: alias,
+        ...(modelSystemPrompt.configVersion === undefined
+          ? {}
+          : { config_version: modelSystemPrompt.configVersion }),
+      });
+    }
     this.activeProfile = profile;
     this.pendingSystemPromptRefresh = false;
     this.pendingDynamicContext = rendered.dynamicContext;
@@ -580,6 +600,18 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       model: alias,
       providerName: model.providerName,
     };
+  }
+
+  private async resolveModelSystemPrompt(model: Model): Promise<ModelSystemPrompt | undefined> {
+    if (this.modelSystemPrompt === undefined || this.scopeContext.agentId !== MAIN_AGENT_ID) {
+      return undefined;
+    }
+    const { displayName } = await this.identity.resolved();
+    const hostDisplayName = this.bootstrap.args.displayName?.trim();
+    const expectedDisplayName =
+      hostDisplayName === undefined || hostDisplayName.length === 0 ? undefined : hostDisplayName;
+    if (displayName !== expectedDisplayName) return undefined;
+    return this.modelSystemPrompt.resolveForModel(model);
   }
 
   setThinking(level: string): void {
@@ -1207,7 +1239,8 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
-      replyStyleGuide: this.bootstrap.args.replyStyleGuide,
+      replyStyleGuide: this.bootstrap.args.replyRendering,
+      replyRendering: this.bootstrap.args.replyRendering,
       notifyUserActive:
         this.notify.enabled && this.isToolActiveForProfile(profile, NOTIFY_USER_TOOL_NAME),
       todoListActive: this.isToolActiveForProfile(profile, TODO_LIST_TOOL_NAME),

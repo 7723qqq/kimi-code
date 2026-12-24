@@ -35,6 +35,13 @@ export { default as ActivityRun } from './chat/ActivityRun.vue';
 export { default as AgentDetailPanel } from './chat/AgentDetailPanel.vue';
 export { default as AgentPanel } from './chat/AgentPanel.vue';
 export { default as AuthMedia } from './chat/AuthMedia.vue';
+export { default as TurnFailedCard } from './chat/TurnFailedCard.vue';
+export {
+  useResolvedMedia,
+  type ResolvedMediaSource,
+  type ResolvedMediaStatus,
+  type UseResolvedMediaResult,
+} from './chat/useResolvedMedia';
 export { default as ChatPane } from './chat/ChatPane.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';

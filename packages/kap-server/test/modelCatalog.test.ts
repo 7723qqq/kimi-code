@@ -380,6 +380,10 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
       listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      listQuotaResetCards: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      getQuotaResetCardEligibility: () =>
+        Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      useQuotaResetCard: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       onDidChangeIdentity: () => ({ dispose: () => {} }),
       notifyIdentityChanged: () => {},
       resolveTokenProvider: () => undefined,

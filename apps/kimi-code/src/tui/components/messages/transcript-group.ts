@@ -430,7 +430,7 @@ export class TranscriptGroupComponent implements DomComponent {
   private syncShowLessElement(): void {
     this.showLessBlock!.replaceChildren(
       styledSpan('└ ', { color: this.guideStyleColor() }),
-      styledSpan('Show less', { color: themeColor('textDim') }),
+      styledSpan(t('tui.messages.transcriptGroups.showLess'), { color: themeColor('textDim') }),
     );
   }
 

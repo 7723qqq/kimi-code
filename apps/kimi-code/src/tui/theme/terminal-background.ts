@@ -34,10 +34,3 @@ function channelByte(hex: string): number {
   const value = parseInt(hex, 16);
   return Number.isFinite(value) ? Math.round((value / max) * 255) : 0;
 }
-
-function channelByteHex(hex: string): string {
-  return Math.round(normalizeChannel(hex) * 255)
-    .toString(16)
-    .padStart(2, '0')
-    .toUpperCase();
-}

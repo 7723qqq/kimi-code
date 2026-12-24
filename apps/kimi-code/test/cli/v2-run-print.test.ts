@@ -187,20 +187,18 @@ function makeFakeHarness() {
   const trustState = { trusted: true };
   const planState = { active: false };
 
-  const goal = { createGoal: jest.fn(), getGoal: jest.fn() };
+  const goal = { createGoal: jest.fn(), getGoal: jest.fn(() => ({ goal: null })) };
+  const profile = {
+    bind: jest.fn(() => Promise.resolve()),
+    setModel: jest.fn((_model?: string) => Promise.resolve({ model: 'k2' })),
+    getModel: () => profileState.modelAlias ?? 'k2',
+    data: () => ({
+      profileName: profileState.profileName,
+      modelAlias: profileState.modelAlias,
+    }),
+  };
   const agentServices = new Map<unknown, unknown>([
-    [
-      IAgentProfileService,
-      {
-        bind: jest.fn(async () => {}),
-        setModel: jest.fn(async () => ({ model: 'k2' })),
-        getModel: () => profileState.modelAlias ?? 'k2',
-        data: () => ({
-          profileName: profileState.profileName,
-          modelAlias: profileState.modelAlias,
-        }),
-      },
-    ],
+    [IAgentProfileService, profile],
     [IAgentPermissionModeService, { mode: 'auto', setMode: jest.fn() }],
     [
       IAgentPlanService,
@@ -246,6 +244,9 @@ function makeFakeHarness() {
       IAgentLoopService,
       {
         ready: jest.fn(async () => {}),
+        getModel: () => profileState.modelAlias ?? 'k2',
+        setModel: jest.fn((model: string) => Promise.resolve(profile.setModel(model))),
+        rawHistory: () => [],
         submit: jest.fn(() => {
           const emit = (event: Event2<any>): void => {
             for (const listener of [...eventListeners]) {
@@ -263,7 +264,7 @@ function makeFakeHarness() {
                 message: {
                   role: 'user',
                   content: [{ type: 'text', text: 'hello world' }],
-                },
+                }, promptIds: [],
               } as never,
             }),
           );
@@ -435,7 +436,10 @@ function makeFakeHarness() {
       {
         acquire: jest.fn(async () => ({
           instance: {
-            program: { trust: { get: jest.fn(async () => trustState.trusted) } },
+            program: {
+              trust: { get: jest.fn(() => Promise.resolve(trustState.trusted)) },
+              effectiveMcpWorkDir: jest.fn((dir: string) => Promise.resolve(dir)),
+            },
           },
           dispose: () => {},
         })),

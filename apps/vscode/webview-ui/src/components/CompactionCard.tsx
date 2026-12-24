@@ -1,10 +1,11 @@
 import { IconLoader2 } from '@tabler/icons-react';
 
-import { useChatStore } from '@/stores';
 import { t } from '@/i18n';
+import { useChatStore } from '@/stores';
 
-export function CompactionCard() {
-  const isCompacting = useChatStore((s) => s.isCompacting);
+export function CompactionCard({ finished }: { finished?: boolean }) {
+  const globalCompacting = useChatStore((s) => s.isCompacting);
+  const isCompacting = finished === undefined ? globalCompacting : !finished;
 
   return (
     <div className="rounded-lg border border-border bg-muted/20 overflow-hidden">

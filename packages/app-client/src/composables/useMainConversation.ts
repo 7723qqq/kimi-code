@@ -1,7 +1,10 @@
 import { watch } from 'vue';
 import { openingItem, type ConversationTurn } from '@moonshot-ai/app-core/conversation';
 import { sessionReadScope } from '../client/observationScope';
-import type { SessionExecutionState } from '../lib/sessionExecutionReadiness';
+import {
+  waitForSessionExecution,
+  type SessionExecutionState,
+} from '../lib/sessionExecutionReadiness';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
 import { connectionStore, getEventConn } from '../stores/connection';
@@ -9,6 +12,7 @@ import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
 import { useConversations, type ConversationEntry } from './useConversations';
 import { useDebugContextOverlay } from './useDebugContextOverlay';
+import { useSessionViews } from './useSessionViews';
 
 const MAIN_AGENT_ID = 'main';
 
@@ -111,6 +115,21 @@ export function useMainConversation() {
     return { turnId, status: 'running' };
   }
 
+  function awaitSessionExecutionState(
+    sessionId: string,
+    timeoutMs: number,
+    expectedTurnNumber?: number,
+    signal?: AbortSignal,
+  ): Promise<SessionExecutionState> {
+    return waitForSessionExecution({
+      read: () => sessionExecutionState(sessionId, expectedTurnNumber),
+      turnActive: () =>
+        expectedTurnNumber === undefined && useSessionViews().isMainTurnActive(sessionId),
+      timeoutMs,
+      signal,
+    });
+  }
+
   function mainWaitForCallId(sessionId: string): string | undefined {
     const tail = mainTurnsOf(sessionId).at(-1);
     if (tail?.status !== 'running') return undefined;
@@ -172,6 +191,7 @@ export function useMainConversation() {
     isMainCompactingOrStarting,
     activeMainConversation,
     sessionExecutionState,
+    awaitSessionExecutionState,
     mainWaitForWaiting,
     openerPromptId,
     hasLoadedMessages,

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'bun:test';
 
-import { CLOCK_FILE_ENV, HostClockService } from '#/os/backends/host/hostClockService';
+import { CLOCK_FILE_ENV, HostClockService } from '#/os/backends/node-local/hostClockService';
 
 const original = process.env[CLOCK_FILE_ENV];
 

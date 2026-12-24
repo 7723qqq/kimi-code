@@ -6,14 +6,14 @@ import {
   CompactionCancelled,
   CompactionCompleted,
   CompactionStarted,
-} from '#/agent/fullCompaction/compactionOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+} from '#/features/compaction/compactionOps';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import { IEventBus } from '#/app/event/eventBus';
 import { LifecycleScope } from '#/app/scopes';
 import { interactions } from '#/human/interaction/facade';

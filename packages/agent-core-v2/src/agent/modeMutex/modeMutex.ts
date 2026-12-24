@@ -1,6 +1,11 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { SwarmModeTrigger } from '#/features/swarm/agent/swarm';
 
 export type ExclusiveReviewMode = 'hello-world' | 'plan' | 'spec' | 'swarm' | 'tower' | 'superagent';
+
+export interface ModeSwitchOptions {
+  readonly trigger?: SwarmModeTrigger;
+}
 
 export interface IAgentModeMutexService {
   readonly _serviceBrand: undefined;
@@ -11,7 +16,7 @@ export interface IAgentModeMutexService {
 
   beforeTowerEnter(): Promise<void>;
 
-  switchTo(target: ExclusiveReviewMode): Promise<void>;
+  switchTo(target: ExclusiveReviewMode, options?: ModeSwitchOptions): Promise<void>;
 
   leave(target: ExclusiveReviewMode): Promise<void>;
 }

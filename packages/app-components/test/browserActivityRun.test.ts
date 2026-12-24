@@ -28,7 +28,8 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeAll(() => {
-  setKimiClientDeps({ api: () => { throw new Error('unused'); }, t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params as never)) });
+  const unusedApi = new Proxy({}, { get() { throw new Error('unused'); } });
+  setKimiClientDeps({ api: () => unusedApi as never, t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params as never)) });
 });
 
 afterAll(() => resetKimiClientDeps());

@@ -118,7 +118,7 @@ export class QueuePaneComponent extends Container {
     const accent = (text: string) => currentTheme.fg('accent', text);
     const shell = (text: string) => currentTheme.fg('shellMode', text);
     const dim = (text: string) => currentTheme.fg('textDim', text);
-    const lines: string[] = [currentTheme.fg('border', '─'.repeat(width))];
+    const lines: string[] = [currentTheme.fg('border', '─'.repeat(Math.max(0, width)))];
 
     const visible = this.visibleMessages();
     const hidden = this.messages.length - visible.length;

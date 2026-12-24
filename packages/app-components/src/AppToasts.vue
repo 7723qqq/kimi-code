@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, toRaw, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppNotice } from '@moonshot-ai/app-core/api';
 import { dismissToastByKey, onToast, type ToastEvent } from '@moonshot-ai/app-client/client';
@@ -86,7 +86,11 @@ watch(
 
 function closeNotice(item: NoticeItem): void {
   noticeItems.value = noticeItems.value.filter((current) => current.id !== item.id);
-  warningsStore().dismissWarning(item.warning);
+  const store = warningsStore();
+  const warning = [item.warning, toRaw(item.warning)].find((candidate) =>
+    store.warnings.includes(candidate),
+  );
+  if (warning !== undefined) store.dismissWarning(warning);
 }
 
 function noticeVariant(warning: AppNotice): ToastVariant {
@@ -177,14 +181,15 @@ const dockStyle = computed(() =>
   max-height: 56vh;
   overflow-y: auto;
   padding: 4px;
+  pointer-events: none;
 }
 .app-toasts__list {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-.app-toasts[data-position="top-center"] { top: calc(48px + var(--space-2)); }
-.app-toasts[data-position="top-right"] { top: calc(48px + var(--space-2)); right: 16px; }
+.app-toasts[data-position="top-center"] { top: calc(max(48px, var(--titlebar-height, 0px)) + var(--space-2)); }
+.app-toasts[data-position="top-right"] { top: calc(max(48px, var(--titlebar-height, 0px)) + var(--space-2)); right: 16px; }
 .app-toasts[data-position="bottom-center"] { bottom: 24px; }
 .app-toasts[data-position="bottom-right"] {
   bottom: clamp(84px, calc(var(--dock-h, 76px) + 8px), 44vh);
@@ -195,7 +200,6 @@ const dockStyle = computed(() =>
 .app-toasts[data-position="bottom-center"] {
   left: 0;
   right: 0;
-  pointer-events: none;
 }
 .app-toasts[data-position="top-center"] .app-toasts__list,
 .app-toasts[data-position="bottom-center"] .app-toasts__list { align-items: center; }

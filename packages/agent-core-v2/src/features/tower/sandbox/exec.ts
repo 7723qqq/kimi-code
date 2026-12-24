@@ -4,8 +4,7 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { AgentTool } from '#/tool/toolContract';
 
 import { TOWER_EXEC_MAX_TIMEOUT_MS } from './sandbox';
-
-export const TOWER_EXEC_TOOL_NAME = 'TowerExec' as const;
+import type { TOWER_EXEC_TOOL_NAME } from '../tower';
 
 export const TowerExecToolInputSchema = z.object({
   code: z.string().min(1).max(64_000),

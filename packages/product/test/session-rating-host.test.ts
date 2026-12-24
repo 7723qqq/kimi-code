@@ -97,7 +97,7 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   };
   bus.publish(new CoreLoopEvent({
     agentId: MAIN_AGENT_ID,
-    event: { type: 'turn.started', turnId: 1, trigger: 'normal', message },
+    event: { type: 'turn.started', turnId: 1, trigger: 'normal', message , promptIds: []},
   }));
   bus.publish(new CoreLoopEvent({
     agentId: MAIN_AGENT_ID,
@@ -107,7 +107,7 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   await dispatcher.dispatch(ended);
   bus.publish(new CoreLoopEvent({
     agentId: MAIN_AGENT_ID,
-    event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' }, requestId: 'req-rating-1' },
+    event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' }, requestId: 'req-rating-1' , promptIds: []},
     committed: ended,
   }));
   await setImmediate();

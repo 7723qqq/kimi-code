@@ -35,7 +35,7 @@ import { useModelProvider } from './useModelProvider';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSessionHost } from './useSessionHost';
-import { useSessionMutations } from './useSessionMutations';
+import { bumpExternalOwnerEpoch, useSessionMutations } from './useSessionMutations';
 import { useSessionNavigation } from './useSessionSelection';
 import { useSessionWorkReconcile } from './useSessionWorkReconcile';
 import { useSideChat } from './useSideChat';
@@ -77,6 +77,7 @@ function createKimiEvents() {
       approvalsBySession: approvalsStore().approvalsBySession,
       questionsBySession: approvalsStore().questionsBySession,
       goalBySession: goalStore().goalBySession,
+      goalJudgeBySession: goalStore().goalJudgeBySession,
       goalVersionBySession: goalStore().goalVersionBySession,
       config: configStore().config,
       warnings: warningsStore().warnings,
@@ -139,6 +140,10 @@ function createKimiEvents() {
       return;
     }
     const wasMainTurnActive = sessionsStore().sessions.find((s) => s.id === meta.sessionId)?.mainTurnActive === true;
+    const hadExternalOwner = sessionsStore().sessions.find((s) => s.id === meta.sessionId)?.externalOwner !== undefined;
+    if (appEvent.type === 'sessionWorkChanged' && appEvent.externalOwner !== undefined) {
+      bumpExternalOwnerEpoch(meta.sessionId);
+    }
     applyEvent(appEvent, meta.sessionId);
 
     if (
@@ -160,7 +165,7 @@ function createKimiEvents() {
     if (
       appEvent.type === 'sessionWorkChanged' &&
       (appEvent.mainTurnActive === false || !appEvent.busy) &&
-      wasMainTurnActive
+      (wasMainTurnActive || hadExternalOwner)
     ) {
       scheduleSessionRowRefresh(meta.sessionId);
     }

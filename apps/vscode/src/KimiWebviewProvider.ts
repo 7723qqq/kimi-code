@@ -158,6 +158,9 @@ export class KimiWebviewProvider implements vscode.WebviewViewProvider {
     const scriptUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview.js'),
     );
+    const styleUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview.css'),
+    );
     const baseUri = webview.asWebviewUri(this.extensionUri).toString();
     const nonce = getNonce();
 
@@ -165,9 +168,9 @@ export class KimiWebviewProvider implements vscode.WebviewViewProvider {
       `default-src 'none'`,
       `style-src ${webview.cspSource} 'unsafe-inline'`,
       `img-src ${webview.cspSource} data: blob:`,
-      `font-src ${webview.cspSource}`,
+      `font-src ${webview.cspSource} data:`,
       `media-src ${webview.cspSource} data: blob:`,
-      `connect-src ${webview.cspSource}`,
+      `connect-src ${webview.cspSource} data: blob:`,
       `worker-src ${webview.cspSource} blob:`,
       `script-src 'nonce-${nonce}' ${webview.cspSource}`,
     ].join('; ');
@@ -178,11 +181,12 @@ export class KimiWebviewProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="${csp}">
+  <link rel="stylesheet" href="${styleUri.toString()}">
   <title>Kimi Code</title>
 </head>
 <body data-baseuri="${baseUri}" data-webviewid="${webviewId}">
   <div id="root"></div>
-  <script nonce="${nonce}" src="${scriptUri.toString()}"></script>
+  <script type="module" nonce="${nonce}" src="${scriptUri.toString()}"></script>
 </body>
 </html>`;
   }

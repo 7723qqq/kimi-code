@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+const serverNameSchema = z.string().min(1);
+
 export const mcpServerStatusSchema = z.enum([
   'pending',
   'pending-approval',
@@ -40,3 +42,13 @@ export const reconnectMcpResultSchema = z.object({
   reconnected: z.literal(true),
 });
 export type ReconnectMcpResult = z.infer<typeof reconnectMcpResultSchema>;
+
+export const mcpServerLocatorSchema = z.discriminatedUnion('source', [
+  z.object({ source: z.literal('global'), name: serverNameSchema }),
+  z.object({
+    source: z.literal('plugin'),
+    plugin_id: z.string().min(1),
+    server_name: z.string().min(1),
+  }),
+]);
+export type McpServerLocatorWire = z.infer<typeof mcpServerLocatorSchema>;

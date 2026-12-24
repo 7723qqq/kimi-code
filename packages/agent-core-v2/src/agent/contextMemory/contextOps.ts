@@ -13,6 +13,7 @@ import {
   ContextAppendMessage,
   ContextApplyCompaction,
   ContextClear,
+  ContextReplace,
   type ContextApplyCompactionPayload,
 } from './contextEvents';
 import { isPromptOwnedInjection, isUndoAnchor } from './conversationTime';
@@ -39,6 +40,13 @@ export const contextMemoryKey = defineState('contextMemory', (): ContextMessage[
   .on(ContextAppendMessage, (s, e, ctx) => foldAppendMessage(s, e.message, ctx.silent) as ContextMessage[])
   .on(ContextAppendLoopEvent, (s, e, ctx) => foldLoopEvent(s, e.event, ctx.silent) as ContextMessage[])
   .on(ContextClear, (s) => (s.length === 0 ? undefined : (resetFold([]) as ContextMessage[])))
+  .on(ContextReplace, (s, e) =>
+    resetFold([
+      ...s.slice(0, e.start),
+      ...e.messages,
+      ...s.slice(e.start + e.deleteCount),
+    ]) as ContextMessage[],
+  )
   .on(ContextApplyCompaction, (s, e) => {
     const result = buildContextCompactionShape(
       foldBeforeCompaction(s),

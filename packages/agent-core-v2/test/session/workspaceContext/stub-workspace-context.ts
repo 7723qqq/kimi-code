@@ -1,6 +1,6 @@
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
-export function IProjectContext(
+export function stubWorkspaceContext(
   workDir: string,
   additionalDirs: readonly string[] = [],
 ): ISessionWorkspaceContext {
@@ -8,9 +8,11 @@ export function IProjectContext(
     _serviceBrand: undefined,
     workDir,
     additionalDirs,
-    setWorkDir: () => {},
     resolve: (rel) => `${workDir}/${rel}`,
     isWithin: () => true,
     assertAllowed: (absPath) => absPath,
+    setWorkDir: () => {},
   };
 }
+
+export const IProjectContext = stubWorkspaceContext;

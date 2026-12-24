@@ -15,6 +15,7 @@
 import { visibleWidth } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
+import { currentTheme } from '#/tui/theme';
 import type { SessionStatsGroup } from '#/tui/utils/session-stats';
 
 import type {
@@ -157,14 +158,15 @@ export class StatsRegion implements StatusRegion {
     this.lastWidth = ctx.width;
     const rows = this.rowsWithin(ctx.width, ctx.budget);
     if (rows.length === 0) return [];
+    const paint = (row: string): string => currentTheme.fg('textDim', row);
     if (!this.expanded && rows.length > this.minRows) {
       const visible = rows.slice(0, this.minRows - 1);
       visible.push(
         t('tui.chrome.statusSurface.statsMore', { count: String(rows.length - this.minRows + 1) }),
       );
-      return visible.slice(0, ctx.budget);
+      return visible.map(paint).slice(0, ctx.budget);
     }
-    return rows.slice(0, ctx.budget);
+    return rows.map(paint).slice(0, ctx.budget);
   }
   isExpanded(): boolean {
     return this.expanded;

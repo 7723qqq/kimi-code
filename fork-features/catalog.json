@@ -301,20 +301,20 @@
         "flag:subagent_backends"
       ],
       "paths": [
-        "packages/agent-core-v2/src/session/subagent/backend/"
+        "packages/agent-core-v2/src/features/subagent/session/backend/"
       ],
       "probes": [
-        "file:packages/agent-core-v2/src/session/subagent/backend/flag.ts",
-        "file:packages/agent-core-v2/src/session/subagent/backend/claudeCodeBackend.ts",
-        "file:packages/agent-core-v2/src/session/subagent/backend/codexBackend.ts",
-        "file:packages/agent-core-v2/src/session/subagent/backend/acpBackend.ts",
-        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/session/subagent/backend/configSection"
+        "file:packages/agent-core-v2/src/features/subagent/session/backend/flag.ts",
+        "file:packages/agent-core-v2/src/features/subagent/session/backend/claudeCodeBackend.ts",
+        "file:packages/agent-core-v2/src/features/subagent/session/backend/codexBackend.ts",
+        "file:packages/agent-core-v2/src/features/subagent/session/backend/acpBackend.ts",
+        "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/features/subagent/session/backend/configSection"
       ],
       "tests": [
         "cd packages/agent-core-v2 && bun test --isolate test/session/subagent/backend"
       ],
       "conflictSurface": [
-        "packages/agent-core-v2/src/session/subagent/",
+        "packages/agent-core-v2/src/features/subagent/session/",
         "上游已将 subagent 迁至 features/subagent/"
       ],
       "tags": [
@@ -1556,9 +1556,11 @@
         "deploy-local.cmd"
       ],
       "probes": [
-        "file:start-native.bat",
-        "file:start-desktop.bat",
-        "file:deploy-local.cmd"
+        "contains:start-native.bat::bun run dev:cli",
+        "contains:start-desktop.bat::check-web-assets.mjs",
+        "contains:start-desktop.bat::build:native:bun",
+        "contains:deploy-local.cmd::kimi.exe.bak",
+        "contains:deploy-local.cmd::--version"
       ],
       "tests": [],
       "conflictSurface": [
@@ -1671,13 +1673,13 @@
         "packages/runtime-shared/"
       ],
       "probes": [
-        "file:packages/app-client/package.json",
-        "file:packages/app-components/package.json",
-        "file:packages/app-composer/package.json",
-        "file:packages/app-core/package.json",
-        "file:packages/app-markdown/package.json",
-        "file:packages/app-ui/package.json",
-        "file:packages/runtime-shared/package.json"
+        "contains:packages/app-client/package.json::\"@moonshot-ai/app-client\"",
+        "contains:packages/app-components/package.json::\"@moonshot-ai/app-components\"",
+        "contains:packages/app-composer/package.json::\"@moonshot-ai/app-composer\"",
+        "contains:packages/app-core/package.json::\"@moonshot-ai/app-core\"",
+        "contains:packages/app-markdown/package.json::\"@moonshot-ai/app-markdown\"",
+        "contains:packages/app-ui/package.json::\"@moonshot-ai/app-ui\"",
+        "contains:packages/runtime-shared/package.json::\"@moonshot-ai/runtime-shared\""
       ],
       "tests": [],
       "conflictSurface": [
@@ -1698,7 +1700,7 @@
       "category": "ui-and-i18n",
       "risk": "critical",
       "status": "retained-deviation",
-      "summary": "区别于上游在 Electron main 进程托管 browser 模块的做法，fork 将 KAP 后端与 browser-agent/host-client 运行在独立 Bun sidecar 进程 apps/desktop/src/backend/ 中。",
+      "summary": "区别于上游在 Electron main 进程启动 KAP 后端与浏览器代理的做法，fork 将 KAP 后端（desktopBackend/entry）运行在独立 Bun sidecar 进程 apps/desktop/src/backend/ 中；浏览器模块已对齐上游 main/browser 路径，由 sidecar 加载。",
       "guide": "guides/ui-and-i18n.md",
       "entryPoints": [
         "apps/desktop/src/backend/entry.ts",
@@ -1706,19 +1708,20 @@
       ],
       "paths": [
         "apps/desktop/src/backend/",
+        "apps/desktop/src/main/browser/",
         "apps/desktop/src/shared/browser-local-file.ts"
       ],
       "probes": [
         "file:apps/desktop/src/backend/desktopBackend.ts",
         "file:apps/desktop/src/backend/entry.ts",
-        "file:apps/desktop/src/backend/browser/browser-feature.ts",
-        "file:apps/desktop/src/backend/browser/browser-agent-service.ts",
+        "file:apps/desktop/src/main/browser/browser-feature.ts",
+        "file:apps/desktop/src/main/browser/browser-agent-service.ts",
         "contains:apps/desktop/src/backend/desktopBackend.ts::HostBrowserFeature",
         "file:apps/desktop/src/shared/browser-local-file.ts"
       ],
       "tests": [],
       "conflictSurface": [
-        "上游 #5350 将 browser 模块放在 apps/desktop/src/main/browser/"
+        "上游 #5350/#6168 将 browser 模块放在 apps/desktop/src/main/browser/ 并在 Electron main 启动；fork 保留 Bun sidecar 后端，由 apps/desktop/src/backend/desktopBackend.ts 加载 main/browser 模块"
       ],
       "tags": [
         "desktop",
@@ -1991,8 +1994,9 @@
         "rust/desktop/"
       ],
       "probes": [
-        "file:rust/ALIGNMENT.md",
-        "dir-nonempty:rust/desktop"
+        "file:rust/desktop/Cargo.toml",
+        "contains:rust/ALIGNMENT.md::rust/desktop/src",
+        "dir-nonempty:rust/desktop/src"
       ],
       "tests": [],
       "conflictSurface": [
@@ -2125,11 +2129,11 @@
     },
     {
       "id": "core-behavior-contract",
-      "name": "五条核心行为契约与 Prompt 所有权门禁",
+      "name": "六条核心行为契约与 Prompt 所有权门禁",
       "category": "behavioral-contracts",
       "risk": "critical",
       "status": "active",
-      "summary": "在单一系统提示内通过 behaviorContract.ts 维护五条核心行为条款（所有模型家族共享），并由 check:prompt-ownership 校验文档与代码归属。",
+      "summary": "在单一系统提示内通过 behaviorContract.ts 维护六条核心行为条款（含 hardest_first，所有模型家族共享），并由 check:prompt-ownership 校验文档与代码归属。",
       "guide": "guides/behavioral-contracts.md",
       "entryPoints": [
         "gate:bun run check:prompt-ownership"
@@ -2142,6 +2146,7 @@
         "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::CORE_BEHAVIOR_CONTRACT_IDS",
         "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::authority_and_untrusted_content",
         "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::act_and_verify",
+        "contains:packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts::hardest_first",
         "file:scripts/check-prompt-ownership.mjs"
       ],
       "tests": [
@@ -2172,13 +2177,13 @@
       ],
       "paths": [
         "packages/agent-core-v2/src/app/flag/flagService.ts",
-        "packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts"
+        "packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts"
       ],
       "probes": [
         "contains:packages/agent-core-v2/src/app/flag/flagService.ts::source: 'master-env'",
         "contains:packages/agent-core-v2/src/app/flag/flagService.ts::exposedIds()",
-        "contains:packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts::WAIT_FOR_FLAG_ID = 'wait_for'",
-        "regex:packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts::tui:\\s*'ga'",
+        "contains:packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts::WAIT_FOR_FLAG_ID = 'wait_for'",
+        "regex:packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts::tui:\\s*'ga'",
         "contains:packages/agent-core-v2/src/app/flag/experimentalConfig.ts::for (const profile of EXPERIMENTAL_PROFILES)"
       ],
       "tests": [
@@ -2382,7 +2387,8 @@
       "probes": [
         "file:tools/bun-migrate/README.md",
         "file:tools/bun-migrate/PERFORMANCE.md",
-        "file:tools/bun-migrate/src/cli.mjs"
+        "contains:tools/bun-migrate/src/cli.mjs::createJournal",
+        "contains:tools/bun-migrate/src/cli.mjs::journalToMarkdown"
       ],
       "tests": [],
       "conflictSurface": [
@@ -2557,7 +2563,7 @@
       ],
       "probes": [
         "file:workbuddy-agents-all/INDEX.md",
-        "file:workbuddy-agents-all/catalog.json",
+        "contains:workbuddy-agents-all/catalog.json::\"categoryId\"",
         "dir-nonempty:workbuddy-agents-all/agents"
       ],
       "tests": [],
@@ -2629,15 +2635,15 @@
       "reason": "upstream equivalent: requester layer"
     },
     {
-      "path": "packages/agent-core-v2/src/agent/mcp",
+      "path": "packages/agent-core-v2/src/features/mcp/agent",
       "reason": "upstream equivalent: features/mcp"
     },
     {
-      "path": "packages/agent-core-v2/src/agent/plugin",
+      "path": "packages/agent-core-v2/src/features/plugin/agent",
       "reason": "upstream equivalent: features/plugin"
     },
     {
-      "path": "packages/agent-core-v2/src/agent/pluginCommand",
+      "path": "packages/agent-core-v2/src/features/plugin/agent/pluginCommand",
       "reason": "upstream equivalent: features/plugin commands"
     },
     {
@@ -2645,7 +2651,7 @@
       "reason": "upstream equivalent: features/subagent/agent/subagentModelsReminder.ts"
     },
     {
-      "path": "packages/agent-core-v2/src/agent/task",
+      "path": "packages/agent-core-v2/src/features/task/agent",
       "reason": "upstream equivalent: features/task"
     },
     {
@@ -2665,7 +2671,7 @@
       "reason": "upstream equivalent: features/mcp registry"
     },
     {
-      "path": "packages/agent-core-v2/src/app/plugin",
+      "path": "packages/agent-core-v2/src/features/plugin/app",
       "reason": "upstream equivalent: features/plugin app layer"
     },
     {

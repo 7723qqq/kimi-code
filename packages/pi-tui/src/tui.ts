@@ -10,9 +10,11 @@ import { isKeyPressOrPaste } from "./stdin-buffer.ts";
 import {
 	isOsc11BackgroundColorResponse,
 	parseOsc11BackgroundColor,
+	parseOscColorResponse,
 	parseTerminalColorSchemeReport,
 	type RgbColor,
 	type TerminalColorScheme,
+	type TerminalColors,
 } from "./terminal-colors.ts";
 import {
 	getCapabilities,
@@ -196,6 +198,20 @@ type PendingTerminalColorQuery = {
 	deliver: ((colors: TerminalColors) => void) | undefined;
 	timer: NodeJS.Timeout | undefined;
 };
+type PendingOsc11BackgroundQuery = {
+	settled: boolean;
+	resolve?: ((rgb: RgbColor | undefined) => void) | undefined;
+	timer: NodeJS.Timeout | undefined;
+};
+
+const TERMINAL_PALETTE_SIZE = 16;
+/** OSC 10 and 11 plus OSC 4 for every palette color. */
+const TERMINAL_COLOR_REPLY_COUNT = 2 + TERMINAL_PALETTE_SIZE;
+const TERMINAL_COLOR_QUERY = `\x1b]10;?\x07\x1b]11;?\x07${Array.from(
+	{ length: TERMINAL_PALETTE_SIZE },
+	(_, index) => `\x1b]4;${index};?\x07`,
+).join("")}\x1b[c`;
+const DEVICE_ATTRIBUTES_RESPONSE_PATTERN = /^\x1b\[\?[\d;]*c$/;
 
 /**
  * Interface for components that can receive focus and display a hardware cursor.
@@ -654,6 +670,10 @@ export interface TUI extends Component {
 	 */
 	setSuspendSignalHandler(handler: (() => void) | undefined): void;
 	queryTerminalBackgroundColor(options: { timeoutMs: number }): Promise<RgbColor | undefined>;
+	queryTerminalColors(options: {
+		timeoutMs: number;
+		onLateReply?: (colors: TerminalColors) => void;
+	}): Promise<TerminalColors>;
 	queryTerminalColorScheme(options: { timeoutMs: number }): Promise<TerminalColorScheme | undefined>;
 }
 
@@ -738,6 +758,8 @@ export abstract class TuiBase extends Container implements TUI {
 	 * timeout to collect late replies.
 	 */
 	private pendingTerminalColorQueries: PendingTerminalColorQuery[] = [];
+	private pendingOsc11BackgroundQueries: PendingOsc11BackgroundQuery[] = [];
+	private pendingOsc11BackgroundReplies = 0;
 	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
 	private terminalColorSchemeNotificationsEnabled = false;
 	/** Image-capability query in flight (Kitty graphics + DA1), awaiting a reply. */
@@ -1270,13 +1292,20 @@ export abstract class TuiBase extends Container implements TUI {
 			return;
 		}
 		const term = process.env["TERM"]?.toLowerCase() || "";
-		if (process.env["TMUX"] || term.startsWith("tmux") || term.startsWith("screen") || process.env["TERMUX_VERSION"]) {
+		if (
+			process.env["TMUX"] ||
+			term.startsWith("tmux") ||
+			term.startsWith("screen") ||
+			process.env["ZELLIJ"] ||
+			process.env["ZELLIJ_SESSION_NAME"] ||
+			process.env["TERMUX_VERSION"]
+		) {
 			return;
 		}
 		this.imageCapabilityQueryPending = true;
 		// Kitty graphics query: reply is `ESC _ G i=1 ; OK ESC \` when supported.
 		this.terminal.write("\x1b_Gi=1,a=q,s=1\x1b\\");
-		// DA1: reply is `ESC [ ? <params> c`; param 62 means sixel graphics.
+		// DA1: reply is `ESC [ ? <params> c`; param 4 means sixel graphics.
 		this.terminal.write("\x1b[c");
 		this.imageCapabilityQueryTimer = setTimeout(() => {
 			this.imageCapabilityQueryPending = false;
@@ -1295,6 +1324,7 @@ export abstract class TuiBase extends Container implements TUI {
 			this.imageCapabilityQueryPending = false;
 		}
 		this.settlePendingOsc11BackgroundQueries();
+		this.settlePendingTerminalColorQueries();
 		if (this.terminalColorSchemeNotificationsEnabled) {
 			this.terminal.write("\x1b[?2031l");
 		}
@@ -1445,6 +1475,9 @@ export abstract class TuiBase extends Container implements TUI {
 		if (this.consumeOsc11BackgroundResponse(data)) {
 			return;
 		}
+		if (this.consumeTerminalColorResponse(data)) {
+			return;
+		}
 		if (this.consumeTerminalColorSchemeReport(data)) {
 			return;
 		}
@@ -1527,6 +1560,27 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 	}
 
+	private consumeOsc11BackgroundResponse(data: string): boolean {
+		if (this.pendingOsc11BackgroundReplies <= 0) return false;
+		if (!isOsc11BackgroundColorResponse(data)) return false;
+		const rgb = parseOsc11BackgroundColor(data);
+		this.pendingOsc11BackgroundReplies -= 1;
+		let query: PendingOsc11BackgroundQuery | undefined;
+		while ((query = this.pendingOsc11BackgroundQueries.shift()) !== undefined) {
+			if (!query.settled) break;
+		}
+		if (query !== undefined && !query.settled) {
+			query.settled = true;
+			if (query.timer) {
+				clearTimeout(query.timer);
+				query.timer = undefined;
+			}
+			query.resolve?.(rgb);
+			query.resolve = undefined;
+		}
+		return true;
+	}
+
 	private consumeTerminalColorResponse(data: string): boolean {
 		const queries = this.pendingTerminalColorQueries;
 		const oldest = queries[0];
@@ -1539,7 +1593,7 @@ export abstract class TuiBase extends Container implements TUI {
 			return true;
 		}
 
-		const response = parseTerminalColorResponse(data);
+		const response = parseOscColorResponse(data);
 		if (!response) {
 			return false;
 		}
@@ -1562,7 +1616,23 @@ export abstract class TuiBase extends Container implements TUI {
 		} else if (target < TERMINAL_PALETTE_SIZE) {
 			query.palette[target] = rgb;
 		}
+		if (query.replied.size === TERMINAL_COLOR_REPLY_COUNT) {
+			this.completeTerminalColorQuery(query);
+		}
 		return true;
+	}
+
+	private terminalColorQueryResult(query: PendingTerminalColorQuery): TerminalColors {
+		const palette = query.palette.every((color) => color !== undefined) ? (query.palette as RgbColor[]) : undefined;
+		return { foreground: query.foreground, background: query.background, palette };
+	}
+
+	private completeTerminalColorQuery(query: PendingTerminalColorQuery): void {
+		const deliver = query.deliver;
+		query.deliver = undefined;
+		clearTimeout(query.timer);
+		query.timer = undefined;
+		deliver?.(this.terminalColorQueryResult(query));
 	}
 
 	private consumeTerminalColorSchemeReport(data: string): boolean {
@@ -1860,6 +1930,15 @@ export abstract class TuiBase extends Container implements TUI {
 		return null;
 	}
 
+	private settlePendingTerminalColorQueries(): void {
+		for (const query of this.pendingTerminalColorQueries.splice(0)) {
+			if (query.timer) clearTimeout(query.timer);
+			const deliver = query.deliver;
+			query.deliver = undefined;
+			deliver?.(this.terminalColorQueryResult(query));
+		}
+	}
+
 	private settlePendingOsc11BackgroundQueries(): void {
 		for (const query of this.pendingOsc11BackgroundQueries) {
 			if (query.timer) {
@@ -1881,6 +1960,29 @@ export abstract class TuiBase extends Container implements TUI {
 	 * @param timeoutMs Query timeout in milliseconds.
 	 * @returns Promise containing the parsed RGB color, or undefined if it times out or fails to parse.
 	 */
+	queryTerminalColors({
+		timeoutMs,
+		onLateReply,
+	}: {
+		timeoutMs: number;
+		onLateReply?: (colors: TerminalColors) => void;
+	}): Promise<TerminalColors> {
+		return new Promise((resolve) => {
+			const query: PendingTerminalColorQuery = {
+				palette: Array.from({ length: TERMINAL_PALETTE_SIZE }, () => undefined),
+				replied: new Set(),
+				deliver: resolve,
+				timer: undefined,
+			};
+			query.timer = setTimeout(() => {
+				query.deliver = onLateReply;
+				resolve(this.terminalColorQueryResult(query));
+			}, timeoutMs);
+			this.pendingTerminalColorQueries.push(query);
+			this.terminal.write(TERMINAL_COLOR_QUERY);
+		});
+	}
+
 	queryTerminalBackgroundColor({ timeoutMs }: { timeoutMs: number }): Promise<RgbColor | undefined> {
 		return new Promise((resolve) => {
 			const query: PendingOsc11BackgroundQuery = {

@@ -5,8 +5,8 @@ import {
   AgentTaskPersistence,
   type AgentTaskInfo,
   IAgentTaskService,
-} from '#/agent/task/task';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
+} from '#/features/task/agent/task';
+import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
 import type { WireRecord } from '#/wire/record';
 import type { TestAgentContext } from '../../harness';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';

@@ -8,7 +8,7 @@ import { LifecycleScope } from '#/app/scopes';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import type { ISessionSubagentService } from '#/session/subagent/subagent';
+import type { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
 import {
   executeWorkflow,

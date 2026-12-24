@@ -1,8 +1,9 @@
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { toDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
-import type { PermissionData } from '#/agent/permissionPolicy/types';
+import type { PermissionData, PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -11,10 +12,19 @@ import type { BeforeExecuteDecision, BeforeToolExecuteEvent, ResolvedToolExecuti
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 
-import { IAgentPermissionGate } from './permissionGate';
+import { IAgentPermissionGate, type PermissionGateReviewer } from './permissionGate';
 
 export class AgentPermissionGate extends Service implements IAgentPermissionGate {
   declare readonly _serviceBrand: undefined;
+  private reviewer: PermissionGateReviewer | undefined;
+
+  registerReviewer(reviewer: PermissionGateReviewer) {
+    this.reviewer = reviewer;
+    return toDisposable(() => {
+      if (this.reviewer === reviewer) this.reviewer = undefined;
+    });
+  }
+
   constructor(
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
     @IAgentPermissionRulesService private readonly rulesService: IAgentPermissionRulesService,
@@ -42,16 +52,20 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
   private async adjudicate(event: BeforeToolExecuteEvent): Promise<void> {
     const evaluation = await this.policyService.evaluate(event);
     if (evaluation === undefined) return;
+    const reviewed = this.reviewer === undefined
+      ? undefined
+      : await this.reviewer(event as unknown as PermissionPolicyContext, evaluation);
+    const resolvedEvaluation = reviewed ?? evaluation;
     this.telemetry.track2('permission_policy_decision', {
       turn_id: event.turnId,
       tool_call_id: event.toolCall.id,
-      policy_name: evaluation.policyName,
+      policy_name: resolvedEvaluation.policyName,
       tool_name: event.toolCall.name,
       permission_mode: this.modeService.mode,
-      decision: evaluation.result.kind,
-      ...evaluation.result.reason,
+      decision: resolvedEvaluation.result.kind,
+      ...resolvedEvaluation.result.reason,
     });
-    const { result, policyName } = evaluation;
+    const { result, policyName } = resolvedEvaluation;
     if (result.kind === 'ask') {
       event.waitUntil(() => this.toolApproval.requestToolApproval(event, result, policyName));
       return;

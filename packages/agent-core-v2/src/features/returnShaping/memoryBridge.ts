@@ -128,7 +128,7 @@ export function scanDiffAntiCheat(
 
   const addedLines = diffText.split(/\r?\n/);
   for (let lineIdx = 0; lineIdx < addedLines.length; lineIdx += 1) {
-    const line = addedLines[lineIdx]!;
+    const line = addedLines[lineIdx] ?? '';
     const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
     if (header !== null) {
       hasFileHeaders = true;
@@ -700,7 +700,7 @@ export class ReturnMemoryBridge {
     if (raw === undefined) return;
     this.recipesByScope.clear();
     for (const [k, v] of Object.entries(raw)) {
-      if (Array.isArray(v)) this.recipesByScope.set(k, v.slice(0, MAX_RECIPES_PER_SCOPE));
+      if (Array.isArray(v)) this.recipesByScope.set(k, (v as VerifiedRecipe[]).slice(0, MAX_RECIPES_PER_SCOPE));
     }
   }
 

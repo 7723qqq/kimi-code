@@ -57,11 +57,11 @@ The theme apply/switch mechanics live in the `write-tui` skill. The following ru
 
 - Do not use chalk named colors such as `chalk.red`, `chalk.cyan`, `chalk.white`, `chalk.gray`, `chalk.dim`, or `chalk.yellow` directly.
 - If a component already has `colors`, use `chalk.hex(colors.<token>)(text)`.
-- If a component already has `state.theme.styles` or styles passed in, prefer helpers such as `styles.error(text)`, `styles.dim(text)`.
+- If a component already has `state.theme.styles` or styles passed in, prefer helpers such as `styles.error(text)`; express dimmed text with the calibrated `textDim` / `textMuted` tokens rather than stacking `chalk.dim`.
 - When new visual semantics have no token, first add a semantic field to `ColorPalette`, and fill in both `darkColors` and `lightColors`.
 - In light themes, text tokens against a white background must be at least 4.5:1; borders and large chrome must be at least 3:1.
 - Do not cache styled chalk functions at module top level. Theme switching must take effect within a single render, so styles must be generated on the render path from the current palette.
-- Non-comment code must not contain chalk named colors such as `chalk.white`, `chalk.cyan`, `chalk.red`, `chalk.green`, `chalk.gray`, `chalk.yellow`, `chalk.blue`, `chalk.magenta`, `chalk.whiteBright`, or `chalk.blackBright`. `test/tui/chalk-named-color-guard.test.ts` enforces this in CI.
+- Non-comment code must not contain chalk named colors such as `chalk.white`, `chalk.cyan`, `chalk.red`, `chalk.green`, `chalk.gray`, `chalk.yellow`, `chalk.blue`, `chalk.magenta`, `chalk.whiteBright`, `chalk.blackBright` or `chalk.dim`. `test/tui/chalk-named-color-guard.test.ts` enforces this in CI.
 
 ## General Coding Requirements
 

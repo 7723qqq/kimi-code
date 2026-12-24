@@ -10,7 +10,7 @@ import { useApprovalStore } from '@/stores';
 import { DisplayBlocks } from './DisplayBlocks';
 
 export function ApprovalDialog() {
-  const { pending, respondToRequest } = useApprovalStore();
+  const { pending, respondingIds, respondToRequest } = useApprovalStore();
   const [selectedIndex, setSelectedIndex] = useState(1);
   const [expanded, setExpanded] = useState(false);
 
@@ -20,16 +20,17 @@ export function ApprovalDialog() {
     if (req) {
       const hasDiff = req.display?.some((b) => b.type === 'diff') ?? false;
       setExpanded(hasDiff);
+      setSelectedIndex(1);
     }
   }, [req?.id]);
 
   if (!req) return null;
   const hasDisplay = req.display && req.display.length > 0;
+  const isResponding = respondingIds[req.id] === true;
 
   const handleResponse = async (response: ApprovalResponse) => {
+    if (isResponding) return;
     await respondToRequest(req.id, response);
-    setSelectedIndex(1);
-    setExpanded(false);
   };
 
   const options = [
@@ -84,7 +85,9 @@ export function ApprovalDialog() {
         <div className="space-y-1.5 pt-1 shrink-0">
           {options.map((opt) => (
             <button
+              type="button"
               key={opt.key}
+              disabled={isResponding}
               onClick={() => {
                 void handleResponse(opt.key).catch((error: unknown) => {
                   toast.error(
@@ -97,7 +100,7 @@ export function ApprovalDialog() {
               onMouseEnter={() => setSelectedIndex(opt.index)}
               className={cn(
                 'w-full text-left px-2 py-1 rounded-md text-xs transition-colors',
-                'border border-border cursor-pointer',
+                'border border-border cursor-pointer disabled:opacity-50',
                 selectedIndex === opt.index
                   ? 'bg-blue-500 text-white border-blue-500'
                   : 'bg-background hover:bg-muted/50',

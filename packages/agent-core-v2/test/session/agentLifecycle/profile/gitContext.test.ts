@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import type { ILogger } from '#/_base/log/log';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import type { IHostTimers} from '#/os/interface/hostTimers';
 import { type IHostTimerHandle } from '#/os/interface/hostTimers';

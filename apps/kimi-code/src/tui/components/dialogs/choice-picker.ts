@@ -39,10 +39,10 @@ import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { ListMouseRouter, type ListRowRegion, searchableListCursor } from '#/tui/utils/mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { centeredWindowByLines } from '#/tui/utils/paging';
 import { SearchableList } from '#/tui/utils/searchable-list';
-import { wrapText as wrapDescription } from '#/tui/utils/wrap-text';
 
 import {
   blankRow,
@@ -113,6 +113,29 @@ export interface ChoicePickerOptions {
   readonly onCancel: () => void;
   /** When provided, Ctrl+C/Ctrl+D invoke this instead of being ignored. */
   readonly onExitKey?: () => void;
+}
+
+function wrapDescription(text: string, width: number): string[] {
+  const maxWidth = Math.max(1, width);
+  const words = text
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current.length === 0 ? word : `${current} ${word}`;
+    if (visibleWidth(candidate) <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    if (current.length > 0) lines.push(current);
+    current = visibleWidth(word) <= maxWidth ? word : truncateToWidth(word, maxWidth, '…');
+  }
+
+  if (current.length > 0) lines.push(current);
+  return lines;
 }
 
 export class ChoicePickerComponent implements DomComponent, Focusable {
@@ -247,7 +270,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
     const titleSuffix =
       searchable && view.query.length === 0
-        ? currentTheme.fg('textMuted', `  (${t('tui.dialogs.choicePicker.searchHint')})`)
+        ? currentTheme.fg('textMuted', `  ${t('tui.dialogs.choicePicker.searchHint')}`)
         : '';
     const hintLines = hint.split(/\r?\n/);
     const lines: string[] = [
@@ -260,6 +283,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     const notice = this.opts.notice;
     if (typeof notice === 'object' && 'lines' in notice) {
       const noticeWidth = Math.max(1, width - 1);
+      lines.push('');
       for (const noticeLine of notice.lines) {
         for (const wrapped of wrapDescription(noticeLine.text, noticeWidth)) {
           lines.push(currentTheme.fg(noticeLine.tone, ` ${wrapped}`));
@@ -371,10 +395,21 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private hintText(pageCount: number, hintSuffix: string): string {
-    const navParts = ['↑↓ navigate'];
-    if (pageCount > 1) navParts.push('←→ page');
-    navParts.push('Enter select', 'Esc cancel');
-    return (this.opts.hint ?? navParts.join(' · ')) + hintSuffix;
+    if (this.opts.hint !== undefined) return this.opts.hint + hintSuffix;
+    const navParts = [t('tui.dialogs.modelSelector.hintNavigate')];
+    if (pageCount > 1) {
+      navParts.push(t('tui.dialogs.choicePicker.pageHint').replace(/^\s*·\s*/, ''));
+    }
+    navParts.push(
+      t('tui.dialogs.modelSelector.hintSelect'),
+      t('tui.dialogs.modelSelector.hintCancel'),
+    );
+    const hint = navParts.join(' · ');
+    const backspace =
+      this.list.view().query.length > 0
+        ? ` · ${t('tui.dialogs.modelSelector.hintBackspace')}`
+        : '';
+    return `${hint}${backspace}${hintSuffix}`;
   }
 
   [DOM_ELEMENT](): Box {
@@ -415,12 +450,17 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
   private ensureElements(): PickerElements {
     if (this.elements !== undefined) return this.elements;
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = span(`  ${t('tui.dialogs.choicePicker.searchHint')}`, {
+      color: themeColor('textMuted'),
+    });
     const title = singleLine('');
     title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
+    const searchLabel = span(t('tui.dialogs.modelSelector.searchLabel'), {
+      color: themeColor('primary'),
+    });
     const search = singleLine('');
-    search.append(span('Search: ', { color: themeColor('primary') }), query);
+    search.append(searchLabel, query);
     const elements: PickerElements = {
       head: new Box(),
       foot: new Box(),
@@ -428,9 +468,12 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       notice: new Box(),
       rows: new Box(),
       searchHint,
+      searchLabel,
       search,
       query,
-      noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
+      noMatches: singleLine(t('tui.dialogs.choicePicker.noMatches'), {
+        color: themeColor('textMuted'),
+      }),
       page: singleLine('', { color: themeColor('textMuted') }),
       options: [],
       root: undefined,
@@ -470,6 +513,9 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       elements.hint = hint;
       elements.hints.replaceChildren(...this.hintElements(hint));
     }
+    elements.searchHint.textContent = `  ${t('tui.dialogs.choicePicker.searchHint')}`;
+    elements.searchLabel.textContent = t('tui.dialogs.modelSelector.searchLabel');
+    elements.noMatches.textContent = t('tui.dialogs.choicePicker.noMatches');
     elements.searchHint.hidden = !searchable || query.length > 0;
     elements.search.hidden = !searchable || query.length === 0;
     elements.query.textContent = query;
@@ -482,7 +528,10 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
     elements.firstRow = page.start;
     elements.page.hidden = page.pageCount <= 1;
-    elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
+    elements.page.textContent = t('tui.dialogs.choicePicker.page', {
+      page: page.page + 1,
+      pageCount: page.pageCount,
+    });
     if (elements.root !== undefined) fadeUnlessFocused(elements.root, this.isFocused);
   }
 
@@ -520,17 +569,20 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     const offset = elements.options.indexOf(row);
     if (offset < 0) return;
     const index = elements.firstRow + offset;
-    if (this.list.view().selectedIndex === index) return;
+    if (this.list.view().selectedIndex === index) {
+      if (!this.pressTracker.isPressed()) this.updateElements();
+      return;
+    }
     const before = this.selectedValue();
     this.list.moveTo(index);
     if (this.selectedValue() !== before) this.onSelectionChange?.();
-    this.updateElements();
+    if (!this.pressTracker.isPressed()) this.updateElements();
   }
 
   private optionRow(option: ChoiceOption): OptionRow {
     const { line, pointer, label } = choiceLine(option.label);
     if (option.value === this.opts.currentValue) {
-      line.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
+      line.append(span(` ${getCurrentMark()}`, { color: themeColor('success'), userSelect: 'none' }));
     }
     const element = new Box();
     element.append(line);
@@ -556,6 +608,7 @@ interface PickerElements {
   readonly notice: Box;
   readonly rows: Box;
   readonly searchHint: Span;
+  readonly searchLabel: Span;
   readonly search: TextBlock;
   readonly query: Span;
   readonly noMatches: TextBlock;
@@ -604,7 +657,9 @@ export interface PreviewChoicePickerOptions extends ChoicePickerOptions {
   readonly onPreviewScroll?: (direction: -1 | 1) => void;
 }
 
-const PREVIEW_LABEL = ` ${t('tui.dialogs.choicePicker.previewLabel')}`;
+function previewLabel(): string {
+  return ` ${t('tui.dialogs.choicePicker.previewLabel')}`;
+}
 const DEFAULT_PREVIEW_WIDTH = 80;
 
 export class PreviewChoicePickerComponent extends DockSection implements Focusable {
@@ -690,7 +745,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
         return [
           ...this.picker.renderHead(width, this.hintSuffix(width)),
           ...this.finishLines(
-            [this.opts.previewLabel ?? PREVIEW_LABEL, ''].map((line) =>
+            [this.opts.previewLabel ?? previewLabel(), ''].map((line) =>
               currentTheme.fg('textMuted', line),
             ),
             width,
@@ -720,7 +775,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     part.append(
       this.picker.headElement(part),
-      indentedLine(this.opts.previewLabel ?? PREVIEW_LABEL[0], { color: themeColor('textMuted') }),
+      indentedLine(this.opts.previewLabel ?? previewLabel(), { color: themeColor('textMuted') }),
       blankRow(),
     );
     part.addEventListener('wheel', (event) => {

@@ -58,7 +58,6 @@ import {
 import { isManagedUsageProvider } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import { sessionWorkDir } from '../utils/session-work-dir';
-import { nextTranscriptId } from '../utils/transcript-id';
 import type { SlashCommandHost } from './dispatch';
 import { isExperimentalFlagEnabled } from './experimental-flags';
 import { promptFeedbackAttachment, promptFeedbackInput } from './prompts';
@@ -223,17 +222,13 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
   };
-  const panel = new UsagePanelComponent(() => buildUsageReportLines(reportArgs), 'primary');
-  host.appendTranscriptEntry(
-    {
-      id: nextTranscriptId(),
-      kind: 'status',
-      turnId: undefined,
-      renderMode: 'plain',
-      content: '',
-    },
-    panel,
+  const panel = new UsagePanelComponent(
+    () => buildUsageReportLines(reportArgs),
+    'primary',
+    ' Usage ',
   );
+  host.state.transcriptContainer.addChild(panel);
+  host.state.ui.requestRender();
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
@@ -266,16 +261,8 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
     'primary',
     ' Status ',
   );
-  host.appendTranscriptEntry(
-    {
-      id: nextTranscriptId(),
-      kind: 'status',
-      turnId: undefined,
-      renderMode: 'plain',
-      content: '',
-    },
-    panel,
-  );
+  host.state.transcriptContainer.addChild(panel);
+  host.state.ui.requestRender();
 }
 
 export async function showMcpServers(host: SlashCommandHost): Promise<void> {
@@ -304,16 +291,8 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
     'primary',
     title,
   );
-  host.appendTranscriptEntry(
-    {
-      id: nextTranscriptId(),
-      kind: 'status',
-      turnId: undefined,
-      renderMode: 'plain',
-      content: '',
-    },
-    panel,
-  );
+  host.state.transcriptContainer.addChild(panel);
+  host.state.ui.requestRender();
 }
 
 function localStatusFields(appState: AppState) {
@@ -445,7 +424,7 @@ function mcpAction(
   const failed = failedServers(servers.value ?? []);
   if (session !== undefined && failed.length > 0) {
     return {
-      label: 'retry failed',
+      label: t('tui.statusMessages.retryFailedMcpServers'),
       run: () => {
         reconnect(session, servers, failed);
       },

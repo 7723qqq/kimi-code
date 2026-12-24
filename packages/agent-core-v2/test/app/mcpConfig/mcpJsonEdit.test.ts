@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
-import { editMcpServers } from '#/app/mcpConfig/mcpJsonEdit';
-import type { McpJsonFormat } from '#/app/mcpConfig/mcpJsonFile';
+import { editMcpServers } from '#/features/mcp/app/mcpConfig/mcpJsonEdit';
+import type { McpJsonFormat } from '#/features/mcp/app/mcpConfig/mcpJsonFile';
 
 const LF: McpJsonFormat = { eol: '\n', indent: '  ', finalNewline: true };
 

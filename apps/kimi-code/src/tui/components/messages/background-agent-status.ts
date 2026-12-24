@@ -4,6 +4,7 @@ import { t } from '#/i18n';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { BackgroundAgentStatusData, BackgroundAgentStatusPhase } from '#/tui/types';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -42,10 +43,12 @@ export class BackgroundAgentStatusComponent implements Component {
       this.data.detail !== undefined && this.data.detail.length > 0
         ? currentTheme.fg(
             'textDim',
-            t('tui.messages.backgroundAgentStatus.detail', { detail: this.data.detail }),
+            t('tui.messages.backgroundAgentStatus.detail', {
+              detail: sanitizeShellOutput(this.data.detail),
+            }),
           )
         : '';
-    return currentTheme.fg(tone, this.data.headline) + detail;
+    return currentTheme.fg(tone, sanitizeShellOutput(this.data.headline)) + detail;
   }
 
   render(width: number): string[] {

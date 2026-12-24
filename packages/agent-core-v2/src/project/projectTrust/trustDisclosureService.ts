@@ -6,7 +6,7 @@ import type { IBootstrapService } from "#/app/bootstrap/bootstrap";
 import type { IConfigService } from "#/app/config/config";
 import type { IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
 import { findGitWorkTree } from "#/app/git/workTree";
-import { loadMcpServersDetailed, resolveMcpJsonPaths } from "#/app/mcpConfig/configLoader";
+import { loadMcpServersDetailed, resolveMcpJsonPaths } from "#/features/mcp/app/mcpConfig/configLoader";
 import type { IProjectLocalConfigService } from "#/app/projectLocalConfig/projectLocalConfig";
 import { projectRootsForDirs } from "#/features/skill/catalog/skillRoots";
 import type { IProjectSkillCatalog } from "#/features/skill/project/projectSkillCatalog";

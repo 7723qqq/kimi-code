@@ -18,6 +18,7 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
   normalizeAgentProfile,
@@ -45,6 +46,7 @@ import type { ToolCall } from '#human/llm/message';
 import type { WatchChange } from '#human/utils/watch';
 
 import { deferredAgentIdentityStub } from '../../app/agentIdentity/stubs';
+import { waitForAssertion } from '../../helpers/waitFor';
 import {
   InMemoryWireRecordPersistence,
   agentService,
@@ -422,6 +424,36 @@ describe('AgentProfileService.bind', () => {
     await svc.bind({ profile: 'wild-main', model: MOCK_MODEL });
 
     expect(svc.data().subagents).toEqual(['*']);
+  });
+
+  it('waits for the session notify state before the first bind is journaled', async () => {
+    let releaseNotify!: () => void;
+    const notifyReady = new Promise<void>((resolve) => {
+      releaseNotify = resolve;
+    });
+    let readyAwaited = false;
+    ctx = createTestAgent(
+      sessionService(ISessionNotify, {
+        _serviceBrand: undefined,
+        enabled: false,
+        get ready() {
+          readyAwaited = true;
+          return notifyReady;
+        },
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    const svc = ctx.get(IAgentProfileService);
+
+    const binding = svc.bind({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    await waitForAssertion(() => {
+      expect(readyAwaited).toBe(true);
+    });
+    expect(svc.isRunnable()).toBe(false);
+
+    releaseNotify();
+    await binding;
+    expect(svc.isRunnable()).toBe(true);
   });
 
   it('waits for the identity freeze instead of racing it', async () => {

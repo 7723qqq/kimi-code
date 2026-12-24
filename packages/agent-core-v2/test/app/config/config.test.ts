@@ -54,8 +54,8 @@ import {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
-} from '#/agent/task/configSection';
-import { applyPrintModeConfigDefaults } from '#/agent/task/printDefaults';
+} from '#/features/task/agent/configSection';
+import { applyPrintModeConfigDefaults } from '#/features/task/agent/printDefaults';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IOAuthService } from '#/features/auth/auth';
 import {
@@ -95,7 +95,7 @@ import {
   McpSectionSchema,
   mcpTunablesFromSection,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
+} from '#/features/mcp/app/mcpConfig/configSection';
 import {
   Error2,
   ErrorCodes,
@@ -114,13 +114,13 @@ import {
 } from '#/features/swarm/configSection';
 import type { ModelCapability } from '#/llm-adapter/contract/capability';
 import { type ThinkingConfig } from '#/llm-adapter/model/thinking';
-import '#/session/subagent/configSection';
+import '#/features/subagent/session/configSection';
 import { MAX_STDIO_MESSAGE_BYTES } from '#/mcpCore/stdio-read-buffer';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { DATABASE_SECTION, type DatabaseConfig } from '#/persistence/configSection';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
-import '#/app/mcpConfig/configSection';
+import '#/features/mcp/app/mcpConfig/configSection';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {
@@ -135,7 +135,7 @@ import {
   type SecondaryModelConfig,
   type SubagentConfig,
   wrapSubagentModelError,
-} from '#/session/subagent/configSection';
+} from '#/features/subagent/session/configSection';
 import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 import type { ToolCall } from '#human/llm/message';
 

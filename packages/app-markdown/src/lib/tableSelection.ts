@@ -260,7 +260,7 @@ function syncStructure(state: TableSelectionState): void {
       cell.setAttribute('aria-selected', 'false');
       if (rowIndex === 0) {
         cell.setAttribute(CODE_TIP_ATTR, state.labels.selectColumn);
-        cell.setAttribute('aria-label', `${textFor(cell)}，${state.labels.selectColumn}`);
+        cell.setAttribute('aria-label', `${textFor(cell)}, ${state.labels.selectColumn}`);
       }
     });
   });

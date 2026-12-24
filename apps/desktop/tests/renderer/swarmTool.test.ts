@@ -66,6 +66,39 @@ describe('swarm tool row', () => {
     expect(html).not.toContain('sw-spin');
   });
 
+  it('shows a cancelled tool call with the cancelled disclosure status', async () => {
+    const html = await renderSwarm(
+      swarmTool({ description: 'd' }, { status: 'cancelled', output: [] }),
+    );
+    expect(html).toContain('class="cancelled tl-status"');
+    expect(html).toContain('aria-label="cancelled"');
+  });
+
+  it('treats an aborted-only result as cancelled instead of ok', async () => {
+    const html = await renderSwarm(
+      swarmTool(
+        { description: 'd' },
+        {
+          status: 'ok',
+          output: [
+            '<agent_swarm_result><summary>aborted: 1</summary><subagent item="A" outcome="aborted">stopped</subagent></agent_swarm_result>',
+          ],
+        },
+      ),
+    );
+    expect(html).toContain('class="cancelled tl-status"');
+  });
+
+  it('counts resumed agents in the initial progress total', async () => {
+    const html = await renderSwarm(
+      swarmTool({
+        description: 'd',
+        resume_agent_ids: { 'agent-a': 'continue', 'agent-b': 'continue' },
+      }),
+    );
+    expect(html).toContain('0 / 2');
+  });
+
   it('keeps the progress total at the item count when only some members are known', async () => {
     const html = await renderSwarm(
       swarmTool({ description: 'd', items: [{ task: 'a' }, { task: 'b' }, { task: 'c' }] }),

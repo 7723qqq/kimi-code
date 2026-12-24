@@ -13,7 +13,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentPlanService } from '#/features/plan/plan';
 import {
@@ -25,7 +25,7 @@ import {
 import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 
-import { createAgentTaskPersistence, type TaskServiceTestManager } from '../agent/task/stubs';
+import { createAgentTaskPersistence, type TaskServiceTestManager } from '../features/task/stubs';
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
   InMemoryWireRecordPersistence,

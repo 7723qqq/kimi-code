@@ -107,6 +107,7 @@
     "@types/node": "^22.15.3",
     "jsdom": "^30.0.1",
     "lint-staged": "16.4.0",
+    "oxc-parser": "0.159.0",
     "oxlint": "1.59.0",
     "oxlint-tsgolint": "0.20.0",
     "pkg-pr-new": "0.0.75",

@@ -14,6 +14,7 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import { t } from '#/i18n';
 import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rendering';
 import { shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 
 import { CappedMarkdownComponent } from './capped-markdown';
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
@@ -69,7 +70,7 @@ function withGlance(
       if (options?.markdownExpanded === true && shouldRenderToolResultsAsMarkdown()) {
         out.push(new CappedMarkdownComponent(result.output, Number.MAX_SAFE_INTEGER));
       } else {
-        out.push(dimPaddedText(result.output, 4));
+        out.push(dimPaddedText(sanitizeShellOutput(result.output), 4));
       }
     }
     return out;

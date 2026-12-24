@@ -78,7 +78,7 @@ export class AssistantMessageComponent implements DomComponent {
     // non-transient pass renders the complete text.
     const displayText = (
       transient && text.length > STREAMING_MARKDOWN_TAIL_CHARS
-        ? text.slice(-STREAMING_MARKDOWN_TAIL_CHARS)
+        ? sliceStreamingTail(text, STREAMING_MARKDOWN_TAIL_CHARS)
         : text
     ).trim();
 
@@ -174,4 +174,12 @@ export class AssistantMessageComponent implements DomComponent {
       markOsc133Zone(renderMessageLines(this.element, safeWidth, visibleWidth(this.prefix()))),
     );
   }
+}
+
+function sliceStreamingTail(text: string, maxChars: number): string {
+  let start = text.length - maxChars;
+  if (start <= 0) return text;
+  const code = text.charCodeAt(start);
+  if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  return text.slice(start);
 }

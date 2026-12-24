@@ -5,6 +5,7 @@
  * shrink distribution with no minSize, so a tall transcript crushed it and
  * the editor's bottom border row was clipped off screen.
  */
+import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, mock, onTestFinished, spyOn, type Mock } from 'bun:test';
 
 import { t } from '#/i18n';
@@ -60,6 +61,7 @@ import type { ApprovalController } from '#/tui/reverse-rpc/approval/controller';
 import type { QuestionController } from '#/tui/reverse-rpc/question/controller';
 import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
+import { TrustPromptComponent } from '#/tui/components/dialogs/trust-prompt';
 import { currentTheme } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { AppState, TranscriptEntry } from '#/tui/types';
@@ -1372,7 +1374,7 @@ describe('fullscreen layout', () => {
 
     let rows = panel();
     expect(rows).toContain('Tool call density');
-    expect(rows).toContain('↑↓ navigate · ←→ page · Enter select · Esc cancel · shift+↑/↓ scroll');
+    expect(rows).toContain('↑↓ navigate · Enter select · Esc cancel · shift+↑/↓ scroll');
     const frame = borders();
     expect(frame).toHaveLength(2);
     const bottom = frame[1] ?? rows.length;
@@ -1483,7 +1485,7 @@ describe('fullscreen layout', () => {
         instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
         warnings: [],
       };
-      setEditorSlot(state, new TrustPromptComponent({ info, onSelect: vi.fn() }));
+      setEditorSlot(state, new TrustPromptComponent({ info, onSelect: mock() }));
       state.surveyContainer.addChild(new SurveyPanelComponent({ phase: 'open' }));
       alt.renderNow();
       await vt.flush();

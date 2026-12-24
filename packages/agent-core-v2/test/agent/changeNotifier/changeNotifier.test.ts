@@ -14,7 +14,7 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { ContextUndone } from '#/agent/undo/undoService';
 import type { ContextInjectionProvider } from '#/features/reminder/types';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { EnvironmentLease } from '#/environment/environment';
@@ -35,7 +35,7 @@ import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import type { SecondaryModelConfig } from '#/session/subagent/configSection';
+import type { SecondaryModelConfig } from '#/features/subagent/session/configSection';
 import type { WatchChange } from '#human/utils/watch';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
 

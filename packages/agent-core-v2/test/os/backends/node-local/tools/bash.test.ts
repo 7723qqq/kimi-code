@@ -17,7 +17,7 @@ function restoreEnvs(): void {
 import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { IAgentTaskService } from '#/agent/task/task';
+import type { IAgentTaskService } from '#/features/task/agent/task';
 import {
   type AgentTask,
   type AgentTaskInfo,
@@ -25,8 +25,8 @@ import {
   type AgentTaskStatus,
   type ForegroundTaskReleaseReason,
   type RegisterAgentTaskOptions,
-} from '#/agent/task/task';
-import type { AgentTaskSettlement } from '#/agent/task/types';
+} from '#/features/task/agent/task';
+import type { AgentTaskSettlement } from '#/features/task/agent/types';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
@@ -37,7 +37,7 @@ import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IFlagService } from '#/app/flag/flag';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
-import { HostTimersService } from '#/os/backends/host/hostTimersService';
+import { HostTimersService } from '#/os/backends/node-local/hostTimersService';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type IHostTimerHandle } from '#/os/interface/hostTimers';

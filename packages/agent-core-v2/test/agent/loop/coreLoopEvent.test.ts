@@ -33,7 +33,7 @@ describe('CoreLoopEvent', () => {
 
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 0, trigger: 'normal' },
+        event: { type: 'turn.started', turnId: 0, trigger: 'normal' , promptIds: []},
       }), agent);
       bus.publish(new CoreLoopEvent({
         agentId: 'main',
@@ -93,13 +93,13 @@ describe('onCoreTurnLifecycle', () => {
   it('starts a normal turn at step.started rather than turn.started and ends it at turn.ended', () => {
     const { bus, agent, calls, subscription } = setup();
     try {
-      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'normal' });
+      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'normal' , promptIds: []});
       expect(calls).toEqual([]);
 
       emit(bus, agent, { type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
       expect(calls).toEqual(['started:0:step.started']);
 
-      emit(bus, agent, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+      emit(bus, agent, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } , promptIds: []});
       expect(calls).toEqual(['started:0:step.started', 'ended:0:done']);
     } finally {
       subscription.dispose();
@@ -110,15 +110,15 @@ describe('onCoreTurnLifecycle', () => {
   it('deduplicates multi-step turns and resumed turns per turnId', () => {
     const { bus, agent, calls, subscription } = setup();
     try {
-      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'normal' });
+      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'normal' , promptIds: []});
       emit(bus, agent, { type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
       emit(bus, agent, { type: 'step.started', turnId: 0, step: 2, stepId: 'step-2' });
-      emit(bus, agent, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+      emit(bus, agent, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } , promptIds: []});
 
-      emit(bus, agent, { type: 'turn.resumed', turnId: 1, step: 2 });
+      emit(bus, agent, { type: 'turn.resumed', turnId: 1, step: 2 , trigger: 'normal', promptIds: []});
       emit(bus, agent, { type: 'step.started', turnId: 1, step: 2, stepId: 'step-2-resumed' });
       emit(bus, agent, { type: 'step.started', turnId: 1, step: 3, stepId: 'step-3-resumed' });
-      emit(bus, agent, { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } });
+      emit(bus, agent, { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } , promptIds: []});
 
       expect(calls).toEqual([
         'started:0:step.started',
@@ -135,12 +135,12 @@ describe('onCoreTurnLifecycle', () => {
   it('starts a promptOnly turn at turn.started and ends it without step.started', () => {
     const { bus, agent, calls, subscription } = setup();
     try {
-      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'notify', promptOnly: true });
+      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'notify', promptOnly: true , promptIds: []});
       emit(bus, agent, {
         type: 'turn.ended',
         turnId: 0,
         outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
-        continuation: 'turn',
+        continuation: 'turn', promptIds: [],
       });
 
       expect(calls).toEqual(['started:0:turn.started', 'ended:0:done']);
@@ -153,17 +153,17 @@ describe('onCoreTurnLifecycle', () => {
   it('ignores gate-blocked turns that emit turn.started and turn.ended without step.started', () => {
     const { bus, agent, calls, subscription } = setup();
     try {
-      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'normal' });
+      emit(bus, agent, { type: 'turn.started', turnId: 0, trigger: 'normal' , promptIds: []});
       emit(bus, agent, {
         type: 'turn.ended',
         turnId: 0,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, promptIds: [],
       });
       expect(calls).toEqual([]);
 
-      emit(bus, agent, { type: 'turn.started', turnId: 1, trigger: 'normal' });
+      emit(bus, agent, { type: 'turn.started', turnId: 1, trigger: 'normal' , promptIds: []});
       emit(bus, agent, { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
-      emit(bus, agent, { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } });
+      emit(bus, agent, { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } , promptIds: []});
       expect(calls).toEqual(['started:1:step.started', 'ended:1:done']);
     } finally {
       subscription.dispose();
@@ -175,12 +175,12 @@ describe('onCoreTurnLifecycle', () => {
     const { bus, agent, calls, subscription } = setup();
     try {
       emit(bus, agent, { type: 'prompt.canceled', promptId: 'p1', canceled: true, startingTurnId: 0 });
-      emit(bus, agent, { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted' } });
+      emit(bus, agent, { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted' } , promptIds: []});
       expect(calls).toEqual([]);
 
-      emit(bus, agent, { type: 'turn.started', turnId: 1, trigger: 'normal' });
+      emit(bus, agent, { type: 'turn.started', turnId: 1, trigger: 'normal' , promptIds: []});
       emit(bus, agent, { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
-      emit(bus, agent, { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } });
+      emit(bus, agent, { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } , promptIds: []});
       expect(calls).toEqual(['started:1:step.started', 'ended:1:done']);
     } finally {
       subscription.dispose();
@@ -202,13 +202,13 @@ describe('onCoreTurnLifecycle', () => {
     });
     try {
       emit(bus, first, { type: 'step.started', turnId: 0, step: 1, stepId: 'a-1' });
-      emit(bus, second, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+      emit(bus, second, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } , promptIds: []});
       expect(ended).toEqual([]);
 
-      emit(bus, second, { type: 'turn.started', turnId: 0, trigger: 'notify', promptOnly: true });
-      emit(bus, first, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+      emit(bus, second, { type: 'turn.started', turnId: 0, trigger: 'notify', promptOnly: true , promptIds: []});
+      emit(bus, first, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } , promptIds: []});
       subscription.dispose();
-      emit(bus, second, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+      emit(bus, second, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } , promptIds: []});
       expect(ended).toEqual(['agent-a:0']);
     } finally {
       subscription.dispose();
@@ -271,16 +271,16 @@ describe('subscribeLegacyTurnEvents', () => {
     };
     const projector = setupProjector({}, fallback);
     try {
-      projector.emit({ type: 'turn.resumed', turnId: 4, step: 2 });
+      projector.emit({ type: 'turn.resumed', turnId: 4, step: 2 , trigger: 'normal', promptIds: []});
       projector.emit({ type: 'step.started', turnId: 4, step: 2, stepId: 's4-2' });
-      projector.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'done' } , promptIds: []});
 
-      projector.emit({ type: 'turn.started', turnId: 5, trigger: 'normal', promptOnly: true, message: queued });
-      projector.emit({ type: 'turn.ended', turnId: 5, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.started', turnId: 5, trigger: 'normal', promptOnly: true, message: queued , promptIds: []});
+      projector.emit({ type: 'turn.ended', turnId: 5, outcome: { type: 'done' } , promptIds: []});
 
-      projector.emit({ type: 'turn.started', turnId: 6, trigger: 'continue' });
+      projector.emit({ type: 'turn.started', turnId: 6, trigger: 'continue' , promptIds: []});
       projector.emit({ type: 'step.started', turnId: 6, step: 1, stepId: 's6-1' });
-      projector.emit({ type: 'turn.ended', turnId: 6, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 6, outcome: { type: 'done' } , promptIds: []});
     } finally {
       projector.dispose();
     }
@@ -326,13 +326,13 @@ describe('subscribeLegacyTurnEvents', () => {
       type: 'turn.started',
       turnId: 4,
       promptId: 'fallback-id',
-      prompt: 'earlier prompt',
+      prompt: 'earlier prompt', promptIds: [],
     });
     expect(projector.events[7]).toMatchObject({
       type: 'turn.started',
       turnId: 6,
       promptId: 'fallback-id',
-      prompt: 'earlier prompt',
+      prompt: 'earlier prompt', promptIds: [],
     });
   });
 
@@ -384,7 +384,7 @@ describe('subscribeLegacyTurnEvents', () => {
         block: 0,
         part: { type: 'text', text: 'done' },
       });
-      projector.emit({ type: 'turn.ended', turnId: 9, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 9, outcome: { type: 'done' } , promptIds: []});
     } finally {
       projector.dispose();
     }
@@ -437,7 +437,7 @@ describe('subscribeLegacyTurnEvents', () => {
         block: 0,
         part: { type: 'text', text: 'recovered' },
       });
-      projector.emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } , promptIds: []});
     } finally {
       projector.dispose();
     }

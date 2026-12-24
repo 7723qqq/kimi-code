@@ -17,7 +17,7 @@ import {
 } from '#/features/promptOptimizer/promptOptimizer';
 import { SessionPromptOptimizerService } from '#/features/promptOptimizer/promptOptimizerService';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { type ToolCall } from '#human/llm/message';
 
 import {

@@ -1,7 +1,7 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
 import { abortedToolOutput, userCancellationReason } from '#/_base/utils/abort';
-import type { IAgentTaskService } from '#/agent/task/task';
+import type { IAgentTaskService } from '#/features/task/agent/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { type ToolOutputAccumulatorResult, ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { outputSizeLine } from '#/tool/outputPointer';

@@ -7,6 +7,7 @@ import { CLICK_GUARD_MS } from '#/tui/constant/terminal';
 import { createTUIState } from '#/tui/kimi-tui';
 import { mountFooter, setEditorSlot, type TUIState } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
+import { createEmptySessionStats } from '#/tui/utils/session-stats';
 
 export const PARITY_WIDTH = 60;
 export const PARITY_HEIGHT = 34;
@@ -34,20 +35,30 @@ export function parityAppState(): AppState {
     sessionId: 'sess-1',
     permissionMode: 'manual',
     planMode: false,
+    specMode: false,
     inputMode: 'prompt',
     swarmMode: false,
+    helloWorldMode: false,
     towerMode: false,
     thinkingEffort: 'off',
     contextUsage: 0,
     contextTokens: 0,
     maxContextTokens: 0,
+    cacheReadTokens: 0,
+    cacheMissTokens: 0,
+    cacheOtherTokens: 0,
+    tokenSpeed: 0,
+    tokenSpeedAverage: 0,
+    sessionStats: createEmptySessionStats(),
     isCompacting: false,
     isReplaying: false,
     streamingPhase: 'idle',
     streamingStartTime: 0,
+    outputTokens: 0,
     stepRetry: null,
     theme: 'dark',
     version: '0.0.0-test',
+    locale: 'en',
     editorCommand: null,
     notifications: { enabled: true, condition: 'unfocused' },
     upgrade: { autoInstall: true },
@@ -106,6 +117,12 @@ export function asLines<T extends Shown>(component: T): Shown {
     },
     set focused(focused: boolean) {
       component.focused = focused;
+    },
+    get ownsViewportKeys() {
+      return (component as T & { readonly ownsViewportKeys?: boolean }).ownsViewportKeys;
+    },
+    get ownsViewportSearchKey() {
+      return (component as T & { readonly ownsViewportSearchKey?: boolean }).ownsViewportSearchKey;
     },
     render: (width) => component.render(width),
     invalidate: () => component.invalidate(),

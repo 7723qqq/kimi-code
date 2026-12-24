@@ -16,7 +16,7 @@ export function TabBar({ tabs, defaultTab }: TabBarProps) {
   const active = search.get('tab') ?? defaultTab;
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch border-b border-border bg-surface-1">
+    <div className="flex h-9 shrink-0 items-stretch overflow-x-auto border-b border-border bg-surface-1">
       {tabs.map((t) => {
         const on = t.id === active;
         return (
@@ -28,7 +28,7 @@ export function TabBar({ tabs, defaultTab }: TabBarProps) {
               setSearch(next, { replace: true });
             }}
             className={[
-              'relative flex items-center gap-2 px-4 font-mono text-[11px] uppercase tracking-[0.08em] transition-colors',
+              'relative flex shrink-0 items-center gap-2 whitespace-nowrap px-4 font-mono text-[11px] uppercase tracking-[0.08em] transition-colors',
               on ? 'text-fg-0' : 'text-fg-2 hover:text-fg-1',
             ].join(' ')}
           >

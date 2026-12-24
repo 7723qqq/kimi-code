@@ -18,6 +18,7 @@ import type {
   GoalEventMessage,
   GoalJudgeState,
   GoalState,
+  QueueEventMessage,
   TodoEventMessage,
   UsageEventMessage,
   UsageState,
@@ -26,6 +27,7 @@ import {
   optionalService,
   readAgentState,
   readGoalState,
+  readQueueItems,
   readTodoItems,
   readUsageState,
 } from './agentState';
@@ -120,6 +122,8 @@ class AgentWatch implements IDisposable {
   private lastGoal?: string;
   private judge?: GoalJudgeState;
   private lastTodo?: string;
+  private lastQueue?: string;
+  private readonly canceledPromptIds = new Set<string>();
   private lastUsage?: string;
   private pendingUsage?: UsageState;
   private usageTimer?: ReturnType<typeof setTimeout>;
@@ -152,6 +156,21 @@ class AgentWatch implements IDisposable {
           }),
         );
       }
+      this.subscriptions.push(
+        onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+          if (event.canceled) {
+            this.canceledPromptIds.add(event.promptId);
+            this.schedule();
+          }
+          if (event.startingTurnId === undefined) return;
+          const loop = optionalService(this.handle, IAgentLoopService)?.loop;
+          if (loop === undefined) return;
+          void loop.waitForIdle().then(
+            () => { this.schedule(); return true; },
+            () => { this.schedule(); return true; },
+          );
+        }),
+      );
     }
     const todo = optionalService(handle, IAgentTodoService);
     if (todo !== undefined) {
@@ -160,6 +179,14 @@ class AgentWatch implements IDisposable {
           this.schedule();
         }),
       );
+    }
+    const loop = optionalService(handle, IAgentLoopService)?.loop;
+    if (loop !== undefined && typeof loop.onDidChangeQueue === 'function') {
+      this.subscriptions.push({
+        dispose: loop.onDidChangeQueue(() => {
+          this.schedule();
+        }),
+      });
     }
     if (announce) this.schedule();
     else this.prime();
@@ -173,6 +200,7 @@ class AgentWatch implements IDisposable {
       if (usage !== undefined) messages.push(this.usageMessage(usage));
       if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
       messages.push(this.todoMessage());
+      messages.push(this.queueMessage());
     } catch (error) {
       this.warnReadFailure('snapshot', error);
     }
@@ -181,6 +209,7 @@ class AgentWatch implements IDisposable {
 
   dispose(): void {
     this.disposed = true;
+    this.canceledPromptIds.clear();
     for (const subscription of this.subscriptions) subscription.dispose();
     this.subscriptions.length = 0;
     if (this.usageTimer !== undefined) clearTimeout(this.usageTimer);
@@ -228,6 +257,7 @@ class AgentWatch implements IDisposable {
       this.lastAgent = agentKey(this.agentMessage());
       if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
       this.lastTodo = todoKey(this.todoMessage());
+      this.lastQueue = queueKey(this.queueMessage());
       const usage = this.tryReadUsage('prime');
       this.lastUsage = usage === undefined ? undefined : JSON.stringify(usage);
     } catch (error) {
@@ -276,6 +306,18 @@ class AgentWatch implements IDisposable {
       this.send(this.agentId, todo);
     }
 
+    const queue = this.queueMessage();
+    const nextQueue = queueKey(queue);
+    if (nextQueue !== this.lastQueue || this.canceledPromptIds.size > 0) {
+      this.lastQueue = nextQueue;
+      const canceledPromptIds = [...this.canceledPromptIds];
+      this.canceledPromptIds.clear();
+      this.send(this.agentId, {
+        ...queue,
+        ...(canceledPromptIds.length > 0 ? { canceled_prompt_ids: canceledPromptIds } : {}),
+      });
+    }
+
     const usage = this.tryReadUsage('flush');
     if (usage === undefined) return;
     const nextUsage = JSON.stringify(usage);
@@ -313,6 +355,10 @@ class AgentWatch implements IDisposable {
     return { type: 'todo', ...this.frameFields(), items: readTodoItems(this.handle) };
   }
 
+  private queueMessage(): QueueEventMessage {
+    return { type: 'queue', ...this.frameFields(), inputs: readQueueItems(this.handle) };
+  }
+
   private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {
     return {
       session_id: this.sessionId,
@@ -333,6 +379,10 @@ function goalKey(goal: GoalState | undefined, judge?: GoalJudgeState): string {
 
 function todoKey(message: TodoEventMessage): string {
   return JSON.stringify(message.items);
+}
+
+function queueKey(message: QueueEventMessage): string {
+  return JSON.stringify(message.inputs);
 }
 
 function loopRunning(handle: IAgentScopeHandle): boolean {

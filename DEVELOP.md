@@ -25,6 +25,7 @@ This is a TypeScript monorepo built for agent-assisted development. This file is
 - **Operation Log** — Experimental jj-style operation history backed by isolated Git plumbing records foreground tool calls as immutable before/after repository views. `/operation` (`/op`) lists, undoes, redoes, and restores operations; `/undo` keeps turn semantics and delegates repository restoration to the same service. The `operation_log` flag is off by default.
 
 > For a user-facing summary of these additions, see `README.md` → "What's Different in This Fork" (and its Chinese mirror `README.zh-CN.md` → "本 Fork 新增特性").
+> For the complete machine-verifiable catalog of fork-unique features and post-update patrol checks, see [`fork-features/README.md`](fork-features/README.md) ([`INDEX.md`](fork-features/INDEX.md)) and run `bun scripts/fork-features.mjs verify`.
 
 ---
 
@@ -40,7 +41,7 @@ Three project files carry agent guidance, and each owns one job. Only the first 
 
 Precedence when they disagree: `DEVELOP.md` and `CONVENTIONS.md` describe the same repository and must not contradict each other; when a document is stale, the code wins and the document is fixed in the same change. A subdirectory `DEVELOP.md` narrows this file for its subtree; it cannot widen permissions or override the runtime system prompt.
 
-User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md` override are separate surfaces: they belong to the user, are never committed here, and are not part of any repository fixture. The runtime composition is the authority for both — `packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts` owns the five core behavior rules, and `profile-shared.ts` decides what each profile receives in the system prompt, in a reminder, or intentionally omits.
+User-level global instructions (`~/.kimi-code/AGENTS.md`) and a local `SYSTEM.md` override are separate surfaces: they belong to the user, are never committed here, and are not part of any repository fixture. The runtime composition is the authority for both — `packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts` owns the six core behavior rules, and `profile-shared.ts` decides what each profile receives in the system prompt, in a reminder, or intentionally omits.
 
 ---
 
@@ -679,17 +680,18 @@ A prompt rule has exactly one owner; templates and project files reference it in
 
 | Concern | Owner |
 | --- | --- |
-| The five core behavior rules (`authority_and_untrusted_content`, `act_and_verify`, `tools_and_repository_context`, `safety_and_scope`, `communication`) | `packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts` |
-| The prompt skeleton: persona, Communicating, Tool use, Risky actions, Context management, Environment, and the placeholders the sections below are injected through | `packages/agent-core-v2/src/app/agentProfileCatalog/system.md` |
+| The six core behavior rules (`authority_and_untrusted_content`, `act_and_verify`, `hardest_first`, `tools_and_repository_context`, `safety_and_scope`, `communication`) | `packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts` |
+| The built-in prompt skeleton: persona, Working contract, Communicating, Tool use, Context management, and the section placeholders | `packages/agent-core-v2/src/app/agentProfileCatalog/system.md` |
+| The runtime context: Environment, host reply rendering, workspace and skill context, and the remaining section placeholders | `runtime-context.md` beside `system.md` |
 | Coding guidance, injected through `${coding_section}`; rendered empty for read-only profiles | `coding.md` beside `system.md` |
-| Change-work guidance and TodoList guidance, injected through `${delivering_work_section}`; a read-only profile receives the short variant instead | `delivering-work.md` / `delivering-work-read-only.md` beside `system.md` |
+| Change-work guidance, injected through `${delivering_work_section}`; a read-only profile receives the short variant instead | `delivering-work.md` / `delivering-work-read-only.md` beside `system.md`, with `runtime-context.md` supplying the shared reply-rendering line |
 | The AGENTS.md section, injected through `${agents_section}` | `project-information.md` beside `system.md` |
 | Section selection per profile (`readOnly`), delivery metadata (`system` / `intentionally_omitted`), unresolved-variable warnings | `packages/agent-core-v2/src/app/agentProfileCatalog/profile-shared.ts` |
 | DeepSeek family guidance (curated body, provenance, token budget) | `packages/agent-core-v2/src/app/agentProfileCatalog/model-adaptations/curated/deepseek.md` through `modelAdaptations.ts` |
 | Family adaptation loading and cache into `${model_adaptation_section}` | `packages/agent-core-v2/src/agent/profile/profileService.ts` |
 | Project instruction entry (injected) versus on-demand project docs | `AGENTS.md` versus `DEVELOP.md` / `CONVENTIONS.md` |
 
-`system.md` is the skeleton, not the whole prompt: what a session receives is the skeleton with the section files spliced into its placeholders. Editing only `system.md` therefore does not tell you what changed for the model — read `profile-shared.ts`'s `systemPromptVars` to see which sections a given profile gets.
+`system.md` and `runtime-context.md` are the skeleton, not the whole prompt: what a session receives is the built-in instructions plus the locally rendered runtime context with the section files spliced into their placeholders. Editing only `system.md` therefore does not tell you what changed for the model — read `profile-shared.ts`'s `systemPromptVars` to see which sections a given profile gets.
 
 `bun run check:prompt-ownership` fails when `AGENTS.md` stops linking `DEVELOP.md`, claims the latter is injected, or a core contract id disappears from the module.
 

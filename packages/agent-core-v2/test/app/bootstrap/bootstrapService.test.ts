@@ -17,10 +17,10 @@ import { ILogService } from '#/_base/log/log';
 import {
   IBootstrapOptions,
   IBootstrapService,
-  bootstrap,
   bootstrapSeed,
   resolveBootstrapOptions,
 } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { BootstrapService } from '#/app/bootstrap/bootstrapService';
 import { LifecycleScope } from '#/app/scopes';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
@@ -304,7 +304,7 @@ describe('resolveBootstrapOptions — BootstrapInput field coverage', () => {
         skillDirs: undefined,
         requestHeaders: {},
         displayName: undefined,
-        replyStyleGuide: undefined,
+        replyRendering: undefined,
         surface: 'tui',
         experimentalProfile: 'cli',
       },

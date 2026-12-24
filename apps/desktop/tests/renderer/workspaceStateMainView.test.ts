@@ -5,6 +5,7 @@ import { computed, ref } from 'vue';
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
 import { filesStore, promptStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import {
+  initClientApi,
   resetKimiClientDeps,
   setKimiClientDeps,
 } from '@moonshot-ai/app-client/client';
@@ -18,7 +19,7 @@ beforeEach(() => {
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
   warningsStore().resetWarnings();
-  setKimiClientDeps({ api: () => getKimiWebApiMock() as never, t: (key) => key });
+  setKimiClientDeps({ t: (key) => key });
 });
 afterEach(() => {
   resetKimiClientDeps();
@@ -119,6 +120,8 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
     getSession: vi.fn<() => Promise<unknown>>().mockRejectedValue(new Error('not found')),
     getSessionWarnings: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
     getSessionGoalQueue: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
+    getGitStatus: vi.fn().mockResolvedValue({ available: false, entries: [], pullRequest: null }),
+    getWorkspaceTrust: vi.fn().mockResolvedValue({ trusted: true }),
     connectEvents: vi.fn(() => ({
       subscribeConversation: vi.fn(),
       unsubscribeConversation: vi.fn(),
@@ -128,6 +131,7 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
   };
   currentApi = api;
   getKimiWebApiMock.mockReturnValue(api);
+  initClientApi(api as never);
 
   const rawState = {
     mainView: 'chat' as 'chat' | 'sessionAdmin',

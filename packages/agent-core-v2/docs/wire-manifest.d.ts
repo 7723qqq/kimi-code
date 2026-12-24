@@ -24,13 +24,14 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (90 record types)
+// Index (91 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                                                                                                                        src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      profile                                                                                                                                                                        src/agent/profile/profileOps.ts
 //   context.append_loop_event          changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                                                                                                 src/agent/contextMemory/contextEvents.ts
-//   context.append_message             contextMemory, task.notificationDelivery                                                                                                                                       src/agent/contextMemory/contextEvents.ts
+//   context.append_message             changeNotifier.snapshot, contextMemory, task.notificationDelivery                                                                                                              src/agent/contextMemory/contextEvents.ts
 //   context.apply_compaction           changeNotifier.snapshot, contextMemory, interruptionReminder, microCompaction, plan, profile.frozenSkillListing, spec, turn                                                    src/agent/contextMemory/contextEvents.ts
 //   context.clear                      changeNotifier.snapshot, contextMemory, interruptionReminder, loop.hiddenReadMediaCallIds, media.budgetDropped, microCompaction, plan, profile.frozenSkillListing, spec, turn  src/agent/contextMemory/contextEvents.ts
+//   context.replace                    contextMemory                                                                                                                                                                  src/agent/contextMemory/contextEvents.ts
 //   context.undo                       changeNotifier.snapshot, contextMemory, interruptionReminder, plan, spec, turn                                                                                                 src/agent/contextMemory/contextEvents.ts
 //   cron.add                           (none)                                                                                                                                                                         src/features/cron/cronOps.ts
 //   cron.cursor                        (none)                                                                                                                                                                         src/features/cron/cronOps.ts
@@ -219,6 +220,18 @@ type ContextApplyCompactionPayload = { _name: 'context.apply_compaction'; } & ({
 interface ContextClearPayload {
   _name: 'context.clear';
   agentId: string;
+}
+
+/**
+ * states: contextMemory
+ * owner: src/agent/contextMemory/contextEvents.ts
+ */
+interface ContextReplacePayload {
+  _name: 'context.replace';
+  agentId: string;
+  start: number;
+  deleteCount: number;
+  messages: ContextMessage[];
 }
 
 /**
@@ -1362,6 +1375,7 @@ interface WirePayloadMap {
   "context.append_message": ContextAppendMessagePayload;
   "context.apply_compaction": ContextApplyCompactionPayload;
   "context.clear": ContextClearPayload;
+  "context.replace": ContextReplacePayload;
   "context.undo": ContextUndoPayload;
   "cron.add": CronAddPayload;
   "cron.cursor": CronCursorPayload;

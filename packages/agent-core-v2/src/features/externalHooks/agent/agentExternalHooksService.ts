@@ -9,8 +9,8 @@ import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
-} from '#/agent/fullCompaction/fullCompaction';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+} from '#/features/compaction/fullCompaction';
+import type { CompactionResult } from '#/features/compaction/types';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
 import { type PromptSubmitContext } from '#/agent/loop/loop';
 import {
@@ -26,8 +26,8 @@ import {
   IAgentTaskService,
   type AgentTaskInfo,
   type AgentTaskNotificationContext,
-} from '#/agent/task/task';
-import { TaskNotified, TaskStarted } from '#/agent/task/taskOps';
+} from '#/features/task/agent/task';
+import { TaskNotified, TaskStarted } from '#/features/task/agent/taskOps';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,

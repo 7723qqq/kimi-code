@@ -14,7 +14,7 @@ import type {
   TurnInterruptedEvent,
   TurnStartedEvent as TurnStartedTelemetryEvent,
 } from '#/app/telemetry/events';
-import type { IPluginService } from '#/app/plugin/plugin';
+import type { IPluginService } from '#/features/plugin/app/plugin';
 import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -45,7 +45,7 @@ import type { AssistantMessage, Message, UserMessage } from '@moonshot-ai/core/l
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, EMPTY_LOOP_PROMPT } from './history';
-import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
+import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
@@ -611,14 +611,16 @@ export class AgentTurnProjection {
         return;
       }
       case 'message.appended': {
+        const message = event.message;
+        if (message === undefined) return;
         const history = loop.state.messages;
-        const index = history.lastIndexOf(event.message);
+        const index = history.lastIndexOf(message);
         const start = index >= 0 ? index : Math.max(0, history.length - 1);
         void this.options.dispatcher.dispatch(new ContextSpliced({
           agentId: this.options.scopeContext.agentId,
           start,
           deleteCount: 0,
-          messages: [contextFromHistoryEntry(event.message)],
+          messages: [contextFromHistoryEntry(message)],
         }));
         this.options.prompts.appended(event);
         if (this.active !== undefined) this.options.prompts.materialized(this.active.turn);
@@ -626,7 +628,7 @@ export class AgentTurnProjection {
         const turn = this.active;
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
-        step.entry = event.message as AssistantMessage;
+        step.entry = message as AssistantMessage;
         const attributes = step.entry.attributes;
         step.usage = attributes?.usage ?? step.usage;
         step.providerFinishReason = attributes?.finish?.finishReason ?? step.providerFinishReason;

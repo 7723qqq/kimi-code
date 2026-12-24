@@ -4,8 +4,8 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { AppMcpOAuthService, IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
+import { AppMcpOAuthService, IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
 
 import { stubLog } from '../../_base/log/stubs';
 import { createMemoryMcpOAuthStore } from '../../mcpCore/stubs';

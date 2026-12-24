@@ -11,7 +11,7 @@ import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { TruncatedHeaderLine } from '../truncated-header-line';
 import { stripSpillPointer } from './types';
 
-const dimOutcomeStyle = (text: string): string => currentTheme.dim(text);
+const dimOutcomeStyle = (text: string): string => currentTheme.fg('textDim', text);
 
 export function nonEmptyLines(text: string): string[] {
   return sanitizeShellOutput(stripSpillPointer(text))

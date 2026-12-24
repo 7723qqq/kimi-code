@@ -1,5 +1,5 @@
 import { userCancellationReason } from '#/_base/utils/abort';
-import type { IAgentTaskService } from '#/agent/task/task';
+import type { IAgentTaskService } from '#/features/task/agent/task';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { TowerAutoWakeState } from '#/features/tower/tower';
 import {

@@ -4,12 +4,13 @@ import { Box, Span, TextBlock, themeColor, type Element, type SpanStyle } from '
 import type { McpServerInfo, SessionUsage } from '@moonshot-ai/kimi-code-sdk';
 
 import { PRODUCT_NAME } from '#/constant/app';
+import { t } from '#/i18n';
 import { CopyText, SpinnerGlyph } from '#/tui/components/dialogs/report-dialog';
 import {
   formatErrorLine,
   formatToolCount,
   formatToolsAvailable,
-  MCP_STATUS_LABEL,
+  mcpStatusLabel,
 } from '#/tui/components/messages/mcp-status-panel';
 import { statusFieldRows, type StatusReportOptions } from '#/tui/components/messages/status-panel';
 import {
@@ -68,11 +69,21 @@ export type StatusReportView = Omit<
 
 type McpRowState = McpServerInfo['status'] | 'reconnecting';
 
-const MCP_ROW_LABEL: Record<McpRowState, string> = {
-  ...MCP_STATUS_LABEL,
-  pending: 'connecting',
-  reconnecting: 'reconnecting',
-};
+const MCP_ROW_STATES: readonly McpRowState[] = [
+  'connected',
+  'pending',
+  'reconnecting',
+  'needs-auth',
+  'failed',
+  'disabled',
+  'removed',
+];
+
+function mcpRowLabel(state: McpRowState): string {
+  if (state === 'pending') return 'connecting';
+  if (state === 'reconnecting') return 'reconnecting';
+  return mcpStatusLabel(state);
+}
 
 const MCP_ROW_TONE: Record<McpRowState, ColorToken> = {
   connected: 'success',
@@ -106,7 +117,7 @@ export function usageReportContent(view: UsageReportView): Element[] {
   return present([
     sessionUsage(view.sessionUsage),
     view.maxContextTokens > 0
-      ? section('Context window', [meter(view.contextUsage, contextText(view.contextTokens, view.maxContextTokens))])
+      ? section(t('tui.messages.statusPanel.contextWindow'), [meter(view.contextUsage, contextText(view.contextTokens, view.maxContextTokens))])
       : undefined,
     planUsage(view.managedUsage),
     extraUsage(readyValue(view.managedUsage)?.extraUsage),
@@ -118,14 +129,24 @@ export function statusReportContent(view: StatusReportView): Element[] {
   const options: StatusReportOptions = {
     ...local,
     ...(workspace?.state === 'ready' ? { managedWorkspace: workspace.value } : {}),
-    ...(workspace?.state === 'failed' ? { managedWorkspaceError: `Could not load workspace: ${workspace.error}` } : {}),
+    ...(workspace?.state === 'failed'
+      ? {
+          managedWorkspaceError: t('tui.messages.reportContent.workspaceLoadFailed', {
+            error: workspace.error,
+          }),
+        }
+      : {}),
   };
   const fields: Field[] = statusFieldRows(options).map(({ label, value, severity }) =>
     severity === 'error' ? { label, value, state: 'failed' } : { label, value },
   );
   if (workspace?.state === 'loading') {
     const directory = fields.findIndex((field) => field.label === 'Directory');
-    fields.splice(directory + 1, 0, { label: 'Workspace', value: 'Loading workspace…', state: 'loading' });
+    fields.splice(directory + 1, 0, {
+      label: 'Workspace',
+      value: t('tui.messages.reportContent.workspaceLoading'),
+      state: 'loading',
+    });
   }
   const header = new Box();
   Object.assign(header.style, { flexDirection: 'row', gap: 1 });
@@ -137,19 +158,29 @@ export function statusReportContent(view: StatusReportView): Element[] {
 }
 
 export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reconnectingAll = false): Element[] {
-  if (fetched.state === 'loading') return [section('Servers', [loadingLine('Loading MCP servers…')])];
+  if (fetched.state === 'loading') {
+    return [section('Servers', [loadingLine(t('tui.messages.reportContent.mcpLoading'))])];
+  }
   if (fetched.state === 'failed') {
     return [
-      section('Servers', [failureLine(`Could not load MCP servers: ${formatErrorLine(fetched.error)}`)]),
+      section('Servers', [
+        failureLine(
+          t('tui.messages.reportContent.mcpLoadFailed', { error: formatErrorLine(fetched.error) }),
+        ),
+      ]),
     ];
   }
   const servers = fetched.value;
   if (servers.length === 0) {
-    return [section('Servers', [line(span('No MCP servers configured. Run /mcp-config to add one.', 'textDim'))])];
+    return [
+      section('Servers', [
+        line(span(t('tui.messages.mcpStatusPanel.noServers'), 'textDim')),
+      ]),
+    ];
   }
   const states = servers.map((server) => mcpRowState(server, reconnectingAll));
   const nameWidth = widest('Name', servers.map((server) => server.name));
-  const statusWidth = widest('Status', Object.values(MCP_ROW_LABEL).map((label) => `  ${label}`));
+  const statusWidth = widest('Status', MCP_ROW_STATES.map((state) => `  ${mcpRowLabel(state)}`));
   const transportWidth = widest('Transport', servers.map((server) => server.transport));
   const rows: Element[] = [
     row(
@@ -161,7 +192,7 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
   ];
   servers.forEach((server, index) => {
     const state = states[index]!;
-    const status = line(...mcpStatusIcon(state), span(MCP_ROW_LABEL[state], MCP_ROW_TONE[state]));
+    const status = line(...mcpStatusIcon(state), span(mcpRowLabel(state), MCP_ROW_TONE[state]));
     Object.assign(status.style, { width: statusWidth, flexShrink: 0 });
     rows.push(
       row(
@@ -180,14 +211,24 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
     }
     if (server.status === 'needs-auth') {
       const tone = state === 'reconnecting' ? 'textMuted' : 'text';
-      rows.push(note(span('action:', 'textDim'), ' ', span(`run /mcp-config login ${server.name}`, tone)));
+      rows.push(
+        note(
+          span('action:', 'textDim'),
+          ' ',
+          span(t('tui.messages.mcpStatusPanel.actionLogin', { name: server.name }), tone),
+        ),
+      );
     }
   });
   return [
     section('Servers', rows),
     section(undefined, [
       line(span(mcpSummary(servers, states), 'text')),
-      line(span('Configure with', 'textDim'), ' ', span('/mcp-config', 'text')),
+      line(
+        span(t('tui.messages.mcpStatusPanel.configureWith'), 'textDim'),
+        ' ',
+        span('/mcp-config', 'text'),
+      ),
     ]),
   ];
 }
@@ -217,7 +258,7 @@ function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowSt
     0,
   );
   const parts = MCP_SUMMARY_ORDER.filter((state) => (counts.get(state) ?? 0) > 0).map(
-    (state) => `${String(counts.get(state))} ${MCP_ROW_LABEL[state]}`,
+    (state) => `${String(counts.get(state))} ${mcpRowLabel(state)}`,
   );
   const waiting = (counts.get('pending') ?? 0) + (counts.get('reconnecting') ?? 0) > 0;
   const tally = waiting && (counts.get('connected') ?? 0) === 0 ? [] : [formatToolsAvailable(tools)];
@@ -225,14 +266,17 @@ function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowSt
 }
 
 function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
-  if (fetched?.state === 'loading') return section('Session usage', [loadingLine('Loading session usage…')]);
-  if (fetched?.state === 'failed') return section('Session usage', [line(span(fetched.error, 'textDim'))]);
+  const title = t('tui.messages.usagePanel.sessionUsage');
+  if (fetched?.state === 'loading') {
+    return section(title, [loadingLine(t('tui.messages.reportContent.sessionUsageLoading'))]);
+  }
+  if (fetched?.state === 'failed') return section(title, [line(span(fetched.error, 'textDim'))]);
   const rows = sessionUsageRows(fetched?.value);
   if (rows.length === 0) {
-    return section('Session usage', [line(span('No token usage recorded yet.', 'textDim'))]);
+    return section(title, [line(span(t('tui.messages.usagePanel.noTokenUsage'), 'textDim'))]);
   }
   return section(
-    'Session usage',
+    title,
     rows.flatMap(({ label, input, output }) => [
       line(span(label, 'textDim')),
       line(
@@ -249,18 +293,25 @@ function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
 
 function planUsage(fetched: Fetched<ManagedUsageReport> | undefined): Box | undefined {
   if (fetched === undefined) return undefined;
-  if (fetched.state === 'loading') return section('Plan usage', [loadingLine('Loading plan usage…')]);
+  const title = t('tui.messages.usagePanel.planUsage');
+  if (fetched.state === 'loading') {
+    return section(title, [loadingLine(t('tui.messages.reportContent.planUsageLoading'))]);
+  }
   if (fetched.state === 'failed') {
-    return section('Plan usage', [failureLine(`Could not load plan usage: ${fetched.error}`)]);
+    return section(title, [
+      failureLine(
+        t('tui.messages.reportContent.planUsageLoadFailed', { error: fetched.error }),
+      ),
+    ]);
   }
   const { rows } = fetched.value;
   if (rows.length === 0) {
-    return section('Plan usage', [line(span('No usage data available.', 'textDim'))]);
+    return section(title, [line(span(t('tui.messages.usagePanel.noUsageData'), 'textDim'))]);
   }
   const limits = new Box();
   limits.style.gap = 1;
   limits.append(...rows.map(planLimit));
-  return section('Plan usage', [limits]);
+  return section(title, [limits]);
 }
 
 function readyValue<T>(fetched: Fetched<T> | undefined): T | undefined {
@@ -275,7 +326,14 @@ function planLimit(row: QuotaUsageRow): Box {
   if (breakdown !== undefined) {
     const kimi = Math.round(safeUsageRatio(breakdown.kimiRatio) * 100);
     const code = Math.round(safeUsageRatio(breakdown.codeRatio) * 100);
-    limit.append(line(span(`kimi ${String(kimi)}% · code ${String(code)}%`, 'textDim')));
+    limit.append(
+      line(
+        span(
+          t('tui.messages.reportContent.usageBreakdown', { kimi, code }),
+          'textDim',
+        ),
+      ),
+    );
   }
   const reset = usageRowResetHint(row);
   if (reset !== undefined) limit.append(line(span(reset.charAt(0).toUpperCase() + reset.slice(1), 'textDim')));
@@ -289,7 +347,7 @@ function extraUsage(info: BoosterWalletInfo | null | undefined): Box | undefined
     rows.map(({ label, cell: value }) => ({ label, value })),
     0,
   );
-  return section('Extra Usage', limitRatio === undefined ? fields : [bar(limitRatio), ...fields]);
+  return section(t('tui.messages.usagePanel.extraUsage'), limitRatio === undefined ? fields : [bar(limitRatio), ...fields]);
 }
 
 function contextText(tokens: number, maxTokens: number): Inline[] {

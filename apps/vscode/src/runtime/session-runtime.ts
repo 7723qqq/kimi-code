@@ -559,7 +559,11 @@ export class SessionRuntime {
 
     if (event.type === 'turn.step.retrying') {
       this.log(
-        `Provider retry ${event.nextAttempt}/${event.maxAttempts} in ${event.delayMs}ms`,
+        t('runtime.providerRetry', {
+          attempt: event.nextAttempt,
+          maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+        }),
         new Error(event.errorMessage),
       );
     }

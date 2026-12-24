@@ -176,7 +176,7 @@ export function spawnForSource(
       // no pipeline exit-status loss, no PowerShell dependency on Windows.
       return { cmd: process.execPath, args: ['__update_download', version] };
     case 'unsupported':
-      throw new Error('unsupported install source cannot be auto-installed');
+      throw new Error(t('tui.statusMessages.updateUnsupportedSourceAutoInstall'));
   }
 }
 
@@ -662,7 +662,7 @@ async function promptInstall(
 export class NpmActivationError extends Error {
   constructor(
     readonly hint: string,
-    message = 'npm finished but the new kimi command is not ready.',
+    message = t('tui.statusMessages.updateNpmCommandNotReady'),
   ) {
     super(message);
   }
@@ -670,7 +670,11 @@ export class NpmActivationError extends Error {
 
 export function installFailureMessage(version: string, error: unknown): string {
   if (error instanceof NpmActivationError) return `${error.message}\n${error.hint}`;
-  return `failed to install ${NPM_PACKAGE_NAME}@${version}: ${formatErrorMessage(error)}`;
+  return t('tui.statusMessages.updateInstallFailureMessage', {
+    package: NPM_PACKAGE_NAME,
+    version,
+    error: formatErrorMessage(error),
+  });
 }
 
 export async function installUpdate(
@@ -684,7 +688,9 @@ export async function installUpdate(
   const spawnTarget = resolveInstallSpawn(source, plan, platform, { manual: true });
   if (spawnTarget === undefined) {
     throw new Error(
-      `${spawnForSource(source, plan.target.version, platform).cmd} was not found in PATH; cannot install the update`,
+      t('tui.statusMessages.updateCommandNotFound', {
+        command: spawnForSource(source, plan.target.version, platform).cmd,
+      }),
     );
   }
   if (source === 'npm-global' && platform !== 'win32') {
@@ -693,7 +699,7 @@ export async function installUpdate(
     } catch (error) {
       throw new NpmActivationError(
         formatErrorMessage(error),
-        'Could not verify the npm command before updating.',
+        t('tui.statusMessages.updateNpmCommandVerifyFailed'),
       );
     }
   }

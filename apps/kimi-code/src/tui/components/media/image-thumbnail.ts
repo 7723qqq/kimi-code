@@ -12,6 +12,9 @@ import type { ImageAttachment } from '#/tui/utils/image-attachment-store';
 
 import { InlineImage } from './inline-image';
 
+const MAX_THUMBNAIL_COLUMNS = 40;
+const MAX_THUMBNAIL_ROWS = 12;
+
 export class ImageThumbnail extends Container {
   constructor(attachment: ImageAttachment, onInvalidate?: () => void) {
     super();
@@ -23,6 +26,8 @@ export class ImageThumbnail extends Container {
         height: attachment.height,
         label: `image #${String(attachment.id)}`,
         byteLength: attachment.bytes.length,
+        maxWidthCells: MAX_THUMBNAIL_COLUMNS,
+        maxHeightCells: MAX_THUMBNAIL_ROWS,
         onInvalidate,
       }),
     );

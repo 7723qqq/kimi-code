@@ -11,7 +11,6 @@ import {
   resolveCatalogImport,
   type Catalog,
   type CatalogModel,
-  type FeedbackSessionPreview,
   type ModelAlias,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
@@ -31,7 +30,7 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
-import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
+import { blankRow, indented, singleLine } from '../components/dialogs/dialog-elements';
 import {
   FeedbackInputDialogComponent,
   type FeedbackInputDialogResult,
@@ -125,6 +124,12 @@ function getFeedbackAttachmentOptions(): readonly ChoiceOption[] {
 }
 
 const FEEDBACK_PREVIEW_ROWS = 5;
+
+export interface FeedbackSessionPreview {
+  readonly sessionId: string;
+  readonly sessionDir: string;
+  readonly files: readonly string[];
+}
 
 export function promptFeedbackAttachment(
   host: SlashCommandHost,

@@ -50,6 +50,7 @@ import type {
   McpServerFailed,
   McpServerFailureResolved,
   McpToolsDiscovered,
+  MediaBudgetDroppedRecorded,
   PlanModeCancel,
   PlanModeEnter,
   PlanModeExit,
@@ -80,13 +81,16 @@ import type {
   ContextAppendMessage,
   ContextApplyCompactionPayload,
   ContextClear,
+  ContextReplace,
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import type { MediaReadCallsHidden } from '@moonshot-ai/agent-core-v2/agent/loop/mediaPolicy';
 import type { PermissionSetMode } from '@moonshot-ai/agent-core-v2/agent/permissionMode/permissionModeOps';
 import type { PermissionRecordApprovalResult, PermissionRulesAdd } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionRulesOps';
 import type {
   ConfigUpdate,
   ProfileBind,
+  ProfileSkillListingFrozen,
   ToolsResetActiveTools,
   ToolsSetActiveTools,
 } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
@@ -95,8 +99,14 @@ import type {
   ToolSelectToolsChanged,
 } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelectOps';
 import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/contract';
-import type { TurnStepInterruptedPayload, TurnStepRetryingPayload } from '@moonshot-ai/agent-core-v2/contract';
+import type {
+  TurnCancel,
+  TurnEnded,
+  TurnPrompt,
+  TurnSteer,
+  TurnStepInterruptedPayload,
+  TurnStepRetryingPayload,
+} from '@moonshot-ai/agent-core-v2/contract';
 import type { SpecRunBlocked, SpecRunCancelled, SpecRunCompleted, SpecPreflightReviewed, SpecRunRecovered, SpecRunResumed, SpecRunStarted, SpecRunSubmitted, SpecRunTurnStarted, SpecRunVerificationErrored, SpecRunVerified } from '@moonshot-ai/agent-core-v2/features/spec/run/specRunOps';
 import type { UsageRecord } from '@moonshot-ai/agent-core-v2/contract';
 import type {
@@ -233,6 +243,7 @@ export type AgentRecord =
   | WireRecordOf<'context.append_message', ContextAppendMessage>
   | WireRecordOf<'context.apply_compaction', ContextApplyCompactionPayload>
   | WireRecordOf<'context.clear', ContextClear>
+  | WireRecordOf<'context.replace', ContextReplace>
   | WireRecordOf<'context.undo', ContextUndo>
   | WireRecordOf<'cron.add', CronAddPayload>
   | WireRecordOf<'cron.cursor', CronCursorPayload>
@@ -256,6 +267,8 @@ export type AgentRecord =
   | WireRecordOf<'interruptionReminder.requested', InterruptionCancellationRequested>
   | WireRecordOf<'llm.request', LlmRequest>
   | WireRecordOf<'llm.tools_snapshot', LlmToolsSnapshot>
+  | WireRecordOf<'media.budget_dropped', MediaBudgetDroppedRecorded>
+  | WireRecordOf<'media.hidden_read_calls', MediaReadCallsHidden>
   | WireRecordOf<'mcp.server_failed', McpServerFailed>
   | WireRecordOf<'mcp.server_failure_resolved', McpServerFailureResolved>
   | WireRecordOf<'mcp.tools_discovered', McpToolsDiscovered>
@@ -268,6 +281,7 @@ export type AgentRecord =
   | WireRecordOf<'plan.revision', PlanRevision>
   | WireRecordOf<'plugin.session_start', PluginSessionStartEvent>
   | WireRecordOf<'profile.bind', ProfileBind>
+  | WireRecordOf<'profile.skill_listing_frozen', ProfileSkillListingFrozen>
   | WireRecordOf<'prompt.aborted', PromptAborted>
   | PromptAcceptedRecord
   | WireRecordOf<'prompt.completed', PromptCompleted>

@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { OpenMediaRequest, ToolCall } from '@moonshot-ai/app-core/client/types';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import AuthMedia from '../AuthMedia.vue';
+import VideoRailPreview from '../VideoRailPreview.vue';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
@@ -33,7 +34,10 @@ const mediaTitle = computed(() => {
   return mediaDetails.value ? `${name} · ${mediaDetails.value}` : name;
 });
 
-const isLocalUrl = computed(() => media.value?.url.startsWith('blob:') ?? false);
+const isLocalUrl = computed(() => {
+  const u = media.value?.url;
+  return u?.startsWith('blob:') === true || u?.startsWith('data:') === true;
+});
 const videoStaticTile = computed(() => {
   const m = media.value;
   return m?.kind === 'video' && m.fileId !== undefined && !isLocalUrl.value;
@@ -72,7 +76,12 @@ function openMediaPreview(e: MouseEvent): void {
         :aria-label="media.path ? basename(media.path) : mediaTitle"
         @click="openMediaPreview"
       >
-        <span v-if="videoStaticTile" class="media-video-tile" aria-hidden="true" />
+        <VideoRailPreview
+          v-if="videoStaticTile && media.fileId"
+          :file-id="media.fileId"
+          :session-id="media.sessionId"
+          class="media-video-tile"
+        />
         <AuthMedia
           v-else
           :url="media.url"
@@ -88,7 +97,14 @@ function openMediaPreview(e: MouseEvent): void {
         </span>
       </button>
     </Tooltip>
-    <audio v-else class="media-audio" :src="media.url" controls />
+    <AuthMedia
+      v-else
+      :url="media.url"
+      kind="audio"
+      :file-id="isLocalUrl ? undefined : media.fileId"
+      :session-id="media.sessionId"
+      media-class="media-audio"
+    />
     <span v-if="mediaDetails" class="media-details">{{ mediaDetails }}</span>
   </div>
 </template>
@@ -118,6 +134,8 @@ function openMediaPreview(e: MouseEvent): void {
 .media-image {
   display: block;
   max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
   border-radius: var(--radius-md);
   background: var(--media-alpha-canvas);
 }

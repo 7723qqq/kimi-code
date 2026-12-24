@@ -39,6 +39,8 @@ export interface AgentProfileContext {
   readonly modelName?: string;
   readonly productName?: string;
   readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
+  readonly builtinInstructions?: string;
   readonly notifyUserActive?: boolean;
   readonly todoListActive?: boolean;
   readonly planModeAvailable?: boolean;
@@ -70,6 +72,7 @@ export interface SystemPromptRenderResult {
   readonly text: string;
   readonly dynamicContext?: string;
   readonly environment: EnvironmentDisclosureSnapshot;
+  readonly builtinInstructionsApplied?: boolean;
   readonly droppedVars?: readonly string[];
   readonly contractDelivery?: readonly ContractDelivery[];
   readonly valueDelivery?: readonly PromptValueDelivery[];

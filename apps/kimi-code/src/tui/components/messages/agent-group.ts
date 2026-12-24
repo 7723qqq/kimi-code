@@ -30,6 +30,7 @@ import {
 import { t } from '#/i18n';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import {
   SYSTEM_RENDER_CLOCK,
   type RenderClock,
@@ -247,7 +248,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
     if (this.shouldShowDetachHint(snapshots)) {
       const hintBox = new Box();
       Object.assign(hintBox.style, { paddingLeft: 2, paddingRight: 2, userSelect: 'none' });
-      const hintBlock = new TextBlock(DETACH_HINT_TEXT);
+      const hintBlock = new TextBlock(t('tui.messages.agentGroup.detachHint'));
       hintBlock.style.dim = true;
       hintBox.append(hintBlock);
       bodyChildren.push(hintBox);
@@ -263,7 +264,6 @@ export class AgentGroupComponent extends Container implements DomComponent {
       ? currentTheme.fg('success', STATUS_BULLET)
       : currentTheme.fg('text', STATUS_BULLET);
     const elapsedSeconds = maxElapsedSeconds(snapshots);
-    const headerLabel = computeHeaderLabel(snapshots, counts, allDone);
 
     if (allDone) {
       const types = new Set(snapshots.map((s) => s.agentName).filter((n) => n !== undefined));
@@ -297,8 +297,8 @@ export class AgentGroupComponent extends Container implements DomComponent {
 
     // First-level branch line.
     const branch1 = isLast ? '└─' : '├─';
-    const agentType = snap.agentName ?? t('tui.messages.agentGroup.agentDefault');
-    const desc = snap.toolCallDescription || t('tui.messages.agentGroup.noDescription');
+    const agentType = sanitizeShellOutput(snap.agentName ?? t('tui.messages.agentGroup.agentDefault'));
+    const desc = sanitizeShellOutput(snap.toolCallDescription || t('tui.messages.agentGroup.noDescription'));
     const tail = formatLineTail(snap);
     const namePart = currentTheme.fg('primary', agentType);
     const descPart = dim(`· ${desc}`);
@@ -310,9 +310,10 @@ export class AgentGroupComponent extends Container implements DomComponent {
     const branch2 = isLast ? '   ' : '│  ';
     if (snap.phase === 'failed') {
       // Show one error line; error messages can be long.
-      const errLine =
+      const errLine = sanitizeShellOutput(
         (snap.errorText ?? t('tui.messages.agentGroup.failed')).split('\n').at(0) ??
-        t('tui.messages.agentGroup.failed');
+          t('tui.messages.agentGroup.failed'),
+      );
       const errStr = currentTheme.fg(
         'error',
         t('tui.messages.agentGroup.errorPrefix', { error: errLine }),
@@ -325,7 +326,7 @@ export class AgentGroupComponent extends Container implements DomComponent {
       return;
     }
     // Running or not-yet-started agents show latest activity, with a fallback.
-    const activity = snap.latestActivity ?? fallbackActivityForPhase(snap.phase);
+    const activity = sanitizeShellOutput(snap.latestActivity ?? fallbackActivityForPhase(snap.phase));
     this.bodyContainer.addChild(new Text(`  ${branch2}    ${dim(activity)}`, 0, 0));
   }
 
@@ -387,18 +388,24 @@ function computeHeaderLabel(
   if (allDone) {
     const types = new Set(snapshots.map((s) => s.agentName).filter((n) => n !== undefined));
     return types.size === 1
-      ? `${String(total)} ${[...types][0]} agents finished`
-      : `${String(total)} agents finished`;
+      ? t('tui.messages.agentGroup.finishedWithType', {
+          count: total,
+          type: [...types][0] ?? '',
+        })
+      : t('tui.messages.agentGroup.finished', { count: total });
   }
   const parts = formatBreakdownParts(counts);
   return parts.length > 0
-    ? `Running ${String(total)} agents (${parts.join(', ')})`
-    : `Running ${String(total)} agents`;
+    ? t('tui.messages.agentGroup.runningWithBreakdown', {
+        count: total,
+        breakdown: parts.join(', '),
+      })
+    : t('tui.messages.agentGroup.running', { count: total });
 }
 
 function buildAgentDomRows(snap: ToolCallSubagentSnapshot, isLast: boolean): Box[] {
-  const agentType = snap.agentName ?? 'agent';
-  const desc = snap.toolCallDescription || '(no description)';
+  const agentType = sanitizeShellOutput(snap.agentName ?? t('tui.messages.agentGroup.agentDefault'));
+  const desc = sanitizeShellOutput(snap.toolCallDescription || t('tui.messages.agentGroup.noDescription'));
   const row1 = buildTreeBranchRow(isLast ? '└─ ' : '├─ ', 3, [
     styledSpan(agentType, { color: themeColor('primary') }),
     ' ',
@@ -411,11 +418,16 @@ function buildAgentDomRows(snap: ToolCallSubagentSnapshot, isLast: boolean): Box
     snap.phase === 'failed'
       ? [
           styledSpan(
-            `Error: ${(snap.errorText ?? 'Failed').split('\n').at(0) ?? 'Failed'}`,
+            t('tui.messages.agentGroup.errorPrefix', {
+              error: sanitizeShellOutput(
+                (snap.errorText ?? t('tui.messages.agentGroup.failed')).split('\n').at(0) ??
+                  t('tui.messages.agentGroup.failed'),
+              ),
+            }),
             { color: themeColor('error') },
           ),
         ]
-      : [styledSpan(snap.latestActivity ?? fallbackActivityForPhase(snap.phase), { dim: true })];
+      : [styledSpan(sanitizeShellOutput(snap.latestActivity ?? fallbackActivityForPhase(snap.phase)), { dim: true })];
   return [row1, buildTreeBranchRow(isLast ? '       ' : '│      ', 7, secondNodes)];
 }
 
@@ -424,25 +436,25 @@ function formatLineTailSpans(snap: ToolCallSubagentSnapshot): Span[] {
     case 'done':
       return [
         styledSpan('✓ ', { color: themeColor('success'), userSelect: 'none' }),
-        styledSpan('Completed', { color: themeColor('success') }),
+        styledSpan(t('tui.messages.agentGroup.completed'), { color: themeColor('success') }),
       ];
     case 'failed':
       return [
         styledSpan('✗ ', { color: themeColor('error'), userSelect: 'none' }),
-        styledSpan('Failed', { color: themeColor('error') }),
+        styledSpan(t('tui.messages.agentGroup.failed'), { color: themeColor('error') }),
       ];
     case 'backgrounded':
       return [
         styledSpan('◐ ', { dim: true, userSelect: 'none' }),
-        styledSpan('backgrounded', { dim: true }),
+        styledSpan(t('tui.messages.agentGroup.backgrounded'), { dim: true }),
       ];
     case 'queued':
-      return [styledSpan('Waiting', { color: themeColor('primary') })];
+      return [styledSpan(t('tui.messages.agentGroup.waiting'), { color: themeColor('primary') })];
     case 'running':
-      return [styledSpan('Running', { color: themeColor('primary') })];
+      return [styledSpan(t('tui.messages.agentGroup.runningLabel'), { color: themeColor('primary') })];
     case 'spawning':
     case undefined:
-      return [styledSpan('Starting', { color: themeColor('primary') })];
+      return [styledSpan(t('tui.messages.agentGroup.starting'), { color: themeColor('primary') })];
   }
 }
 

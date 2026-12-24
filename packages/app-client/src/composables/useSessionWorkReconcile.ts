@@ -49,6 +49,7 @@ function applySessionWorkBaseline(
       workChanged || JSON.stringify(session.worktree) === JSON.stringify(baseline.worktree)
         ? session.worktree
         : baseline.worktree;
+    const externalOwner = workChanged ? session.externalOwner : baseline.externalOwner;
     if (
       session.busy === busy &&
       session.mainTurnActive === mainTurnActive &&
@@ -56,7 +57,10 @@ function applySessionWorkBaseline(
       session.lastTurnReason === lastTurnReason &&
       session.title === title &&
       session.cwd === cwd &&
-      session.worktree === worktree
+      session.worktree === worktree &&
+      session.externalOwner?.pid === externalOwner?.pid &&
+      session.externalOwner?.clientIdentity === externalOwner?.clientIdentity &&
+      session.externalOwner?.clientDisplayName === externalOwner?.clientDisplayName
     ) {
       return session;
     }
@@ -70,6 +74,7 @@ function applySessionWorkBaseline(
       title,
       cwd,
       worktree,
+      externalOwner,
     };
   });
   if (sessionsChanged) sessionsStore().setSessions(nextSessions);

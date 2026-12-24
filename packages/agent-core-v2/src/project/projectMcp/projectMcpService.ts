@@ -2,8 +2,8 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { mergeMcpServerEntries } from '#/app/mcpConfig/configLoader';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { mergeMcpServerEntries } from '#/features/mcp/app/mcpConfig/configLoader';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
@@ -17,8 +17,8 @@ import {
   MCP_PROJECT_SOURCE_IDS,
   type McpProjectSourceId,
 } from '#/project/projectMcpConfig/projectMcpConfig';
-import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/session/mcp/mcpSource';
-import { MergedMcpConnectionView } from '#/session/mcp/mergedConnectionView';
+import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/features/mcp/session/mcpSource';
+import { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
 
 import type { IProjectMcpService } from './projectMcp';
 
@@ -270,3 +270,4 @@ export class WorkspaceMcpService extends Disposable implements IProjectMcpServic
     }
   }
 }
+export { WorkspaceMcpService as ProjectMcpService };

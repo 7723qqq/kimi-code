@@ -17,6 +17,7 @@ const FULL_DELIVERY = CORE_BEHAVIOR_CONTRACT_IDS.map((id) => ({ id, channel: 'sy
 const MINIMAL_DELIVERY = [
   { id: 'authority_and_untrusted_content', channel: 'system' },
   { id: 'act_and_verify', channel: 'system' },
+  { id: 'hardest_first', channel: 'reminder' },
   { id: 'tools_and_repository_context', channel: 'reminder' },
   { id: 'safety_and_scope', channel: 'reminder' },
   { id: 'communication', channel: 'reminder' },
@@ -275,7 +276,7 @@ describe('nothing secret reaches a report', () => {
     );
     const text = formatEvaluationReport(report);
     expect(text).toContain('Effectiveness: available');
-    expect(text).toContain('Contract coverage (5/5 core ids)');
+    expect(text).toContain('Contract coverage (6/6 core ids)');
     expect(containsSecretLike(text)).toBe(false);
     expect(text).not.toContain('supersecretvalue123');
   });

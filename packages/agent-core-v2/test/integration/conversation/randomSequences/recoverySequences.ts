@@ -12,6 +12,7 @@ interface Branch {
   agent: TestAgentContext;
   model: FakeModel;
   expected: string[];
+  turns: string[][];
 }
 
 function plans(seed: number) {
@@ -64,7 +65,7 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
     const model = newModel();
     const agent = await parent.agent.forkFromWire({ model });
     await track(agent, model, 0);
-    const child = { agent, model, expected: [...parent.expected] };
+    const child = { agent, model, expected: [...parent.expected], turns: parent.turns.map((turn) => [...turn]) };
     branches.push(child);
     return child;
   }
@@ -77,8 +78,9 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
   }
 
   async function send(branch: Branch, steer = false) {
-    const { agent, model, expected } = branch;
+    const { agent, model, expected, turns } = branch;
     const text = marker();
+    const turn = [text];
     const start = model.requests('main').length;
     const reply = withUsage({ input: 1000, output: 30 }, say('Noted.'));
     const edits = steer ? (path.partial ? 2 : 1) : 0;
@@ -86,6 +88,7 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
       model.script(held(text + i, say(['First part.', 'Never sent.']), path.partial ? 1 : 0));
     model.script(reply);
     expected.push(text);
+    turns.push(turn);
     steps.push('prompt ' + text);
     await agent.rpc.prompt({ input: [{ type: 'text', text }] });
     for (let i = 0; i < edits; i++) {
@@ -101,6 +104,7 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
       const result = await agent.rpc.steer({ input: [{ type: 'text', text: extra }] });
       expect(result).toMatchObject({ steered: true });
       expected.push(extra);
+      turn.push(extra);
     }
     await agent.get(IAgentLoopService).settled();
     const sent = model.requests('main').slice(start);
@@ -119,7 +123,7 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
   const capabilities = { maxContextSize: pressure ? 12000 : 1000000 };
   initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: OTHER_MODEL }, capabilities, true);
   initial.configure({ modelCapabilities: capabilities, preserveProfile: true });
-  const source: Branch = { agent: initial, model, expected: [] };
+  const source: Branch = { agent: initial, model, expected: [], turns: [] };
   branches.push(source);
   let current = source;
   try {
@@ -145,9 +149,11 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
       if (op === 'undo') {
         if (current.expected.length === 1) await send(current);
         if (path.reopenFirst) await reopen(current);
-        const removed = current.expected.pop()!;
+        const removedTurn = current.turns.pop()!;
+        const removed = removedTurn[0]!;
+        current.expected.splice(current.expected.length - removedTurn.length, removedTurn.length);
         expect(await current.agent.rpc.undoHistory({ count: 1 })).toBe(1);
-        current.model.expectCacheBreak('undo removes only the latest user input', {
+        current.model.expectCacheBreak('undo removes only the latest user turn', {
           at: 'history',
           keepsBefore: removed,
         });

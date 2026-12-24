@@ -59,13 +59,17 @@ export class AltScreenModes {
 		return `${BEGIN_SYNCHRONIZED_OUTPUT}${cleanup}${this.mouse ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${END_SYNCHRONIZED_OUTPUT}`;
 	}
 
-	leave(preserveScreen: boolean, columns: number, document: (width: number) => readonly string[]): string | undefined {
+	leaveAltScreen(preserveScreen: boolean): string | undefined {
 		if (!this.entered) return undefined;
 		this.entered = false;
 		if (preserveScreen) return `${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}\x1b[?25h${END_SYNCHRONIZED_OUTPUT}`;
+		return `${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}${DISABLE_AUTOWRAP}${END_SYNCHRONIZED_OUTPUT}`;
+	}
+
+	replayDocument(columns: number, document: (width: number) => readonly string[]): string {
 		const width = Math.max(1, columns);
 		const rows = document(width).map((line) => `\r\x1b[2K${printedLine(line, width)}`);
-		return `${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}${DISABLE_AUTOWRAP}${rows.join("\r\n")}\x1b[0m${ENABLE_AUTOWRAP}\r\n\x1b[?25h${END_SYNCHRONIZED_OUTPUT}`;
+		return `${BEGIN_SYNCHRONIZED_OUTPUT}${rows.join("\r\n")}\x1b[0m${ENABLE_AUTOWRAP}\r\n\x1b[?25h${END_SYNCHRONIZED_OUTPUT}`;
 	}
 
 	exitRestorePrefix(base: string): string {

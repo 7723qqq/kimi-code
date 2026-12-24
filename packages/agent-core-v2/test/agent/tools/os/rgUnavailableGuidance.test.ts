@@ -7,7 +7,7 @@ import type { IHostFileSystem, HostFileStat } from '#/os/interface/hostFileSyste
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import * as rgLocator from '#/os/backends/host/tools/rgLocator';
+import * as rgLocator from '#/os/backends/node-local/tools/rgLocator';
 import { GlobTool } from '#/agent/tools/os/glob/globTool';
 import { GrepTool } from '#/agent/tools/os/grep/grepTool';
 import { IProjectContext } from '../../../session/workspaceContext/stub-workspace-context';

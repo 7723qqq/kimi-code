@@ -7,10 +7,10 @@ import type { Writable } from 'node:stream';
 import { dirname, join } from 'pathe';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { AgentTaskPersistence, IAgentTaskService } from '#/agent/task/task';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
+import { AgentTaskPersistence, IAgentTaskService } from '#/features/task/agent/task';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
-import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
+import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';

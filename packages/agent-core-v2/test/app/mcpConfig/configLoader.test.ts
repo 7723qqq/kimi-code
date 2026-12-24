@@ -6,9 +6,9 @@ import { resolve as resolveNativePath, sep } from 'node:path';
 
 import { join } from 'pathe';
 
-import { loadMcpServers, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
+import { loadMcpServers, resolveMcpJsonPaths } from '#/features/mcp/app/mcpConfig/configLoader';
 import { ErrorCodes, Error2 } from '#/errors';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 
 const fs = new HostFileSystem();
 

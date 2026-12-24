@@ -9,7 +9,7 @@ import { join } from 'pathe';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { bash, read, say } from '@moonshot-ai/testkit/model';
 
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import {

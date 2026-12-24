@@ -50,17 +50,21 @@ const DOT = '●';
 const DOT_PREFIX_WIDTH = 2;
 const OPTION_INDENT = '  ';
 
-const RESPONSE_LABELS: Record<RatingResponse, string> = {
-  bad: 'Bad',
-  fine: 'Fine',
-  good: 'Good',
-};
-const THANKS = 'Thanks for your feedback!';
-const UNDO = '[escape: undo]';
-const OPTIONS_ROW_WIDTH =
-  OPTION_INDENT.length +
-  SURVEY_OPTION_LABELS.reduce((total, label) => total + label.length, 0) +
-  SURVEY_OPTION_GAP * (SURVEY_OPTION_LABELS.length - 1);
+function responseLabel(response: RatingResponse): string {
+  return response === 'bad'
+    ? t('tui.messages.surveyResponseBad')
+    : response === 'fine'
+      ? t('tui.messages.surveyResponseFine')
+      : t('tui.messages.surveyResponseGood');
+}
+function optionsRowWidth(): number {
+  const labels = surveyOptionLabels();
+  return (
+    OPTION_INDENT.length +
+    labels.reduce((total, label) => total + visibleWidth(label), 0) +
+    SURVEY_OPTION_GAP * (labels.length - 1)
+  );
+}
 const OPTION_COLOR = themeColor('text');
 const HOVERED_OPTION_COLOR = themeColor('textStrong');
 const HOVERED_OPTION_BACKGROUND = themeColor('border');
@@ -103,12 +107,12 @@ export class SurveyPanelComponent implements Component, DomComponent {
     };
     const title = new Box();
     title.style.flexDirection = 'row';
-    const question = new TextBlock(SURVEY_QUESTION);
+    const question = new TextBlock(surveyQuestion());
     Object.assign(question.style, { color: themeColor('textStrong'), bold: true, flexGrow: 1, flexShrink: 1 });
     title.append(dot(), question);
     const options = new Box();
     options.style.paddingLeft = OPTION_INDENT.length;
-    const labels = SURVEY_OPTION_LABELS.map((label, index) => {
+    const labels = surveyOptionLabels().map((label, index) => {
       const text = span(label, { color: OPTION_COLOR });
       const block = singleLine('', { flexShrink: 0 });
       block.append(text);
@@ -122,7 +126,14 @@ export class SurveyPanelComponent implements Component, DomComponent {
     const statusText = dot();
     const statusLabel = span('', {});
     statusText.append(statusLabel);
-    const undo = singleLine(UNDO, { color: PENDING_COLOR });
+    const undo = singleLine(
+      (() => {
+        const template = t('tui.messages.surveyFeedbackStatus', { label: '' });
+        const idx = template.indexOf('·');
+        return idx === -1 ? '' : template.slice(idx + 1).trim();
+      })() || '[escape: undo]',
+      { color: PENDING_COLOR },
+    );
     this.buttons.set('undo', undo, () => this.actions?.undo());
     const status = new Box();
     status.style.flexDirection = 'row';
@@ -139,7 +150,7 @@ export class SurveyPanelComponent implements Component, DomComponent {
     const width = elements.root.getBoundingClientRect().width;
     elements.title.hidden = phase !== 'open';
     elements.status.hidden = phase === 'open';
-    const row = width === 0 || width >= OPTIONS_ROW_WIDTH;
+    const row = width === 0 || width >= optionsRowWidth();
     elements.options.hidden = phase !== 'open' || (!row && width < SURVEY_MIN_OPTIONS_WIDTH);
     Object.assign(elements.options.style, {
       flexDirection: row ? 'row' : 'column',
@@ -156,8 +167,11 @@ export class SurveyPanelComponent implements Component, DomComponent {
       });
     }
     const pending = phase === 'pending';
-    const response = this.view.response === undefined ? '' : RESPONSE_LABELS[this.view.response];
-    const label = pending ? `Feedback: ${response} · ` : THANKS;
+    const response = this.view.response === undefined ? '' : responseLabel(this.view.response);
+    const status = t('tui.messages.surveyFeedbackStatus', { label: response });
+    const separator = status.indexOf('·');
+    const feedbackLabel = separator === -1 ? status : `${status.slice(0, separator).trimEnd()} · `;
+    const label = pending ? feedbackLabel : t('tui.messages.surveyThanks');
     elements.statusLabel.textContent = label;
     elements.statusLabel.style.color = pending ? PENDING_COLOR : THANKS_COLOR;
     const undoCut = pending && width === DOT_PREFIX_WIDTH + visibleWidth(label);
@@ -173,10 +187,10 @@ export class SurveyPanelComponent implements Component, DomComponent {
       case 'open':
         return this.renderOpen(width);
       case 'pending': {
-        const label = this.view.response === undefined ? '' : RESPONSE_LABELS[this.view.response];
+        const label = this.view.response === undefined ? '' : responseLabel(this.view.response);
         return this.renderStatusLine(
           width,
-          currentTheme.fg('textDim', `Feedback: ${label} · [escape: undo]`),
+          currentTheme.fg('textDim', t('tui.messages.surveyFeedbackStatus', { label })),
         );
       }
       case 'thanks':

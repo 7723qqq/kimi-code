@@ -8,14 +8,14 @@ import {
   ensureRgPath,
   rgUnavailableMessage,
   type RgProbe,
-} from '#/os/backends/host/tools/rgLocator';
+} from '#/os/backends/node-local/tools/rgLocator';
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_BYTES,
   runRgOnce,
   shouldRetryRipgrepEagain,
   type RunRgResult,
-} from '#/os/backends/host/tools/runRg';
+} from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';

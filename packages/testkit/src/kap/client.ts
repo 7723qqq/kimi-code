@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
+
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { sleep } from '#/fixtures/wait';
 import type { KapFrame, KapTurn } from '#/kap/frames';
-import { KapRest } from '#/kap/rest';
+import { KapRest, type KapExchange } from '#/kap/rest';
 import { KapSocket } from '#/kap/socket';
+import type { KapTrace } from '#/kap/trace';
 import type {
   KapContentPart,
   KapInteractionResponse,
@@ -23,6 +26,7 @@ export interface KapEndpoint {
 
 export interface KapClientOptions {
   readonly workspace?: string;
+  readonly idleTimeoutMs?: number;
   readonly onFrame?: (frame: KapFrame) => void;
 }
 
@@ -37,6 +41,7 @@ export interface PromptOptions {
 export interface CreateSessionOptions {
   readonly cwd?: string;
   readonly title?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
   readonly agentConfig?: Readonly<Record<string, unknown>>;
 }
 
@@ -46,13 +51,30 @@ export interface WaitIdleOptions {
 }
 
 export class KapClient {
+  trace?: KapTrace;
   private readonly endpoint: KapEndpoint;
   private readonly clientOptions: KapClientOptions;
   private readonly sockets = new Set<KapSocket>();
+  private readonly opening = new Set<Promise<KapSocket>>();
+  private readonly connected: KapSocket[] = [];
+  private readonly created = new Set<string>();
+  private readonly exchanges: Promise<KapExchange>[] = [];
 
   constructor(endpoint: KapEndpoint, options: KapClientOptions = {}) {
     this.endpoint = endpoint;
     this.clientOptions = options;
+  }
+
+  get connectedSockets(): readonly KapSocket[] {
+    return this.connected;
+  }
+
+  get createdSessionIds(): readonly string[] {
+    return [...this.created];
+  }
+
+  restExchanges(): Promise<readonly KapExchange[]> {
+    return Promise.all(this.exchanges);
   }
 
   get origin(): string {
@@ -68,21 +90,43 @@ export class KapClient {
   }
 
   get rest(): KapRest {
-    return new KapRest(this.origin, () => this.token);
+    return new KapRest(this.origin, () => this.token || undefined, globalThis.fetch, (exchange) => this.exchanges.push(exchange), this.trace);
   }
 
   async connect(): Promise<KapSocket> {
-    const socket = await KapSocket.connect(this.wsUrl, this.token, this.clientOptions.onFrame);
-    this.sockets.add(socket);
-    return socket;
+    const opening = KapSocket.connect(this.wsUrl, this.token || undefined, this.clientOptions.onFrame, this.trace);
+    this.opening.add(opening);
+    try {
+      const socket = await opening;
+      this.sockets.add(socket);
+      this.connected.push(socket);
+      return socket;
+    } finally {
+      this.opening.delete(opening);
+    }
+  }
+
+  async uploadFile(name: string, data: Uint8Array, mediaType: string, expiresInSec?: number): Promise<{ id: string; size: number; media_type: string }> {
+    const form = new FormData();
+    form.append('name', name);
+    if (expiresInSec !== undefined) form.append('expires_in_sec', String(expiresInSec));
+    form.append('file', new Blob([new Uint8Array(data)], { type: mediaType }), name);
+    return this.rest.post('/api/v1/files', form);
+  }
+
+  deleteFile(id: string): Promise<{ deleted: boolean }> {
+    return this.rest.delete('/api/v1/files/' + encodeURIComponent(id));
   }
 
   async createSession(options: CreateSessionOptions = {}): Promise<KapSession> {
-    return this.rest.post<KapSession>('/api/v1/sessions', {
-      metadata: { cwd: options.cwd ?? this.clientOptions.workspace },
+    const session = await this.rest.post<KapSession>('/api/v1/sessions', {
+      cwd: options.cwd ?? (options.metadata?.['cwd'] === undefined ? this.clientOptions.workspace : undefined),
+      metadata: options.metadata,
       title: options.title,
       agent_config: options.agentConfig,
     });
+    this.created.add(session.id);
+    return session;
   }
 
   session(sessionId: string): Promise<KapSession> {
@@ -90,7 +134,9 @@ export class KapClient {
   }
 
   prompt(sessionId: string, input: string | readonly KapContentPart[], options: PromptOptions = {}): Promise<KapPromptItem> {
-    return this.rest.post<KapPromptItem>(`${sessionPath(sessionId)}/prompts`, promptBody(input, options));
+    const promptId = options.promptId ?? `prompt_${randomUUID()}`;
+    const { prompt_id: _promptId, ...body } = promptBody(input, { ...options, promptId });
+    return this.rest.put<KapPromptItem>(`${sessionPath(sessionId)}/prompts/${encodeURIComponent(promptId)}`, body);
   }
 
   steer(sessionId: string, input: string | readonly KapContentPart[], options: PromptOptions = {}): Promise<KapPromptItem> {
@@ -125,11 +171,13 @@ export class KapClient {
     return this.rest.post(`${sessionPath(sessionId)}:undo`, { turn_id: turnId, agent_id: agentId });
   }
 
-  fork(sessionId: string, body: Readonly<Record<string, unknown>> = {}): Promise<KapSession> {
-    return this.rest.post<KapSession>(`${sessionPath(sessionId)}:fork`, body);
+  async fork(sessionId: string, body: Readonly<Record<string, unknown>> = {}): Promise<KapSession> {
+    const session = await this.rest.post<KapSession>(`${sessionPath(sessionId)}:fork`, body);
+    this.created.add(session.id);
+    return session;
   }
 
-  compact(sessionId: string, instruction?: string): Promise<Record<string, never>> {
+  compact(sessionId: string, instruction?: string): Promise<{ readonly accepted_as: 'compact' | 'queue'; readonly prompt_id: string }> {
     return this.rest.post(`${sessionPath(sessionId)}:compact`, { instruction });
   }
 
@@ -159,7 +207,7 @@ export class KapClient {
   }
 
   async waitIdle(sessionId: string, options: WaitIdleOptions = {}): Promise<KapSession> {
-    const timeoutMs = options.timeoutMs ?? TIMEOUTS.request;
+    const timeoutMs = options.timeoutMs ?? this.clientOptions.idleTimeoutMs ?? TIMEOUTS.request;
     const deadline = Date.now() + timeoutMs;
     let last: KapSession | undefined;
     for (;;) {
@@ -183,16 +231,21 @@ export class KapClient {
       if (waited.timed_out) continue;
       const [session, queue] = await Promise.all([this.session(sessionId), this.prompts(sessionId)]);
       last = session;
-      if (session.activity === 'idle' && session.pending_interaction === 'none' && queue.active === null && queue.queued.length === 0) return session;
+      if (isIdle(session, queue)) return session;
       await sleep(25);
     }
   }
 
-  protected async closeSockets(): Promise<void> {
+  async closeSockets(): Promise<void> {
+    await Promise.allSettled(this.opening);
     const sockets = [...this.sockets];
     this.sockets.clear();
     await Promise.all(sockets.map((socket) => socket.close()));
   }
+}
+
+export function isIdle(session: KapSession, queue: KapPromptQueue): boolean {
+  return session.activity === 'idle' && session.pending_interaction === 'none' && queue.active === null && queue.queued.length === 0;
 }
 
 function sessionPath(sessionId: string): string {

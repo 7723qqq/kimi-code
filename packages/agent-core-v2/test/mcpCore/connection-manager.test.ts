@@ -46,7 +46,7 @@ import { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { MCPClient } from '#/mcpCore/types';
 
 import { advanceTimersByTimeAsync, waitForAssertion } from '../helpers/waitFor';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { HostProcessError, HostProcessErrorCode } from '#/os/interface/hostProcess';
 
 const testEnvironmentBinding: EnvironmentBinding = { environmentId: 'local' };

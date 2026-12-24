@@ -14,7 +14,7 @@ export const ReadInputSchema = z.object({
   path: z
     .string()
     .describe(
-      'File path or current-session kimi-file:// attachment. Relative paths resolve from the working directory. Use absolute paths outside it. Directories are not supported.',
+      'Path to a text file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories are not supported; use `ls` via Bash for a known directory, or Glob for pattern search.',
     ),
   line_offset: z
     .number()

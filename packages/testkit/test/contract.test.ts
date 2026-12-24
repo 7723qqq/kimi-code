@@ -270,7 +270,7 @@ describe('expectContractGolden', () => {
         /The published KAP contract differs from the committed one\.\n\d+ contract change\(s\)[^\n]*\n- non-breaking: GET \/api\/v1\/extra — operation added/,
       );
       const reworded = JSON.parse(JSON.stringify(openapi()).replace('Create a session', 'Creates a session')) as unknown;
-      await expect(expectContractGolden(paths, { openapi: reworded, asyncapi: asyncapi() }, options)).rejects.toThrow(/Only descriptions, examples or formatting changed/);
+      await expect(expectContractGolden(paths, { openapi: reworded, asyncapi: asyncapi() }, options)).rejects.toThrow(/Only descriptions, examples, formatting or shared schema references changed/);
       const deprecated = JSON.parse(JSON.stringify(openapi()).replace('"cwd":{"type":"string"}', '"cwd":{"type":"string","deprecated":true}')) as unknown;
       expect(JSON.stringify(deprecated)).toContain('"deprecated":true');
       await expect(expectContractGolden(paths, { openapi: deprecated, asyncapi: asyncapi() }, options)).rejects.toThrow(/schema details this summary does not model; read the JSON diff/);

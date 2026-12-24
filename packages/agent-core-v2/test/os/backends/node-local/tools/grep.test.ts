@@ -27,8 +27,8 @@ import { IOAuthService } from '#/features/auth/auth';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
-import { ensureRgPath } from '#/os/backends/host/tools/rgLocator';
-import type { RgHostProcessService } from '#/os/backends/host/tools/runRg';
+import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
+import type { RgHostProcessService } from '#/os/backends/node-local/tools/runRg';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem, type HostFileStat } from '#/os/interface/hostFileSystem';
 import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
@@ -46,7 +46,7 @@ import { type ExecutableTool, type ExecutableToolContext } from '#/tool/toolCont
 import { type ExecutableToolResult } from '#/tool/toolContract';
 import { type ToolExecution } from '#/tool/toolContract';
 
-void mock.module('#/os/backends/host/tools/rgLocator', () => ({
+void mock.module('#/os/backends/node-local/tools/rgLocator', () => ({
   ensureRgPath: mock(async () => ({ path: '/mock/rg', source: 'system-path' })),
   rgUnavailableMessage: (cause: unknown) =>
     `rg unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,

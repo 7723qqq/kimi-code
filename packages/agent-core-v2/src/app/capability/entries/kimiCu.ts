@@ -9,7 +9,7 @@ import { kimiCdnContentUrl } from '@moonshot-ai/kimi-code-account';
 import { errorMessage } from '#/_base/utils/errorMessage';
 import { Error2 } from '#/errors';
 
-import { installResolvedMarketplacePlugin } from '../../plugin/pluginService';
+import { installResolvedMarketplacePlugin } from '../../../features/plugin/app/pluginService';
 import { CapabilityErrors } from '../errors';
 import { downloadToFile, isCommandTimeout, runCommand, type CommandResult, type FetchLike } from '../host';
 import type {

@@ -14,8 +14,8 @@ import chalk from 'chalk';
 import { SGR_FAINT, SGR_NORMAL_INTENSITY, SGR_SEQUENCE } from '#/tui/constant/terminal';
 
 import type { ColorPalette, ResolvedTheme } from './colors';
-import { darkColors } from './colors';
-import { colorDistance, mixColors } from './color-mix';
+import { darkColors, lightColors } from './colors';
+import { mixColors } from './color-mix';
 import { deriveHoverBackground } from './hover-color';
 
 export type ColorToken = keyof ColorPalette;
@@ -47,9 +47,11 @@ export class Theme {
    * Apply a palette together with the built-in family (`'dark' | 'light'`) it
    * was resolved from — the authoritative source for `isLight`.
    */
-  setPalette(palette: ColorPalette, resolved: ResolvedTheme): void {
+  setPalette(palette: ColorPalette, resolved?: ResolvedTheme): void {
     this._palette = palette;
-    this._resolved = resolved;
+    this._resolved =
+      resolved ??
+      (palette === darkColors ? 'dark' : palette === lightColors ? 'light' : this._resolved);
   }
 
   color(token: ColorToken): string {
@@ -68,20 +70,18 @@ export class Theme {
 
   /**
    * The background a hovered row is painted with: the terminal background
-   * nudged until the foreground keeps its contrast. Undefined until the
-   * terminal answered the OSC 11 query, so a row is never painted with a
-   * colour derived from a background nobody reported.
+   * nudged until the foreground keeps its contrast. Until the terminal
+   * answers OSC 11 the palette family's background is used, so hover stays
+   * visible instead of disappearing entirely.
    */
   hoverBackground(): string | undefined {
     return this._terminalBackground === undefined
-      ? undefined
+      ? mixColors(this.terminalBackground(), this.color('text'), POINTER_TEXT_ALPHA.hovered)
       : deriveHoverBackground(this._terminalBackground, this.color('textStrong'));
   }
 
   pointerBackground(look: PointerLook): string | undefined {
-    return this._terminalBackground === undefined
-      ? undefined
-      : mixColors(this._terminalBackground, this.color('text'), POINTER_TEXT_ALPHA[look]);
+    return mixColors(this.terminalBackground(), this.color('text'), POINTER_TEXT_ALPHA[look]);
   }
 
   /* ── Foreground helpers ── */

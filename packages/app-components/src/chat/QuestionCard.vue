@@ -283,16 +283,19 @@ watch(step, () => {
 
 
 function handleKeydown(e: KeyboardEvent): void {
-  const tag = (document.activeElement?.tagName ?? '').toLowerCase();
-  const inField = tag === 'input' || tag === 'textarea';
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const active = document.activeElement;
+  const tag = (active?.tagName ?? '').toLowerCase();
+  const inField = tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable);
+  if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.repeat) return;
   if (busy.value) return;
   if (isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0) return;
 
   if (e.key === 'Enter') {
-    e.preventDefault();
     if (minimized.value) return;
+    if (inField && !cardEl.value?.contains(active)) return;
+    if (active?.closest('button, a[href], select, summary, [role="button"], [role="menuitem"], [role="option"]')) return;
+    e.preventDefault();
     if (step.value < total.value - 1 && isCurrentAnswered()) {
       goNext();
     } else if (canSubmit()) {
@@ -303,7 +306,8 @@ function handleKeydown(e: KeyboardEvent): void {
 
   if (e.key === 'Escape') {
     if (openDialogCount.value > 0 || e.defaultPrevented) return;
-    if (inField && !cardEl.value?.contains(document.activeElement)) return;
+    if (document.querySelector('[role="menu"], [role="listbox"]')) return;
+    if (inField && !cardEl.value?.contains(active)) return;
     e.preventDefault();
     dismiss();
     return;
@@ -405,13 +409,18 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
         <div class="qbody">
           <Markdown v-if="current.body" :text="current.body" class="qmdbody" />
 
-          <div class="qopts" :class="{ multi: current.multiSelect }">
-            <label
+          <div class="qopts" :class="{ multi: current.multiSelect }" :role="current.multiSelect ? 'group' : 'radiogroup'">
+            <div
               v-for="(opt, oi) in current.options"
               :key="opt.id"
               class="qopt"
+              :role="current.multiSelect ? 'checkbox' : 'radio'"
+              :aria-checked="isSelected(current.id, opt.id)"
+              tabindex="0"
               :class="{ selected: isSelected(current.id, opt.id), highlighted: current.multiSelect && oi === highlight }"
-              @click.prevent="highlight = oi; current.multiSelect ? toggleMulti(current.id, opt.id) : pickSingle(current.id, opt.id)"
+              @click="highlight = oi; current.multiSelect ? toggleMulti(current.id, opt.id) : pickSingle(current.id, opt.id)"
+              @keydown.space.prevent="highlight = oi; current.multiSelect ? toggleMulti(current.id, opt.id) : pickSingle(current.id, opt.id)"
+              @keydown.enter.prevent="highlight = oi; current.multiSelect ? toggleMulti(current.id, opt.id) : pickSingle(current.id, opt.id)"
             >
               <span v-if="current.multiSelect" class="qopt-glyph"><Icon class="qopt-check" name="checkbox-checked" size="lg" /></span>
               <span class="qopt-text">
@@ -419,13 +428,16 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
                 <span v-if="opt.description" class="qopt-desc">{{ opt.description }}</span>
               </span>
               <span v-if="oi < 9" class="qopt-key">{{ oi + 1 }}</span>
-            </label>
+            </div>
 
-            <label
+            <div
               v-if="current.allowOther"
               class="qopt qopt-other"
+              :role="current.multiSelect ? 'checkbox' : 'radio'"
+              :aria-checked="isOtherSelected(current.id)"
+              tabindex="0"
               :class="{ selected: isOtherSelected(current.id), highlighted: current.multiSelect && highlight === current.options.length }"
-              @click.prevent="highlight = current.options.length; selectOther(current.id)"
+              @click="highlight = current.options.length; selectOther(current.id)"
             >
               <span v-if="current.multiSelect" class="qopt-glyph"><Icon class="qopt-check" name="checkbox-checked" size="lg" /></span>
               <span class="qopt-text qopt-text-other">
@@ -438,11 +450,12 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
                 class="other-input"
                 type="text"
                 :placeholder="current.otherLabel || t('question.otherPlaceholder')"
+                @click.stop="highlight = current.options.length; pickOther(current.id)"
                 @input="pickOther(current.id)"
                 @focus="pickOther(current.id)"
               />
               <span v-if="current.options.length < 9" class="qopt-key">{{ current.options.length + 1 }}</span>
-            </label>
+            </div>
           </div>
         </div>
 

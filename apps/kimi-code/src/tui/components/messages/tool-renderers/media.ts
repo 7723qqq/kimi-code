@@ -1,9 +1,7 @@
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 import { InlineImage } from '#/tui/components/media/inline-image';
-import { currentTheme } from '#/tui/theme';
 import { formatBytes } from '#/tui/utils/format-bytes';
 
 import type { ChipProvider } from './chip';
@@ -180,6 +178,7 @@ export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
         mime: summary.mimeType ?? 'image/png',
         label: 'image',
         byteLength: summary.bytes,
+        onInvalidate: ctx.onInvalidate,
       }),
     );
   }

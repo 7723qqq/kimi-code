@@ -28,9 +28,15 @@ function parseInput(arg: string): SwarmInput {
   try {
     const obj = JSON.parse(arg) as Record<string, unknown>;
     const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
+    const resume = obj['resume_agent_ids'];
+    const resumeCount =
+      resume !== null && typeof resume === 'object' && !Array.isArray(resume)
+        ? Object.keys(resume).length
+        : 0;
+    const itemCount = (items?.length ?? 0) + resumeCount;
     return {
       description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      itemCount: items?.length,
+      itemCount: itemCount > 0 ? itemCount : undefined,
     };
   } catch {
     return {};
@@ -73,10 +79,21 @@ const swarmAgentType = computed(() => {
 });
 const headerMeta = computed(() => [swarmAgentType.value, swarmModelLabel.value].filter(Boolean).join(' · '));
 
-const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-const aggregateStatus = computed<'running' | 'ok' | 'error'>(() => {
+const status = computed<'running' | 'ok' | 'error' | 'cancelled'>(
+  () => props.tool.status as 'running' | 'ok' | 'error' | 'cancelled',
+);
+const aggregateStatus = computed<'running' | 'ok' | 'error' | 'cancelled'>(() => {
   if (status.value === 'running') return 'running';
   if (status.value === 'error' || (result.value?.failed ?? 0) > 0) return 'error';
+  if (status.value === 'cancelled') return 'cancelled';
+  if (
+    result.value !== null &&
+    result.value.aborted > 0 &&
+    result.value.completed === 0 &&
+    result.value.failed === 0
+  ) {
+    return 'cancelled';
+  }
   return 'ok';
 });
 
@@ -97,7 +114,9 @@ const counts = computed<PhaseCounts>(() => {
   return c;
 });
 
-const total = computed(() => Math.max(rows.value.length, input.value.itemCount ?? 0));
+const total = computed(() =>
+  Math.max(rows.value.length, input.value.itemCount ?? 0, result.value?.total ?? 0),
+);
 const done = computed(() => counts.value.completed + counts.value.failed + counts.value.cancelled);
 
 const open = useHistoryState(`tool:${props.tool.id}:open`, true);

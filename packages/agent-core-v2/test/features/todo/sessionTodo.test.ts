@@ -325,19 +325,19 @@ describe('AgentTodoService', () => {
       ]);
       appendAssistantTurns(tracked.context, 10);
       await runReminderStep(tracked.get(IAgentLoopService));
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } , promptIds: []} }));
       bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'step-2' } }));
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted' } , promptIds: []} }));
       bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 3, step: 1, stepId: 'step-3' } }));
       await todo.replace([]);
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 3, outcome: { type: 'done' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 3, outcome: { type: 'done' } , promptIds: []} }));
       bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 4, step: 1, stepId: 'step-4' } }));
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 4, outcome: { type: 'done' } } }));
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 4, outcome: { type: 'done' } , promptIds: []} }));
 
       bus.publish(
         new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.started', turnId: 5, trigger: 'normal' },
+          event: { type: 'turn.started', turnId: 5, trigger: 'normal' , promptIds: []},
         }),
       );
       await todo.replace([todoItem('T1', 'blocked edit', 'pending')]);
@@ -347,7 +347,7 @@ describe('AgentTodoService', () => {
           event: {
             type: 'turn.ended',
             turnId: 5,
-            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } }, promptIds: [],
           },
         }),
       );
@@ -360,7 +360,7 @@ describe('AgentTodoService', () => {
       bus.publish(
         new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 6, outcome: { type: 'failed', error: new Error('provider down') } },
+          event: { type: 'turn.ended', turnId: 6, outcome: { type: 'failed', error: new Error('provider down') } , promptIds: []},
         }),
       );
 

@@ -2,8 +2,8 @@ export { FakeModelClosedError, FakeModelVerificationError, TestkitError, WaitTim
 export { acceptanceProblems, type AcceptanceOptions } from '#/model/acceptance/check';
 export type { ChatDialect } from '#/model/acceptance/shared';
 export { callProblems, messageProblems } from '#/model/checks';
-export { requestCost, type RequestCost } from '#/model/cost';
 export type { ChunkingOptions } from '#/model/chunking';
+export { requestCost, type RequestCost } from '#/model/cost';
 export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';
 export type { Hold } from '#/model/holds';
 export type { PlaybackSink } from '#/model/playback';
@@ -61,7 +61,6 @@ export {
   taskStop,
   todoList,
   updateGoal,
-  waitFor,
   write,
   writePlan,
   type AgentArgs,
@@ -76,9 +75,9 @@ export {
   type QuestionOption,
   type ReadArgs,
   type SkillArgs,
+  type TaskOutputArgs,
   type TaskStopArgs,
   type TodoItem,
-  type WaitForArgs,
   type WriteArgs,
 } from '#/model/tools';
 export type * from '#/model/types';

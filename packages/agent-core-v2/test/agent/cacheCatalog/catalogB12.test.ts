@@ -57,7 +57,7 @@ async function runTurn(agent: TestAgentContext, text: string): Promise<void> {
 
 function strip(value: unknown): unknown {
   if (typeof value === 'string') {
-    return value.replaceAll(/Wall time: \d+\.\d{3} seconds/g, 'Wall time: <duration> seconds');
+    return value.replaceAll(/Wall time: [^\n]+/g, 'Wall time: <duration> seconds');
   }
   if (Array.isArray(value)) return value.map(strip);
   if (value !== null && typeof value === 'object') {

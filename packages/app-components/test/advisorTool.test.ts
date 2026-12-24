@@ -84,7 +84,7 @@ describe('AdvisorTool', () => {
     vi.setSystemTime(new Date('2026-12-14T00:01:04Z'));
     vi.advanceTimersByTime(1000);
     await nextTick();
-    expect(host.textContent).toContain('1m5s');
+    expect(host.textContent).toContain('1m 5s');
   });
 
   it('shows no elapsed while running when startedAt is missing', () => {

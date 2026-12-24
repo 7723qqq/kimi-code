@@ -6,6 +6,7 @@
  */
 
 import {
+  Markdown as PiMarkdown,
   truncateToWidth,
   visibleWidth,
   type TUI,
@@ -28,7 +29,9 @@ import { renderHeaderContent } from '#/tui/components/messages/truncated-header-
 import { MESSAGE_INDENT, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { Elapsed } from '#/tui/types';
+import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { isWhitespaceCode, renderMessageLines, setBoxChildren } from '#/tui/utils/message-lines';
 import { isRenderCacheEnabled, WidthRenderCache } from '#/tui/utils/render-cache';
 import { elapsedSuffix, shownSeconds, TitleSweep } from './running-title';
@@ -73,6 +76,7 @@ export class ThinkingComponent implements DomComponent {
   private readonly bodyBlock = new TextBlock();
   private readonly foldedBox = new Box();
   private styledBodySource: string | undefined;
+  private styledBodyWidth = 0;
   private markerBulletShown: boolean | undefined;
   private bodyRestyle = true;
   private fullBoxDirty = true;
@@ -81,6 +85,8 @@ export class ThinkingComponent implements DomComponent {
   private detailTextBlock: TextBlock | undefined;
   private detailEmptyRow: Box | undefined;
   private styledDetailSource: string | undefined;
+  private styledDetailWidth = 0;
+  private detailShownWidth = 80;
   private detailRestyle = false;
 
   private trimmedCache: { raw: string; trimmed: string } | undefined;
@@ -180,8 +186,11 @@ export class ThinkingComponent implements DomComponent {
     this.projectionVersion += 1;
     this.mode = 'finalized';
     this.markRenderDirty();
+    this.wrappedCache = undefined;
     this.liveTailCache = undefined;
     this.fullBoxDirty = true;
+    this.detailRestyle = true;
+    if (hasMarkdownSyntax(this.text)) this.bodyRestyle = true;
     this.stopFrames();
     this.syncActiveViews();
   }
@@ -235,6 +244,13 @@ export class ThinkingComponent implements DomComponent {
     }
   }
 
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailShownWidth) return;
+    this.detailShownWidth = next;
+    if (this.detailRoot !== undefined) this.syncDetailElement();
+  }
+
   rowDetailElement(): Box {
     if (this.detailRoot === undefined) {
       this.detailRoot = new Box();
@@ -274,13 +290,11 @@ export class ThinkingComponent implements DomComponent {
       return this.rowDetailCache.lines;
     }
     const contentWidth = Math.max(1, width - MESSAGE_INDENT.length);
-    const plainLines =
-      this.text.length > 0 ? this.wrappedLinesAt(contentWidth, this.text, false) : [''];
-    const lines = plainLines.map(
-      (line) => MESSAGE_INDENT + (line.length > 0 ? this.styled(line) : ''),
-    );
-    this.rowDetailCache = { width, lines };
-    return lines;
+    const lines =
+      this.text.length > 0 ? this.wrappedLinesAt(contentWidth, this.text) : [''];
+    const rendered = lines.map((line) => MESSAGE_INDENT + line);
+    this.rowDetailCache = { width, lines: rendered };
+    return rendered;
   }
 
   private bodySource(): string {
@@ -320,9 +334,16 @@ export class ThinkingComponent implements DomComponent {
     }
 
     const source = this.bodySource();
-    if (this.bodyRestyle || this.styledBodySource !== source) {
+    const contentWidth = Math.max(1, this.shownWidth - MESSAGE_INDENT.length);
+    if (
+      this.bodyRestyle ||
+      this.styledBodySource !== source ||
+      (this.styledBodyWidth !== this.shownWidth && hasMarkdownSyntax(source))
+    ) {
       this.styledBodySource = source;
-      this.bodyBlock.replaceChildren(...(source.length > 0 ? spansFromAnsi(this.styled(source)) : []));
+      this.styledBodyWidth = this.shownWidth;
+      const formatted = source.length > 0 ? this.formattedSource(contentWidth, source) : '';
+      this.bodyBlock.replaceChildren(...(formatted.length > 0 ? spansFromAnsi(formatted) : []));
     }
     this.bodyRestyle = false;
 
@@ -342,11 +363,20 @@ export class ThinkingComponent implements DomComponent {
     const block = this.detailTextBlock;
     const empty = this.detailEmptyRow;
     if (root === undefined || block === undefined || empty === undefined) return;
-    if (!this.detailRestyle && this.styledDetailSource === this.text) return;
+    if (
+      !this.detailRestyle &&
+      this.styledDetailSource === this.text &&
+      this.styledDetailWidth === this.detailShownWidth
+    ) {
+      return;
+    }
     this.detailRestyle = false;
     this.styledDetailSource = this.text;
+    this.styledDetailWidth = this.detailShownWidth;
     if (this.text.length > 0) {
-      block.replaceChildren(...spansFromAnsi(this.styled(this.text)));
+      const contentWidth = Math.max(1, this.detailShownWidth - MESSAGE_INDENT.length);
+      const formatted = this.formattedSource(contentWidth, this.text);
+      block.replaceChildren(...(formatted.length > 0 ? spansFromAnsi(formatted) : []));
       setBoxChildren(root, [block]);
     } else {
       block.replaceChildren();
@@ -393,7 +423,11 @@ export class ThinkingComponent implements DomComponent {
     ) {
       return cached.lines;
     }
-    const lines = renderWrappedLines(contentWidth, styled ? this.styled(source) : source, styled);
+    const lines = renderWrappedLines(
+      contentWidth,
+      styled ? this.formattedSource(contentWidth, source) : source,
+      styled,
+    );
     this.wrappedCache = { width: contentWidth, source, styled, lines };
     return lines;
   }
@@ -449,13 +483,27 @@ export class ThinkingComponent implements DomComponent {
     const indentWidth = Math.min(MESSAGE_INDENT.length, Math.max(0, width));
     const hintWidth = Math.max(0, width - indentWidth);
     truncated.push(
-      ' '.repeat(indentWidth) + currentTheme.dim(truncateToWidth(hint, hintWidth, '…')),
+      ' '.repeat(indentWidth) + currentTheme.fg('textDim', truncateToWidth(hint, hintWidth, '…')),
     );
     return truncated;
   }
 
   private styled(text: string): string {
     return currentTheme.italic(currentTheme.fg('textDim', text));
+  }
+
+  private formattedSource(contentWidth: number, source: string): string {
+    if (!hasMarkdownSyntax(source)) return this.styled(source);
+    const markdown = new PiMarkdown(
+      source,
+      0,
+      0,
+      createMarkdownTheme({ transient: this.mode === 'live' }),
+      { color: (value) => currentTheme.fg('textDim', value), italic: true },
+      { ...createMarkdownOptions(), breaks: true },
+    );
+    const lines = markdown.render(contentWidth);
+    return lines.length > 0 ? lines.join('\n') : '';
   }
 
   private buildLiveTitle(): string {
@@ -585,4 +633,11 @@ function openedTitle(title: string, width: number): string {
     flex: { text: title, style: dim, keep: 'head' },
     tail: '',
   }, width);
+}
+
+const MARKDOWN_SYNTAX_RE =
+  /`|\*\*|__|~~|\$(?!\s)[^$\n]+\$|\\\(|\\\[|\\begin\{|(?:^|\n)#{1,6}[ \t]|(?:^|\n)[ \t]{0,3}>[ \t]|(?:^|\n)[ \t]{0,3}(?:[-*+][ \t]|\d+\.[ \t])|(?:^|\n)[ \t]*(?:```|~~~)|(?:^|\n)[^\n]*\|[^\n]*\|/;
+
+function hasMarkdownSyntax(source: string): boolean {
+  return MARKDOWN_SYNTAX_RE.test(source);
 }

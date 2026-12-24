@@ -195,11 +195,12 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'message.appended': {
+        const message = event.message;
         if (
           (event.source === 'normal' || event.source === 'notify') &&
-          event.message.role === 'user'
+          message?.role === 'user'
         ) {
-          turnMessage = event.message;
+          turnMessage = message;
           return;
         }
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;

@@ -1,5 +1,5 @@
 import * as Diff from 'diff';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import type { DisplayBlock, DiffBlock, TodoBlock, BriefBlock, ShellBlock } from 'shared/legacy-sdk';
@@ -8,7 +8,17 @@ import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 function useIsDark(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+  const [dark, setDark] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  );
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setDark(document.documentElement.classList.contains('dark'));
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
 }
 
 interface DiffBlockProps {
@@ -44,11 +54,19 @@ function renderDiffLine(parts: DiffPart[], type: 'added' | 'removed'): React.Rea
   });
 }
 
+const MAX_WORD_DIFF_CHARS = 20_000;
+
 // Extract diff computation to a pure function for memoization
 function computeDiffLines(
   oldText: string,
   newText: string,
 ): { oldLines: DiffPart[][]; newLines: DiffPart[][] } {
+  if (oldText.length + newText.length > MAX_WORD_DIFF_CHARS) {
+    return {
+      oldLines: oldText ? oldText.split('\n').map((value) => [{ value, removed: true }]) : [],
+      newLines: newText ? newText.split('\n').map((value) => [{ value, added: true }]) : [],
+    };
+  }
   const diffParts = Diff.diffWords(oldText, newText);
 
   const oldLines: DiffPart[][] = [];
@@ -93,7 +111,7 @@ function computeDiffLines(
 }
 
 export function DiffBlockView({ block, maxHeight = 'max-h-40' }: DiffBlockProps) {
-  const fileName = block.path.split('/').pop() || block.path;
+  const fileName = block.path.split(/[\\/]/).pop() || block.path;
   const hasOld = block.old_text.length > 0;
   const hasNew = block.new_text.length > 0;
 
@@ -111,28 +129,34 @@ export function DiffBlockView({ block, maxHeight = 'max-h-40' }: DiffBlockProps)
         {hasOld && (
           <div className="bg-red-500/5 dark:bg-red-500/10 border-b md:border-b-0 md:border-r border-border/50 flex-1 min-w-0">
             <div className={cn('px-2 py-1.5 overflow-auto', maxHeight)}>
-              {oldLines.map((lineParts, i) => (
+              {oldLines.map((lineParts, i) => {
+                const hasText = lineParts.some((p) => !p.added && p.value.length > 0);
+                return (
                 <div key={i} className="flex">
                   <span className="text-red-500 select-none mr-2 shrink-0">-</span>
                   <span className="text-red-600 dark:text-red-400 whitespace-pre-wrap break-all">
-                    {renderDiffLine(lineParts, 'removed') || ' '}
+                    {hasText ? renderDiffLine(lineParts, 'removed') : ' '}
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
         {hasNew && (
           <div className="bg-emerald-500/5 dark:bg-emerald-500/10 flex-1 min-w-0">
             <div className={cn('px-2 py-1.5 overflow-auto', maxHeight)}>
-              {newLines.map((lineParts, i) => (
+              {newLines.map((lineParts, i) => {
+                const hasText = lineParts.some((p) => !p.removed && p.value.length > 0);
+                return (
                 <div key={i} className="flex">
                   <span className="text-emerald-500 select-none mr-2 shrink-0">+</span>
                   <span className="text-emerald-600 dark:text-emerald-400 whitespace-pre-wrap break-all">
-                    {renderDiffLine(lineParts, 'added') || ' '}
+                    {hasText ? renderDiffLine(lineParts, 'added') : ' '}
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -189,7 +213,6 @@ interface ShellBlockProps {
 }
 
 export function ShellBlockView({ block, maxHeight = 'max-h-40' }: ShellBlockProps) {
-  console.log('ShellBlockView render', { block });
   const isDark = useIsDark();
   const language = block.language || 'bash';
 

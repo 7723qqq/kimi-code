@@ -66,7 +66,6 @@ import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { PointerLook } from '#/tui/theme/theme';
 import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
-import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { createMarkdownOptions, shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
 import { hasDetailLayoutWidth, hasLayoutWidth } from '#/tui/utils/component-capabilities';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
@@ -138,17 +137,10 @@ import {
   todoCardHidesItems,
   todoListFromResult,
 } from './tool-renderers/todo';
-import { TruncatedOutputComponent, trimTrailingEmptyLines } from './tool-renderers/truncated';
-import { CardOnly, isSpilledToolOutput } from './tool-renderers/types';
 import { buildAdvisorHeader } from './tool-renderers/advisor';
 import { CappedMarkdownComponent, isMarkdownFilePath } from './tool-renderers/capped-markdown';
 import { buildWaitForHeader, parseWaitForOutput } from './tool-renderers/wait-for';
-import {
-  renderHeaderContent,
-  TruncatedHeaderLine,
-  type HeaderContent,
-  type HeaderSegments,
-} from './truncated-header-line';
+import { renderHeaderContent } from './truncated-header-line';
 
 const MAX_ARG_LENGTH = 60;
 const MAX_SUB_TOOL_CALLS_SHOWN = 4;
@@ -158,6 +150,7 @@ const MAX_SUBAGENT_DESCRIPTION_LENGTH = 60;
 const APPROVED_PLAN_MARKER = '## Approved Plan:';
 const AUTO_APPROVED_PLAN_MARKER = '## Plan (auto-approved, not user-reviewed):';
 const STREAMING_PROGRESS_INTERVAL_MS = 1000;
+const PROGRESS_URL_RE = /https?:\/\/\S+/g;
 const ABORTED_MARK = '⊘';
 const MAX_LIVE_OUTPUT_CHARS = 50_000;
 /** The leading spacer and header every card starts with; the body follows them. */
@@ -169,7 +162,7 @@ const TAIL_TRUNCATION_MARKER = '[…truncated]\n';
 // One shared reference: the header line compares segment styles by identity
 // to keep its render cache across rebuilds, and the palette is read at call
 // time so theme switches still apply.
-const dimHeaderStyle = (text: string): string => currentTheme.dim(text);
+const dimHeaderStyle = (text: string): string => currentTheme.fg('textDim', text);
 
 const notifyTitleStyle = (text: string): string => currentTheme.boldFg('textStrong', text);
 
@@ -819,167 +812,6 @@ function bulletedHeader(marker: string, head: string): HeaderSegments {
   };
 }
 
-interface NotifyUserHeaderContent extends HeaderSegments {
-  readonly notifyUserTitle: string;
-}
-
-function isNotifyUserHeaderContent(content: HeaderContent): content is NotifyUserHeaderContent {
-  return typeof content !== 'string' && 'notifyUserTitle' in content;
-}
-
-function notifyUserPrefix(fullscreen: boolean): string {
-  if (fullscreen) return currentTheme.fg('primary', STATUS_BULLET);
-  return `${currentTheme.bg(
-    'primary',
-    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(NOTIFY_USER_MARK),
-  )} `;
-}
-
-function notifyUserLiveArgs(toolCall: ToolCallBlockData): Record<string, unknown> {
-  const stream = toolCall.streamingArguments;
-  if (stream === undefined) return toolCall.args;
-  return {
-    ...toolCall.args,
-    title: extractPartialStringField(stream, 'title') ?? toolCall.args['title'],
-    message: extractPartialStringField(stream, 'message') ?? toolCall.args['message'],
-  };
-}
-
-function notifyUserTitle(args: Record<string, unknown>): string {
-  const title = stripTerminalSequences(str(args['title']))
-    .replaceAll(/[\r\n]+/g, ' ')
-    .trim();
-  if (title.length > 0) return title;
-  const firstLine = str(args['message'])
-    .split(/\r\n|\r|\n/)
-    .find((line) => line.trim().length > 0)
-    ?.trim();
-  if (firstLine === undefined) return '';
-  return stripTerminalSequences(firstLine)
-    .replace(/^[-*#>\s]+/, '')
-    .replaceAll('**', '')
-    .trim();
-}
-
-class NotifyUserHeader extends TruncatedHeaderLine {
-  private prefix = '';
-  private title: string | undefined;
-  private expanded = false;
-  private expandedCache: { width: number; lines: string[] } | undefined;
-  private domExpandedPrefix: TextBlock | undefined;
-  private domExpandedTitle: TextBlock | undefined;
-
-  constructor(content: HeaderContent) {
-    super(content);
-    this.setText(content);
-  }
-
-  override setText(content: HeaderContent): void {
-    if (isNotifyUserHeaderContent(content)) {
-      this.prefix = content.marker ?? content.head;
-      this.title = content.notifyUserTitle;
-    } else {
-      this.prefix = '';
-      this.title = undefined;
-    }
-    this.expandedCache = undefined;
-    super.setText(content);
-  }
-
-  setExpanded(expanded: boolean): void {
-    if (this.expanded === expanded) return;
-    this.expanded = expanded;
-    this.invalidate();
-  }
-
-  override invalidate(): void {
-    this.expandedCache = undefined;
-    super.invalidate();
-  }
-
-  protected override applyDomPointerLook(): void {
-    if (this.domExpandedPrefix !== undefined && this.domExpandedTitle !== undefined) {
-      const background = this.getPointerBackground();
-      this.domExpandedPrefix.style.backgroundColor = background;
-      this.domExpandedTitle.style.backgroundColor = background;
-      return;
-    }
-    super.applyDomPointerLook();
-  }
-
-  protected override syncDomElement(width?: number): void {
-    const box = this[DOM_ELEMENT]();
-    if (this.title === undefined || !this.expanded) {
-      this.domExpandedPrefix = undefined;
-      this.domExpandedTitle = undefined;
-      box.style.flexDirection = 'column';
-      super.syncDomElement(width);
-      return;
-    }
-    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(this.getPointerBackground());
-    box.style.flexDirection = 'row';
-    box.replaceChildren(prefixBlock, titleBlock);
-    this.domExpandedPrefix = prefixBlock;
-    this.domExpandedTitle = titleBlock;
-  }
-
-  override createDomElement(width?: number): Box {
-    if (this.title === undefined || !this.expanded) return super.createDomElement(width);
-    const box = new Box();
-    box.style.flexDirection = 'row';
-    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(undefined);
-    box.append(prefixBlock, titleBlock);
-    return box;
-  }
-
-  private buildExpandedDomRow(background: ReturnType<TruncatedHeaderLine['getPointerBackground']>): {
-    prefixBlock: TextBlock;
-    titleBlock: TextBlock;
-  } {
-    const prefixBlock = new TextBlock();
-    Object.assign(prefixBlock.style, {
-      width: visibleWidth(this.prefix),
-      flexShrink: 0,
-      userSelect: 'none',
-      backgroundColor: background,
-    });
-    prefixBlock.append(...spansFromAnsi(this.prefix));
-    const titleBlock = new TextBlock(this.title ?? '');
-    Object.assign(titleBlock.style, {
-      flexGrow: 1,
-      flexBasis: 0,
-      bold: true,
-      color: themeColor('textStrong'),
-      backgroundColor: background,
-    });
-    return { prefixBlock, titleBlock };
-  }
-
-  override render(width: number): string[] {
-    if (this.title === undefined || !this.expanded) return super.render(width);
-    const safeWidth = Math.max(1, width);
-    if (isRenderCacheEnabled() && this.expandedCache?.width === safeWidth) {
-      return this.expandedCache.lines;
-    }
-    const firstPrefix = this.prefix;
-    const firstWidth = Math.max(1, safeWidth - visibleWidth(firstPrefix));
-    const continuationWidth = Math.max(1, safeWidth - visibleWidth(MESSAGE_INDENT));
-    const first = wrapTextWithAnsi(this.title, firstWidth)[0] ?? '';
-    const remainder = this.title.slice(first.length).trimStart();
-    const continuation =
-      remainder.length > 0 ? wrapTextWithAnsi(remainder, continuationWidth) : [];
-    const lines = [first, ...continuation].map((row, index) =>
-      truncateToWidth(
-        `${index === 0 ? firstPrefix : MESSAGE_INDENT}${notifyTitleStyle(row)}`,
-        safeWidth,
-        '…',
-      ),
-    );
-    if (isRenderCacheEnabled()) this.expandedCache = { width: safeWidth, lines };
-    return lines;
-  }
-}
-
 function stripTerminalSequencesExceptLinks(text: string): string {
   return text
     .split(/(\u001B\]8;[^;]*;[^\u0007\u001B]*(?:\u0007|\u001B\\))/g)
@@ -988,7 +820,7 @@ function stripTerminalSequencesExceptLinks(text: string): string {
 }
 
 function createDimmedMarkdownTheme(): MarkdownTheme {
-  const dim = (text: string): string => currentTheme.dim(text);
+  const dim = (text: string): string => currentTheme.fg('textDim', text);
   const stripHash = (text: string): string =>
     text.replace(/^((?:\u001B\[[0-9;]*m)*)#{1,6}[ \t]+/, '$1');
   return {
@@ -1069,7 +901,7 @@ class ToolOutputMarkdown extends Markdown implements CloneableDomComponent {
       this.padX,
       this.padY,
       createDimmedMarkdownTheme(),
-      { color: (text) => currentTheme.dim(text) },
+      { color: (text) => currentTheme.fg('textDim', text) },
       this.mdOptions,
     );
   }
@@ -1078,7 +910,7 @@ class ToolOutputMarkdown extends Markdown implements CloneableDomComponent {
     const source = super.render(width);
     if (isRenderCacheEnabled() && this.dimCache?.source === source) return this.dimCache.lines;
     const lines = source.map((line) =>
-      currentTheme.dim(
+      currentTheme.fg('textDim',
         truncateToWidth(stripTerminalSequencesExceptLinks(line).trimEnd(), Math.max(1, width), '…'),
       ),
     );
@@ -1092,7 +924,7 @@ class InteractiveExpandHintComponent extends CloneableDomBox {
 
   constructor(private readonly hintText: string) {
     super();
-    this.text = new Text(currentTheme.dim(hintText), 2, 0);
+    this.text = new Text(currentTheme.fg('textDim', hintText), 2, 0);
   }
 
   render(width: number): readonly string[] {
@@ -1135,7 +967,7 @@ class WritePreviewComponent extends MultiLineTextDomBox {
     super(
       entries.map(
         ({ lineNumber, highlighted }) =>
-          currentTheme.dim(String(lineNumber).padStart(4) + '  ') + highlighted,
+          currentTheme.fg('textDim', String(lineNumber).padStart(4) + '  ') + highlighted,
       ),
       2,
     );
@@ -1397,6 +1229,7 @@ export class ToolCallComponent extends Container implements DomComponent {
    * Advertises `Ctrl+B` on a foreground Bash/Agent card that has been running
    * for {@link DETACH_HINT_DELAY_MS}. Cleared when the result lands.
    */
+  private foregroundTaskStartMs: number | undefined;
   private detachHintTimer: RenderTimerHandle | undefined;
   private detachHintVisible = false;
 
@@ -2245,6 +2078,20 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   /** Only foreground Bash/Agent calls can be detached via Ctrl+B. */
+  markForegroundTaskRunning(startedAtMs: number = Date.now()): void {
+    if (this.result !== undefined || !this.isDetachHintEligible() || this.foregroundTaskStartMs !== undefined) return;
+    this.foregroundTaskStartMs = startedAtMs;
+    this.startDetachHintTimer();
+    this.rebuildBody();
+  }
+
+  clearForegroundTaskRunning(): void {
+    if (this.foregroundTaskStartMs === undefined) return;
+    this.foregroundTaskStartMs = undefined;
+    this.rebuildBody();
+    this.ui?.requestRender();
+  }
+
   private isDetachHintEligible(): boolean {
     return this.toolCall.name === 'Bash' || this.toolCall.name === 'Agent';
   }
@@ -2763,7 +2610,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         // panel entry was dropped, so the card must not read as in flight.
         return bulletedHeader(
           bullet,
-          `${currentTheme.boldFg('error', t('tui.messages.toolCall.updateCutOff'))}${currentTheme.dim(` ${t('tui.messages.toolCall.updateArgumentsTruncated')}`)}`,
+          `${currentTheme.boldFg('error', t('tui.messages.toolCall.updateCutOff'))}${currentTheme.fg('textDim', ` ${t('tui.messages.toolCall.updateArgumentsTruncated')}`)}`,
         );
       }
       const delivery = notifyResultState(result?.output);
@@ -2791,9 +2638,9 @@ export class ToolCallComponent extends Container implements DomComponent {
       if (preview === null) return bulletedHeader(bullet, head);
       return {
         marker: bullet,
-        head: `${head}${currentTheme.dim(' (')}`,
+        head: `${head}${currentTheme.fg('textDim', ' (')}`,
         flex: { text: preview.text, style: dimHeaderStyle, keep: 'head' },
-        tail: currentTheme.dim(')'),
+        tail: currentTheme.fg('textDim', ')'),
       };
     }
 
@@ -2820,7 +2667,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       // so it fills a wide terminal and the chip survives a narrow one.
       return {
         marker: bullet,
-        head: `${head}${currentTheme.dim(' · $ ')}`,
+        head: `${head}${currentTheme.fg('textDim', ' · $ ')}`,
         flex: { text: command.text, style: dimHeaderStyle, keep: 'head' },
         tail: chipStr,
       };
@@ -2881,7 +2728,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     const verbStyled = isTruncated ? currentTheme.fg('error', verb) : verb;
     const toolLabel =
       decoded !== null
-        ? `${currentTheme.boldFg('primary', decoded.toolName)}${currentTheme.dim(` · MCP/${decoded.serverName}`)}`
+        ? `${currentTheme.boldFg('primary', decoded.toolName)}${currentTheme.fg('textDim', ` · MCP/${decoded.serverName}`)}`
         : currentTheme.boldFg('primary', toolCall.name);
     let chipStr = '';
     if (isFinished && result) chipStr = this.buildHeaderChip(result);
@@ -2889,9 +2736,9 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (keyArg === null) return bulletedHeader(bullet, `${head}${chipStr}`);
     return {
       marker: bullet,
-      head: `${head}${currentTheme.dim(' (')}`,
+      head: `${head}${currentTheme.fg('textDim', ' (')}`,
       flex: { text: keyArg.text, style: dimHeaderStyle, keep: keyArg.keep },
-      tail: `${currentTheme.dim(')')}${chipStr}`,
+      tail: `${currentTheme.fg('textDim', ')')}${chipStr}`,
     };
   }
 
@@ -2903,7 +2750,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     );
     if (text.length === 0) return '';
     if (result.is_error) return currentTheme.fg('error', ` · ${text}`);
-    return currentTheme.dim(` · ${text}`);
+    return currentTheme.fg('textDim', ` · ${text}`);
   }
 
   private rebuildContent(): void {
@@ -3022,7 +2869,7 @@ export class ToolCallComponent extends Container implements DomComponent {
           })
         : t('tui.messages.toolCall.subagentNoName', { id: this.formatAgentId() });
     this.addChild(
-      new ToolTextComponent(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0, {
+      new ToolTextComponent(`  ${currentTheme.fg('textDim', `↳ ${headerLabel}`)}${phaseChip}`, 0, 0, {
         paddingLeft: 2,
         prefix: { width: 2, build: () => [styledToolSpan('↳ ', { dim: true })] },
         build: () => [styledToolSpan(headerLabel, { dim: true }), ...spansFromAnsi(phaseChip)],
@@ -3038,7 +2885,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       );
       const moreText = `${moreLabel} …`;
       this.addChild(
-        new ToolTextComponent(currentTheme.italic(currentTheme.dim(`    ${moreText}`)), 0, 0, {
+        new ToolTextComponent(currentTheme.fg('textDim', `    ${moreText}`), 0, 0, {
           paddingLeft: 4,
           userSelect: 'none',
           build: () => [styledToolSpan(moreText, { dim: true, italic: true })],
@@ -3050,7 +2897,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       const mark = sub.isError ? currentTheme.fg('error', '✗') : currentTheme.fg('success', '•');
       const keyArg = extractKeyArgument(sub.name, sub.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', sub.name);
-      const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
+      const argCol = keyArg ? currentTheme.fg('textDim', ` (${keyArg})`) : '';
       const usedLabel = t('tui.messages.toolCall.used');
       this.addChild(
         new ToolTextComponent(`    ${mark} ${usedLabel} ${nameCol}${argCol}`, 0, 0, {
@@ -3076,10 +2923,10 @@ export class ToolCallComponent extends Container implements DomComponent {
       void id;
       const keyArg = extractKeyArgument(call.name, call.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', call.name);
-      const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
+      const argCol = keyArg ? currentTheme.fg('textDim', ` (${keyArg})`) : '';
       const usingLabel = t('tui.messages.toolCall.using');
       this.addChild(
-        new ToolTextComponent(`    ${currentTheme.dim('…')} ${usingLabel} ${nameCol}${argCol}`, 0, 0, {
+        new ToolTextComponent(`    ${currentTheme.fg('textDim', '…')} ${usingLabel} ${nameCol}${argCol}`, 0, 0, {
           paddingLeft: 4,
           prefix: { width: 2, build: () => [styledToolSpan('… ', { dim: true })] },
           build: () => [
@@ -3103,7 +2950,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       const summaryLines = this.subagentResultSummary.split('\n').slice(0, 2);
       for (const line of summaryLines) {
         this.addChild(
-          new ToolTextComponent(`    ${currentTheme.dim('└')} ${line}`, 0, 0, {
+          new ToolTextComponent(`    ${currentTheme.fg('textDim', '└')} ${line}`, 0, 0, {
             paddingLeft: 4,
             prefix: { width: 2, build: () => [styledToolSpan('└ ', { dim: true })] },
             build: () => (line.length === 0 ? [' '] : [line]),
@@ -3175,7 +3022,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         parts.push(t('tui.messages.agentGroup.backgrounded'));
         break;
     }
-    return parts.length > 0 ? currentTheme.dim(` · ${parts.join(' · ')}`) : '';
+    return parts.length > 0 ? currentTheme.fg('textDim', ` · ${parts.join(' · ')}`) : '';
   }
 
   private formatAgentId(): string {
@@ -3229,7 +3076,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         ? cutToCells(rawDescription, MAX_SUBAGENT_DESCRIPTION_LENGTH, 'head')
         : rawDescription;
     const descriptionPlain = description.length > 0 ? ` (${description})` : '';
-    const descriptionText = descriptionPlain.length > 0 ? currentTheme.dim(descriptionPlain) : '';
+    const descriptionText = descriptionPlain.length > 0 ? currentTheme.fg('textDim', descriptionPlain) : '';
     const statsText = this.formatSingleSubagentStatsText();
     if (isDone) {
       const completed = t('tui.messages.toolCall.singleSubagentCompleted', {
@@ -3241,7 +3088,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         `${currentTheme.boldFg('success', labelText)} ${currentTheme.fg('success', completed)}`,
       );
     }
-    const stats = currentTheme.dim(statsText);
+    const stats = currentTheme.fg('textDim', statsText);
     return bulletedHeader(marker, `${label} ${status}${descriptionText}${stats}`);
   }
 
@@ -3297,7 +3144,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private buildSingleSubagentMarker(phase: SubagentPhase | undefined): string {
     if (phase === 'failed') return currentTheme.fg('error', '✗ ');
     if (phase === 'done') return currentTheme.fg('success', STATUS_BULLET);
-    if (phase === 'backgrounded') return currentTheme.dim('◐ ');
+    if (phase === 'backgrounded') return currentTheme.fg('textDim', '◐ ');
     // Active (queued / spawning / running): a braille spinner reads as alive
     // where a static bullet looked frozen.
     const frame = BRAILLE_SPINNER_FRAMES[this.subagentSpinnerFrame] ?? BRAILLE_SPINNER_FRAMES[0];
@@ -3404,7 +3251,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     );
     const current = this.getCurrentSubToolActivity();
     if (current === undefined) {
-      return currentTheme.dim(`  · ${countLabel}`);
+      return currentTheme.fg('textDim', `  · ${countLabel}`);
     }
     const verb =
       current.phase === 'ongoing'
@@ -3412,18 +3259,18 @@ export class ToolCallComponent extends Container implements DomComponent {
         : t('tui.messages.toolCall.used');
     const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
     const nameCol = currentTheme.fg('primary', current.name);
-    const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
+    const argCol = keyArg ? currentTheme.fg('textDim', ` (${keyArg})`) : '';
     const mark =
       current.phase === 'failed'
         ? currentTheme.fg('error', ' ✗')
         : current.phase === 'done'
           ? currentTheme.fg('success', ' ✓')
           : '';
-    return `${currentTheme.dim(`  · ${countLabel} · `)}${verb} ${nameCol}${argCol}${mark}`;
+    return `${currentTheme.fg('textDim', `  · ${countLabel} · `)}${verb} ${nameCol}${argCol}${mark}`;
   }
 
   private buildSingleSubagentActiveWindow(): Component {
-    const gutter = currentTheme.dim('│');
+    const gutter = currentTheme.fg('textDim', '│');
     const content = this.getActiveSubagentContent();
     // Keep both tones muted: a bright `fg('text')` here flashed white whenever
     // the window flipped between thinking and a brief text/tool-output segment.
@@ -3431,9 +3278,9 @@ export class ToolCallComponent extends Container implements DomComponent {
       content === undefined ? '…' : tailSourceLines(content.text, THINKING_PREVIEW_LINES * 4);
     const styled =
       content === undefined
-        ? currentTheme.dim(text)
+        ? currentTheme.fg('textDim', text)
         : content.tone === 'thinking'
-          ? currentTheme.dim(text)
+          ? currentTheme.fg('textDim', text)
           : currentTheme.fg('textDim', text);
     // Always exactly two rows (padded when short) so the live window matches
     // the finished card's height.
@@ -3447,7 +3294,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private buildSingleSubagentResultWindow(kind: 'output' | 'error'): Component {
-    const gutter = currentTheme.dim('│');
+    const gutter = currentTheme.fg('textDim', '│');
     const source = kind === 'error' ? this.subagentError : this.subagentText;
     const text = source === undefined ? '' : tailNonEmptyLines(source, 2).join('\n');
     const styled =
@@ -3830,6 +3677,10 @@ export class ToolCallComponent extends Container implements DomComponent {
     const renderer = pickResultRenderer(this.toolCall.name);
     const components = renderer(this.toolCall, result, {
       expanded: this.expanded,
+      onInvalidate: () => {
+        this.renderCache = undefined;
+        this.rowDetailCache = undefined;
+      },
     });
     for (const component of components) {
       this.addChild(component);
@@ -3952,7 +3803,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     for (const [question, answer] of Object.entries(answers as Record<string, unknown>)) {
       const answerText = typeof answer === 'string' ? answer : JSON.stringify(answer);
       this.addChild(
-        new ToolTextComponent(`  ${currentTheme.dim('Q')}  ${question}`, 0, 0, {
+        new ToolTextComponent(`  ${currentTheme.fg('textDim', 'Q')}  ${question}`, 0, 0, {
           paddingLeft: 2,
           prefix: { width: 3, build: () => [styledToolSpan('Q  ', { dim: true })] },
           build: () => (question.length === 0 ? [' '] : [question]),
@@ -4031,7 +3882,7 @@ function formatActivityLine(
  * module-level /g regex would carry `lastIndex` from line to line.
  */
 function linkifyProgressUrls(text: string): string {
-  if (!text.includes('http')) return currentTheme.dim(text);
+  if (!text.includes('http')) return currentTheme.fg('textDim', text);
   return text.replaceAll(/https?:\/\/\S+/g, (url) => {
     const visible = currentTheme.underlineFg('warning', url);
     return `\u001B]8;;${url}\u001B\\${visible}\u001B]8;;\u001B\\`;

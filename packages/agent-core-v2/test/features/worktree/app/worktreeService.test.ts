@@ -46,8 +46,8 @@ import { waitForAssertion } from '../../../helpers/waitFor';
 import { generateWorktreeName, normalizeWorktreeName } from '#/features/worktree/app/worktreeName';
 import { WorktreeService } from '#/features/worktree/app/worktreeService';
 import type { Environment } from '#/environment/environment';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 

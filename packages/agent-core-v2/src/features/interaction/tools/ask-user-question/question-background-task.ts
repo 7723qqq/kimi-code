@@ -1,6 +1,6 @@
 import { isAbortError } from '#/_base/utils/abort';
 import { errorMessage } from '#/_base/utils/errorMessage';
-import { type AgentTask, type AgentTaskInfoBase, type AgentTaskSink } from '#/agent/task/types';
+import { type AgentTask, type AgentTaskInfoBase, type AgentTaskSink } from '#/features/task/agent/types';
 import type { ExecutableToolResult } from '#/tool/toolContract';
 
 export interface QuestionTaskInfo extends AgentTaskInfoBase {
@@ -9,7 +9,7 @@ export interface QuestionTaskInfo extends AgentTaskInfoBase {
   readonly toolCallId?: string;
 }
 
-declare module '#/agent/task/types' {
+declare module '#/features/task/agent/types' {
   interface AgentTaskInfoByKind {
     readonly question: QuestionTaskInfo;
   }

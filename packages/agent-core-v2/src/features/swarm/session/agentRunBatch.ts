@@ -6,7 +6,7 @@ import { BugIndicatingError, Error2, ErrorCodes } from '#/errors';
 import { isProviderRateLimitError } from '#/llm-adapter/contract/errors';
 import type { IHostClock } from '#/os/interface/hostClock';
 import type { IHostTimers, IHostTimerHandle } from '#/os/interface/hostTimers';
-import type { SubagentSpawnPlan } from '#/session/subagent/spawn';
+import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
 import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 import type { SessionSwarmRunResult, SessionSwarmTask } from './sessionSwarm';
@@ -20,6 +20,7 @@ export interface AgentRunAttemptOptions {
   readonly runInBackground: boolean;
   readonly signal: AbortSignal;
   readonly onReady?: () => void;
+  readonly onAgentCreated?: (agentId: string) => void;
   readonly suppressRateLimitFailureEvent?: boolean;
 }
 
@@ -32,6 +33,8 @@ export interface AgentSpawnAttemptOptions extends AgentRunAttemptOptions {
 export type AgentRunAttemptHandle = {
   readonly agentId: string;
   readonly profileName: string;
+  readonly model?: string;
+  readonly thinkingEffort?: string;
   readonly completion: Promise<{
     readonly result: string;
     readonly usage?: TokenUsage;
@@ -107,6 +110,7 @@ type TaskState<T> = {
   retryCount: number;
   retryReadyAt: number;
   started: boolean;
+  deadlineAt?: number;
 };
 
 type ActiveAttempt<T> = {
@@ -117,10 +121,13 @@ type ActiveAttempt<T> = {
   timedOut: boolean;
 };
 
-export type AgentRunBatchOptions = {
+export type AgentRunBatchOptions<T = unknown> = {
   readonly maxConcurrency?: number;
   readonly clock?: IHostClock;
   readonly timers?: IHostTimers;
+  readonly signal?: AbortSignal;
+  readonly onStarted?: (task: QueuedAgentRunTask<T>, handle: AgentRunAttemptHandle) => void;
+  readonly onSettled?: (result: AgentRunResult<T>) => void;
 };
 
 export class AgentRunBatch<T> {
@@ -142,7 +149,6 @@ export class AgentRunBatch<T> {
   private finished = false;
   private started = false;
   private rateLimitMode = false;
-  private startedSuccessCount = 0;
   private rateLimitCapacity = 1;
   private lastRateLimitAt: number | undefined;
   private lastCapacityShrinkAt: number | undefined;
@@ -153,7 +159,7 @@ export class AgentRunBatch<T> {
   constructor(
     private readonly launcher: AgentRunBatchLauncher,
     tasks: readonly QueuedAgentRunTask<T>[],
-    options: AgentRunBatchOptions = {},
+    private readonly options: AgentRunBatchOptions<T> = {},
   ) {
     this.maxConcurrency = options.maxConcurrency;
     this.clock = options.clock ?? SYSTEM_HOST_CLOCK;
@@ -167,7 +173,7 @@ export class AgentRunBatch<T> {
     }));
     this.pending = [...this.states];
     this.results = Array.from({ length: tasks.length });
-    this.batchSignal = tasks.find((task) => task.signal !== undefined)?.signal;
+    this.batchSignal = options.signal ?? tasks.find((task) => task.signal !== undefined)?.signal;
     this.batchAbortListener = () => {
       this.controller.abort(this.batchSignal?.reason);
       if (isUserCancellation(this.batchSignal?.reason)) {
@@ -252,10 +258,11 @@ export class AgentRunBatch<T> {
   private scheduleRateLimitLaunch(): void {
     this.clearRateLimitTimer();
     if (this.pending.length === 0) return;
+    if (this.isAtConcurrencyLimit()) return;
 
     const now = this.clock.now().getTime();
     this.recoverRateLimitCapacity(now);
-    if (this.active.size >= this.rateLimitCapacity) {
+    if (this.active.size >= this.effectiveRateLimitCapacity()) {
       this.scheduleRateLimitWakeup(this.nextRateLimitCapacityRecoveryAt(), now);
       return;
     }
@@ -312,6 +319,9 @@ export class AgentRunBatch<T> {
       onReady: () => {
         this.markAttemptReady(attempt);
       },
+      onAgentCreated: (agentId) => {
+        attempt.state.agentId = agentId;
+      },
       suppressRateLimitFailureEvent: true,
     };
 
@@ -336,6 +346,7 @@ export class AgentRunBatch<T> {
     }
 
     attempt.state.agentId = handle.agentId;
+    this.options.onStarted?.(task, handle);
     try {
       const completion = await handle.completion;
       return {
@@ -378,9 +389,6 @@ export class AgentRunBatch<T> {
 
     attempt.ready = true;
     attempt.state.started = true;
-    if (!this.rateLimitMode) {
-      this.startedSuccessCount += 1;
-    }
 
     if (this.rateLimitMode) {
       this.globalRetryIntervalMs = RATE_LIMIT_RETRY_BASE_MS;
@@ -394,7 +402,7 @@ export class AgentRunBatch<T> {
     if (this.finished) return;
 
     if ('status' in outcome) {
-      this.results[attempt.state.index] = outcome;
+      this.record(attempt.state.index, outcome);
     } else if (this.isOnlyUnfinishedTask(attempt.state) || attempt.state.retryCount >= 12) {
       this.launcher.abandoned?.({
         task: attempt.state.task,
@@ -402,13 +410,13 @@ export class AgentRunBatch<T> {
         outcome: 'failed',
         error: outcome.error,
       });
-      this.results[attempt.state.index] = {
+      this.record(attempt.state.index, {
         task: attempt.state.task,
         agentId: outcome.agentId,
         status: 'failed',
         state: 'started',
         error: outcome.error,
-      };
+      });
     } else {
       this.requeueRateLimited(attempt, outcome.agentId);
     }
@@ -418,13 +426,19 @@ export class AgentRunBatch<T> {
   private handleAttemptError(attempt: ActiveAttempt<T>, error: unknown): void {
     if (!this.releaseAttempt(attempt)) return;
     if (this.finished) return;
-    this.results[attempt.state.index] = {
+    this.record(attempt.state.index, {
       task: attempt.state.task,
       agentId: attempt.state.agentId,
       status: 'failed',
       error: error instanceof Error ? error.message : String(error),
-    };
+    });
     this.schedule();
+  }
+
+  private record(index: number, result: AgentRunResult<T>): void {
+    if (this.results[index] !== undefined) return;
+    this.results[index] = result;
+    this.options.onSettled?.(result);
   }
 
   private releaseAttempt(attempt: ActiveAttempt<T>): boolean {
@@ -454,7 +468,7 @@ export class AgentRunBatch<T> {
     });
     state.retryReadyAt = now + retryDelay;
     this.pending.unshift(state);
-    this.enterRateLimitMode(now);
+    this.enterRateLimitMode(now, attempt.ready);
 
     if (!attempt.ready) {
       this.globalRetryIntervalMs = Math.max(this.globalRetryIntervalMs * 2, retryDelay);
@@ -470,11 +484,12 @@ export class AgentRunBatch<T> {
     }
   }
 
-  private enterRateLimitMode(now: number): void {
+  private enterRateLimitMode(now: number, failedAttemptReady: boolean): void {
     if (!this.rateLimitMode) {
       this.rateLimitMode = true;
       this.clearNormalTimer();
-      this.rateLimitCapacity = Math.max(1, this.startedSuccessCount);
+      const observed = this.active.size + (failedAttemptReady ? 1 : 0);
+      this.rateLimitCapacity = this.clampRateLimitCapacity(Math.max(1, observed));
       this.nextRateLimitLaunchAt = Math.max(
         this.nextRateLimitLaunchAt,
         now + RATE_LIMIT_RETRY_BASE_MS,
@@ -484,6 +499,17 @@ export class AgentRunBatch<T> {
     }
 
     this.shrinkRateLimitCapacity(now, false);
+  }
+
+  private clampRateLimitCapacity(value: number): number {
+    const atLeastOne = Math.max(1, value);
+    return this.maxConcurrency === undefined
+      ? atLeastOne
+      : Math.min(atLeastOne, Math.max(1, this.maxConcurrency));
+  }
+
+  private effectiveRateLimitCapacity(): number {
+    return this.clampRateLimitCapacity(this.rateLimitCapacity);
   }
 
   private shrinkRateLimitCapacity(now: number, force: boolean): void {
@@ -503,7 +529,7 @@ export class AgentRunBatch<T> {
     const nextRecoveryAt = this.nextRateLimitCapacityRecoveryAt();
     if (nextRecoveryAt > now) return;
 
-    this.rateLimitCapacity += 1;
+    this.rateLimitCapacity = this.clampRateLimitCapacity(this.rateLimitCapacity + 1);
     this.lastCapacityRecoveryAt = now;
     this.nextRateLimitLaunchAt = Math.min(this.nextRateLimitLaunchAt, now);
   }
@@ -530,7 +556,7 @@ export class AgentRunBatch<T> {
     if (this.pending.length === 0) return;
 
     const nextWakeupAt =
-      this.active.size >= this.rateLimitCapacity
+      this.active.size >= this.effectiveRateLimitCapacity()
         ? this.nextRateLimitCapacityRecoveryAt()
         : Math.min(
             Math.max(this.nextRateLimitLaunchAt, this.nextPendingReadyAt()),
@@ -562,31 +588,31 @@ export class AgentRunBatch<T> {
     if (this.finished) return;
     this.abandonSuspended();
 
-    this.finish(
-      this.states.map((state) => {
-        const result = this.results[state.index];
-        if (result !== undefined) return result;
+    const results = this.states.map((state) => {
+      const result = this.results[state.index];
+      if (result !== undefined) return result;
 
-        if (state.started || state.agentId !== undefined) {
-          return {
-            task: state.task,
-            agentId: state.agentId,
-            status: 'aborted',
-            state: 'started',
-            error:
-              'The user manually interrupted this subagent batch before this subagent finished.',
-          };
-        }
-
-        return {
-          task: state.task,
-          status: 'aborted',
-          state: 'not_started',
-          error:
-            'The user manually interrupted this subagent batch before this subagent was started.',
-        };
-      }),
-    );
+      const aborted: AgentRunResult<T> =
+        state.started || state.agentId !== undefined
+          ? {
+              task: state.task,
+              agentId: state.agentId,
+              status: 'aborted',
+              state: 'started',
+              error:
+                'The user manually interrupted this subagent batch before this subagent finished.',
+            }
+          : {
+              task: state.task,
+              status: 'aborted',
+              state: 'not_started',
+              error:
+                'The user manually interrupted this subagent batch before this subagent was started.',
+            };
+      this.record(state.index, aborted);
+      return aborted;
+    });
+    this.finish(results);
   }
 
   private finish(results: Array<AgentRunResult<T>>): void {
@@ -645,13 +671,15 @@ export class AgentRunBatch<T> {
     const abortFromTask = () => {
       attempt.controller.abort(task.signal?.reason);
     };
-    const timeout =
-      task.timeout === undefined || task.timeout <= 0
-        ? undefined
-        : this.timers.setClampedTimeout(() => {
-            attempt.timedOut = true;
-            attempt.controller.abort(new Error('Subagent timed out.'));
-          }, task.timeout);
+    let timeout: IHostTimerHandle | undefined;
+    if (task.timeout !== undefined && task.timeout > 0) {
+      attempt.state.deadlineAt ??= this.clock.now().getTime() + task.timeout;
+      const remainingMs = Math.max(0, attempt.state.deadlineAt - this.clock.now().getTime());
+      timeout = this.timers.setClampedTimeout(() => {
+        attempt.timedOut = true;
+        attempt.controller.abort(new Error('Subagent timed out.'));
+      }, remainingMs);
+    }
 
     if (this.controller.signal.aborted) {
       abortFromBatch();

@@ -84,10 +84,14 @@ function updateDropPosition(clientX: number): void {
   const to = candidates.findIndex((element) => contentX < element.offsetLeft + element.offsetWidth / 2);
   const index = to === -1 ? candidates.length : to;
   dropIndex.value = index;
+  const style = window.getComputedStyle(rail);
+  const paddingStart = Number.parseFloat(style.paddingLeft) || 0;
+  const gap = Number.parseFloat(style.columnGap || style.gap) || 0;
   indicatorLeft.value = mediaDropIndicatorCenter({
     targetIndex: index,
-    contentStart: rail.clientLeft,
-    slots: mediaElements().map((element) => ({
+    contentStart: paddingStart,
+    gap,
+    slots: candidates.map((element) => ({
       start: element.offsetLeft,
       size: element.offsetWidth,
     })),
@@ -124,7 +128,13 @@ function activatePendingDrag(): void {
   dropIndex.value = props.entries.findIndex((entry) => entry.attId === pending.attId);
   lastPointerX = pending.startX;
   pending.element.querySelector<HTMLButtonElement>('.media-thumb-btn')?.blur();
-  pending.element.setPointerCapture?.(pending.pointerId);
+  if (pending.element.isConnected) {
+    try {
+      pending.element.setPointerCapture?.(pending.pointerId);
+    } catch {
+      // Ignore stale or already-released pointer capture.
+    }
+  }
   updateDropPosition(pending.startX);
 }
 
@@ -215,6 +225,7 @@ function onWindowPointerCancel(event: PointerEvent): void {
 function onWindowKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || pendingDrag === null) return;
   event.preventDefault();
+  event.stopPropagation();
   finishDrag(false);
 }
 

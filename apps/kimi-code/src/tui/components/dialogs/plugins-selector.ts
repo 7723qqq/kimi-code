@@ -23,11 +23,6 @@ import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
-import {
-  capabilityIdForMarketplaceEntry,
-  dedupeCapabilityMarketplaceEntries,
-  installedPluginForMarketplaceEntry,
-} from '#/tui/utils/capability-marketplace';
 import { DialogMouse, mouseDispatch, regionAt, type ListRowRegion } from '#/tui/utils/mouse';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { centeredWindow, centeredWindowByLines } from '#/tui/utils/paging';
@@ -62,7 +57,6 @@ const REMOVE_CONFIRM_REMOVE = 'remove';
 const INSTALL_TRUST_EXIT = 'exit';
 const INSTALL_TRUST_TRUST = 'trust';
 const ELLIPSIS = '…';
-const NO_MCP_SERVERS = 'No MCP servers declared.';
 
 // Hardcoded Web Bridge promotion: a built-in fallback shown only while the
 // marketplace catalog is loading, unreachable, or predates the real
@@ -74,7 +68,9 @@ const WEB_BRIDGE_URL = 'https://www.kimi.com/features/webbridge#local-agent';
 // runtime (not the one detected at import time) is used.
 const WEB_BRIDGE_ENTRY: PluginMarketplaceEntry = {
   id: 'kimi-webbridge',
-  displayName: 'Kimi Browser Extension',
+  get displayName(): string {
+    return t('tui.dialogs.pluginsSelector.webBridgeName');
+  },
   source: WEB_BRIDGE_URL,
   tier: 'official',
   homepage: WEB_BRIDGE_URL,
@@ -205,11 +201,8 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
 
   render(width: number): string[] {
     const colors = currentTheme.palette;
+    const info = this.opts.info;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
-    const hint =
-      info.managed === true
-        ? t('tui.dialogs.pluginsSelector.mcpNavHintManaged')
-        : t('tui.dialogs.pluginsSelector.mcpNavHint');
     const itemLines = this.items.map((item, index) => this.renderItem(item, index, width));
     const serversSection = sectionLabel(
       t('tui.dialogs.pluginsSelector.mcpServersSection', {
@@ -224,7 +217,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
       chalk
         .hex(colors.primary)
         .bold(` ${t('tui.dialogs.pluginsSelector.mcpServersTitle', { name: info.displayName })}`),
-      mutedHintLine(hint, colors),
+      mutedHintLine(` ${this.hint()}`, colors),
       '',
     ];
 
@@ -327,18 +320,23 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   }
 
   private title(): string {
-    return `MCP servers · ${this.opts.info.displayName}`;
+    return t('tui.dialogs.pluginsSelector.mcpServersTitle', { name: this.opts.info.displayName });
   }
 
   private hint(): string {
-    return this.opts.info.managed === true
-      ? '↑↓ navigate · Managed by organization (read-only) · Esc cancel'
-      : '↑↓ navigate · Enter/Space enable/disable · Esc cancel';
+    const label =
+      this.opts.info.managed === true
+        ? t('tui.dialogs.pluginsSelector.mcpNavHintManaged')
+        : t('tui.dialogs.pluginsSelector.mcpNavHint');
+    return label.trimStart();
   }
 
   private serversLabel(): string {
     const { info } = this.opts;
-    return `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`;
+    return t('tui.dialogs.pluginsSelector.mcpServersSection', {
+      enabled: info.enabledMcpServerCount,
+      total: info.mcpServerCount,
+    });
   }
 
   private serverHint(item: PluginsOverviewItem): string | undefined {
@@ -375,7 +373,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
       blankRow(),
       sectionElement(this.serversLabel()),
       ...(servers.length === 0
-        ? [indented(2, singleLine(NO_MCP_SERVERS, { color: themeColor('textMuted') }))]
+        ? [indented(2, singleLine(t('tui.dialogs.pluginsSelector.noMcpServers'), { color: themeColor('textMuted') }))]
         : servers.map((row) => row.element)),
       blankRow(),
       sectionElement('Actions'),
@@ -594,8 +592,8 @@ function renderUrlInputBox(
 ): string[] {
   input.focused = focused;
   const border = (s: string): string => chalk.hex(colors.primary)(s);
-  const boxWidth = Math.max(24, width - 2);
-  const innerWidth = Math.max(10, boxWidth - 4);
+  const boxWidth = Math.max(4, Math.min(width, Math.max(24, width - 2)));
+  const innerWidth = Math.max(1, boxWidth - 4);
   const inputLine = input.render(innerWidth)[0] ?? '';
   const rightPad = Math.max(0, innerWidth - visibleWidth(inputLine));
   return [

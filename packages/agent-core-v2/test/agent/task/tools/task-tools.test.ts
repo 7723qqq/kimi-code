@@ -18,26 +18,26 @@ import {
   type ForegroundTaskReleaseReason,
   type IAgentTaskEntry,
   type RegisterAgentTaskOptions,
-} from '#/agent/task/task';
-import { type AgentTaskStatus, TERMINAL_STATUSES } from '#/agent/task/types';
+} from '#/features/task/agent/task';
+import { type AgentTaskStatus, TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolProgress } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SubagentTask } from '#/agent/tools/agent/subagent-task';
-import type { SubagentTaskInfo } from '#/agent/tools/agent/subagent-task';
+import { SubagentTask } from '#/features/subagent/tools/agent/subagent-task';
+import type { SubagentTaskInfo } from '#/features/subagent/tools/agent/subagent-task';
 import { ProcessTask, type ProcessTaskInfo } from '#/agent/tools/os/bash/process-task';
-import { TaskListInputSchema } from '#/agent/tools/task/task-list/task-list';
-import { TaskListTool } from '#/agent/tools/task/task-list/taskListTool';
-import { TaskOutputInputSchema } from '#/agent/tools/task/task-output/task-output';
-import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
-import { TaskStopInputSchema } from '#/agent/tools/task/task-stop/task-stop';
-import { TaskStopTool } from '#/agent/tools/task/task-stop/taskStopTool';
-import { IWaitForTool, WaitForInputSchema } from '#/agent/tools/task/task-wait/task-wait';
+import { TaskListInputSchema } from '#/features/task/tools/task-list/task-list';
+import { TaskListTool } from '#/features/task/tools/task-list/taskListTool';
+import { TaskOutputInputSchema } from '#/features/task/tools/task-output/task-output';
+import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
+import { TaskStopInputSchema } from '#/features/task/tools/task-stop/task-stop';
+import { TaskStopTool } from '#/features/task/tools/task-stop/taskStopTool';
+import { IWaitForTool, WaitForInputSchema } from '#/features/task/tools/task-wait/task-wait';
 import {
   WaitForTool,
   startWaitProgress,
   waitForProgressUpdate,
-} from '#/agent/tools/task/task-wait/taskWaitTool';
+} from '#/features/task/tools/task-wait/taskWaitTool';
 import { IEventBus } from '#/app/event/eventBus';
 import type { ITaskHandle } from '#/app/task/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
@@ -50,7 +50,7 @@ import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry
 import { stubGoal } from '../../../features/goal/stubs';
 import { agentService, appService, createTestAgent, openTestAgent, telemetryServices } from '../../../harness';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
-import { stubLoopWithHooks } from '../../loop/stubs';
+import { stubLoopWithHooks } from '../../../agent/loop/stubs';
 
 import { shortTimeoutHostTimers, systemHostTimers } from '../../../helpers/hostTimers';
 
@@ -184,6 +184,10 @@ class FakeTaskService implements IAgentTaskService {
 
   getTask(taskId: string): AgentTaskInfo | undefined {
     return this.entries.get(taskId)?.info;
+  }
+
+  outputSizeBytes(taskId: string): number | undefined {
+    return this.entries.get(taskId)?.output.outputSizeBytes;
   }
 
   list(activeOnly = true, limit?: number): readonly AgentTaskInfo[] {
@@ -347,8 +351,11 @@ describe('TaskListTool', () => {
     expect(output).toContain('task_id: bash-running1');
     expect(output).toContain('command: sleep 60');
     expect(output).toContain('description: running list');
-    expect(output).toMatch(/Wall time: \d+\.\d{3} seconds/);
-    expect(output).not.toMatch(/^started_at:/m);
+    expect(output).toMatch(/Wall time: .+/);
+    expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).toContain('output_size_bytes: 0');
+    expect(output).not.toMatch(/^detached:/m);
+    expect(output).not.toMatch(/^parent_tool_call_id:/m);
   });
 
   it('excludes terminal tasks from active_only=true and includes them when all tasks are listed', async () => {
@@ -531,10 +538,14 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('kind: agent');
     expect(output).toContain('agent_id: agent-child');
     expect(output).toContain('subagent_type: coder');
-    expect(output).toContain('Wall time: 1.000 seconds');
+    expect(output).toContain('Wall time: 1.0s');
     expect(output.indexOf('Wall time:')).toBeLessThan(output.indexOf('status: completed'));
-    expect(output).not.toMatch(/^started_at:/m);
-    expect(output).not.toMatch(/^ended_at:/m);
+    expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).toMatch(/^ended_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).not.toMatch(/^detached:/m);
+    expect(output).not.toMatch(/^parent_tool_call_id:/m);
+    expect(output).not.toMatch(/^tool_call_id:/m);
+    expect(output).not.toMatch(/^duration_ms:/m);
     expect(output).toContain('[output]\nSUBAGENT-FINAL-SUMMARY');
     expect(output).not.toMatch(/^pid:/m);
     expect(output).not.toMatch(/^command:/m);
@@ -709,7 +720,7 @@ describe('TaskStopTool', () => {
     const output = outputString(result);
 
     expect(result.isError ?? false).toBe(false);
-    expect(output.split('\n')[0]).toBe('Wall time: 2.000 seconds');
+    expect(output.split('\n')[0]).toBe('Wall time: 2.0s');
     expect(output).toContain('task_id: bash-stop0001');
     expect(output).toContain('status: killed');
     expect(output).toContain('reason: custom stop reason');
@@ -759,7 +770,7 @@ describe('TaskStopTool', () => {
 
     expect(result.isError ?? false).toBe(false);
     expect(outputString(result).trim().split('\n')).toEqual([
-      'Wall time: 1.000 seconds',
+      'Wall time: 1.0s',
       `task_id: ${taskId}`,
       'status: completed',
       'reason: Task already in terminal state',

@@ -79,6 +79,41 @@ describe('blob-resolver', () => {
       expect((entries[0]!.raw as any).input[0].imageUrl.url).toBe('blobref:image/png;hashA');
     });
 
+    it('resolves blobrefs inside context.replace messages and warns on malformed entries', () => {
+      const data = {
+        type: 'context.replace' as const,
+        agentId: 'main',
+        start: 0,
+        deleteCount: 1,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image_url', imageUrl: { url: 'blobref:image/png;hashD' } },
+            ],
+          },
+          null,
+        ],
+      };
+      const warnings: string[] = [];
+      const entries = [{ lineNo: 1, data: data as never, raw: {} }];
+      rehydrateWireEntries(entries, 'sess-4', 'main', '', warnings);
+      expect((entries[0]!.data as any).messages[0].content[0].imageUrl.url).toBe(
+        '/api/sessions/sess-4/blobs/hashD?agent=main&mime=image%2Fpng',
+      );
+      expect(warnings).toEqual(['malformed context.replace.messages entry: part left unresolved']);
+
+      const malformedWarnings: string[] = [];
+      const malformed = { type: 'context.replace', messages: 'not-an-array' };
+      const malformedEntries = [{ lineNo: 2, data: malformed as any, raw: {} }];
+      expect(() => {
+        rehydrateWireEntries(malformedEntries, 's', 'a', '', malformedWarnings);
+      }).not.toThrow();
+      expect(malformedWarnings).toEqual([
+        'malformed context.replace.messages: part left unresolved',
+      ]);
+    });
+
     it('handles audio_url, video_url, and nested tool result parts', () => {
       const data: Record<string, unknown> = {
         type: 'context.append_loop_event',

@@ -1,6 +1,5 @@
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 import {
-  Container,
   Key,
   matchesKey,
   visibleWidth,

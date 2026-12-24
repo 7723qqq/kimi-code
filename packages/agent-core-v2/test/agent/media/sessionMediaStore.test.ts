@@ -10,7 +10,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { degradeLeadingMediaParts } from '#/agent/contextProjector/mediaProjection';
-import { mcpResultToExecutableOutput } from '#/agent/mcp/output';
+import { mcpResultToExecutableOutput } from '#/features/mcp/agent/output';
 import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';

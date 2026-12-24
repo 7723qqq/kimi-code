@@ -112,4 +112,19 @@ describe('chat store (restores a resumed session into the Webview)', () => {
     await useChatStore.getState().loadSession('session-2', []);
     expect(useChatStore.getState().goalJudge).toBeNull();
   });
+
+  it('marks replayed compaction steps as finished and ignores stale session errors', async () => {
+    await useChatStore.getState().loadSession('session-replay', [
+      { type: 'TurnBegin', payload: { user_input: 'compact me', turnIndex: 0 } },
+      { type: 'CompactionBegin', payload: {} },
+    ]);
+
+    const compactionStep = useChatStore
+      .getState()
+      .messages.flatMap((m) => m.steps ?? [])
+      .flatMap((s) => s.items ?? [])
+      .find((item) => item.type === 'compaction');
+    expect(compactionStep?.finished).toBe(true);
+    expect(useChatStore.getState().isCompacting).toBe(false);
+  });
 });

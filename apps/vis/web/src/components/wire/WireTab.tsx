@@ -93,6 +93,11 @@ export function WireTab({ sessionId, initialAgentId = 'main' }: WireTabProps) {
     };
   }, [search]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    setSearch('');
+    setDebouncedSearch('');
+    setExpanded(new Set());
+  }, [sessionId, agentId]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [hoveredPairId, setHoveredPairId] = useState<string | null>(null);
 

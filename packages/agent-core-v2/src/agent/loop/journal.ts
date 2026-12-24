@@ -12,7 +12,12 @@ import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
-import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '#/agent/contextMemory/contextEvents';
+import {
+  ContextAppendLoopEvent,
+  ContextAppendMessage,
+  ContextClear,
+  ContextReplace,
+} from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
 import {
@@ -27,6 +32,7 @@ import {
   foldAppendMessage,
   foldLoopEvent,
   foldSettle,
+  resetFold,
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
@@ -188,6 +194,27 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
         );
         if (requestingStep !== undefined) context = foldLoopEvent(context, requestingStep, true);
         break;
+      case 'context.replace': {
+        const start = record['start'];
+        const deleteCount = record['deleteCount'];
+        const messages = record['messages'];
+        if (
+          typeof start === 'number' &&
+          Number.isInteger(start) &&
+          start >= 0 &&
+          typeof deleteCount === 'number' &&
+          Number.isInteger(deleteCount) &&
+          deleteCount >= 0 &&
+          Array.isArray(messages)
+        ) {
+          context = resetFold([
+            ...context.slice(0, start),
+            ...(messages as ContextMessage[]),
+            ...context.slice(start + deleteCount),
+          ]);
+        }
+        break;
+      }
       case 'context.clear':
         context = [];
         requestingStep = undefined;
@@ -280,6 +307,7 @@ export class LoopJournal implements IDisposable {
   private turn: PendingTurn | undefined;
   private requestingStep: { readonly turnId: number; readonly step: number } | undefined;
   private settledToolsJson: string | undefined;
+  private trackedMessages: readonly Message[] | undefined;
 
   constructor(
     private readonly wire: IWireService,
@@ -368,6 +396,9 @@ export class LoopJournal implements IDisposable {
   }
 
   append(event: LoopEmitted): void {
+    if (event.type === 'message.appended' && event.message !== undefined) {
+      this.trackedMessages = [...this.currentMessages(), event.message];
+    }
     switch (event.type) {
       case 'prompt.submitted':
         this.normal.push(event.message);
@@ -543,21 +574,28 @@ export class LoopJournal implements IDisposable {
     return snapshot;
   }
 
+  resetTrackedMessages(): void {
+    this.trackedMessages = undefined;
+  }
+
   settled(): Promise<void> {
     return this.wire.settled();
   }
 
   private appendMessage(event: Extract<LoopEmitted, { type: 'message.appended' }>): void {
+    const message = event.message;
+    if (message === undefined) return;
     if (event.source === 'normal' || event.source === 'notify') {
-      this.writeTurnPrompt(event.message as UserMessage);
+      this.writeTurnPrompt(message as UserMessage);
     } else {
       this.writeTurnPrompt();
     }
     if (event.source === 'llm' || event.source === 'partial') {
-      const assistant = event.message as AssistantMessage;
-      const step = this.steps.get(stepKey(event.turnId, event.step));
-      if (step === undefined) return;
-      this.ensureStepStarted(event.turnId, event.step, step);
+      const assistant = message as AssistantMessage;
+      const stepNumber = event.step;
+      const step = stepNumber === undefined ? undefined : this.steps.get(stepKey(event.turnId, stepNumber));
+      if (step === undefined || stepNumber === undefined) return;
+      this.ensureStepStarted(event.turnId, stepNumber, step);
       step.assistant = assistant;
       for (const [block, part] of assistant.content.entries()) {
         const signature = JSON.stringify(part);
@@ -568,7 +606,7 @@ export class LoopJournal implements IDisposable {
           type: 'content.part',
           uuid: randomUUID(),
           turnId: String(event.turnId),
-          step: event.step,
+          step: stepNumber,
           stepUuid: step.uuid,
           block,
           part,
@@ -579,14 +617,15 @@ export class LoopJournal implements IDisposable {
       return;
     }
     if (event.source === 'tool') {
-      const entry = event.message;
+      const entry = message;
       if (entry.role !== 'tool') return;
       const toolCallId = entry.toolCallId;
       if (this.toolCallUuids.has(toolCallId)) return;
-      const step = this.steps.get(stepKey(event.turnId, event.step));
+      const stepNumber = event.step;
+      const step = stepNumber === undefined ? undefined : this.steps.get(stepKey(event.turnId, stepNumber));
       const assistant = step?.assistant;
-      if (step !== undefined && assistant !== undefined) {
-        this.ensureStepStarted(event.turnId, event.step, step);
+      if (step !== undefined && stepNumber !== undefined && assistant !== undefined) {
+        this.ensureStepStarted(event.turnId, stepNumber, step);
         const uuid = randomUUID();
         this.toolCallUuids.set(toolCallId, uuid);
         const toolCall = assistant.toolCalls.find((call) => call.id === toolCallId);
@@ -594,7 +633,7 @@ export class LoopJournal implements IDisposable {
           type: 'tool.call',
           uuid,
           turnId: String(event.turnId),
-          step: event.step,
+          step: stepNumber,
           stepUuid: step.uuid,
           toolCallId,
           ...callIndexOf(assistant, toolCallId),
@@ -609,9 +648,9 @@ export class LoopJournal implements IDisposable {
       this.appendContextMessage(entry);
       return;
     }
-    this.appendContextMessage(event.message);
+    this.appendContextMessage(message);
     if (event.source !== 'notify') return;
-    const notifyIndex = this.notify.findIndex((entry) => entryKey(entry) === entryKey(event.message));
+    const notifyIndex = this.notify.findIndex((entry) => entryKey(entry) === entryKey(message));
     if (notifyIndex >= 0) this.notify.splice(notifyIndex, 1);
   }
 
@@ -688,20 +727,46 @@ export class LoopJournal implements IDisposable {
       : record);
   }
 
+  private currentMessages(): readonly Message[] {
+    if (this.trackedMessages === undefined) {
+      this.trackedMessages =
+        restoreLoopJournal(this.wire.readLoopChain().map(({ record }) => record)).input.messages ?? [];
+    }
+    return this.trackedMessages;
+  }
+
   private settleContext(messages: readonly Message[], reason: string | undefined): void {
-    if (reason === 'compaction' || reason === 'append') return;
-    if (reason === 'clear' || reason === 'context.clear') {
-      this.write({ type: 'context.clear', agentId: this.agentId });
+    const previous = this.currentMessages();
+    if (reason === 'compaction' || reason === 'append') {
+      this.trackedMessages = [...messages];
       return;
     }
-    if (reason !== 'fork') throw new Error(`Unsupported Loop context replacement reason: ${reason ?? 'unknown'}`);
-    for (const entry of messages) {
-      this.write({
-        type: 'context.append_message',
-        agentId: this.agentId,
-        message: contextFromHistoryEntry(entry),
-      });
+    if (reason === 'clear' || reason === 'context.clear') {
+      this.write({ type: 'context.clear', agentId: this.agentId });
+      this.trackedMessages = [...messages];
+      return;
     }
+    if (reason === 'fork') {
+      for (const entry of messages) {
+        this.write({
+          type: 'context.append_message',
+          agentId: this.agentId,
+          message: contextFromHistoryEntry(entry),
+        });
+      }
+      this.trackedMessages = [...messages];
+      return;
+    }
+    const patch = diffMessages(previous, messages);
+    this.trackedMessages = [...messages];
+    if (patch === undefined) return;
+    this.write({
+      type: 'context.replace',
+      agentId: this.agentId,
+      start: patch.start,
+      deleteCount: patch.deleteCount,
+      messages: patch.messages.map((entry) => contextFromHistoryEntry(entry)),
+    });
   }
 
   private writeLoopEvent(event: LoopRecordedEvent): void {
@@ -721,6 +786,15 @@ export class LoopJournal implements IDisposable {
       void this.dispatcher.dispatch(new ContextClear({ agentId: this.agentId }, timed.time)).catch(onUnexpectedError);
       return;
     }
+    if (timed.type === 'context.replace' && this.dispatcher !== undefined) {
+      void this.dispatcher.dispatch(new ContextReplace({
+        agentId: this.agentId,
+        start: record['start'] as number,
+        deleteCount: record['deleteCount'] as number,
+        messages: record['messages'] as ContextMessage[],
+      }, timed.time)).catch(onUnexpectedError);
+      return;
+    }
     if (timed.type === 'context.append_loop_event' && this.dispatcher !== undefined) {
       void this.dispatcher.dispatch(new ContextAppendLoopEvent({
         agentId: this.agentId,
@@ -730,6 +804,35 @@ export class LoopJournal implements IDisposable {
     }
     this.wire.append(timed, dehydrateLoopJournalRecord);
   }
+}
+
+function sameMessage(left: Message, right: Message): boolean {
+  if (left === right) return true;
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
+}
+
+function diffMessages(
+  previous: readonly Message[],
+  next: readonly Message[],
+): { readonly start: number; readonly deleteCount: number; readonly messages: readonly Message[] } | undefined {
+  const shared = Math.min(previous.length, next.length);
+  let start = 0;
+  while (start < shared && sameMessage(previous[start]!, next[start]!)) start += 1;
+  let suffix = 0;
+  while (
+    suffix < shared - start &&
+    sameMessage(previous[previous.length - 1 - suffix]!, next[next.length - 1 - suffix]!)
+  ) {
+    suffix += 1;
+  }
+  const deleteCount = previous.length - start - suffix;
+  const messages = next.slice(start, next.length - suffix);
+  if (deleteCount === 0 && messages.length === 0) return undefined;
+  return { start, deleteCount, messages };
 }
 
 function normalizeRecordedToolResult(result: Record<string, unknown>): Record<string, unknown> {

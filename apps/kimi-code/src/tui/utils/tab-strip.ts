@@ -12,6 +12,7 @@ import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
 import type { ColorPalette } from '#/tui/theme/colors';
+import { contrastingTextColor } from '#/tui/theme/color-mix';
 
 export interface RenderTabStripOptions {
   readonly labels: readonly string[];
@@ -48,7 +49,7 @@ export interface TabStripLayout {
 function styleTab(label: string, isActive: boolean, colors: ColorPalette): string {
   const cell = ` ${label} `;
   return isActive
-    ? chalk.bgHex(colors.primary).hex(colors.text).bold(cell)
+    ? chalk.bgHex(colors.primary).hex(contrastingTextColor(colors.primary)).bold(cell)
     : chalk.hex(colors.textMuted)(cell);
 }
 

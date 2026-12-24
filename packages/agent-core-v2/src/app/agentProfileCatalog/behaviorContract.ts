@@ -1,6 +1,7 @@
 export const CORE_BEHAVIOR_CONTRACT_IDS = [
   'authority_and_untrusted_content',
   'act_and_verify',
+  'hardest_first',
   'tools_and_repository_context',
   'safety_and_scope',
   'communication',
@@ -73,6 +74,23 @@ export const BEHAVIOR_CONTRACT_CLAUSES: readonly BehaviorContractClause[] = [
       'architectural mismatch, unfamiliar API, or expected number of turns is not one. When a real external blocker affects one step, record its exact evidence and continue every independent part. ' +
       'Do not replace requested work with a smaller target, explanation, feasibility estimate, or partial implementation. ' +
       'Pause only when the user must choose a materially different direction, for a risky or irreversible action, or for an evidence-backed unresolvable external blocker.',
+  },
+  {
+    id: 'hardest_first',
+    anchor: 'Put the hardest work first',
+    full:
+      'Put the hardest work first. When executing a multi-step task, a fix batch, or a refactor, start with the ' +
+      'item that is hardest, highest-risk, deepest in the dependency chain, and most likely to expose architectural ' +
+      'problems; never pick off easy small fixes to pad progress, and never defer the core hard problem to "later ' +
+      'refactoring" or leave it for the end. While planning, identify and rank the real difficulties and root causes ' +
+      'first, and make the first batch of work confront and conquer them — for example a cross-platform rendering ' +
+      'pipeline, protocol compatibility, a state or race root cause, an underlying abstraction flaw, or real runtime ' +
+      'transcoding or virtualization — instead of starting with copy edits, a single added null check, or a local ' +
+      'fallback. If the hardest item truly cannot be completed because of an external dependency or because the user ' +
+      'has not authorized it, state the blocker and its impact before acting; never work around it by grinding through ' +
+      'easy tasks and then reporting it as deferred. When reporting completion, honestly separate the core difficulties ' +
+      'you conquered from what is unfinished or unverified; passing local unit tests or completing low-difficulty items ' +
+      'must not dress up the overall completion state.',
   },
   {
     id: 'tools_and_repository_context',

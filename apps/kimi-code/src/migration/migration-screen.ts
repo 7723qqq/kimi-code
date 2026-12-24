@@ -44,7 +44,7 @@ import {
  * This file implements the ask, progress, and result phases. `beginMigration`
  * drives the real runMigration flow (injectable for tests).
  */
-import { Container, matchesKey, Key, truncateToWidth, type Focusable } from '@moonshot-ai/pi-tui';
+import { matchesKey, Key, truncateToWidth } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
@@ -419,13 +419,24 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
           tone: 'warning',
         });
       }
-      if (r.notices.plansCopied !== null) {
-        const { count, directory } = r.notices.plansCopied;
+      const notices = r.notices as MigrationReport['notices'] & {
+        readonly plansCopiedNotice?: string | null;
+      };
+      if (notices.plansCopied !== null && notices.plansCopied !== undefined) {
+        const { count, directory } = notices.plansCopied;
         lines.push({
           text: t(count === 1 ? 'tui.migration.plansCopied_one' : 'tui.migration.plansCopied_other', {
             count: String(count),
             path: directory,
           }),
+          tone: 'textMuted',
+        });
+      } else if (
+        typeof notices.plansCopiedNotice === 'string' &&
+        notices.plansCopiedNotice.length > 0
+      ) {
+        lines.push({
+          text: `  ⓘ ${notices.plansCopiedNotice}`,
           tone: 'textMuted',
         });
       }
@@ -598,7 +609,9 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   }
 
   private askHint(): string {
-    return `↑/↓ move · ⏎ select · esc ${this.opts.skipDecisionStep === true ? 'cancel' : 'later'}`;
+    return t('tui.migration.navHintAsk', {
+      action: this.opts.skipDecisionStep === true ? 'cancel' : 'later',
+    }).trimStart();
   }
 
   protected createElements(): ScreenElements {
@@ -627,7 +640,10 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
       showSpinner(
         body.counter,
         SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0],
-        `Translating sessions…  ${this.progressDone} / ${this.progressTotal}`,
+        t('tui.migration.progressTranslating', {
+          done: String(this.progressDone),
+          total: String(this.progressTotal),
+        }),
       );
       for (const [key, mark] of body.marks) {
         const done = this.stepStatus.get(key) === 'done';
@@ -664,11 +680,11 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
         return row;
       });
       root.replaceChildren(
-        titleRow('Migrate from kimi-cli', 'primary'),
+        titleRow(t('tui.migration.title').trimStart(), 'primary'),
         blankRow(),
         ...(this.phase === 'ask1'
           ? [
-              indented(1, singleLine('Found an existing kimi-cli installation:', { color: themeColor('text') })),
+              indented(1, singleLine(t('tui.migration.foundExisting').trimStart(), { color: themeColor('text') })),
               indented(3, singleLine(summarizePlan(this.opts.plan), { color: themeColor('textMuted') })),
               blankRow(),
             ]
@@ -693,7 +709,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
         line.append(mark, span(label, { color: themeColor('text') }));
         return indented(2, line);
       });
-      root.replaceChildren(titleRow('Migrating from kimi-cli', 'primary'), blankRow(), counterRows, ...steps, blankRow());
+      root.replaceChildren(titleRow(t('tui.migration.progressTitle').trimStart(), 'primary'), blankRow(), counterRows, ...steps, blankRow());
       return { kind: 'progress', counterRows, counter, marks };
     }
     root.replaceChildren(
@@ -762,7 +778,7 @@ function formatMigrationFailureReason(error: unknown): string | undefined {
 function summarizePlan(plan: MigrationPlan): string {
   const parts: string[] = [];
   if (plan.totalSessions > 0) parts.push(`${plan.totalSessions} sessions`);
-  if (plan.hasConfig) parts.push('config.toml');
+  if (plan.hasConfig) parts.push('config');
   if (plan.hasMcp) parts.push('mcp.json');
   if (plan.hasUserHistory) parts.push(t('tui.migration.stepLabelReplHistory'));
   if (plan.hasSkills) parts.push('skills');

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentService';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 
 import {
   appServices,

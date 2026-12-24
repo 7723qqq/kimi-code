@@ -1,11 +1,8 @@
-/**
- * `modelResolver` — the engine's `IModelCatalog`: materialized model lookup
- * plus the read-only catalog enumeration over configured providers and model
- * aliases, and the global default-model selection. Mirrors
- * `agent-core-v2/llm-adapter/model/catalog.ts`; wire shapes mirror
- * `packages/kap-server/src/protocol/rest-modelCatalog.ts` (snake_case fields).
- */
-
+import type {
+  ModelCatalogItem as KapModelCatalogItem,
+  ProviderCatalogItem as KapProviderCatalogItem,
+  SetDefaultModelResponse as KapSetDefaultModelResponse,
+} from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import type { ServiceContract, StreamingProcedureContract } from '../types.js';
@@ -25,12 +22,13 @@ export const modelCatalogItemSchema = z.object({
       retirement_at: z.string().optional(),
     })
     .optional(),
-});
+}) satisfies z.ZodType<KapModelCatalogItem>;
 
 export const providerCatalogStatusSchema = z.enum(['connected', 'error', 'unconfigured']);
 
 export const providerCatalogItemSchema = z.object({
   id: z.string(),
+  display_name: z.string().optional(),
   type: z.string(),
   base_url: z.string().optional(),
   default_model: z.string().optional(),
@@ -45,12 +43,12 @@ export const providerCatalogItemSchema = z.object({
       excluded: z.array(z.string()),
     })
     .optional(),
-});
+}) satisfies z.ZodType<KapProviderCatalogItem>;
 
 export const setDefaultModelResponseSchema = z.object({
   default_model: z.string(),
   model: modelCatalogItemSchema,
-});
+}) satisfies z.ZodType<KapSetDefaultModelResponse>;
 
 const generateInputSchema = z.object({
   systemPrompt: z.string(),
@@ -59,21 +57,15 @@ const generateInputSchema = z.object({
   responseFormat: z.unknown().optional(),
 });
 
-const generateParamsSchema = z
-  .object({
-    cacheKey: z.string().optional(),
-    temperature: z.number().optional(),
-    topP: z.number().optional(),
-    thinkingEffort: z.string().optional(),
-    maxCompletionTokens: z.number().optional(),
-  })
-  .optional();
+const generateParamsSchema = z.object({
+  protocol: z.unknown().optional(),
+  model: z.unknown().optional(),
+  endpoint: z.unknown().optional(),
+}).optional();
 
-const generateEventSchema = z
-  .object({
-    type: z.string(),
-  })
-  .passthrough();
+const generateEventSchema = z.object({
+  type: z.string(),
+}).passthrough();
 
 export const catalogContract = {
   listModels: { input: z.tuple([]), output: z.array(modelCatalogItemSchema) },

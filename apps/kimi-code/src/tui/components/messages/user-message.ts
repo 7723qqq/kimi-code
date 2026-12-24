@@ -151,6 +151,7 @@ export class UserMessageComponent implements DomComponent {
   invalidate(): void {
     this.restyleTrees();
     for (const thumbnail of this.thumbnails) thumbnail.invalidate();
+    if (this.domTree !== undefined) this.domTree.renderCache.clear();
   }
 
   [DOM_ELEMENT](): Box {
@@ -167,7 +168,9 @@ export class UserMessageComponent implements DomComponent {
 
   private ensureLineTree(): MessageTree {
     if (this.lineTree === undefined) {
-      this.thumbnails = this.attachments.map((attachment) => new ImageThumbnail(attachment));
+      this.thumbnails = this.attachments.map(
+        (attachment) => new ImageThumbnail(attachment, () => this.lineTree?.renderCache.clear()),
+      );
       this.lineTree = this.messageTree(
         this.thumbnails.map((thumbnail) => new AnsiComponentElement(thumbnail)),
       );

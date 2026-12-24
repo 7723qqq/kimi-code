@@ -36,18 +36,23 @@ pub fn collect_stored_browser_asset_ids(storage: &dyn Storage) -> Result<Vec<Str
         let root: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         let mut pending = vec![root];
         while let Some(value) = pending.pop() {
-            let Some(obj) = value.as_object() else {
-                continue;
-            };
-            for (field, item) in obj {
-                if field == "browserAssetId" {
-                    if let Some(id) = item.as_str() {
-                        if is_browser_reference_id(id) {
-                            retained.insert(id.to_string());
+            if let Some(obj) = value.as_object() {
+                for (field, item) in obj {
+                    if field == "browserAssetId" {
+                        if let Some(id) = item.as_str() {
+                            if is_browser_reference_id(id) {
+                                retained.insert(id.to_string());
+                            }
                         }
+                    } else if item.is_object() || item.is_array() {
+                        pending.push(item.clone());
                     }
-                } else if item.is_object() || item.is_array() {
-                    pending.push(item.clone());
+                }
+            } else if let Some(arr) = value.as_array() {
+                for item in arr {
+                    if item.is_object() || item.is_array() {
+                        pending.push(item.clone());
+                    }
                 }
             }
         }

@@ -110,6 +110,7 @@ function groupByCwd(items: readonly AppImportableSession[]): AppImportableSessio
 describe('CliSessionImportDialog', () => {
   let app: App | undefined;
   let host: HTMLElement | undefined;
+  let stopClient: (() => void) | undefined;
   const store = cliSessionImportStore();
 
   beforeEach(() => {
@@ -118,9 +119,12 @@ describe('CliSessionImportDialog', () => {
     sessionsStore().setSessions([]);
     workspacesStore().clearWorkspaces();
     selectSession.mockClear();
+    stopClient = AppClient.startKimiClient();
   });
 
   afterEach(() => {
+    stopClient?.();
+    stopClient = undefined;
     store.reset();
     app?.unmount();
     app = undefined;

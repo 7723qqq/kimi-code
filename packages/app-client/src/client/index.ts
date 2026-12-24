@@ -9,11 +9,11 @@ export {
   setKimiClientDeps,
   resetKimiClientDeps,
   getKimiWebApi,
-  getDeviceApi,
   t,
   clientLocale,
   type KimiClientDeps,
 } from './deps';
+export { initClientApi, resetClientApi, getClientApi, getDeviceApi } from './api';
 export { setSessionLifecycleHandlers, type SessionLifecycleHandlers } from './sessionLifecycle';
 export { SESSIONS_EXPAND_BATCH, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
 export { SESSIONS_INITIAL_PAGE_SIZE } from '../stores/workspaces';

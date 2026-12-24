@@ -25,7 +25,7 @@ import {
   type ToolExecutionResult,
 } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { stubTaskOutputService } from '../toolExecutor/stubs';
 import {
   type ToolDidExecuteContext,
@@ -993,7 +993,7 @@ describe('AgentToolDedupeService', () => {
       telemetryEvents.length = 0;
 
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } , promptIds: []} }),
         h.agent,
       );
       await runStep(h, 7, 4, [toolCall('c4', 'Read', { path: '/b' })]);
@@ -1014,7 +1014,7 @@ describe('AgentToolDedupeService', () => {
       telemetryEvents.length = 0;
 
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 8, trigger: 'normal' } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 8, trigger: 'normal' , promptIds: []} }),
         h.agent,
       );
       h.bus.publish(
@@ -1023,13 +1023,13 @@ describe('AgentToolDedupeService', () => {
           event: {
             type: 'turn.ended',
             turnId: 8,
-            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+            outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, promptIds: [],
           },
         }),
         h.agent,
       );
       h.bus.publish(
-        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'aborted' } } }),
+        new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'aborted' } , promptIds: []} }),
         h.agent,
       );
       await runStep(h, 7, 3, [toolCall('c3', 'Read', { path: '/a' })]);

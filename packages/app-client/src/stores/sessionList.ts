@@ -60,7 +60,7 @@ export interface FiredSessionGroupPage {
   signal: AbortSignal;
 }
 
-function withFallbackSessionTitle(s: AppSession): AppSession {
+export function withFallbackSessionTitle(s: AppSession): AppSession {
   if (s.title !== '') return s;
   return { ...s, title: s.lastPrompt ?? s.id.slice(0, 12) };
 }

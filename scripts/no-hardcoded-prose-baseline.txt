@@ -18,7 +18,7 @@ apps/kimi-code/src/cli/update/cdn.ts  5  ca46eb277f3b
 apps/kimi-code/src/cli/update/native-manifest.ts  5  98c7c022b60d
 apps/kimi-code/src/cli/update/native-stage.ts  8  87020bd17272
 apps/kimi-code/src/cli/update/native-swap.ts  12  b631b683f35d
-apps/kimi-code/src/cli/update/preflight.ts  9  2d0913918627
+apps/kimi-code/src/cli/update/preflight.ts  9  6a1f013b88e7
 apps/kimi-code/src/cli/v2/run-v2-print.ts  2  94f9740717b2
 apps/kimi-code/src/cli/v2/validate-config.ts  2  d1e50b5f0421
 apps/kimi-code/src/cli/version-info.ts  1  34a22c6892eb
@@ -29,7 +29,7 @@ apps/kimi-code/src/native/smoke.ts  4  397b2cbad49a
 apps/kimi-code/src/native/web-assets.ts  3  3f6db5aa90b7
 apps/kimi-code/src/tui/commands/auth.ts  1  bb8655822004
 apps/kimi-code/src/tui/commands/plugins.ts  9  81007bf0a334
-apps/kimi-code/src/tui/components/dialogs/plugins-selector.ts  7  39ca43d65326
+apps/kimi-code/src/tui/components/dialogs/plugins-selector.ts  6  d0d9f998dfcd
 apps/kimi-code/src/tui/components/messages/tool-call.ts  6  f6434feaf85b
 apps/kimi-code/src/tui/components/messages/tool-renderers/types.ts  1  0b5f14947eb7
 apps/kimi-code/src/tui/controllers/session-event-handler.ts  2  63af443acbc9
@@ -58,7 +58,7 @@ apps/vscode/src/handlers/session.handler.ts  3  69969e10e300
 apps/vscode/src/managers/baseline.manager.ts  5  a98d2337a4d2
 apps/vscode/src/runtime/kimi-runtime.ts  2  5c344238010d
 apps/vscode/src/runtime/replay-adapter.ts  2  ebaaea800481
-apps/vscode/src/runtime/session-runtime.ts  6  8e313ba68d32
+apps/vscode/src/runtime/session-runtime.ts  6  6d2dfc392820
 apps/vscode/src/telemetry.ts  1  7f9a72aea5a2
 apps/vscode/src/utils/hook-parts.ts  1  94e591c088a0
 apps/vscode/src/utils/session-context.ts  3  390b17d398ee

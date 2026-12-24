@@ -12,7 +12,7 @@ import {
   SNIPPED_TOOL_RESULT_MARKER,
   snipLargeToolResults,
   stripPriorCompactionScaffolding,
-} from '#/agent/fullCompaction/compactionUtils';
+} from '#/features/compaction/compactionUtils';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { PERSISTENT_INJECTION_VARIANT } from '#/features/persistent/persistent';
 import { createToolMessage } from '#/llm-adapter/contract/message';

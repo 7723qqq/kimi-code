@@ -127,6 +127,8 @@ function createModelChoices(models: Record<string, ModelAlias>, providers?: Prov
   });
 }
 
+export { thinkingAvailabilityKind as thinkingAvailability };
+
 export function thinkingAvailabilityKind(model: ModelAlias): ThinkingAvailabilityKind {
   const caps = model.capabilities ?? [];
   if (caps.includes('always_thinking')) return 'always-on';
@@ -593,7 +595,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       const thinkingHeader = canSwitch
         ? t('tui.dialogs.modelSelector.thinkingSwitchable')
         : t('tui.dialogs.modelSelector.thinking');
-      lines.push(currentTheme.fg('textMuted', thinkingHeader));
+      lines.push(currentTheme.fg('textMuted', ` ${thinkingHeader}`));
       const control = this.renderThinkingControl(selected, lines.length);
       this.thinkingRegions = canSwitch ? control.regions : [];
       lines.push(control.line);

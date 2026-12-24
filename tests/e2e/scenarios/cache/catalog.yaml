@@ -86,13 +86,13 @@ entries:
       - kind: explicit
         test: tests/e2e/scenarios/cache/compaction-retry-keeps-the-prefix.spec.ts
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: shrinks and compacts a single-turn history after the provider rejects the first summary attempt
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: auto-compacts over-window context by shrinking after the provider rejects the full history
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: reduces the compacted prefix and retries when compaction receives plain 413
 
   - id: A8
@@ -1232,6 +1232,11 @@ sources:
     name: builtinProductSkills
     affects: request
     entries: [C4]
+
+  - kind: config
+    name: cloudInstructions
+    affects: request
+    gap: The setting is read only when the main agent binds, so changing it in the middle of a session leaves that session's system prompt as it was bound; the next new session starts with the bundled or the cloud built-in instructions accordingly. No scenario toggles it yet.
 
   - kind: config
     name: cron

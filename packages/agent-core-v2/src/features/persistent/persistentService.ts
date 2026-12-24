@@ -13,7 +13,7 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
+import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';

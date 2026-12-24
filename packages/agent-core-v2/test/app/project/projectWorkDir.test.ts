@@ -5,7 +5,7 @@ import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { projectDirAt } from '#/app/project/projectWorkDir';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { linkedWorktree, mainCheckout } from '../git/checkoutLayouts';
 
 describe('projectDirAt', () => {

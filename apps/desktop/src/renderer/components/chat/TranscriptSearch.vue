@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, isImeKeyEvent, Spinner } from '@moonshot-ai/app-ui';
 import {
@@ -70,7 +70,7 @@ function updateRings(): void {
   for (const rect of range.getClientRects()) {
     rects.push({
       top: `${rect.top - paneRect.top + pane.scrollTop}px`,
-      left: `${rect.left - paneRect.left}px`,
+      left: `${rect.left - paneRect.left + pane.scrollLeft}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
     });
@@ -228,12 +228,25 @@ function focusInput(): void {
 }
 defineExpose({ focusInput });
 
-onMounted(() => {
-  void nextTick(() => inputRef.value?.focus());
-  if (props.pane && typeof MutationObserver === 'function') {
+let boundPane: HTMLElement | null = null;
+
+function unbindPane(): void {
+  observer?.disconnect();
+  observer = null;
+  paneResizeObserver?.disconnect();
+  paneResizeObserver = null;
+  boundPane?.removeEventListener('scroll', onPaneScroll);
+  boundPane = null;
+}
+
+function bindPane(pane: HTMLElement | null): void {
+  unbindPane();
+  if (!pane) return;
+  boundPane = pane;
+  if (typeof MutationObserver === 'function') {
     observer = new MutationObserver((mutations) => {
       if (query.value.trim() === '') return;
-      if (mutations.every((m) => isIgnorableMutation(m, props.pane))) return;
+      if (mutations.every((m) => isIgnorableMutation(m, pane))) return;
       if (searchTimer !== null) return;
       if (Date.now() - lastAutoRefreshAt >= STREAM_REFRESH_MAX_WAIT_MS) {
         lastAutoRefreshAt = Date.now();
@@ -252,7 +265,7 @@ onMounted(() => {
         runSearch(false);
       }, MUTATION_DEBOUNCE_MS);
     });
-    observer.observe(props.pane, {
+    observer.observe(pane, {
       subtree: true,
       childList: true,
       characterData: true,
@@ -260,25 +273,31 @@ onMounted(() => {
       attributeFilter: ['inert', 'style', 'class'],
     });
   }
-  props.pane?.addEventListener('scroll', onPaneScroll, { passive: true });
-  const layoutTargets = [props.pane, props.pane?.querySelector('.content-wrap') ?? null];
+  pane.addEventListener('scroll', onPaneScroll, { passive: true });
+  const layoutTargets = [pane, pane.querySelector('.content-wrap') ?? null];
   if (typeof ResizeObserver === 'function') {
     paneResizeObserver = new ResizeObserver(() => updateRings());
     for (const target of layoutTargets) {
       if (target) paneResizeObserver.observe(target);
     }
   }
+}
+
+watch(() => props.pane, (pane) => {
+  bindPane(pane);
+  if (query.value.trim() !== '') runSearch(false);
+});
+
+onMounted(() => {
+  void nextTick(() => inputRef.value?.focus());
+  bindPane(props.pane);
 });
 
 onUnmounted(() => {
   if (searchTimer !== null) clearTimeout(searchTimer);
   if (mutationTimer !== null) clearTimeout(mutationTimer);
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
-  observer?.disconnect();
-  observer = null;
-  paneResizeObserver?.disconnect();
-  paneResizeObserver = null;
-  props.pane?.removeEventListener('scroll', onPaneScroll);
+  unbindPane();
   clearSearchHighlights();
 });
 </script>

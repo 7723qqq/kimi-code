@@ -19,6 +19,7 @@ export interface ImagePreviewOptions {
   labels?: ImagePreviewLabels;
   onOpen?: () => void;
   onClose: () => void;
+  onError?: (index: number) => void;
   onSlideChange?: (index: number) => void;
   onImageContextMenu?: (pos: { x: number; y: number }) => void;
 }
@@ -185,6 +186,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     }
     if (images.length === 1 && !resolved[0]) {
       abort.abort();
+      opts.onError?.(startIndex);
       opts.onClose();
       return;
     }
@@ -241,22 +243,29 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       pswp.refreshSlideContent(i);
     };
 
-    const ensureResolved = (i: number): void => {
-      if (!pswp || i < 0 || i >= images.length || resolved[i] || resolving.has(i) || failed.has(i)) return;
+    const ensureResolved = (i: number, force = false): void => {
+      if (!pswp || i < 0 || i >= images.length || (!force && resolved[i]) || resolving.has(i) || failed.has(i)) return;
       const ctl = new AbortController();
       resolving.set(i, ctl);
       void resolveImage(opts.api, images[i]!, null, ctl.signal).then((r) => {
         const wasAborted = ctl.signal.aborted;
         resolving.delete(i);
         if (!r) {
-          if (!wasAborted && !cancelled && !done) failed.add(i);
+          if (!wasAborted && !cancelled && !done) {
+            failed.add(i);
+            if (!resolved[i]) opts.onError?.(i);
+          }
           return;
         }
         if (wasAborted || cancelled || done) {
           if (r.objectUrl) URL.revokeObjectURL(r.objectUrl);
           return;
         }
+        const prev = resolved[i];
         resolved[i] = r;
+        if (prev?.objectUrl && prev.objectUrl !== r.objectUrl) {
+          URL.revokeObjectURL(prev.objectUrl);
+        }
         const data = pswp?.getItemData(i);
         if (data && pswp) {
           const unchanged = data.src === r.src && data.w === r.w && data.h === r.h;
@@ -335,8 +344,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     });
     pswp.on('openingAnimationEnd', () => {
       if (!origin) return;
-      resolved[startIndex] = null;
-      ensureResolved(startIndex);
+      ensureResolved(startIndex, true);
     });
     pswp.on('afterInit', () => {
       ensureResolved((startIndex - 1 + images.length) % images.length);

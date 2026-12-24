@@ -1,7 +1,7 @@
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { agentTaskInfo } from '#/agent/task/handler';
+import { agentTaskInfo } from '#/features/task/agent/handler';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { BROADCAST_NAME, TOWER_NAME, TowerProtocolError } from '#/features/tower/protocol/index';

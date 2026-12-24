@@ -8,7 +8,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';

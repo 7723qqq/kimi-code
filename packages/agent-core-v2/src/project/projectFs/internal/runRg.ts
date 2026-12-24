@@ -6,4 +6,4 @@ export {
   SIGTERM_GRACE_MS,
   runRgOnce,
   shouldRetryRipgrepEagain,
-} from '#/os/backends/host/tools/runRg';
+} from '#/os/backends/node-local/tools/runRg';

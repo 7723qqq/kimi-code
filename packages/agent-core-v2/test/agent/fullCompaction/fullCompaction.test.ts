@@ -11,20 +11,20 @@ import {
 import type { SystemTriggerOrigin, TaskOrigin } from '#/agent/contextMemory/types';
 import { ILogService } from '#/_base/log/log';
 import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
-import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
+import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import {
   COMPACTION_SNIP_CONTEXT_TRIGGER_RATIO,
   shouldSnipCompactionHistory,
-} from '#/agent/fullCompaction/compactionGeneration';
-import { SNIPPED_TOOL_RESULT_MARKER } from '#/agent/fullCompaction/compactionUtils';
+} from '#/features/compaction/compactionGeneration';
+import { SNIPPED_TOOL_RESULT_MARKER } from '#/features/compaction/compactionUtils';
 import {
   DEFAULT_COMPACTION_CONFIG,
   DefaultCompactionStrategy,
-} from '#/agent/fullCompaction/strategy';
+} from '#/features/compaction/strategy';
 import {
   COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO,
   compactionRequestUsedTokens,
-} from '#/agent/fullCompaction/compactionBudget';
+} from '#/features/compaction/compactionBudget';
 import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
 import {
   batch,
@@ -43,7 +43,7 @@ import {
   fullCompactionCompactionCountInTurnKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
-} from '#/agent/fullCompaction/fullCompactionService';
+} from '#/features/compaction/fullCompactionService';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
@@ -77,7 +77,7 @@ import {
 import { type Message } from '#/llm-adapter/contract/message';
 import { fromLlmMessage } from '#/llm-adapter/contract/message';
 import { estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
@@ -1752,7 +1752,7 @@ describe('FullCompaction', () => {
     states.set(fullCompactionActiveTurnIdKey, 7);
 
     bus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 0, trigger: 'normal' } }),
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 0, trigger: 'normal' , promptIds: []} }),
     );
     bus.publish(
       new CoreLoopEvent({
@@ -1760,17 +1760,17 @@ describe('FullCompaction', () => {
         event: {
           type: 'turn.ended',
           turnId: 0,
-          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } }, promptIds: [],
         },
       }),
     );
     bus.publish(
-      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 1, trigger: 'normal' } }),
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', turnId: 1, trigger: 'normal' , promptIds: []} }),
     );
     bus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } },
+        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } , promptIds: []},
       }),
     );
 
@@ -1782,7 +1782,7 @@ describe('FullCompaction', () => {
     bus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 2, trigger: 'notify', promptOnly: true },
+        event: { type: 'turn.started', turnId: 2, trigger: 'notify', promptOnly: true , promptIds: []},
       }),
     );
     expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(0);
@@ -1793,7 +1793,7 @@ describe('FullCompaction', () => {
     bus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId: 2, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', turnId: 2, outcome: { type: 'done' } , promptIds: []},
       }),
     );
     expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
@@ -6089,3 +6089,49 @@ describe('FullCompaction prompt-cache prefix', () => {
   );
 });
 
+
+describe('FullCompaction provider rejection shrink', () => {
+  const model = useTestkitModel();
+
+  it('shrinks and compacts a single-turn history after the provider rejects the first summary attempt', async () => {
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    model().script(withUsage({ input: 2_000, output: 20 }, say('old assistant one')));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'old user one' }] });
+    await ctx.untilTurnEnd();
+    model().expectCacheBreak(
+      'the provider rejected the compaction as too long, and the retry leaves out the oldest message',
+      { at: 'history' },
+    );
+    model().lane('compaction').script(
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-single-turn-shrink' }),
+      say('Single-turn shrunk summary.'),
+    );
+    const completed = ctx.once('compaction.completed');
+
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const requests = model().requests('compaction');
+    expect(requests.map((request) => request.view.messages.map((message) => message.role))).toEqual([
+      ['user', 'assistant', 'user'],
+      ['assistant', 'user'],
+    ]);
+    expect(ctx.allEvents).toContainEqual(
+      expect.objectContaining({
+        event: 'compaction.completed',
+        args: expect.objectContaining({
+          result: expect.objectContaining({ compactedCount: 2, droppedCount: 1 }),
+        }),
+      }),
+    );
+    expect(ctx.compactHistory()).toContainEqual({
+      role: 'user',
+      text: wrappedCompactionSummary('Single-turn shrunk summary.'),
+    });
+    await ctx.expectResumeMatches();
+  });
+});

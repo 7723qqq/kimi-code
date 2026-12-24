@@ -2,7 +2,7 @@ import type { PermissionPolicy, PermissionPolicyResult } from '#/agent/permissio
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { GITHUB_READONLY_TOOL_NAMES } from '#/agent/tools/github/github-tools';
 
-const DEFAULT_APPROVE_TOOLS = new Set([
+export const DEFAULT_APPROVE_TOOLS = new Set([
   'Read',
   'Grep',
   'Glob',

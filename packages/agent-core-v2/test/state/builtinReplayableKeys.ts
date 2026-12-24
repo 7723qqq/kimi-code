@@ -3,14 +3,14 @@ import { contextMemoryKey } from '#/agent/contextMemory/contextOps';
 import {
   fullCompactionKey,
   fullCompactionWireRangesKey,
-} from '#/agent/fullCompaction/compactionOps';
+} from '#/features/compaction/compactionOps';
 import { interruptionReminderKey } from '#/features/interruptionReminder/interruptionReminderOps';
 import { llmRequestTraceKey } from '#/agent/loop/llmRequestOps';
 import { loopHiddenReadMediaCallIdsKey } from '#/agent/loop/mediaPolicy';
 import { turnKey } from '#/agent/loop/turnOps';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
-import { mcpDiscoveryKey } from '#/agent/mcp/mcpDiscoveryOps';
-import { mcpFailureKey } from '#/agent/mcp/mcpFailureOps';
+import { mcpDiscoveryKey } from '#/features/mcp/agent/mcpDiscoveryOps';
+import { mcpFailureKey } from '#/features/mcp/agent/mcpFailureOps';
 import { mediaBudgetDroppedKey } from '#/agent/media/mediaResolverService';
 import { microCompactionKey } from '#/agent/microCompaction/microCompactionOps';
 import {
@@ -18,7 +18,7 @@ import {
   permissionModeKey,
 } from '#/agent/permissionMode/permissionModeOps';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
-import { pluginSessionStartSnapshotKey } from '#/agent/plugin/agentPluginOps';
+import { pluginSessionStartSnapshotKey } from '#/features/plugin/agent/agentPluginOps';
 import {
   profileActiveToolsKey,
   profileFrozenSkillListingKey,
@@ -26,9 +26,10 @@ import {
 } from '#/agent/profile/profileOps';
 import { environmentBindingKey } from '#/agent/environmentBinding/environmentBindingOps';
 import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
-import { taskKey } from '#/agent/task/taskOps';
-import { taskNotificationDeliveryKey } from '#/agent/task/taskService';
+import { taskKey } from '#/features/task/agent/taskOps';
+import { taskNotificationDeliveryKey } from '#/features/task/agent/taskService';
 import { userToolKey } from '#/agent/userTool/userToolOps';
+import { autoReviewAncestryKey, autoReviewCallDecisionsKey } from '#/features/autoReview/autoReviewEvents';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { helloWorldKey, helloWorldRunKey } from '#/features/helloWorld/helloWorldOps';
 import { planKey } from '#/features/plan/planOps';
@@ -65,6 +66,8 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   taskKey,
   taskNotificationDeliveryKey,
   userToolKey,
+  autoReviewAncestryKey,
+  autoReviewCallDecisionsKey,
   fileHistoryKey,
   planKey,
   specKey,

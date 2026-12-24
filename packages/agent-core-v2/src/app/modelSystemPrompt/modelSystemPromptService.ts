@@ -1,0 +1,67 @@
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+
+import { Disposable } from '#/_base/di/lifecycle';
+import { registerScopedService, ScopeActivation } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
+import {
+  IKimiCodeClientConfigService,
+  type KimiCodeClientConfig,
+} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { LifecycleScope } from '#/app/scopes';
+
+import { cloudInstructionsEnabled } from './configSection';
+import {
+  createModelSystemPromptConfigSchema,
+  IModelSystemPromptService,
+  matchModelSystemPromptRule,
+  MODEL_SYSTEM_PROMPT_CONFIG_NAME,
+  type ModelSystemPrompt,
+  type ModelSystemPromptConfig,
+  type ModelSystemPromptModel,
+} from './modelSystemPrompt';
+
+export class ModelSystemPromptService extends Disposable implements IModelSystemPromptService {
+  declare readonly _serviceBrand: undefined;
+
+  private readonly rules: KimiCodeClientConfig<ModelSystemPromptConfig>;
+
+  constructor(
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IConfigService config: IConfigService,
+    @IKimiCodeClientConfigService clientConfigs: IKimiCodeClientConfigService,
+    @ILogService log: ILogService,
+  ) {
+    super();
+    this.rules = this._register(
+      clientConfigs.track({
+        name: MODEL_SYSTEM_PROMPT_CONFIG_NAME,
+        schema: createModelSystemPromptConfigSchema((count) => {
+          log.warn('skipped invalid model_system_prompt rules', { count });
+        }),
+        enabled: () => cloudInstructionsEnabled(config),
+      }),
+    );
+  }
+
+  async resolveForModel(model: ModelSystemPromptModel): Promise<ModelSystemPrompt | undefined> {
+    if (model.providerName !== KIMI_CODE_PROVIDER_NAME) return undefined;
+    const config = await this.rules.get();
+    if (config === undefined) return undefined;
+    const { platform, version } = this.bootstrap.clientIdentity;
+    const modelName = 'spec' in model ? model.spec.name : model.name;
+    const rule = matchModelSystemPromptRule(config, { platform, version, model: modelName });
+    return rule === undefined
+      ? undefined
+      : { systemPrompt: rule.system_prompt, configVersion: config.version };
+  }
+}
+
+registerScopedService(
+  LifecycleScope.App,
+  IModelSystemPromptService,
+  ModelSystemPromptService,
+  ScopeActivation.OnScopeCreated,
+  'modelSystemPrompt',
+);

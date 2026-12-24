@@ -73,16 +73,12 @@ import {
   draftSnapshotStorageKey,
   draftStorageKey,
   composerSessionScope,
-  followUiPreferences,
-  loadOnboarded,
   safeGetJson,
   safeGetString,
   safeRemove,
   safeSetJson,
   safeSetString,
-  saveOnboarded,
   STORAGE_KEYS,
-  UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
 import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
@@ -91,6 +87,8 @@ import { computed, h, reactive, ref, watch, watchEffect, type Component } from '
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useApprovalActions } from '../composables/useApprovalActions';
 import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
+import { useOnboarding } from '../composables/useOnboarding';
+import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import {
   setConversationHooks,
@@ -99,6 +97,7 @@ import {
 } from '../composables/useConversations';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { useConversationStatus } from '../composables/useConversationStatus';
+import { forgetInteractionNotifications } from '../composables/useInteractionNotifications';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useMainTranscript } from '../composables/useMainTranscript';
@@ -114,7 +113,6 @@ import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
-import { useSessionCleanup } from '../composables/useSessionCleanup';
 import { useSessionWorkReconcile } from '../composables/useSessionWorkReconcile';
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
@@ -138,6 +136,7 @@ import { useTaskViews } from '../composables/useTaskViews';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { useExternalSessionSync } from '../composables/useExternalSessionSync';
+import { usePageEvents } from '../composables/usePageEvents';
 import { useFileDiffs } from '../composables/useFileDiffs';
 import { useGoalActions } from '../composables/useGoalActions';
 import { settleDraftInputHistory } from '../composables/useInputHistory';
@@ -174,7 +173,6 @@ import {
   sessionMentionTitle,
   type SessionMentionCandidate,
 } from '../lib/sessionReferences';
-import { traceClientEvent, traceKeyEvent } from '../lib/trace';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { agentStatesStore } from '../stores/agentStates';
@@ -220,7 +218,7 @@ import {
 } from './adminBatchToast';
 import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
 import { createWorkspaceBoot } from './boot';
-import { getKimiWebApi, t, clientLocale } from './deps';
+import { getKimiWebApi, hasKimiClientApiDeps, t } from './deps';
 import { getDraftPromotion } from './draftPromotion';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createPromptPrediction } from './promptPrediction';
@@ -263,7 +261,6 @@ import type {
   ManagedUserInfo,
   ThinkingLevel,
 } from '@moonshot-ai/app-core/api';
-import type { toAppEvent } from '@moonshot-ai/app-core/api';
 import {
   createInitialState,
   reduceAppEvent,
@@ -300,13 +297,15 @@ import type {
 
 export type { ColorScheme, FontScale } from '@moonshot-ai/app-core';
 
-safeRemove(STORAGE_KEYS.codeFont);
-safeRemove(STORAGE_KEYS.accent);
-safeRemove(STORAGE_KEYS.theme);
-safeRemove(STORAGE_KEYS.notifyOnComplete);
-safeRemove(STORAGE_KEYS.notifyOnQuestion);
-safeRemove(STORAGE_KEYS.notifyOnApproval);
-safeRemove(STORAGE_KEYS.soundOnComplete);
+const LEGACY_PREFERENCE_KEYS = [
+  STORAGE_KEYS.codeFont,
+  STORAGE_KEYS.accent,
+  STORAGE_KEYS.theme,
+  STORAGE_KEYS.notifyOnComplete,
+  STORAGE_KEYS.notifyOnQuestion,
+  STORAGE_KEYS.notifyOnApproval,
+  STORAGE_KEYS.soundOnComplete,
+];
 
 export type { EnsureChatReadyResult };
 export type { ExtendedState, ManagedMembership, PromptAttachment } from './types';
@@ -567,56 +566,6 @@ const {
 const { chatHostId, isLocalManagedSession } = useSessionHost();
 const { persistSessionProfile, whenSessionProfileSettled } = useSessionProfile();
 
-function clearActiveUnread(): void {
-  const active = rawState.activeSessionId;
-  if (
-    active &&
-    sessionViewsStore().unreadBySession[active] &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible'
-  ) {
-    sessionViewsStore().clearAutomaticUnread(active);
-  }
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
-      sessionViewsStore().reloadUnread();
-      clearActiveUnread();
-    }
-  });
-}
-
-function recoverConnection(): void {
-  const conn = getEventConn();
-  if (conn === null) return;
-  const { open, stale } = conn.health();
-  if (open && !stale) return;
-  traceKeyEvent('ws:stale-reconnect', {
-    sessionId: rawState.activeSessionId,
-    status: stale ? 'stale' : 'closed',
-  });
-  traceClientEvent('ws: page resumed without a live socket, reconnecting', {
-    activeSessionId: rawState.activeSessionId,
-    stale,
-  });
-  conn.reconnect();
-}
-
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
-    clearActiveUnread();
-    recoverConnection();
-  });
-}
-if (typeof window !== 'undefined') {
-  window.addEventListener('focus', recoverConnection);
-  window.addEventListener('online', recoverConnection);
-  window.addEventListener('pageshow', recoverConnection);
-}
-
 const {
   loadGitStatus,
   refreshFileTree,
@@ -631,7 +580,6 @@ const {
   resolveImageUrl,
 } = useWorkspaceFiles();
 const { readFileContent, loadFileDiff } = useFileDiffs();
-observeSessionMoves();
 const {
   pinSession,
   unpinSession,
@@ -667,9 +615,8 @@ function forgetSession(sessionId: string): void {
   sessionInfoStore().discard(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
   delete rawState.sessionStatusSettledBySession[sessionId];
-  notifiedInteractionIdsBySession.delete(sessionId);
-  failedCompactionSettled.delete(sessionId);
-  failedCompactionErrorDue.delete(sessionId);
+  forgetInteractionNotifications(sessionId);
+  forgetMainTurnState(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
   warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
@@ -697,27 +644,12 @@ const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssu
 
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
 
-function readInjectedOnboarded(): boolean {
-  if (typeof window === 'undefined') return false;
-  return new URLSearchParams(window.location.search).get('kimi_onboarded') === '1';
-}
-const injectedOnboarded = readInjectedOnboarded();
-if (injectedOnboarded && !loadOnboarded()) saveOnboarded(true);
-const onboarded = ref(injectedOnboarded || loadOnboarded());
-followUiPreferences([UI_PREFERENCE_KEYS.onboardingCompleted], () => {
-  onboarded.value = injectedOnboarded || loadOnboarded();
-});
-function setOnboarded(done: boolean): void {
-  onboarded.value = done;
-  saveOnboarded(done);
-  if (done) {
-    (window as { kimiDesktop?: { setOnboarded?: () => void } }).kimiDesktop?.setOnboarded?.();
-  }
-}
+const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
 
 const {
   mainConversations,
   auxiliaryConversations,
+  mainConversationProjector,
   hasPendingLocalWork,
 } = useConversations();
 const {
@@ -763,17 +695,6 @@ const {
   mapSendAuthFailure,
 } = useChatGate();
 
-
-const {
-  isUserWatching,
-  markInteractionNotified,
-  clearInteractionNotified,
-  onQuestionRequested,
-  onApprovalRequested,
-} = useInteractionNotifications();
-
-const { forgetSession } = useSessionCleanup();
-
 const {
   promptPrediction,
   promptPredictionHasTurn,
@@ -786,7 +707,11 @@ const {
 
 observePromptPrediction();
 
-const { mainConversationHooks, auxiliaryConversationHooks } = useMainTurnLifecycle();
+const {
+  mainConversationHooks,
+  auxiliaryConversationHooks,
+  forgetMainTurnState,
+} = useMainTurnLifecycle();
 
 const {
   connectEventsIfNeeded,
@@ -1251,6 +1176,7 @@ const {
   activeWorkspaceTrustLoading,
   ensureWorkspaceTrust,
   trustWorkspace,
+  observeWorkspace,
   observeActiveWorkspace,
 } = useWorkspaceTrustState();
 
@@ -1280,26 +1206,12 @@ async function deleteWorkspace(id: string): Promise<void> {
 const { observeDaemonPermissionDefault } = usePermissionDefaults();
 observeDaemonPermissionDefault();
 
-watch(
-  () =>
-    [
-      workspacesStore()
-        .mergedWorkspaces.map((w) => w.id)
-        .join('\0'),
-      rawState.loading,
-      hostsStore().loaded && hostsStore().hosts.every((host) => host.status === 'ready'),
-    ] as const,
-  ([idsKey, loading, everyHostListed]) => {
-    if (loading || !everyHostListed) return;
-    const current = idsKey ? idsKey.split('\0') : [];
-    workspacesStore().reconcileOrder(current);
-  },
-);
+const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
+observeWorkspaceOrder();
 
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
 const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: refreshSkillsForRoots });
-observeUnseenWorkspaces();
 observeActiveWorkspace();
 
 const browserTabTitle = useBrowserTabTitle();
@@ -1526,50 +1438,6 @@ const { confirm } = useConfirmDialog();
 const { respondApproval, respondQuestion, dismissQuestion } = useApprovalActions();
 const { cancelTask, detachTask } = useTaskActions();
 const { createGoalObjective } = useGoalActions({ t, promptPipeline });
-configureWorkspaceHooks({ persistSessionProfile, confirmGoalStart: (objective) => confirm({ title: t('workspace.goalStartTitle'), message: t('workspace.goalStartConfirm', { objective }), variant: 'primary' }), promptPipeline });
-setConfigHooks({ pushOperationFailure: pushOperationFailure, pushConfigWarnings: warningsStore().pushConfigWarnings });
-setApprovalsHooks({ pushOperationFailure: pushOperationFailure });
-setTasksHooks({ pushOperationFailure: pushOperationFailure });
-setUiPreferencesHooks({ pushOperationFailure: pushOperationFailure });
-setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
-setHostsHooks({ onHostsChanged: ({ removed, becameDisabled }) => { if (removed.length > 0) { const removedWorkspaces = workspacesStore().removeHostWorkspaces(removed); for (const workspaceId of removedWorkspaces) { forgetWorkspaceSkillRoots(workspaceId); modelProvider.invalidateSkillsForWorkspace(workspaceId);
-      }
-      const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
-      for (const sessionId of removedSessions) {
-        modelProvider.invalidateSkillsForSession(sessionId);
-        forgetSession(sessionId);
-      }
-    }
-    if (becameDisabled.length > 0) {
-      workspacesStore().handleUnavailableHosts(becameDisabled);
-    }
-  },
-});
-setWorkspacesHooks({
-  selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  openDraft: sessionRoute.openDraft,
-  leaveToDraft: sessionRoute.leaveToDraft,
-});
-
-setSessionListHooks({
-  pushOperationFailure: pushOperationFailure,
-  onSessionsArchivedLocally: async (ids) => {
-    const idSet = new Set(ids);
-    for (const id of ids) forgetSession(id);
-    if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
-      await sessionRoute.leaveSession();
-    }
-  },
-  onSessionDeletedLocally: async (id) => {
-    persistComposerDraftSnapshot(id, '');
-    forgetSession(id);
-    sessionAdmin.dropSession(id);
-    notifySessionDestroyed(id);
-    notifySessionDeleted(id);
-    if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
-  },
-  notify: warningsStore().pushWarning,
-});
 
 const { observeSessionAdminSeeding, ...sessionAdmin } = useSessionAdmin();
 
@@ -1605,15 +1473,96 @@ async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
 
 observeActionToastDismiss();
 
+const { listenToPageEvents } = usePageEvents();
+
+function installClientHooks(): () => void {
+  const resetWorkspaceHooks = configureWorkspaceHooks({
+    persistSessionProfile,
+    confirmGoalStart: (objective) =>
+      confirm({
+        title: t('workspace.goalStartTitle'),
+        message: t('workspace.goalStartConfirm', { objective }),
+        variant: 'primary',
+      }),
+    promptPipeline,
+  });
+  setConfigHooks({
+    pushOperationFailure,
+    pushConfigWarnings: warningsStore().pushConfigWarnings,
+  });
+  setApprovalsHooks({ pushOperationFailure });
+  setTasksHooks({ pushOperationFailure });
+  setUiPreferencesHooks({ pushOperationFailure });
+  setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
+  setHostsHooks({
+    onHostsChanged: ({ removed, becameDisabled }) => {
+      if (removed.length > 0) {
+        const removedWorkspaces = workspacesStore().removeHostWorkspaces(removed);
+        for (const workspaceId of removedWorkspaces) {
+          forgetWorkspaceSkillRoots(workspaceId);
+          modelProvider.invalidateSkillsForWorkspace(workspaceId);
+        }
+        const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
+        for (const sessionId of removedSessions) {
+          modelProvider.invalidateSkillsForSession(sessionId);
+          forgetSession(sessionId);
+        }
+      }
+      if (becameDisabled.length > 0) {
+        workspacesStore().handleUnavailableHosts(becameDisabled);
+      }
+    },
+  });
+  setWorkspacesHooks({
+    selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
+    openDraft: sessionRoute.openDraft,
+    leaveToDraft: sessionRoute.leaveToDraft,
+  });
+  setSessionListHooks({
+    pushOperationFailure,
+    onSessionsArchivedLocally: async (ids) => {
+      const idSet = new Set(ids);
+      for (const id of ids) forgetSession(id);
+      if (rawState.activeSessionId !== undefined && idSet.has(rawState.activeSessionId)) {
+        await sessionRoute.leaveSession();
+      }
+    },
+    onSessionDeletedLocally: async (id) => {
+      persistComposerDraftSnapshot(id, '');
+      forgetSession(id);
+      sessionAdmin.dropSession(id);
+      notifySessionDestroyed(id);
+      notifySessionDeleted(id);
+      if (rawState.activeSessionId === id) await sessionRoute.leaveSession();
+    },
+    notify: warningsStore().pushWarning,
+  });
+  return () => {
+    resetWorkspaceHooks();
+    setConfigHooks(null);
+    setApprovalsHooks(null);
+    setTasksHooks(null);
+    setUiPreferencesHooks(null);
+    setAuthHooks(null);
+    setHostsHooks(null);
+    setWorkspacesHooks(null);
+    setSessionListHooks(null);
+  };
+}
+
 let stopKimiClient: (() => void) | null = null;
 
 export function startKimiClient(): () => void {
   if (stopKimiClient !== null) return stopKimiClient;
   for (const key of LEGACY_PREFERENCE_KEYS) safeRemove(key);
   const stopPageEvents = listenToPageEvents();
-  const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency()];
+  const stopObservers = [
+    observeSessionMoves(),
+    observeUnseenWorkspaces(),
+    observeWorkspaceRecency(),
+  ];
   const stopFollowingOnboarded = followOnboarding();
-  const uninstallStoreHooks = installStoreHooks();
+  const uninstallStoreHooks = installClientHooks();
   sessionViewsStore().ensureSessionTimeClock();
   const stop = (): void => {
     if (stopKimiClient !== stop) return;
@@ -1623,7 +1572,7 @@ export function startKimiClient(): () => void {
     stopFollowingOnboarded();
     uninstallStoreHooks();
     sessionViewsStore().stopSessionTimeClock();
-    cancelWorkspaceBoot();
+    workspaceBoot.cancel();
   };
   stopKimiClient = stop;
   return stop;
@@ -1637,6 +1586,10 @@ if (import.meta.hot) {
 }
 
 export function useKimiWebClient() {
+  if (stopKimiClient === null) {
+    if (hasKimiClientApiDeps()) startKimiClient();
+    else throw new Error('Call startKimiClient() before useKimiWebClient().');
+  }
   sessionViewsStore().ensureSessionTimeClock();
 
   return {
@@ -1755,10 +1708,10 @@ export function useKimiWebClient() {
     dangerousBypassAuth,
     experimentalFlags,
     clearDangerousBypassAuth,
-    initialized,
+    initialized: workspaceBoot.initialized,
     connectIssue,
-    bootStage,
-    bootRetries,
+    bootStage: workspaceBoot.bootStage,
+    bootRetries: workspaceBoot.bootRetries,
     permission,
     thinking,
     planMode,

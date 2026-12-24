@@ -1,4 +1,40 @@
-# @moonshot-ai/kimi-code-account
+# @moonshot-ai/kimi-code-oauth
+
+## 0.7.0
+
+### Minor Changes
+
+- [#6472](https://github.com/MoonshotAI/kimi-code/pull/6472) [`5787b63`](https://github.com/MoonshotAI/kimi-code/commit/5787b638d9485ecf2197556c7a46902c934d95aa) Thanks [@liruifengv](https://github.com/liruifengv)! - Store custom registry (api.json) credentials once per provider registry: importing writes a provider registry entry with the URL and key and points every imported provider at it with `registry`, refreshing fetches each registry with its own key and only manages the providers that belong to it, providers drop the `source` blob and keep a copy of the registry key on `api_key` / `api_key_env` that every key write updates for older versions, and a registry entry that collides with a provider configured outside that registry is reported as failed instead of overwriting it.
+
+- [#6757](https://github.com/MoonshotAI/kimi-code/pull/6757) [`83e4f83`](https://github.com/MoonshotAI/kimi-code/commit/83e4f83b48099ff8508d9b61eaf0dff7cc897f49) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Add managed quota reset card client methods, OAuth service hooks, and `/api/v1/oauth/quota-reset-cards` REST endpoints for listing available and 90-day historical cards, checking redemption eligibility, and redeeming a card.
+
+### Patch Changes
+
+- [#5522](https://github.com/MoonshotAI/kimi-code/pull/5522) [`a772738`](https://github.com/MoonshotAI/kimi-code/commit/a7727387bff42b050a7803b973893e75adb19255) Thanks [@7Sageer](https://github.com/7Sageer)! - Load the `auto_review` named client configuration for managed Kimi Code sessions and resolve the Auto Review model, thinking effort, and timeout as `[auto_review]` over the cloud defaults over the main model. Cloud defaults apply only when the main model is a managed Kimi Code model, are fetched once per review before a concurrency slot is taken, and fall back silently to the main model when the configuration is unavailable or names a model that is missing locally, does not support the named effort, or is blocked by managed policy. Like the default lowest effort, a cloud effort ignores `[thinking]` and `KIMI_MODEL_THINKING_EFFORT`. `[auto_review].timeout_ms` no longer defaults in the schema; the 30000 ms fallback applies at review time. The named client configuration client moves to `@moonshot-ai/kimi-code-account` and stays re-exported from `@moonshot-ai/kimi-code-product`.
+
+- [#5522](https://github.com/MoonshotAI/kimi-code/pull/5522) [`a772738`](https://github.com/MoonshotAI/kimi-code/commit/a7727387bff42b050a7803b973893e75adb19255) Thanks [@7Sageer](https://github.com/7Sageer)! - Read the region once per cached named client configuration lookup, so switching regions while a lookup is in flight can no longer fetch from one region and cache the result under another region's entry.
+
+- [#6474](https://github.com/MoonshotAI/kimi-code/pull/6474) [`3de2880`](https://github.com/MoonshotAI/kimi-code/commit/3de2880460f989d40fc886e4fe1328a850f96e3b) Thanks [@liruifengv](https://github.com/liruifengv)! - Skip registry entries listed in a provider registry's `exclude` list when refreshing, so providers the user deleted are not added back.
+
+## 0.6.2
+
+### Patch Changes
+
+- [#6333](https://github.com/MoonshotAI/kimi-code/pull/6333) [`e960295`](https://github.com/MoonshotAI/kimi-code/commit/e960295e7677c4a5d687d2b268a17cd4aa2ccf18) Thanks [@liruifengv](https://github.com/liruifengv)! - Rename the internal workspace package `@moonshot-ai/kimi-code-oauth` (`packages/oauth`) to `@moonshot-ai/kimi-code-account` (`packages/account`) and update workspace dependencies, imports, and bundling references. Exported APIs, subpath exports, and runtime behavior remain unchanged.
+
+- [#6415](https://github.com/MoonshotAI/kimi-code/pull/6415) [`8480a91`](https://github.com/MoonshotAI/kimi-code/commit/8480a91027e96d0190b00277c9ddf22103897e75) Thanks [@7Sageer](https://github.com/7Sageer)! - Attach the active managed business workspace ID as the `business_id` envelope context field on telemetry events recorded while authenticated to a business workspace. The workspace is resolved from the access token's workspace-scoped `user_id` claim through a local cache of business IDs keyed by that user ID, filled when switching workspaces or by a single workspace lookup on a cache miss; stored OAuth credentials are unchanged.
+
+## 0.6.1
+
+### Patch Changes
+
+- [#5809](https://github.com/MoonshotAI/kimi-code/pull/5809) [`38b3655`](https://github.com/MoonshotAI/kimi-code/commit/38b3655b6e81b0733357cfa01f0bda170b413a2d) Thanks [@liruifengv](https://github.com/liruifengv)! - Notify callers when a login token is granted before managed config provisioning runs.
+
+- [#6083](https://github.com/MoonshotAI/kimi-code/pull/6083) [`43ec981`](https://github.com/MoonshotAI/kimi-code/commit/43ec981b5a0cace18221dfd3e2f460d072f71515) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Accept empty business workspace names from the OAuth workspaces endpoint instead of failing with a malformed-response or schema validation error, and display unnamed business workspaces as "Not set" ("未设置" in Chinese) across the CLI, Desktop, Web, and VS Code workspace menus.
+
+- [#5989](https://github.com/MoonshotAI/kimi-code/pull/5989) [`93a518d`](https://github.com/MoonshotAI/kimi-code/commit/93a518d9c492e8fdc5ba708004c8eec11fa1fefc) Thanks [@RealKai42](https://github.com/RealKai42)! - Remove the unused `KIMI_CODE_PLATFORM` export.
+
+- [#5964](https://github.com/MoonshotAI/kimi-code/pull/5964) [`c629186`](https://github.com/MoonshotAI/kimi-code/commit/c6291862dea986084ffadc6114e7fd0e753563f1) Thanks [@RealKai42](https://github.com/RealKai42)! - Remove the unused managed Kimi Code provider check and the unused helper that removed an open platform's config.
 
 ## 0.6.0
 
@@ -30,7 +66,7 @@
 
 ### Minor Changes
 
-- [#2885](https://github.com/MoonshotAI/kimi-code/pull/2885) [`4a93f70`](https://github.com/MoonshotAI/kimi-code/commit/4a93f70aa2cf5f70a88b4f8eeb2e409aab2c8f59) Thanks [@liruifengv](https://github.com/liruifengv)! - Add a browser-safe `./device` subpath export exposing the device-code flow's pure-fetch HTTP wrappers and flow config, so browser bundles can run OAuth sign-in without pulling in Node-only modules. Import from `@moonshot-ai/kimi-code-account/device`.
+- [#2885](https://github.com/MoonshotAI/kimi-code/pull/2885) [`4a93f70`](https://github.com/MoonshotAI/kimi-code/commit/4a93f70aa2cf5f70a88b4f8eeb2e409aab2c8f59) Thanks [@liruifengv](https://github.com/liruifengv)! - Add a browser-safe `./device` subpath export exposing the device-code flow's pure-fetch HTTP wrappers and flow config, so browser bundles can run OAuth sign-in without pulling in Node-only modules. Import from `@moonshot-ai/kimi-code-oauth/device`.
 
 ### Patch Changes
 

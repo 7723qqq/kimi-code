@@ -25,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { RemoteExecConnection } from '#/remote/client/connection';
 import { RemoteProcessService } from '#/os/backends/remote/remoteProcess';
 import { PROCESS_CLOSED_METHOD, PROCESS_EXITED_METHOD } from '#/remote/protocol/methods';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { ProcessManager } from '#/remote/server/processManager';
 import {
   connectInProcess,

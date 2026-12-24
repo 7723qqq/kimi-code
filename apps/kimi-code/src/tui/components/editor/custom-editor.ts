@@ -22,6 +22,14 @@ import { t } from '#/i18n';
 import { wrapWithSideBorders } from '#/tui/components/chrome/panel-frame';
 import type { StatusSurfaceKey } from '#/tui/components/chrome/status-surface/region';
 import type { SubmitKey } from '#/tui/config';
+import {
+  PANEL_BOTTOM_LEFT,
+  PANEL_BOTTOM_RIGHT,
+  PANEL_HORIZONTAL,
+  PANEL_VERTICAL,
+  PANEL_TOP_LEFT,
+  PANEL_TOP_RIGHT,
+} from '#/tui/constant/panel';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
@@ -176,6 +184,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
   public onPreInput?: (data: string) => boolean;
   public onCtrlD?: () => void;
   public onCtrlC?: () => void;
+  private completionBordered = false;
   public onToggleToolExpand?: () => void;
   public onOpenExternalEditor?: () => void;
   public onCtrlS?: () => void;
@@ -315,6 +324,23 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     if (event.type === 'click' && event.button === 'left') {
       this.pasted = undefined;
       this.onClick?.();
+    }
+    const internals = this as unknown as {
+      readonly autocompleteState?: unknown;
+      readonly renderedVisibleLineCount?: number;
+      readonly renderedAutocompleteHeight?: number;
+    };
+    const autocompleteStartRow = (internals.renderedVisibleLineCount ?? 0) + 3;
+    const autocompleteHeight = internals.renderedAutocompleteHeight ?? 0;
+    if (
+      internals.autocompleteState !== null &&
+      internals.autocompleteState !== undefined &&
+      this.completionBordered &&
+      autocompleteHeight > 0 &&
+      event.y >= autocompleteStartRow &&
+      event.y < autocompleteStartRow + autocompleteHeight
+    ) {
+      return super.handleMouse({ ...event, y: event.y - 1 });
     }
     return super.handleMouse(event);
   }
@@ -459,22 +485,27 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     if (target === undefined) return;
     const segments = prediction.split(String.fromCharCode(10));
     const first = segments[0] ?? '';
-    lines[targetIdx] = injectGhostSegment(target, first, this.getText().length, width);
+    lines[targetIdx] = injectGhostSegment(target, first, visibleWidth(this.getText()), width);
     if (segments.length < 2) return;
-    const prefix = ' '.repeat(EDITOR_LEFT_PADDING);
-    const contentWidth = Math.max(1, width - EDITOR_LEFT_PADDING * 2);
+    const padWidth = Math.min(EDITOR_LEFT_PADDING, Math.max(0, width));
+    const prefix = ' '.repeat(padWidth);
+    const contentWidth = Math.max(1, width - padWidth * 2);
     for (let index = 1; index < segments.length; index++) {
       const segment = segments[index] ?? '';
       const trimmed = truncateToWidth(segment, contentWidth, '…');
-      const missing = width - EDITOR_LEFT_PADDING - visibleWidth(trimmed);
+      const missing = width - padWidth - visibleWidth(trimmed);
       const padded = missing > 0 ? trimmed + ' '.repeat(missing) : trimmed;
       lines.splice(targetIdx + index, 0, prefix + padded);
     }
   }
 
   override render(width: number): string[] {
-    const lines = super.render(width);
-    if (lines.length < 3) return lines;
+    const rendered = super.render(width);
+    const autocompleteHeight =
+      (this as unknown as { renderedAutocompleteHeight?: number }).renderedAutocompleteHeight ?? 0;
+    const completionLines = autocompleteHeight > 0 ? rendered.slice(-autocompleteHeight) : [];
+    const lines = autocompleteHeight > 0 ? rendered.slice(0, -autocompleteHeight) : rendered;
+    if (lines.length < 3) return rendered;
     const firstContentIdx = 1;
     const isBash = this.inputMode === 'bash';
     const text = this.getText().trimStart();
@@ -525,7 +556,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     if (hint !== undefined) {
       const line = lines[firstContentIdx];
       if (line !== undefined) {
-        lines[firstContentIdx] = injectArgumentHint(line, hint, this.getText().length, width);
+        lines[firstContentIdx] = injectArgumentHint(line, hint, visibleWidth(this.getText()), width);
       }
     }
     const firstContent = lines[firstContentIdx];
@@ -573,7 +604,25 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
         label,
       },
     );
-    return inactive ? framed.map((line) => currentTheme.fade(line)) : framed;
+    const output = [...framed];
+    this.completionBordered = completionLines.length > 0 && width >= 4;
+    if (this.completionBordered) {
+      const horizontal = PANEL_HORIZONTAL.repeat(Math.max(0, width - 2));
+      const innerWidth = Math.max(0, width - 2);
+      const borderedCompletions = completionLines.map((row) => {
+        const clipped = truncateToWidth(row, innerWidth, '');
+        const pad = ' '.repeat(Math.max(0, innerWidth - visibleWidth(clipped)));
+        return paint(PANEL_VERTICAL) + clipped + pad + paint(PANEL_VERTICAL);
+      });
+      output.push(
+        paint(PANEL_TOP_LEFT + horizontal + PANEL_TOP_RIGHT),
+        ...borderedCompletions,
+        paint(PANEL_BOTTOM_LEFT + horizontal + PANEL_BOTTOM_RIGHT),
+      );
+    } else if (completionLines.length > 0) {
+      output.push(...completionLines);
+    }
+    return inactive ? output.map((line) => currentTheme.fade(line)) : output;
   }
 
   private computeArgumentHint(): string | undefined {
@@ -648,7 +697,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     //   reports no image available, we fall through to pi-tui's
     //   normal paste path so text from the clipboard still works.
     const pasteKey = process.platform === 'win32' ? 'alt+v' : Key.ctrl('v');
-    if (matchesKey(normalized, pasteKey)) {
+    if (matchesKey(normalized, pasteKey) || (process.platform === 'win32' && matchesKey(normalized, Key.ctrl('v')))) {
       if (this.expandPasteMarkerAtCursor()) {
         return;
       }

@@ -11,7 +11,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { runHook } from '#/features/externalHooks/internal/runHook';
 import { renderUserPromptHookResult } from '#/features/externalHooks/internal/userPrompt';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type {
   HostProcessOptions,
   IHostProcess,

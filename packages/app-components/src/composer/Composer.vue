@@ -209,6 +209,8 @@ const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const { pluginCommands } = usePlugins({ locale });
 const client = useKimiWebClient();
+const activeWorkspaceId = computed(() => client.activeWorkspaceId?.value ?? null);
+const visibleWorkspace = computed(() => client.visibleWorkspace?.value ?? null);
 
 const sessionId = client.activeSessionId;
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
@@ -322,17 +324,17 @@ const emit = defineEmits<{
 
 const browserReferenceHost = useComposerBrowserReferenceHost();
 const browserDetails = useBrowserReferenceDetails(() =>
-  JSON.stringify([sessionId.value, client.activeWorkspaceId.value]),
+  JSON.stringify([sessionId.value, activeWorkspaceId.value]),
 );
 const browserReferences = ref<BrowserReference[]>([]);
 const browserCaptures = ref<BrowserCapture[]>([]);
 
 const towerExperimentEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
-const towerAvailable = computed(() => client.towerModeAvailable.value);
+const towerAvailable = computed(() => client.towerModeAvailable?.value === true);
 const towerEntryEnabled = computed(() => towerExperimentEnabled.value && towerAvailable.value);
-const planEnabled = computed(() => client.planModeAvailable.value);
-const swarmEnabled = computed(() => client.swarmModeAvailable.value);
-const goalEnabled = computed(() => client.goalModeAvailable.value);
+const planEnabled = computed(() => client.planModeAvailable?.value === true);
+const swarmEnabled = computed(() => client.swarmModeAvailable?.value === true);
+const goalEnabled = computed(() => client.goalModeAvailable?.value === true);
 
 const attachmentEntries = ref<AttachmentEntry[]>([]);
 const attachmentInventoryState = shallowRef<AttachmentInventoryState>({
@@ -374,12 +376,22 @@ const promptPredictionSuggestion = computed(() => {
 });
 const promptPredictionText = computed(() => promptPredictionSuggestion.value?.text);
 const promptPredictionPlaceholderActive = computed(
-  () => promptPredictionIdle.value || promptPredictionText.value !== undefined,
+  () => !isMobile.value && (promptPredictionIdle.value || promptPredictionText.value !== undefined),
 );
-const promptPredictionPlaceholder = computed(() => promptPredictionText.value ?? placeholder.value);
+const promptPredictionPlaceholder = computed(
+  () => (!isMobile.value ? promptPredictionText.value : undefined) ?? placeholder.value,
+);
 const promptPredictionActionAvailable = computed(() => promptPredictionIdle.value);
+const mobilePredictionDismissedId = ref<string | null>(null);
+const mobilePredictionText = computed(() => {
+  if (!isMobile.value) return;
+  const suggestion = promptPredictionSuggestion.value;
+  if (suggestion === undefined || suggestion.predictionId === mobilePredictionDismissedId.value) return;
+  return suggestion.text;
+});
 const promptPredictionA11yId = useId();
 const promptPredictionA11yText = computed(() => {
+  if (isMobile.value) return '';
   const prediction = promptPredictionText.value;
   return prediction === undefined ? '' : t('composer.promptPredictionHint', { prediction });
 });
@@ -681,11 +693,15 @@ function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
     .then((blob) => {
       if (!isCurrent() || adoptionEntry() === undefined) return;
       composerAttachmentStore.setSource(destinationScope, entry.attId, blob);
+      const previewUrl = URL.createObjectURL(blob);
       patchPillEntry(destinationSid, entry.attId, {
         size: blob.size || entry.size,
         mediaType: entry.mediaType || blob.type || undefined,
-        previewUrl: URL.createObjectURL(blob),
+        previewUrl,
       });
+      if (composerAttachmentStore.entry(destinationScope, entry.attId)?.previewUrl !== previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
       if (entry.kind === 'video') {
         const current = composerAttachmentStore.entry(destinationScope, entry.attId);
         if (current !== undefined && current.thumbnailUrl === undefined) {
@@ -741,7 +757,7 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
     return;
   }
   const originScope = attachmentScope();
-  const originWorkspace = client.activeWorkspaceId.value;
+  const originWorkspace = activeWorkspaceId.value;
   const ed = editor;
   const image = attachmentEntries.value.find(
     (entry) => entry.attId === capture.screenshot?.attachmentId,
@@ -779,7 +795,7 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
     result === null ||
     editor !== ed ||
     originScope !== attachmentScope() ||
-    client.activeWorkspaceId.value !== originWorkspace
+    activeWorkspaceId.value !== originWorkspace
   )
     return;
   ed?.updateBrowserReference(id, result.comment, result.includeScreenshot);
@@ -866,7 +882,7 @@ onMounted(() => {
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
     resolveLinkTitle: resolveComposerLinkTitle,
     sessionLinks: {
-      enabled: () => client.sessionMentionsAvailable.value,
+      enabled: () => client.sessionMentionsAvailable?.value === true,
       title: client.sessionLinkTitle,
       loadTitle: client.loadSessionLinkTitle,
     },
@@ -1075,7 +1091,7 @@ const history = useInputHistory({
   text,
   editorRef,
   sessionId: () => scopeId.value,
-  workspaceId: () => client.activeWorkspaceId.value ?? undefined,
+  workspaceId: () => activeWorkspaceId.value ?? undefined,
   hasAttachments: () => activeAttachmentEntries.value.length > 0,
   getSnapshot: () => editor?.getSnapshot(),
   onRecall: (value, snapshot, sid) => {
@@ -1161,27 +1177,34 @@ const {
   text,
   editorRef,
   skills: () => skills.value,
-  currentDir: () => status.value.cwd || client.visibleWorkspace.value?.root,
+  currentDir: () => status.value.cwd || visibleWorkspace.value?.root,
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
   beforeExecute: (cmd) =>
     props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
+  preserveDraftOnCommand: (cmd) =>
+    cmd === '/plan' ||
+    cmd === '/goal' ||
+    cmd === '/swarm' ||
+    cmd === '/tower' ||
+    cmd === '/compact',
   emitCommand: (cmd) => {
-    if (cmd === '/plan') {
-      armPlanMode();
+    if (cmd === '/plan' || cmd === '/goal' || cmd === '/swarm' || cmd === '/tower') {
+      const restorePills = preserveAttachmentPills();
+      resetAfterDispatch(preserveDispatchPolicy);
+      if (cmd === '/plan') armPlanMode();
+      else if (cmd === '/goal') armGoalMode();
+      else if (cmd === '/swarm') {
+        if (!swarmOn.value) void client.toggleSwarmMode();
+      } else if (cmd === '/tower') {
+        void client.toggleTowerMode();
+      }
+      restorePills();
       return;
     }
-    if (cmd === '/goal') {
-      armGoalMode();
-      return;
-    }
-    if (cmd === '/swarm') {
-      if (!swarmOn.value) void client.toggleSwarmMode();
-      return;
-    }
-    if (cmd === '/tower') {
-      void client.toggleTowerMode();
+    if (cmd === '/compact') {
+      emit('command', { cmd, attachments: [], preserveDraft: true });
       return;
     }
     emit('command', { cmd, attachments: [] });
@@ -1230,7 +1253,7 @@ const {
   editorRef,
   searchFiles: () => searchFiles,
   skills: () => skills.value,
-  sessions: () => client.sessionMentionCandidates.value,
+  sessions: () => client.sessionMentionCandidates?.value ?? [],
   searchSessions: client.searchSessionMentions,
   attachments: () => attachmentMentionCandidates.value,
   browsers: () =>
@@ -1369,7 +1392,7 @@ function insertFolderPaths(paths: string[]): void {
   const ed = editor;
   resetHistoryBrowse();
   if (!ed) return;
-  if (client.visibleWorkspace.value?.hostId !== undefined) {
+  if (visibleWorkspace.value?.hostId !== undefined) {
     client.notify({ severity: 'warning', title: t('composer.localFolderOnRemote') });
     return;
   }
@@ -1711,7 +1734,11 @@ function remintMediaPreviews(): void {
         )
           return;
         if (current.kind === 'image' && current.previewUrl === undefined) {
-          patchPillEntry(destinationSid, attId, { previewUrl: URL.createObjectURL(blob) });
+          const previewUrl = URL.createObjectURL(blob);
+          patchPillEntry(destinationSid, attId, { previewUrl });
+          if (composerAttachmentStore.entry(destinationScope, attId)?.previewUrl !== previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+          }
         } else if (current.kind === 'video' && current.thumbnailUrl === undefined) {
           await mintVideoThumbnail(blob, destinationSid, attId, current);
         }
@@ -1821,11 +1848,15 @@ function fetchAndHydrateUnbackedMedia(att: TurnAttachment, attId: string): void 
     .then((blob) => {
       if (superseded() || adoptionEntry() === undefined) return;
       composerAttachmentStore.setSource(destinationScope, attId, blob);
+      const previewUrl = URL.createObjectURL(blob);
       patchPillEntry(destinationSid, attId, {
         size: blob.size || att.size,
         mediaType: att.mediaType || blob.type || undefined,
-        previewUrl: URL.createObjectURL(blob),
+        previewUrl,
       });
+      if (composerAttachmentStore.entry(destinationScope, attId)?.previewUrl !== previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
       if (kind === 'video') {
         const current = composerAttachmentStore.entry(destinationScope, attId);
         if (current !== undefined && current.thumbnailUrl === undefined) {
@@ -2209,7 +2240,9 @@ function resetAfterDispatch(
 }
 
 function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
-  if (props.deferSubmitReset === true && expectedSnapshot !== undefined) {
+  if (editorSessionScope !== attachmentScope()) return;
+  if (props.deferSubmitReset === true) {
+    if (expectedSnapshot === undefined) return;
     const current = editor?.getSnapshot();
     if (
       current === undefined ||
@@ -2314,6 +2347,7 @@ function handleQueue(): void {
 
 function handleSubmit(): void {
   if (shellCommandText.value !== null) {
+    if (props.submitDisabled === true || !passSubmitGate()) return;
     void submitShellCommand();
     return;
   }
@@ -2495,12 +2529,25 @@ function acceptPromptPrediction(key: 'tab' | 'right'): boolean {
   return prediction !== null || (client.promptPredictionPending?.value ?? null) !== null;
 }
 
+function dismissMobilePrediction(): void {
+  const suggestion = promptPredictionSuggestion.value;
+  if (suggestion !== undefined) mobilePredictionDismissedId.value = suggestion.predictionId;
+}
+
+function applyMobilePrediction(): void {
+  const suggestion = promptPredictionSuggestion.value;
+  if (!isMobile.value || suggestion === undefined) return;
+  mobilePredictionDismissedId.value = suggestion.predictionId;
+  acceptPromptPrediction('tab');
+}
+
 type PromptOptimizePhase = 'running' | 'review' | 'timeout';
 
 interface PromptOptimizeReview {
   phase: PromptOptimizePhase;
   original: string;
   rewritten: string;
+  originScope?: string;
 }
 
 const promptOptimizeState = ref<PromptOptimizeReview | null>(null);
@@ -2527,16 +2574,17 @@ function droppedMediaPlaceholders(original: string, rewritten: string): boolean 
 
 async function runPromptOptimize(original: string, timeoutMs?: number): Promise<void> {
   const seq = ++promptOptimizeRequestSeq;
+  const originScope = scopeId.value;
   promptOptimizeAbort?.abort();
   const controller = new AbortController();
   promptOptimizeAbort = controller;
-  promptOptimizeState.value = { phase: 'running', original, rewritten: '' };
+  promptOptimizeState.value = { phase: 'running', original, rewritten: '', originScope };
   try {
     const res = await client.optimizePrompt(original, {
       timeoutMs,
       signal: controller.signal,
     });
-    if (seq !== promptOptimizeRequestSeq || controller.signal.aborted) return;
+    if (seq !== promptOptimizeRequestSeq || controller.signal.aborted || scopeId.value !== originScope) return;
     if (!res?.prompt) {
       promptOptimizeState.value = null;
       client.notify({
@@ -2551,11 +2599,11 @@ async function runPromptOptimize(original: string, timeoutMs?: number): Promise<
       client.notify({ severity: 'warning', title: t('commands.optimize.droppedMedia') });
       return;
     }
-    promptOptimizeState.value = { phase: 'review', original, rewritten };
+    promptOptimizeState.value = { phase: 'review', original, rewritten, originScope };
   } catch (error) {
-    if (seq !== promptOptimizeRequestSeq || controller.signal.aborted) return;
+    if (seq !== promptOptimizeRequestSeq || controller.signal.aborted || scopeId.value !== originScope) return;
     if (isPromptOptimizerTimeoutError(error)) {
-      promptOptimizeState.value = { phase: 'timeout', original, rewritten: '' };
+      promptOptimizeState.value = { phase: 'timeout', original, rewritten: '', originScope };
       return;
     }
     promptOptimizeState.value = null;
@@ -2584,12 +2632,14 @@ function acceptPromptOptimize(): void {
   const state = promptOptimizeState.value;
   if (!state || state.phase !== 'review') return;
   promptOptimizeState.value = null;
+  if (state.originScope !== undefined && state.originScope !== scopeId.value) return;
   loadTextForEdit(state.rewritten);
   handleInput();
   client.notify({ severity: 'success', title: t('commands.optimize.done') });
 }
 
 function discardPromptOptimize(): void {
+  promptOptimizeRequestSeq += 1;
   promptOptimizeAbort?.abort();
   promptOptimizeAbort = null;
   promptOptimizeState.value = null;
@@ -2631,6 +2681,7 @@ const shellCommandText = computed<string | null>(() => {
 
 async function submitShellCommand(): Promise<void> {
   if (shellRun.value?.status === 'running') return;
+  if (props.submitDisabled === true || props.sessionSubmitBlockedReason !== undefined) return;
   const command = (shellCommandText.value ?? '').trim();
   if (!command) {
     client.notify({ severity: 'info', title: t('composer.shellEmpty') });
@@ -2657,6 +2708,10 @@ async function submitShellCommand(): Promise<void> {
     if (abort.signal.aborted) return;
     if (!res) {
       shellRun.value = null;
+      if (!text.value) {
+        loadTextForEdit(`!${command}`);
+        handleInput();
+      }
       client.notify({ severity: 'warning', title: t('composer.shellNoSession') });
       return;
     }
@@ -3032,6 +3087,18 @@ onUnmounted(() => {
   shellAbort?.abort();
   shellAbort = null;
 });
+watch(
+  () => scopeId.value,
+  () => {
+    promptOptimizeRequestSeq += 1;
+    promptOptimizeAbort?.abort();
+    promptOptimizeAbort = null;
+    promptOptimizeState.value = null;
+    shellAbort?.abort();
+    shellAbort = null;
+    shellRun.value = null;
+  },
+);
 const modelMenuRight = ref('');
 const modelMenuStyle = computed<Record<string, string>>(() => {
   const style: Record<string, string> = {};
@@ -3638,7 +3705,7 @@ const modelSelectMenuPayload = computed<ModelSelectMenuPayload>(() => ({
   activeProviderLabel: providerDisplayName(menuProvider.value, t, providerCatalog.activeProviders),
   ...(menuModel.value?.id === undefined ? {} : { currentModelId: menuModel.value.id }),
   ...(menuThinkingLevel.value === undefined ? {} : { currentEffort: menuThinkingLevel.value }),
-  ...(client.config.value?.defaultModel === undefined
+  ...(client.config?.value?.defaultModel === undefined
     ? {}
     : { defaultModelId: client.config.value.defaultModel }),
   effortDescriptions: menuEffortDescriptions.value,
@@ -3993,7 +4060,7 @@ onUnmounted(() => {
 });
 const { fontScale } = useAppearance();
 const hostSetupId = computed(() => {
-  const hostId = client.visibleWorkspace?.value?.hostId;
+  const hostId = visibleWorkspace.value?.hostId;
   if (hostId === undefined || hostsStore().displayState(hostId) !== 'ready') return;
   return hostsStore().needsLogin(hostId) ? hostId : undefined;
 });
@@ -4419,6 +4486,18 @@ watch(
         <Icon name="close" size="sm" />
       </IconButton>
     </div>
+    <button
+      v-if="mobilePredictionText !== undefined"
+      type="button"
+      class="m-pred-chip"
+      :aria-label="t('composer.promptPredictionChipLabel', { prediction: mobilePredictionText })"
+      @mousedown.prevent
+      @click="applyMobilePrediction"
+    >
+      <Icon name="sparkling" size="md" class="m-pred-spark" aria-hidden="true" />
+      <span class="m-pred-text">{{ mobilePredictionText }}</span>
+      <Icon name="key-tab" size="md" class="m-pred-tab" aria-hidden="true" />
+    </button>
     <div
       class="composer-card"
       :class="{
@@ -4510,6 +4589,7 @@ watch(
             class="ph"
             :data-empty="text.length === 0"
             :data-wm="workMode ? 'true' : 'false'"
+            @focusin="dismissMobilePrediction"
           ></div>
           <span :id="commandArgumentDescriptionId" class="composer-sr-only" role="status">{{
             commandArgumentDescription
@@ -4951,7 +5031,7 @@ watch(
             :aria-expanded="!!menuAriaControls"
             :aria-controls="menuAriaControls"
             :aria-activedescendant="menuAriaActiveDescendant"
-            @keydown="handleKeydown"
+            @keydown="(e: KeyboardEvent) => { if (e.key === 'Enter' && slashItems.length === 0) { e.preventDefault(); return; } handleKeydown(e); }"
             @compositionstart="handleCompositionStart"
             @compositionend="handleCompositionEnd"
           />
@@ -4986,7 +5066,7 @@ watch(
             :aria-expanded="!!menuAriaControls"
             :aria-controls="menuAriaControls"
             :aria-activedescendant="menuAriaActiveDescendant"
-            @keydown="handleKeydown"
+            @keydown="(e: KeyboardEvent) => { if (e.key === 'Enter' && mentionItems.length === 0) { e.preventDefault(); return; } handleKeydown(e); }"
             @compositionstart="handleCompositionStart"
             @compositionend="handleCompositionEnd"
           />
@@ -5155,6 +5235,47 @@ watch(
   .composer-tip {
     animation: none;
   }
+}
+
+.m-pred-chip {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-2) auto;
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+.m-pred-chip:active {
+  background: var(--color-surface);
+}
+.m-pred-spark {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-pred-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+.m-pred-tab {
+  flex: none;
+  color: var(--color-text-muted);
 }
 
 .composer-card {

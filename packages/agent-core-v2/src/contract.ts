@@ -1,6 +1,6 @@
 export * from './events';
 
-export * from '#/agent/fullCompaction/types';
+export * from '#/features/compaction/types';
 export * from '#/features/interaction/approval';
 export * from '#/features/interaction/question';
 export {
@@ -8,10 +8,10 @@ export {
   type PermissionMode,
   type PermissionPolicyContext,
 } from '#/agent/permissionPolicy/types';
-export * from '#/agent/task/types';
+export * from '#/features/task/agent/types';
 export * from '#/agent/loop/turnEvents';
 export * from '#/agent/loop/turnOps';
-export * from '#/agent/mcp/mcpEvents';
+export * from '#/features/mcp/agent/mcpEvents';
 export * from '#/features/usage/agent/usageEvents';
 export * from '#/features/usage/agent/usageOps';
 

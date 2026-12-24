@@ -13,6 +13,7 @@ import { CopyButton } from '@/components/CopyButton';
 import {
   MediaPreviewModal,
   StreamImagePreview,
+  ImagePlaceholder,
   ImageLoadFail,
 } from '@/components/MediaPreviewModal';
 import { getMediaTypeFromSrc } from '@/lib/media-utils';
@@ -135,9 +136,16 @@ function enrichChildren(
       return child;
     }
 
-    // 跳过链接和代码块（但不跳过行内 code，因为会在 code 组件中单独处理）
-    if (typeof child.type === 'string' && ['a', 'pre'].includes(child.type)) {
+    // Skip links and code elements (both intrinsic HTML tags and custom ReactMarkdown components).
+    if (typeof child.type === 'string' && ['a', 'pre', 'code'].includes(child.type)) {
       return child;
+    }
+    if (typeof child.type === 'function' || (typeof child.type === 'object' && child.type !== null)) {
+      const nodeProps = child.props as { node?: { tagName?: string } };
+      const tagName = nodeProps.node?.tagName;
+      if (tagName === 'a' || tagName === 'pre' || tagName === 'code') {
+        return child;
+      }
     }
     const props = child.props as { children?: React.ReactNode };
     if (props.children === undefined) {
@@ -156,12 +164,13 @@ function LocalImage({
   alt?: string;
   onPreview: (uri: string) => void;
 }) {
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['localImage', src],
     queryFn: () => bridge.getImageDataUri(src),
-    staleTime: 10000,
+    staleTime: 60_000,
   });
 
+  if (isLoading) return <ImagePlaceholder />;
   if (!data) return <ImageLoadFail path={src} />;
   return <StreamImagePreview src={data} alt={alt || src} onPreview={onPreview} />;
 }

@@ -15,7 +15,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';

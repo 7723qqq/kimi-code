@@ -9,7 +9,7 @@ export {
   type FdProbe,
   type FdResolution,
   type FdResolutionSource,
-} from '#/os/backends/host/tools/fdLocator';
+} from '#/os/backends/node-local/tools/fdLocator';
 
 const FD_USAGE_ERROR_EXIT_CODE = 2;
 

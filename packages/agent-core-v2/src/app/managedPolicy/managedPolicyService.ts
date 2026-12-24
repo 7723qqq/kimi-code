@@ -62,7 +62,7 @@ export function resolveManagedRoot(platform: NodeJS.Platform): string {
   return '/etc/kimi/code';
 }
 
-class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
+export class DefaultManagedPolicyOptions implements IManagedPolicyOptions {
   declare readonly _serviceBrand: undefined;
 }
 

@@ -5,9 +5,6 @@
 use crate::api::*;
 use crate::prelude::*;
 use crate::pathEncoding::*;
-use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
 
 
 pub const UI_PREF_KEY_PINNED_SESSIONS: &str = "sidebar.pinned_sessions";

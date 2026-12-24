@@ -3,7 +3,6 @@ import { stripVTControlCharacters } from 'node:util';
 import {
   matchesKey,
   Key,
-  parseColor,
   truncateToWidth,
   visibleWidth,
   type Focusable,
@@ -21,17 +20,16 @@ import {
 } from '#/tui/components/chrome/dock-section';
 import { getCurrentMark, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import { contrastingTextColor } from '#/tui/theme/color-mix';
 import {
   focusOnUnfocusedMouse,
   handleSelectableListMouse,
   type MouseRowRegion,
-} from '#/tui/utils/dialog-mouse';
+} from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { formatRelativeTime } from '#/tui/utils/relative-time';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
-import { layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
+import { layoutStyledTabStrip, layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { abbreviateHome } from '#/utils/paths';
 
@@ -64,6 +62,7 @@ const ELLIPSIS = '…';
 const DELETE_CONFIRM_COLOR = themeColor('warning');
 const DELETING_COLOR = themeColor('textMuted');
 const PRIMARY_COLOR = themeColor('primary');
+const ON_PRIMARY_COLOR = themeColor('onPrimary');
 const TEXT_COLOR = themeColor('text');
 const TEXT_DIM_COLOR = themeColor('textDim');
 const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly labelKey: string }[] = [
@@ -495,17 +494,17 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const head = new Box();
     Object.assign(head.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     const titleText = span('', { color: themeColor('primary'), bold: true });
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = span(`  ${t('tui.dialogs.modelSelector.searchHint')}`, { color: themeColor('textMuted') });
     const title = singleLineBlock('');
     title.append(titleText, searchHint);
     const tabs = new Box();
     Object.assign(tabs.style, { flexDirection: 'row', userSelect: 'none' });
     const spinner = span('', { userSelect: 'none' });
     const resuming = singleLineBlock('', { color: themeColor('textMuted') });
-    resuming.append(spinner, 'Resuming session…');
+    resuming.append(spinner, t('tui.dialogs.sessionPicker.resuming'));
     const query = span('', { color: themeColor('text') });
     const search = singleLineBlock('');
-    search.append(span('Search: ', { color: themeColor('primary') }), query);
+    search.append(span(t('tui.dialogs.sessionPicker.searchLabel'), { color: themeColor('primary') }), query);
     const body = new Box();
     body.style.gap = 1;
     this.press.watch(body);
@@ -635,15 +634,26 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     if (this.showTabs) this.showTabStrip(elements, elements.head.getBoundingClientRect().width);
     elements.hint.hidden = loading;
     const hintParts = empty
-      ? [this.showTabs ? 'Tab switch' : undefined, scopeHint, 'Esc cancel']
-      : [
-          ...(view.query.length > 0 ? ['Backspace clear'] : []),
-          '↑↓ navigate',
-          this.showTabs ? 'Tab switch' : undefined,
+      ? [
+          this.showTabs ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
           scopeHint,
-          ...(this.onDeleteRequest !== undefined ? ['Ctrl+X delete'] : []),
-          'Enter select',
-          'Esc cancel',
+          t('tui.dialogs.modelSelector.hintCancel'),
+        ]
+      : [
+          ...(view.query.length > 0 ? [t('tui.dialogs.modelSelector.hintBackspace')] : []),
+          t('tui.dialogs.modelSelector.hintNavigate'),
+          this.showTabs ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
+          scopeHint,
+          ...(this.onDeleteRequest !== undefined ? [t('tui.dialogs.sessionPicker.hintDelete')] : []),
+          ...(this.onArchiveRequest === undefined
+            ? []
+            : [
+                this.scope === 'archived'
+                  ? t('tui.dialogs.sessionPicker.hintRestore')
+                  : t('tui.dialogs.sessionPicker.hintArchive'),
+              ]),
+          t('tui.dialogs.modelSelector.hintSelect'),
+          t('tui.dialogs.modelSelector.hintCancel'),
         ];
     elements.hint.textContent = hintParts.filter((item): item is string => item !== undefined).join(' · ');
     elements.resuming.hidden = loading || empty || !this.selectInFlight;
@@ -680,11 +690,11 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     loadedSessions: readonly SessionRow[],
   ): void {
     const emptyMessage = this.loading
-      ? 'Loading sessions…'
+      ? t('tui.dialogs.sessionPicker.loading')
       : this.sessions.length === 0
-        ? 'No sessions found.'
+        ? t('tui.dialogs.sessionPicker.empty')
         : loadedSessions.length === 0
-          ? 'No matches'
+          ? t('tui.dialogs.modelSelector.noMatches')
           : undefined;
     if (emptyMessage !== undefined) {
       if (!this.loading && this.sessions.length > 0) {
@@ -711,7 +721,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       const isSelected = index === selectedIndex;
       const isCurrent = session.id === this.currentSessionId;
       const time = formatRelativeTime(session.updated_at);
-      const badge = isCurrent ? CURRENT_MARK : '';
+      const badge = isCurrent ? getCurrentMark() : '';
       const rawTitle = (session.title ?? session.id).trim() || session.id;
       const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
       const trailingParts = [time, badge].filter((part) => part.length > 0);
@@ -791,24 +801,25 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private showTabStrip(elements: SessionPickerElements, width: number): void {
     const activeIndex = Math.max(0, SESSION_TABS.findIndex((tab) => tab.scope === this.scope));
     const strip = layoutStyledTabStrip({
-      segments: SESSION_TABS.map((tab) => ` ${tab.label} `),
+      segments: SESSION_TABS.map((tab) => ` ${t(tab.labelKey)} `),
       activeIndex,
       width: width > 0 ? width : Number.MAX_SAFE_INTEGER,
       styleMarker: (text) => text,
     });
-    const line = stripVTControlCharacters(strip.line);
-    const key = `${line}\n${strip.hitRanges.map((range) => `${String(range.index)}:${String(range.start)}`).join(' ')}`;
+    const line = stripVTControlCharacters(strip.text);
+    const key = `${line}\n${strip.spans.map((range) => `${String(range.index)}:${String(range.start)}`).join(' ')}`;
     if (key !== elements.tabsKey) {
       elements.tabsKey = key;
       elements.activeTab = undefined;
       this.buttons.clear();
       const blocks: TextBlock[] = [];
       let column = 0;
-      for (const range of strip.hitRanges) {
+      for (const range of strip.spans) {
         if (range.start > column) blocks.push(tabStripText(line.slice(column, range.start)));
         const text = line.slice(range.start, range.end);
         const block = tabStripText('');
-        const label = ` ${SESSION_TABS[range.index]?.label ?? ''} `;
+        const tabMeta = SESSION_TABS[range.index];
+        const label = ` ${tabMeta ? t(tabMeta.labelKey) : ''} `;
         if (text.trim() === '<' || text.trim() === '>') {
           block.textContent = text;
           block.style.color = themeColor('textMuted');
@@ -832,7 +843,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       elements.tabs.replaceChildren(...blocks);
     }
     if (elements.activeTab !== undefined) {
-      elements.activeTab.style.color = TAB_TEXT_COLORS[contrastingTextColor(currentTheme.palette.primary)];
+      elements.activeTab.style.color = ON_PRIMARY_COLOR;
     }
   }
 
@@ -858,11 +869,6 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     if (!this.focused) return focusOnUnfocusedMouse(event);
     if (this.elements?.head.isConnected === true) return undefined;
     if (part === 'head') {
-      if (this.elements?.head.isConnected === true) {
-        const result = this.buttons.handleMouse(event);
-        this.updateElements();
-        return result;
-      }
       if (!this.tabsVisible || this.tabStripRow === undefined || event.y !== this.tabStripRow) {
         return undefined;
       }

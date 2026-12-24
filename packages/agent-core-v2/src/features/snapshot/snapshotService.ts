@@ -21,7 +21,7 @@ import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import { OperationSnapshotStore } from '#/features/operationLog/operationSnapshotStore';
 import { IHostClock } from '#/os/interface/hostClock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { SubagentSpawned } from '#/session/subagent/mirrorAgentRun';
+import { SubagentSpawned } from '#/features/subagent/session/mirrorAgentRun';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { resolveWorkspacePath } from '#/session/workspaceContext/workspacePaths';
 

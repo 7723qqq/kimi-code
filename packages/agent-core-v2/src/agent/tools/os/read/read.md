@@ -1,4 +1,4 @@
-Read a known file directly, or pass a `kimi-file://` attachment reference from the current session. Attachments live in session storage; preserve the reference when paging. For directory entries use `ls` in Bash; to discover files by pattern use `Glob`.
+Read a UTF-8 or UTF-16 text file, an image, or a video file from the active environment's filesystem, or a `kimi-file://` attachment of this session. Attachments live in session storage; preserve the reference when paging. For directory entries use `ls` in Bash; to discover files by pattern use `Glob`.
 
 - Grep and Glob locate code; they do not read it for you. Before editing a file, read the affected region and enough surrounding context, callers, and tests to understand the change — search snippets are not the file.
 - Text is displayed as `<line-number>\t<content>`. The prefix and trailing `<system>` status are not file content. The default is ${DEFAULT_MAX_CHARS} characters, capped at ${MAX_CHARS} and also subject to a token limit.

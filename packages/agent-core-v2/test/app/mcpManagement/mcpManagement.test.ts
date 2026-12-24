@@ -15,21 +15,21 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity, type AgentIdentitySnapshot } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IMcpConfigStore, McpConfigStore } from '#/app/mcpConfig/configStore';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpConfigStore, McpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import {
   IMcpManagementService,
   type GlobalMcpServerConfig,
-} from '#/app/mcpManagement/mcpManagement';
-import { McpManagementService } from '#/app/mcpManagement/mcpManagementService';
-import { IMcpRegistryService } from '#/app/mcpRegistry/mcpRegistry';
-import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
-import { IPluginService } from '#/app/plugin/plugin';
-import { type PluginMcpServerEntry } from '#/app/plugin/types';
+} from '#/features/mcp/app/mcpManagement/mcpManagement';
+import { McpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagementService';
+import { IMcpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistry';
+import { McpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistryService';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { type PluginMcpServerEntry } from '#/features/plugin/app/types';
 import { ErrorCodes, Error2 } from '#/errors';
 import { McpOAuthService, type McpOAuthEvent } from '#/mcpCore/oauth/service';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IHostProcessService } from '#/os/interface/hostProcess';

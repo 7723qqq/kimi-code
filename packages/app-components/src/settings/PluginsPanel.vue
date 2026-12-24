@@ -22,11 +22,16 @@ import {
   toast,
 } from '@moonshot-ai/app-client/client';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import PluginDetails from './PluginDetails.vue';
-import PluginRow from './PluginRow.vue';
-import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
-import { pluginErrorMessage } from './pluginErrorMessage';
-import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
+import PluginDetails from '../extensions/plugins/PluginDetails.vue';
+import PluginRow from '../extensions/plugins/PluginRow.vue';
+import WebBridgeGuideDialog from '../extensions/plugins/WebBridgeGuideDialog.vue';
+import { pluginErrorMessage } from '../extensions/plugins/pluginErrorMessage';
+import { usePluginCapabilityGuides } from '../extensions/plugins/usePluginCapabilityGuides';
+
+const props = defineProps<{
+  initialView?: 'marketplace' | 'installed';
+  initialPluginId?: string;
+}>();
 
 const { t, locale } = useI18n();
 const {
@@ -66,11 +71,26 @@ onMounted(() => {
   clearRowErrors();
   connectEventsIfNeeded();
   void refresh(true);
+  if (props.initialPluginId !== undefined) openInitialDetails(props.initialPluginId);
 });
+
+function openInitialDetails(pluginId: string): void {
+  let stop: (() => void) | undefined;
+  stop = watch(
+    [() => state.loaded, () => state.loading, marketplaceRows],
+    ([loaded, loading, available]) => {
+      if (!loaded || loading) return;
+      stop?.();
+      const row = available.find((item) => item.id === pluginId);
+      if (row !== undefined) void openDetails(row);
+    },
+    { immediate: true },
+  );
+}
 
 type PluginView = 'marketplace' | 'installed';
 
-const activeView = ref<PluginView>('marketplace');
+const activeView = ref<PluginView>(props.initialView ?? 'marketplace');
 const selectedRowId = ref<string | null>(null);
 const search = ref('');
 const customOpen = ref(false);

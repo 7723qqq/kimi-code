@@ -13,10 +13,10 @@ import {
   Key,
   decodeKittyPrintable,
   type TuiMode,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   truncateToWidth,
+  visibleWidth,
 } from '@moonshot-ai/pi-tui';
 import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
@@ -28,7 +28,6 @@ import {
   type FollowUpDelivery,
 } from '#/tui/config';
 import { currentTheme, type ColorToken } from '#/tui/theme';
-import { mouseDispatch, ScrollMouseRouter } from '#/tui/utils/mouse';
 
 import {
   blankRow,
@@ -58,14 +57,43 @@ export interface HelpPanelCommand {
   readonly description: string;
 }
 
-/** Rows the wheel moves per notch. */
-const WHEEL_LINES = 3;
-
 const SUBMIT_DESCRIPTION_KEYS: Readonly<Record<FollowUpDelivery, TranslationKey>> = {
   default: 'tui.dialogs.helpPanel.shortcuts.enterQueue',
   'steer-draft': 'tui.dialogs.helpPanel.shortcuts.enterSteer',
   queue: 'tui.dialogs.helpPanel.shortcuts.enterQueue',
 };
+
+export function keyboardShortcuts(
+  followUpBehavior: FollowUpBehavior,
+  ctrlEnterRecognized: boolean,
+  tuiMode: TuiMode = 'regular',
+): readonly KeyboardShortcut[] {
+  const submit = FOLLOW_UP_KEYMAP[followUpBehavior];
+  return [
+    { keys: 'Shift-Tab', description: t('tui.dialogs.helpPanel.shortcuts.shiftTab') },
+    ...(tuiMode === 'fullscreen'
+      ? [{ keys: 'Ctrl-F', description: t('tui.dialogs.helpPanel.shortcuts.ctrlF') }]
+      : []),
+    { keys: 'Ctrl-G', description: t('tui.dialogs.helpPanel.shortcuts.ctrlG') },
+    { keys: 'Ctrl-O', description: t('tui.dialogs.helpPanel.shortcuts.ctrlO') },
+    { keys: 'Ctrl-S', description: t('tui.dialogs.helpPanel.shortcuts.ctrlS') },
+    { keys: 'Shift-Enter / Ctrl-J', description: t('tui.dialogs.helpPanel.shortcuts.shiftEnter') },
+    { keys: 'Ctrl-C', description: t('tui.dialogs.helpPanel.shortcuts.ctrlC') },
+    { keys: 'Ctrl-D', description: t('tui.dialogs.helpPanel.shortcuts.ctrlD') },
+    { keys: 'Esc', description: t('tui.dialogs.helpPanel.shortcuts.esc') },
+    { keys: '↑ / ↓', description: t('tui.dialogs.helpPanel.shortcuts.arrowUpDown') },
+    { keys: 'Enter', description: t(SUBMIT_DESCRIPTION_KEYS[submit.enter]) },
+    ...(ctrlEnterRecognized
+      ? [
+          {
+            keys: 'Ctrl-Enter',
+            description: t(SUBMIT_DESCRIPTION_KEYS[submit['mod-enter']]),
+          },
+        ]
+      : []),
+    { keys: 'Ctrl-Q', description: t(SUBMIT_DESCRIPTION_KEYS[submit['ctrl-q']]) },
+  ];
+}
 
 /** Static list — keep in sync with the global editor bindings. */
 export function getDefaultKeyboardShortcuts(options?: {
@@ -135,25 +163,33 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
   readonly ownsViewportKeys = true;
   readonly ownsViewportSearchKey = true;
   private readonly opts: HelpPanelOptions;
+  declare handleMouse: (event: TuiMouseEvent) => TuiMouseEventResult | undefined;
   private scrollTop = 0;
   /** How far the view may scroll; the render pass clamps the scroll to it. */
   private maxScrollTop = 0;
-  private readonly mouse = new ScrollMouseRouter((direction) =>
-    this.scrollBy(direction * WHEEL_LINES),
-  );
 
   constructor(opts: HelpPanelOptions) {
     super();
     this.opts = opts;
+    if (opts.shortcuts !== undefined && opts.shortcuts.length === 0) {
+      this.handleMouse = (event) => {
+        if (event.type !== 'wheel' || event.wheelDelta === undefined) return;
+        if (event.wheelDelta === 0) return;
+        return {
+          handled: true,
+          render: this.scrollBy((event.wheelDelta < 0 ? -1 : 1) * 3),
+        };
+      };
+    }
   }
 
-  /** Move the view by `lines` rows; false when it is already at the end. */
   private scrollBy(lines: number): boolean {
     const next = Math.max(0, Math.min(this.maxScrollTop, this.scrollTop + lines));
     if (next === this.scrollTop) return false;
     this.scrollTop = next;
     return true;
   }
+
   protected applyInput(data: string): void {
     const printable = decodeKittyPrintable(data) ?? data;
     if (
@@ -182,12 +218,6 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     }
   }
 
-  handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
-    const result = mouseDispatch(this, event, this.mouse.handleMouse(event));
-    this.updateElements();
-    return result;
-  }
-
   render(width: number): string[] {
     const accent = (text: string) => currentTheme.fg('primary', text);
     const dim = (text: string) => currentTheme.fg('textDim', text);
@@ -196,47 +226,59 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     const slashColor = (text: string) => currentTheme.fg('primary', text);
 
     const shortcuts = this.shortcuts();
-    const kbdWidth = Math.max(8, ...shortcuts.map((s) => s.keys.length));
+    const kbdWidth = Math.max(8, ...shortcuts.map((s) => visibleWidth(s.keys)));
     const sortedCmds = this.sortedCommands();
     const cmdLabels = sortedCmds.map(commandLabel);
-    const cmdWidth = Math.max(12, ...cmdLabels.map((l) => l.length));
+    const cmdWidth = Math.max(12, ...cmdLabels.map((l) => visibleWidth(l)));
+    const headings = new Set<number>();
     const lines: string[] = [
       accent('─'.repeat(width)),
-      currentTheme.boldFg('primary', t('tui.dialogs.helpPanel.title')) +
+      currentTheme.boldFg('primary', ` ${t('tui.dialogs.helpPanel.title')} `) +
         muted(t('tui.dialogs.helpPanel.cancelHint')),
       '',
       // Greeting
       `  ${dim(t('tui.dialogs.helpPanel.greeting'))}`,
       '',
-      // Section: keyboard shortcuts
-      `  ${currentTheme.bold(t('tui.dialogs.helpPanel.keyboardShortcuts'))}`,
+    ];
+    headings.add(lines.length - 1);
+    lines.push(`  ${currentTheme.bold(t('tui.dialogs.helpPanel.keyboardShortcuts'))}`);
+    lines.push(
       ...shortcuts.map((s) => {
+        const padded = padToWidth(s.keys, kbdWidth);
         if (s.enabled === false) {
           const reason = s.disabledReason === undefined ? '' : ` (${s.disabledReason})`;
-          return `    ${muted(s.keys.padEnd(kbdWidth))}  ${muted(`${s.description}${reason}`)}`;
+          return `    ${muted(padded)}  ${muted(`${s.description}${reason}`)}`;
         }
-        return `    ${kbdColor(s.keys.padEnd(kbdWidth))}  ${dim(s.description)}`;
+        return `    ${kbdColor(padded)}  ${dim(s.description)}`;
       }),
-      '',
-      // Section: slash commands
-      `  ${currentTheme.bold(t('tui.dialogs.helpPanel.slashCommands'))}`,
+    );
+    lines.push('');
+    headings.add(lines.length - 1);
+    lines.push(`  ${currentTheme.bold(t('tui.dialogs.helpPanel.slashCommands'))}`);
+    lines.push(
       ...sortedCmds.map((cmd, i) => {
-        const label = cmdLabels[i] ?? `/${cmd.name}`;
-        return `    ${slashColor(label.padEnd(cmdWidth))}  ${dim(cmd.description)}`;
+        const label = padToWidth(cmdLabels[i] ?? `/${cmd.name}`, cmdWidth);
+        return `    ${slashColor(label)}  ${dim(cmd.description)}`;
       }),
-      '',
-      accent('─'.repeat(width)),
-    ];
+    );
+    lines.push('');
+    lines.push(accent('─'.repeat(width)));
 
-    // Apply scroll windowing — keep the borders visible.
+    // Apply scroll windowing — keep the borders visible and never leave a
+    // section heading alone on the last visible row.
     const content = lines.slice(1, lines.length - 1);
     const maxVisible = this.maxVisible();
     this.maxScrollTop = Math.max(0, content.length - maxVisible);
     if (content.length > maxVisible) {
-      this.scrollTop = Math.max(0, Math.min(this.scrollTop, content.length - maxVisible));
-      const slice = content.slice(this.scrollTop, this.scrollTop + maxVisible);
-      const from = this.scrollTop + 1;
-      const to = this.scrollTop + slice.length;
+      let top = Math.max(0, Math.min(this.scrollTop, content.length - maxVisible));
+      const lastIndex = top + maxVisible - 1;
+      if (headings.has(lastIndex) && lastIndex + 1 < content.length) {
+        top = Math.min(content.length - maxVisible, top + 1);
+      }
+      this.scrollTop = top;
+      const slice = content.slice(top, top + maxVisible);
+      const from = top + 1;
+      const to = top + slice.length;
       const scrollInfo = muted(
         t('tui.dialogs.helpPanel.showing', { from, to, total: content.length }),
       );
@@ -272,26 +314,43 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     const shortcuts = this.shortcuts();
     const commands = this.sortedCommands();
     const labels = commands.map(commandLabel);
-    const kbdWidth = Math.max(8, ...shortcuts.map((s) => s.keys.length));
-    const cmdWidth = Math.max(12, ...labels.map((l) => l.length));
+    const kbdWidth = Math.max(8, ...shortcuts.map((s) => visibleWidth(s.keys)));
+    const cmdWidth = Math.max(12, ...labels.map((l) => visibleWidth(l)));
     const title = singleLine('');
-    title.append(span('help', { color: themeColor('primary'), bold: true }), ' ', span(CLOSE_HINT, { color: themeColor('textMuted') }));
+    title.append(
+      span(`${t('tui.dialogs.helpPanel.title')} `, { color: themeColor('primary'), bold: true }),
+      span(t('tui.dialogs.helpPanel.cancelHint'), { color: themeColor('textMuted') }),
+    );
     const content = new ScrollView();
     content.style.scrollbarWidth = 'none';
     content.append(
       indented(1, title),
       blankRow(),
-      indented(2, singleLine(GREETING, { color: themeColor('textDim') })),
+      indented(2, singleLine(t('tui.dialogs.helpPanel.greeting'), { color: themeColor('textDim') })),
       blankRow(),
-      indented(2, singleLine('Keyboard shortcuts', { bold: true })),
-      ...shortcuts.map((s) => entryRow(s.keys, kbdWidth, 'warning', s.description)),
+      indented(2, singleLine(t('tui.dialogs.helpPanel.keyboardShortcuts'), { bold: true })),
+      ...shortcuts.map((s) => {
+        const disabled = s.enabled === false;
+        const reason = disabled && s.disabledReason !== undefined ? ` (${s.disabledReason})` : '';
+        return disabled
+          ? entryRow(s.keys, kbdWidth, 'textMuted', `${s.description}${reason}`, 'textMuted')
+          : entryRow(s.keys, kbdWidth, 'warning', s.description, 'textDim');
+      }),
       blankRow(),
-      indented(2, singleLine('Slash commands', { bold: true })),
-      ...commands.map((command, index) => entryRow(labels[index]!, cmdWidth, 'primary', command.description)),
+      indented(2, singleLine(t('tui.dialogs.helpPanel.slashCommands'), { bold: true })),
+      ...commands.map((command, index) =>
+        entryRow(
+          labels[index]!,
+          cmdWidth,
+          'primary',
+          command.description,
+          'textDim',
+        ),
+      ),
       blankRow(),
     );
     const scrollNote = singleLine('', { color: themeColor('textMuted') });
-    const elements: HelpElements = { root: ruledFrame(), content, scrollRow: indented(1, scrollNote), scrollNote };
+    const elements: HelpElements = { root: ruledFrame(), content, scrollRow: indented(0, scrollNote), scrollNote };
     elements.root.addEventListener('wheel', (event) => {
       if (!this.scrolls()) return;
       event.preventDefault();
@@ -307,13 +366,20 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     const rows = this.contentRows();
     const maxVisible = this.maxVisible();
     const scrolls = this.scrolls();
-    this.scrollTop = scrolls ? Math.max(0, Math.min(this.scrollTop, rows - maxVisible)) : 0;
+    this.maxScrollTop = Math.max(0, rows - maxVisible);
+    let top = Math.max(0, Math.min(this.scrollTop, this.maxScrollTop));
+    const lastIndex = top + maxVisible - 1;
+    const headings = new Set<number>([4, 6 + this.shortcuts().length]);
+    if (scrolls && headings.has(lastIndex) && lastIndex + 1 < rows) {
+      top = Math.min(this.maxScrollTop, top + 1);
+    }
+    this.scrollTop = scrolls ? top : 0;
     elements.content.style.height = scrolls ? maxVisible : undefined;
     elements.content.scrollTop = this.scrollTop;
     elements.scrollRow.hidden = !scrolls;
     showText(
       elements.scrollNote,
-      scrolls ? `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + maxVisible)} of ${String(rows)}` : '',
+      scrolls ? t('tui.dialogs.helpPanel.showing', { from: String(this.scrollTop + 1), to: String(this.scrollTop + maxVisible), total: String(rows) }) : '',
     );
   }
 }
@@ -323,12 +389,22 @@ function commandLabel(command: HelpPanelCommand): string {
   return `/${command.name}${aliases}`;
 }
 
-function entryRow(label: string, labelWidth: number, tone: ColorToken, description: string): Box {
+function padToWidth(text: string, width: number): string {
+  return text + ' '.repeat(Math.max(0, width - visibleWidth(text)));
+}
+
+function entryRow(
+  label: string,
+  labelWidth: number,
+  tone: ColorToken,
+  description: string,
+  descriptionTone: ColorToken = 'textDim',
+): Box {
   const row = new Box();
   Object.assign(row.style, { flexDirection: 'row', gap: 2, paddingLeft: 4 });
   row.append(
     singleLine(label, { color: themeColor(tone), width: labelWidth, flexShrink: 0 }),
-    singleLine(description, { color: themeColor('textDim') }),
+    singleLine(description, { color: themeColor(descriptionTone) }),
   );
   return row;
 }

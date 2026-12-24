@@ -507,6 +507,22 @@ describe('conversationToTurns', () => {
     expect(assistant?.text).toBe('Trying swarm\nSwarm mode is off.');
   });
 
+  it('keeps an AgentSwarm validation failure visible', () => {
+    const invalid = tool('swarm-invalid', {
+      name: 'AgentSwarm',
+      outcome: 'failed',
+      output: undefined,
+      error: 'AgentSwarm requires at least 2 items unless resume_agent_ids is provided.',
+    });
+    const turns = project([
+      turn(0, [opener('p0', 'delegate'), answer('a0', 'Trying swarm'), invalid, answer('a1', 'Fix the call.')]),
+    ]);
+
+    expect(toolsOf(turns)).toEqual([
+      expect.objectContaining({ id: 'swarm-invalid', status: 'error' }),
+    ]);
+  });
+
   it('hides a running AgentSwarm call only while swarm mode is off', () => {
     const swarm = tool('swarm-running', { ...running, name: 'AgentSwarm', output: undefined });
     const input = [turn(0, [opener('p0', 'delegate'), swarm], running)];

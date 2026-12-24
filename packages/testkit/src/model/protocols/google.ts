@@ -158,12 +158,13 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
         const fromModel = content['role'] === 'model';
-        const segments = [promptSegment('messages', label, { ...content, parts: undefined }, fromModel)];
-        for (const [position, part] of asArray(content['parts']).entries()) {
-          const resultId = callIds.resultIdForPart(asRecord(part));
-          segments.push(promptSegment('messages', `${label} parts[${position}]`, part, fromModel, resultId));
-        }
-        return segments;
+        return [
+          promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
+          ...asArray(content['parts']).map((part, position) => {
+            const resultId = callIds.resultIdForPart(asRecord(part));
+            return promptSegment('messages', `${label} parts[${position}]`, part, fromModel, resultId);
+          }),
+        ];
       }),
     ],
   };

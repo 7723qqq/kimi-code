@@ -15,6 +15,7 @@ export default {
   refresh: 'Refresh',
   assumedResolution: 'Resolved against the current project: {path}',
   truncatedNotice: 'Large file: showing only the first {shown} of {total}. Download it to view the full content',
+  csvTruncatedNotice: 'Too many rows: showing only the first {shown} of {total} rows',
   metadata: 'Metadata',
   markdownCode: 'Code',
   preview: 'Preview',

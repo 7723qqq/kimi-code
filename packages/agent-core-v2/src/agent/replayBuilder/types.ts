@@ -1,11 +1,11 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+import type { CompactionResult } from '#/features/compaction/types';
 import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { AgentConfigData, AgentConfigUpdateData } from '#/agent/profile/profile';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import type { UsageStatus } from '#/features/usage/agent/usage';
 import type { GoalChange, GoalSnapshot } from '#/features/goal/types';
 import type { PlanData } from '#/features/plan/plan';

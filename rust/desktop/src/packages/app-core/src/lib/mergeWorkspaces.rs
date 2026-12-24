@@ -78,12 +78,14 @@ pub fn mergeWorkspaces(
         *counts.entry(wid).or_insert(0) += 1;
     }
 
-    let real_ids: Vec<String> = workspaces
-        .iter()
-        .map(|w| str_field(w, "id").unwrap_or("").to_string())
-        .filter(|id| !hidden.contains(id.as_str()))
-        .collect();
-    let real_set: HashSet<&str> = real_ids.iter().map(String::as_str).collect();
+    let mut real_set: HashSet<&str> = HashSet::new();
+    let mut real_ids: Vec<String> = Vec::new();
+    for w in workspaces {
+        let id = str_field(w, "id").unwrap_or("");
+        if !hidden.contains(id) && real_set.insert(id) {
+            real_ids.push(id.to_string());
+        }
+    }
     let mut derived_ids: Vec<String> = by_id
         .keys()
         .filter(|id| !real_set.contains(id.as_str()))

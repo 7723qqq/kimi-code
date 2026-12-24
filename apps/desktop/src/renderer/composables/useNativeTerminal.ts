@@ -15,7 +15,8 @@ import {
 } from 'vue';
 import { reorderedPanelTabs } from '@moonshot-ai/app-client/lib';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { markTerminalInstanceMoving } from './terminalInstances';
+import { prepareTerminal } from './terminalStartup';
+import { markTerminalInstanceMoving, prepareTerminalInstance, takePreparedTerminal } from './terminalInstances';
 
 export type { NativeTerminalBridge, NativeTerminalSshTarget };
 
@@ -101,6 +102,7 @@ export function createNativeTerminalStore(
   bridge: NativeTerminalBridge | undefined,
   resolveSsh: () => Promise<NativeTerminalSshTarget | undefined> | NativeTerminalSshTarget | undefined = () =>
     undefined,
+  prepare?: typeof prepareTerminal,
 ): NativeTerminalStore {
   const usable = canUseNativeTerminal(bridge);
   const buckets = reactive(new Map<string, SessionBucket>());
@@ -193,6 +195,7 @@ export function createNativeTerminalStore(
   const pendingExits = new Map<string, number | null>();
 
   function dropTabRouting(id: string): void {
+    takePreparedTerminal(id)?.term.dispose();
     outputHandlers.delete(id);
     exitHandlers.delete(id);
     pendingOutput.delete(id);
@@ -266,6 +269,34 @@ export function createNativeTerminalStore(
       home = home.mergedInto;
     }
     return home;
+  }
+
+  function spawn(
+    target: 'tabs' | 'panelTabs',
+    cwd: string | undefined,
+    ssh: NativeTerminalSshTarget | undefined,
+    size: { cols?: number; rows?: number } | undefined,
+    valid: () => boolean,
+  ) {
+    if (!bridge) return null;
+    const create = (cols?: number, rows?: number) =>
+      bridge.createNativeTerminal({ cwd, cols, rows, ...(ssh !== undefined ? { ssh } : {}) });
+    if (!prepare || (size?.cols !== undefined && size.rows !== undefined)) return create(size?.cols, size?.rows);
+    return prepare(target, valid).then(async (grid) => {
+      if (!grid) return null;
+      if (!valid()) {
+        grid.instance?.term.dispose();
+        return null;
+      }
+      try {
+        const info = await create(size?.cols ?? grid.cols, size?.rows ?? grid.rows);
+        if (grid.instance) prepareTerminalInstance(info.id, grid.instance);
+        return info;
+      } catch (error) {
+        grid.instance?.term.dispose();
+        throw error;
+      }
+    });
   }
 
   function switchSession(key: string | null): void {
@@ -359,12 +390,8 @@ export function createNativeTerminalStore(
     try {
       const resolved = resolveSsh();
       const ssh = resolved instanceof Promise ? await resolved : resolved;
-      const info = await bridge.createNativeTerminal({
-        cwd,
-        cols: size?.cols,
-        rows: size?.rows,
-        ...(ssh !== undefined ? { ssh } : {}),
-      });
+      const info = await spawn(list, cwd, ssh, size, () => resolveHome(bucket) !== undefined && stillValid());
+      if (!info) return null;
       if (!stillValid()) {
         bridge.closeNativeTerminal(info.id);
         dropTabRouting(info.id);
@@ -532,12 +559,8 @@ export function createNativeTerminalStore(
     try {
       const resolved = existing.ssh ?? resolveSsh();
       const ssh = resolved instanceof Promise ? await resolved : resolved;
-      const info = await bridge.createNativeTerminal({
-        cwd,
-        cols: size?.cols,
-        rows: size?.rows,
-        ...(ssh !== undefined ? { ssh } : {}),
-      });
+      const info = await spawn('tabs', cwd, ssh, size, () => resolveHome(bucket)?.tabs.includes(existing) === true);
+      if (!info) return;
       const home = resolveHome(bucket);
       if (home === undefined) {
         bridge.closeNativeTerminal(info.id);
@@ -684,6 +707,7 @@ export function useNativeTerminal(): NativeTerminalStore {
     store = createNativeTerminalStore(
       typeof window === 'undefined' ? undefined : (window as { kimiDesktop?: NativeTerminalBridge }).kimiDesktop,
       activeWorkspaceSshTarget,
+      prepareTerminal,
     );
   }
   return store;

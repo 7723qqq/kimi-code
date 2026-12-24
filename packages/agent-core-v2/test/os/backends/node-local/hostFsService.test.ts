@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
 
-import { HostFileSystem, walkDirectoryTree } from '#/os/backends/host/hostFsService';
+import { HostFileSystem, walkDirectoryTree } from '#/os/backends/node-local/hostFsService';
 import type { HostDirEntry, HostWalkEntry, HostWalkVisitor } from '#/os/interface/hostFileSystem';
 import { supportsSymlinks } from '#test/helpers/symlinks';
 

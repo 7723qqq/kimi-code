@@ -67,4 +67,11 @@ export {
   type WireSnapshotEntry,
 } from './snapshots';
 
-export { useTestkitModel, useTestkitModels, testkitRequester } from './testkit';
+export {
+  testkitAgentFixtures,
+  testkitAgentTest,
+  useTestkitModel,
+  useTestkitModels,
+  testkitRequester,
+  type TestkitAgentFixtures,
+} from './testkit';

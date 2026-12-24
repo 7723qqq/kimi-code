@@ -1,32 +1,17 @@
 import { homedir } from 'node:os';
 
-import { setLog, type LogArgs, type LogImpl } from '@moonshot-ai/core/utils/log';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import { join } from 'pathe';
 
-import { SyncDescriptor } from '#/_base/di/descriptors';
-import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import {
-  createAppScope,
-  getScopedServiceDescriptors,
-  registerScopedService,
-  ScopeActivation,
-  type Scope,
-  type ScopeSeed,
-} from '#/_base/di/scope';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { ILogService, type ILogger } from '#/_base/log/log';
-import { ILogOptions, logSeed, resolveLoggingConfig } from '#/_base/log/logConfig';
-import { AppLogService } from '#/_base/log/logService';
+import type { ServiceIdentifier } from '#/_base/di/instantiation';
+import type { ScopeSeed } from '#/_base/di/scope';
 import type { ExperimentalProfile, ExperimentalSurface } from '#/app/flag/flagRegistry';
 import type { ClientKind } from '#/app/clientKind/clientKind';
-import { LifecycleScope } from '#/app/scopes';
-import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
-import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { IBootstrapOptions } from './tokens';
 import { resolveKimiHome } from './home';
+
+export { IBootstrapOptions, IBootstrapService } from './tokens';
 
 export type HostUiCapability = 'update_panel';
 
@@ -40,7 +25,7 @@ export interface HostArgs {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly pluginNodeRunner?: PluginNodeRunner;
@@ -54,7 +39,7 @@ export interface HostArgsInput {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders?: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly pluginNodeRunner?: PluginNodeRunner;
@@ -93,7 +78,7 @@ export function resolveHostArgs(
     skillDirs: input?.skillDirs,
     requestHeaders: input?.requestHeaders ?? {},
     displayName: input?.displayName,
-    replyStyleGuide: input?.replyStyleGuide,
+    replyRendering: input?.replyRendering,
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
     pluginNodeRunner: input?.pluginNodeRunner,
@@ -107,21 +92,6 @@ export function resolveHostArgs(
   };
 }
 
-export interface IBootstrapOptions {
-  readonly homeDir: string;
-  readonly configPath: string;
-  readonly osHomeDir: string;
-  readonly platform: NodeJS.Platform;
-  readonly arch: string;
-  readonly cwd: string;
-  readonly env: NodeJS.ProcessEnv;
-  readonly clientIdentity: KimiHostIdentity;
-  readonly args: HostArgs;
-}
-
-export const IBootstrapOptions: ServiceIdentifier<IBootstrapOptions> =
-  createDecorator<IBootstrapOptions>('bootstrapOptions');
-
 export type PersistenceScopeName =
   | 'config'
   | 'sessions'
@@ -130,31 +100,6 @@ export type PersistenceScopeName =
   | 'logs'
   | 'cache'
   | 'credentials';
-
-export interface IBootstrapService {
-  readonly _serviceBrand: undefined;
-
-  readonly platform: NodeJS.Platform;
-  readonly arch: string;
-  readonly cwd: string;
-  readonly osHomeDir: string;
-  readonly homeDir: string;
-  readonly configPath: string;
-  readonly clientIdentity: KimiHostIdentity;
-  readonly args: HostArgs;
-  readonly sessionsDir: string;
-  readonly blobsDir: string;
-  readonly storeDir: string;
-  readonly cacheDir: string;
-  readonly logsDir: string;
-  getEnv(name: string): string | undefined;
-  scope(name: PersistenceScopeName): string;
-  readonly configKey: string;
-  readonly clientKind: ClientKind | undefined;
-}
-
-export const IBootstrapService: ServiceIdentifier<IBootstrapService> =
-  createDecorator<IBootstrapService>('bootstrapService');
 
 export interface BootstrapInput {
   readonly homeDir?: string;
@@ -188,93 +133,6 @@ export function resolveBootstrapOptions(input: BootstrapInput): IBootstrapOption
 
 export function bootstrapSeed(input: BootstrapInput): ScopeSeed {
   return [[IBootstrapOptions as ServiceIdentifier<unknown>, resolveBootstrapOptions(input)]];
-}
-
-export interface BootstrapResult {
-  readonly app: Scope;
-}
-
-export function bootstrap(input: BootstrapInput, extraSeeds: ScopeSeed = []): BootstrapResult {
-  const options = resolveBootstrapOptions(input);
-  ensureAppLogServiceRegistered();
-  const app = createAppScope({
-    seeds: [
-      ...bootstrapSeed(input),
-      ...storageSeed(options),
-      ...skillSeed(),
-      ...defaultLogSeed(options, extraSeeds),
-      ...extraSeeds,
-    ],
-  });
-  let logger: ILogger;
-  try {
-    logger = app.accessor.get(ILogService);
-  } catch (error) {
-    app.dispose();
-    throw error;
-  }
-  const previous = setLog(coreLogImpl(logger));
-  app.ledger.register(() => {
-    setLog(previous);
-  }, 'core-log');
-  return { app };
-}
-
-function ensureAppLogServiceRegistered(): void {
-  const registered = getScopedServiceDescriptors(LifecycleScope.App).some(
-    (entry) => entry.id === (ILogService as ServiceIdentifier<unknown>),
-  );
-  if (registered) return;
-  registerScopedService(
-    LifecycleScope.App,
-    ILogService,
-    AppLogService,
-    ScopeActivation.OnScopeCreated,
-    'log',
-  );
-}
-
-function defaultLogSeed(options: IBootstrapOptions, extraSeeds: ScopeSeed): ScopeSeed {
-  const provided = extraSeeds.some(([id]) => id === (ILogOptions as ServiceIdentifier<unknown>));
-  if (provided) return [];
-  return logSeed(resolveLoggingConfig({ homeDir: options.homeDir, env: options.env }));
-}
-
-function coreLogImpl(logger: ILogger): LogImpl {
-  const forward = (level: 'debug' | 'info' | 'warn' | 'error', args: LogArgs): void => {
-    try {
-      if (args.length === 1) logger[level](args[0]);
-      else logger[level](args[1], args[0]);
-    } catch (error) {
-      onUnexpectedError(error);
-    }
-  };
-  return {
-    debug: (...args) => {
-      forward('debug', args);
-    },
-    info: (...args) => {
-      forward('info', args);
-    },
-    warn: (...args) => {
-      forward('warn', args);
-    },
-    error: (...args) => {
-      forward('error', args);
-    },
-  };
-}
-
-function storageSeed(options: IBootstrapOptions): ScopeSeed {
-  const file = (): SyncDescriptor<IFileSystemStorageService> =>
-    new SyncDescriptor(FileStorageService, [options.homeDir, 0o700, 0o600]);
-  return [[IFileSystemStorageService as ServiceIdentifier<unknown>, file()]];
-}
-
-function skillSeed(): ScopeSeed {
-  return [
-    [ISkillDiscovery as ServiceIdentifier<unknown>, new SyncDescriptor(FileSkillDiscovery, [])],
-  ];
 }
 
 export { ensureKimiHome, resolveConfigPath, resolveKimiHome } from './home';

@@ -62,6 +62,7 @@ export interface TabbedModelSelectorOptions {
   /** When set, warning-colored lines are rendered directly below the key-hint
    * line, wrapping as needed (e.g. the mid-conversation switch cost notice). */
   readonly warning?: string;
+  readonly effortDescriptions?: Readonly<Record<string, string>>;
   /** Forwarded to each inner selector; set to false to hide the Thinking
    * footer and disable ←/→ effort switching. */
   readonly thinkingControl?: boolean;
@@ -290,6 +291,7 @@ function makeSelector(
     minBodyRows,
     providerSwitchHint: true,
     warning: opts.warning,
+    effortDescriptions: opts.effortDescriptions,
     thinkingControl: opts.thinkingControl,
     allowPersistent: opts.allowPersistent,
     onSelect: opts.onSelect,

@@ -115,9 +115,11 @@ export function useFilePicker(
     filePickerMode === 'search' ? (showMediaOption ? 2 : 1) : folderPath ? 2 : 1;
   const maxSelectedIndex = Math.max(0, fileMenuHeaderCount + fileItems.length - 1);
 
-  if (selectedIndex > maxSelectedIndex) {
-    setSelectedIndex(maxSelectedIndex);
-  }
+  useEffect(() => {
+    if (selectedIndex > maxSelectedIndex) {
+      setSelectedIndex(maxSelectedIndex);
+    }
+  }, [selectedIndex, maxSelectedIndex]);
 
   const resetFilePicker = useCallback(() => {
     setSelectedIndex(0);
@@ -141,7 +143,7 @@ export function useFilePicker(
   }, []);
 
   const handleBrowseUp = useCallback(() => {
-    setFolderPath((path) => path.split('/').slice(0, -1).join('/'));
+    setFolderPath((path) => path.split(/[\\/]/).slice(0, -1).join('/'));
     setSelectedIndex(0);
   }, []);
 

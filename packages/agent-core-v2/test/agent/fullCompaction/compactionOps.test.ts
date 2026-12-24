@@ -8,7 +8,7 @@ import {
   FullCompactionBegin,
   FullCompactionCancel,
   FullCompactionComplete,
-} from '#/agent/fullCompaction/compactionOps';
+} from '#/features/compaction/compactionOps';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';

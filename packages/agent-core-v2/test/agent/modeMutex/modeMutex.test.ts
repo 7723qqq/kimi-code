@@ -327,6 +327,17 @@ describe('AgentModeMutexService', () => {
   });
 
   describe('switchTo', () => {
+    it('forwards the swarm trigger to the swarm service', async () => {
+      await mutex.switchTo('swarm', { trigger: 'task' });
+      expect(swarmEnter).toHaveBeenCalledWith('task');
+      expect(swarmActive).toBe(true);
+    });
+
+    it('defaults the swarm trigger to manual', async () => {
+      await mutex.switchTo('swarm');
+      expect(swarmEnter).toHaveBeenCalledWith('manual');
+    });
+
     it('evicts an active plan mode when entering spec', async () => {
       await mutex.switchTo('plan');
       await mutex.switchTo('spec');

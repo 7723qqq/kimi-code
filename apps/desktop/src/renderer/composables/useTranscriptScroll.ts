@@ -92,8 +92,22 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     const sid = sessionId();
     if (!sid || loadingMore.value || loadingOlder.has(sid) || !hasMoreMessages.value) return;
     loadingOlder.add(sid);
+    const el = scroll.scroller.value;
+    const isMobile = mobile() === true;
+    const prevHeight = isMobile && el ? el.scrollHeight : 0;
+    const prevTop = isMobile && el ? el.scrollTop : 0;
     try {
       await loadOlderMessages(sid);
+      if (isMobile && el && sessionId() === sid && scroll.scroller.value === el) {
+        await nextTick();
+        if (sessionId() === sid && scroll.scroller.value === el) {
+          const added = el.scrollHeight - prevHeight;
+          if (added > 0) {
+            el.scrollTop = prevTop + added;
+            scroll.onScroll();
+          }
+        }
+      }
     } finally {
       loadingOlder.delete(sid);
     }

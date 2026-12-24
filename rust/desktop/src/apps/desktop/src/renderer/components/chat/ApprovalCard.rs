@@ -7,9 +7,6 @@ use crate::formatTokens;
 use crate::i18n;
 use crate::promptId;
 use crate::api::*;
-use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
 use crate::pathEncoding::*;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 

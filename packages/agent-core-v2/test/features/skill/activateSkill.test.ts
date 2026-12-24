@@ -35,10 +35,11 @@ describe('activateSkill', () => {
     expect(launched?.turn_id).toBe(0);
 
     await ctx.untilTurnEnd();
-    const llmInput = JSON.stringify(ctx.llmInputs());
+    const llmInput = JSON.stringify(ctx.llmInputs().inputs[0]);
     expect(llmInput).toContain('skill-loaded');
     expect(llmInput).toContain('# Commit body');
     expect(llmInput).toContain('ARGUMENTS: -m fix');
+    expect(llmInput).toContain("Today's date is");
   });
 
   it('rejects for an unknown skill instead of failing silently', async () => {

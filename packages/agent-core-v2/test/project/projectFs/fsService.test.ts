@@ -23,9 +23,9 @@ import { ITelemetryService, type TelemetryProperties } from '#/app/telemetry/tel
 import { EnvironmentError } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { ErrorCodes, Error2 } from '#/errors';
-import { walkDirectoryTree } from '#/os/backends/host/hostFsService';
-import * as binaryArchive from '#/os/backends/host/tools/binaryArchive';
-import { hasOhosElfCodeSign } from '#/os/backends/host/tools/ohosElfCodeSign';
+import { walkDirectoryTree } from '#/os/backends/node-local/hostFsService';
+import * as binaryArchive from '#/os/backends/node-local/tools/binaryArchive';
+import { hasOhosElfCodeSign } from '#/os/backends/node-local/tools/ohosElfCodeSign';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { type HostDirEntry, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';

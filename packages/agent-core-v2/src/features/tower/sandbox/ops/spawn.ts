@@ -42,12 +42,12 @@ import {
   resolveSubagentBinding,
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
-} from '#/session/subagent/configSection';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
-import { trackSubagentSpawnFailed } from '#/session/subagent/secondaryModelTelemetry';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+} from '#/features/subagent/session/configSection';
+import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { trackSubagentSpawnFailed } from '#/features/subagent/session/secondaryModelTelemetry';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
-import type { SubagentHandle } from '#/agent/tools/agent/subagent-task';
+import type { SubagentHandle } from '#/features/subagent/tools/agent/subagent-task';
 
 import { newTowerStore, runningTowerAgentIds, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
 import { TowerSpawnInputSchema, type TowerSpawnInput } from '../schemas';

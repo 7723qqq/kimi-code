@@ -1,3 +1,5 @@
+import { resolve as resolvePath } from 'node:path';
+
 /**
  * `kimi -p` (print mode) runner.
  *
@@ -72,12 +74,12 @@ import {
   type ServicesAccessor,
 } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 import type {
   ToolCallStarted,
   ToolProgress,
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
+
 import {
   loadMcpServersDetailed,
   resolveMcpJsonPaths,
@@ -321,7 +323,10 @@ export async function runV2Print(
     // Print mode has no trust prompt, so the engine's workspace-trust gate
     // would silently drop project-level MCP servers — say so on stderr.
     try {
-      const gated = await listTrustGatedMcpServers(services, sessionWorkDir, homeDir);
+      const gated = await listTrustGatedMcpServers(services, sessionWorkDir, homeDir, {
+        environment: sessionOpts.environment,
+        environmentCwd: sessionOpts.environmentCwd,
+      });
       if (gated.length > 0) stderr.write(formatTrustGatedMcpWarning(gated));
     } catch {
       // Best-effort: a broken mcp.json or trust store must not fail the run.
@@ -559,6 +564,13 @@ async function resolveNativeSession(
   }
 
   const model = requireConfiguredModel(opts.model, defaultModel);
+  const environmentId = opts.environment;
+  const local = environmentId === undefined || environmentId === 'local';
+  let environmentCwd = opts.environmentCwd;
+  if (local && environmentCwd === undefined) {
+    const project = await services.get(IProjectService).peekImplicit(workDir);
+    if (!sameDir(workDir, project.root)) environmentCwd = workDir;
+  }
   const session = await sessions.create({
     workDir,
     additionalDirs: opts.addDirs?.length ? opts.addDirs : undefined,
@@ -568,8 +580,8 @@ async function resolveNativeSession(
     },
     // One-shot environment overrides for the new session's initial binding;
     // validation is enforced by the environments config-resolution layer.
-    environmentId: opts.environment,
-    environmentCwd: opts.environmentCwd,
+    environmentId,
+    environmentCwd,
   });
   const agentContext = await ensureMainAgent(session);
   const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
@@ -604,20 +616,28 @@ export async function listTrustGatedMcpServers(
   services: ServicesAccessor,
   workDir: string,
   homeDir: string,
+  options: { readonly environment?: string; readonly environmentCwd?: string } = {},
 ): Promise<readonly TrustGatedMcpServer[]> {
   const lease = await services
     .get(IProjectInstanceManager)
     .acquire({ root: workDir });
   try {
     if (await lease.instance.program.trust.get()) return [];
+    const local = options.environment === undefined || options.environment === 'local';
+    const startDir =
+      options.environmentCwd === undefined
+        ? workDir
+        : resolvePath(workDir, options.environmentCwd);
+    const mcpWorkDir = await lease.instance.program.effectiveMcpWorkDir(local ? startDir : workDir);
     const fs = services.get(IHostFileSystem);
     const [paths, loaded] = await Promise.all([
-      resolveMcpJsonPaths({ fs, cwd: workDir, homeDir }),
-      loadMcpServersDetailed({ fs, cwd: workDir, homeDir, includeProject: true }),
+      resolveMcpJsonPaths({ fs, cwd: mcpWorkDir, homeDir }),
+      loadMcpServersDetailed({ fs, cwd: mcpWorkDir, homeDir, includeProject: true }),
     ]);
     const projectPaths = new Set([paths.projectRoot, paths.project]);
     return Object.entries(loaded.servers)
       .filter(([name]) => projectPaths.has(loaded.origins[name] ?? ''))
+      .filter(([, config]) => config.enabled !== false)
       .map(([name, config]) => ({ name, target: describeMcpTarget(config) }))
       .toSorted((a, b) => a.name.localeCompare(b.name));
   } finally {

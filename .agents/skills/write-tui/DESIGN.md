@@ -11,7 +11,7 @@
 |---|---|---|
 | 选中项指针 | `❯ `（`primary`） | `constant/symbols.ts` → `SELECT_POINTER` |
 | 选中项文字 | `primary` + bold | `chalk.hex(colors.primary).bold` |
-| 当前 / 激活项 | 行尾 ` ← current`（`success`） | `constant/symbols.ts` → `CURRENT_MARK` |
+| 当前 / 激活项 | 行尾 ` ← current`（`success`） | `constant/symbols.ts` → `getCurrentMark()` |
 | 危险项 / 操作 | `error`（选中再加 bold） | `chalk.hex(colors.error)` |
 | 危险确认 `[y/N]` | `warning` + bold | `chalk.hex(colors.warning)` |
 | 开关项状态：开 | 名称后 `  enabled`（`success`） | `chalk.hex(colors.success)` |
@@ -20,7 +20,7 @@
 | 输入框边框 | 圆角 `╭ ╮ ╰ ╯`（`primary`） | — |
 
 - **不要**自造选中指针（`>` / `▶` / `→` 等）；统一用 `SELECT_POINTER`。
-- **不要**用 `● ` / `(current)` 表示当前项；统一用 `CURRENT_MARK`（行尾、`success`、前置一个空格）。
+- **不要**用 `● ` / `(current)` 表示当前项；统一用 `getCurrentMark()`（行尾、`success`、前置一个空格）。
 - 当前项与选中项**互相独立**：当前项是「现在生效的值」（行尾 marker），选中项是「光标所在行」（指针 + 高亮）；两者可同时落在同一行。
 
 ## 2. 颜色
@@ -89,7 +89,7 @@
 ```
 
 - tab 条位置：**在 hint 行下方**，且**上下各一空行**（与 hint、与列表都隔开）。
-- 激活 tab：`chalk.bgHex(colors.primary).hex(colors.text).bold(\` ${label} \`)`；非激活：`chalk.hex(colors.textMuted)`。两者可见宽度一致，切换不抖动。
+- 激活 tab：`chalk.bgHex(colors.primary).hex(contrastingTextColor(colors.primary)).bold(\` ${label} \`)`（DOM 端用 `onPrimary`）；非激活：`chalk.hex(colors.textMuted)`。两者可见宽度一致，切换不抖动。
 - 第一个 tab 恒为 `All`（聚合所有 provider）；**默认停在 `All`**。仅当显式传 `initialTabId`（如 `/provider` 新增完跳转）才停在指定 provider tab。
 - `Tab` / `Shift+Tab` 循环切换；hint 行首项即 `Tab toggle provider`。
 - 当前模型在所在 tab 内仍以 `❯` + ` ← current` 标记，切 tab 不丢失定位。
@@ -135,13 +135,12 @@
 
 ## 8. Thinking 控件（`/model` 专属）
 
-列表下方展示当前选中模型的 thinking 三态，外观固定 `[ On ] Off` 段式：
+列表下方展示当前选中模型的 thinking 控制，标题前补一个空格与正文对齐：
 
-- 标题：`Thinking  (←→ to switch)`（仅 `toggle` 态显示括号提示）；其余态只显示 `Thinking`。
-- `toggle`：`[ On ]  Off` / `On  [ Off ]`，激活段 `primary+bold`。
-- `always-on`：`[ Always on ]`。
-- `unsupported`：`[ Off ]` + `unsupported`（textMuted）。
-- `←` / `→` 翻转草稿；提交时经 `effectiveThinking()` 归一（always-on→true、unsupported→false）。
+- 标题：` Thinking  (←→ to switch)`（可切换时带括号提示）；其余态只显示 ` Thinking`。
+- 多档 effort：按模型声明的 `support_efforts` 渲染 `[ Off ] [ Low ] [ Medium ] [ High ] [ Max ]` 等段式，激活段 `primary+bold`；标签经 `effortLabel()` 本地化（关闭/低/中/高/超高/最高），持久化模式追加 ` Pro`。
+- `always-on`：`[ Always On ]`；`unsupported`：`Unsupported`（textMuted）。
+- `←` / `→` 在段间切换草稿；提交时按模型有效 effort 归一。
 
 ## 9. 输入框（多字段）
 
@@ -159,7 +158,7 @@
 | 列表光标 / 搜索 / 翻页状态机 | `utils/searchable-list.ts` → `SearchableList` |
 | 分页视图 | `utils/paging.ts` → `pageView` |
 | Kitty 可打印字符 | `utils/printable-key.ts` → `printableChar` / `isPrintableChar`（含 guard） |
-| 选中指针 / 当前项标记 | `constant/symbols.ts` → `SELECT_POINTER` / `CURRENT_MARK` |
+| 选中指针 / 当前项标记 | `constant/symbols.ts` → `SELECT_POINTER` / `getCurrentMark()` |
 | 鼠标交互 | `utils/mouse.ts` → `DialogMouse` / `ListMouseRouter` / `ScrollMouseRouter` / `mouseDispatch`（见 SKILL.md「Mouse」） |
 
 新列表组件**必须复用 `SearchableList`**（光标 / 搜索 / 翻页），并手工对齐本文件第 3–8 节的布局、键位、文案。
@@ -168,7 +167,7 @@
 
 - [ ] 头部按第 3 节：顶部一条 `─`、标题（+`(type to search)` 后缀）、hint、空行、`Search:` 行、列表、底部一条 `─`；标题下**无**内层 `─`。
 - [ ] hint 整行 `textMuted`，**不**做键位高亮；键位首字母大写、描述词小写、` · ` 分隔。
-- [ ] 选中指针用 `SELECT_POINTER`，当前项用 `CURRENT_MARK`，未自造 `>` / `▶` / `→` / `● ` / `(current)`。
+- [ ] 选中指针用 `SELECT_POINTER`，当前项用 `getCurrentMark()`，未自造 `>` / `▶` / `→` / `● ` / `(current)`。
 - [ ] 颜色全部来自 `colors.<token>`，无 named color。
 - [ ] 键位：`↑↓` 移动、`PgUp/PgDn` 翻页、`Enter` 确认、`Esc` 取消（可搜索列表 `Esc` 两段式：先清 query 再关闭）、`D` 删除；字符比较经 `printableChar()`。
 - [ ] 「离开对话框」只说 `cancel`，不混用 close / back / exit / dismiss。

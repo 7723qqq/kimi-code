@@ -67,7 +67,7 @@
 
 ## 9. 桌面端独立 Bun Sidecar 后端与内置浏览器代理（`desktop-bun-sidecar-backend`）
 
-- **定位**：与上游将 `browser-*` 模块放在 Electron `main/browser/` 不同，fork 将 KAP 后端与原生浏览器代理（`browser-feature.ts`、`browser-agent-service.ts`、`host-client.ts`）统一运行在独立 Bun sidecar 进程 `apps/desktop/src/backend/` 中。
+- **定位**：浏览器模块（`browser-feature.ts`、`browser-agent-service.ts`、`host-client.ts` 等）已对齐上游 `apps/desktop/src/main/browser/` 路径；fork 保留独立 Bun sidecar 进程 `apps/desktop/src/backend/` 来运行 KAP 后端，并由 `desktopBackend.ts` 加载这些浏览器模块。
 
 ## 10. Fork 独有 TUI 对话框与活动 HUD（`tui-fork-dialogs-and-hud`）
 

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useEffect, useRef, useState } from 'react';
 
 import { useContext } from '../../hooks/useContext';
 import { useSession } from '../../hooks/useSession';
@@ -29,6 +30,14 @@ export function ContextTab({ sessionId, initialAgentId = 'main' }: ContextTabPro
 
   const agents = detail?.agents ?? [];
   const messages = ctx?.messages ?? [];
+  const parentRef = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 120,
+    overscan: 8,
+    getItemKey: (index) => messages[index]?.lineNo ?? index,
+  });
   // Wire-reader / blob-resolver / projector caveats for this read (malformed
   // records that were skipped). Projector-level ones arrive here too — see
   // `context-projector.ts` (audit a37/F3+F4).
@@ -164,7 +173,7 @@ export function ContextTab({ sessionId, initialAgentId = 'main' }: ContextTabPro
       <TokenBar usage={cumulativeUsage} contextTokens={contextTokens} />
 
       {/* Message stream */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={parentRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3 px-3 py-4">
           {goal ? (
             <div className="rounded border border-[var(--color-cat-lifecycle)]/40 bg-surface-0 p-2">
@@ -198,18 +207,42 @@ export function ContextTab({ sessionId, initialAgentId = 'main' }: ContextTabPro
               {t('context.noMessages')}
             </div>
           ) : (
-            messages.map((m) => {
-              if (m.source === 'compaction_summary') {
-                return <CompactionRibbon key={m.lineNo} message={m} />;
-              }
-              if (m.source === 'undo') {
-                return <UndoRibbon key={m.lineNo} message={m} />;
-              }
-              if (m.source === 'clear') {
-                return <ClearRibbon key={m.lineNo} message={m} />;
-              }
-              return <MessageBubble key={m.lineNo} message={m} />;
-            })
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: '100%',
+                position: 'relative',
+              }}
+            >
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const m = messages[virtualRow.index]!;
+                return (
+                  <div
+                    key={virtualRow.key}
+                    data-index={virtualRow.index}
+                    ref={virtualizer.measureElement}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      transform: `translateY(${virtualRow.start}px)`,
+                      paddingBottom: '12px',
+                    }}
+                  >
+                    {m.source === 'compaction_summary' ? (
+                      <CompactionRibbon message={m} />
+                    ) : m.source === 'undo' ? (
+                      <UndoRibbon message={m} />
+                    ) : m.source === 'clear' ? (
+                      <ClearRibbon message={m} />
+                    ) : (
+                      <MessageBubble message={m} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

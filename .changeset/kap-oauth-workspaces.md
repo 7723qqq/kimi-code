@@ -1,7 +1,7 @@
 ---
 "@moonshot-ai/kap-server": minor
 "@moonshot-ai/agent-core-v2": minor
-"@moonshot-ai/kimi-code-oauth": patch
+"@moonshot-ai/kimi-code-account": patch
 "@moonshot-ai/remote-control": patch
 ---
 

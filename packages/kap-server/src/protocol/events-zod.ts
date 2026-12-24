@@ -49,7 +49,7 @@ import type {
 import type { SubagentSuspendedPayload } from '@moonshot-ai/agent-core-v2';
 import type { ToolUpdate } from '@moonshot-ai/agent-core-v2';
 import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
-import type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/agent/mcp/tools/auth';
+import type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
 import type {
   ToolCallStartedPayload,
   ToolProgressPayload,

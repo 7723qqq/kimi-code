@@ -2,7 +2,7 @@ import { describe, expect, it, mock, spyOn } from 'bun:test';
 
 import * as environmentProbe from '#/_base/execEnv/environmentProbe';
 import { ProbeShellNotFoundError } from '#/_base/execEnv/environmentProbe';
-import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentService';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostProcessError, OsProcessErrors } from '#/os/interface/hostProcess';
 
 spyOn(environmentProbe, 'probeHostEnvironmentFromNode').mockImplementation(() =>

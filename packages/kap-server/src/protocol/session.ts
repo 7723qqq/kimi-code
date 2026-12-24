@@ -94,6 +94,7 @@ export const creationOnlyProfileSchema = z
 export const sessionCreateSchema = z
   .object({
     title: z.string().min(1).optional(),
+    cwd: z.string().min(1).optional().meta({ deprecated: true }),
     metadata: sessionMetadataSchema.partial().optional(),
     agent_config: sessionAgentConfigPartialSchema
       .extend({ profile: z.string().min(1).optional() })

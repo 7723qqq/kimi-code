@@ -443,7 +443,7 @@ function whenStepStarted(loop: Loop, entered: { resolve(): void }): () => void {
 function whenSeedRemindFlushed(loop: Loop, seedText: string, onSeed: () => void): () => void {
   return loop.subscribe((event) => {
     if (event.type !== 'message.appended' || event.source !== 'remind') return;
-    if (!extractText(event.message).includes(seedText)) return;
+    if (event.message === undefined || !extractText(event.message).includes(seedText)) return;
     onSeed();
   });
 }

@@ -32,7 +32,8 @@ export function useMediaUpload(): UseMediaUploadResult {
 
   const processFile = useCallback(
     async (file: File) => {
-      const error = validateMediaFile(file, draftMedia.length);
+      const currentMedia = useChatStore.getState().draftMedia;
+      const error = validateMediaFile(file, currentMedia.length);
       if (error) {
         toast.error(error.message);
         return;
@@ -43,7 +44,11 @@ export function useMediaUpload(): UseMediaUploadResult {
 
       try {
         const dataUri = await processMediaFile(file);
-        const totalError = validateTotalSize(getExistingDataUris(), dataUri);
+        const existingUris = useChatStore
+          .getState()
+          .draftMedia.filter((m) => m.dataUri)
+          .map((m) => m.dataUri!);
+        const totalError = validateTotalSize(existingUris, dataUri);
         if (totalError) {
           removeDraftMedia(id);
           toast.error(totalError.message);
@@ -55,7 +60,7 @@ export function useMediaUpload(): UseMediaUploadResult {
         toast.error(t('media.failedProcess'));
       }
     },
-    [draftMedia.length, addDraftMedia, updateDraftMedia, removeDraftMedia, getExistingDataUris],
+    [addDraftMedia, updateDraftMedia, removeDraftMedia],
   );
 
   const addMediaFiles = useCallback(

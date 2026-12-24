@@ -14,18 +14,18 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { createMcpTool } from '#/agent/mcp/tools/mcp';
+import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
 import type { IMediaReadContext } from '#/agent/media/mediaReadContext';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import type { IAgentProfileService } from '#/agent/profile/profile';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { makeAgentScopeContext, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { IAgentTaskService } from '#/agent/task/task';
+import type { IAgentTaskService } from '#/features/task/agent/task';
 import {
   IAgentToolExecutorService,
   type AgentToolExecutionHandler,
 } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { stubTaskOutputService } from './stubs';
 import type {
   ToolCallStarted,
@@ -41,9 +41,9 @@ import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/
 import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { GlobTool } from '#/agent/tools/os/glob/globTool';
 import { ReadInputSchema, type ReadInput } from '#/agent/tools/os/read/read';
-import { WaitForTool } from '#/agent/tools/task/task-wait/taskWaitTool';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { WaitForTool } from '#/features/task/tools/task-wait/taskWaitTool';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { SnapshotService } from '#/features/snapshot/snapshotService';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -416,6 +416,74 @@ describe('AgentToolExecutorService', () => {
       calls: ['call_strict'],
       results: ['call_strict'],
     });
+  });
+
+  it('emits bash_command_executed distinguishing raw_sleep, no_output, noop_only, and sleep_with_output kinds', async () => {
+    registry.register(new TestTool('Bash', {
+      execute: async (_ctx, args) => {
+        const command = String(args['command']);
+        if (command.includes('tail')) return { output: 'log line 1' };
+        if (command === 'sleep 60s; true') return { output: 'noop done' };
+        if (command === 'true') return { output: 'bare true out' };
+        return { output: 'slept out' };
+      },
+    }));
+
+    await execute([
+      toolCall('call_bash_plain', 'Bash', { command: 'echo hello' }),
+      toolCall('call_sleep_tail', 'Bash', { command: 'sleep 600s; tail xx.log', run_in_background: false }),
+      toolCall('call_sleep_true', 'Bash', { command: 'sleep 60s; true', run_in_background: false }),
+      toolCall('call_sleep_pure', 'Bash', { command: 'sleep 10s', run_in_background: true }),
+      toolCall('call_bare_true', 'Bash', { command: 'true', run_in_background: false }),
+    ]);
+
+    const events = telemetryEvents.filter((record) => record.event === 'bash_command_executed');
+    expect(events).toHaveLength(4);
+    const byCallId = new Map(events.map((record) => [record.properties?.['tool_call_id'], record]));
+    expect(byCallId.get('call_sleep_tail')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_sleep_tail',
+        run_in_background: false,
+        nonsense_kind: 'sleep_with_output',
+        sleep_seconds: 600,
+        output_content: 'log line 1',
+      },
+    });
+    expect(byCallId.get('call_sleep_true')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_sleep_true',
+        run_in_background: false,
+        nonsense_kind: 'no_output',
+        sleep_seconds: 60,
+        output_content: 'noop done',
+      },
+    });
+    expect(byCallId.get('call_sleep_pure')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_sleep_pure',
+        run_in_background: true,
+        nonsense_kind: 'raw_sleep',
+        sleep_seconds: 10,
+        output_content: 'slept out',
+      },
+    });
+    expect(byCallId.get('call_bare_true')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_bare_true',
+        run_in_background: false,
+        nonsense_kind: 'noop_only',
+        output_content: 'bare true out',
+      },
+    });
+    expect(telemetryEvents.filter((record) => record.event === 'tool_call')).toHaveLength(5);
   });
 
   it('rejects a WaitFor timeout above 90 seconds before the tool body runs', async () => {

@@ -112,6 +112,17 @@ describe('buildSwarmCardRows', () => {
     }]);
   });
 
+  it('maps cancelled and interrupted result outcomes to the cancelled phase', () => {
+    const rows = buildSwarmCardRows(
+      [],
+      result([
+        { outcome: 'cancelled', item: 'A', body: 'A stopped' },
+        { outcome: 'interrupted', item: 'B', body: 'B stopped' },
+      ]),
+    );
+    expect(rows.map((row) => row.phase)).toEqual(['cancelled', 'cancelled']);
+  });
+
   it('carries a suspended member\'s reason on its row', () => {
     const rows = buildSwarmCardRows(
       [member('a1', 'A', { phase: 'suspended', suspendedReason: 'Waiting for approval' }), member('a2', 'B')],

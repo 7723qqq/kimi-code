@@ -7,8 +7,8 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { shellPayloadExePath, shellPayloadPinOf } from '#/_base/execEnv/shellPayload';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { IAgentTaskService, RegisterAgentTaskOptions } from '#/agent/task/task';
-import type { AgentTask, AgentTaskInfo, AgentTaskSettlement } from '#/agent/task/types';
+import type { IAgentTaskService, RegisterAgentTaskOptions } from '#/features/task/agent/task';
+import type { AgentTask, AgentTaskInfo, AgentTaskSettlement } from '#/features/task/agent/types';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { getAgentToolContributions } from '#/agent/toolRegistry/toolContribution';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';

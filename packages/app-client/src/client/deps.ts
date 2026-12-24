@@ -1,18 +1,16 @@
+import { getClientApi, initClientApi, resetClientApi } from './api';
 import { resetObservationScopes } from './observationScope';
 
 import type { HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 
 export interface KimiClientDeps {
-  api: () => KimiWebApi;
+  api?: () => KimiWebApi;
   t: Translator;
   locale?: () => string;
 }
 
 const defaultDeps: KimiClientDeps = {
-  api: () => {
-    throw new Error('[@moonshot-ai/app-client] client deps not installed — call setKimiClientDeps() at app bootstrap');
-  },
   t: (key) => key,
   locale: () => 'en',
 };
@@ -24,26 +22,34 @@ const cell = ((globalThis as { __kimiAppClientDeps?: { current: KimiClientDeps }
 export function setKimiClientDeps(deps: KimiClientDeps): void {
   resetObservationScopes();
   cell.current = deps;
+  if (deps.api !== undefined) initClientApi(deps.api());
 }
 
 export function resetKimiClientDeps(): void {
   resetObservationScopes();
+  resetClientApi();
   cell.current = defaultDeps;
 }
 
 const lazyApi = new Proxy<KimiWebApi>({} as KimiWebApi, {
   get(_target, prop) {
-    const api = cell.current.api() as unknown as Record<PropertyKey, unknown>;
+    const api = (cell.current.api ?? getClientApi)() as unknown as Record<PropertyKey, unknown>;
     return api[prop];
   },
 });
+
+export function hasKimiClientApiDeps(): boolean {
+  return cell.current.api !== undefined;
+}
 
 export function getKimiWebApi(): KimiWebApi {
   return lazyApi;
 }
 
 function hostRouting(): Partial<HostRoutingControls> {
-  if (cell.current === defaultDeps || cell.current.api === defaultDeps.api) return {};
+  if (cell.current.api === undefined) {
+    return getClientApi() as Partial<HostRoutingControls>;
+  }
   return (cell.current.api() as Partial<HostRoutingControls> | undefined) ?? {};
 }
 

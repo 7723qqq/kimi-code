@@ -103,6 +103,9 @@ const SKILLS: AppSkill[] = [
 let app: App | undefined;
 let host: HTMLDivElement;
 let mobileViewport = false;
+const IPHONE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const originalUserAgent = window.navigator.userAgent;
 let submitted: string[] = [];
 let sessionSeq = 0;
 let currentSid = '';
@@ -147,6 +150,10 @@ function pressKey(key: string): void {
 
 beforeEach(() => {
   mobileViewport = false;
+  Object.defineProperty(window.navigator, 'userAgent', {
+    configurable: true,
+    get: () => (mobileViewport ? IPHONE_UA : originalUserAgent),
+  });
   const createStorage = (): Storage => {
     const storage = new Map<string, string>();
     return {
@@ -220,6 +227,7 @@ afterEach(() => {
     el.remove();
   });
   useInlineSlashTrigger().setInlineSlashTrigger(true);
+  Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
   vi.unstubAllGlobals();
   resetKimiClientDeps();
 });

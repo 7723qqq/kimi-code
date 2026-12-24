@@ -10,6 +10,7 @@ import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
+import { sessionShellStore } from '../stores/sessionShell';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
@@ -99,7 +100,56 @@ export interface WorkspaceBootDeps {
   resumeObservationReads?: () => void;
 }
 
-export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
+export function createWorkspaceBoot(deps: WorkspaceBootDeps): ReturnType<typeof createBoot>;
+export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBootDeps): ReturnType<typeof createBoot>;
+export function createWorkspaceBoot(
+  rawStateOrDeps: ExtendedState | WorkspaceBootDeps,
+  maybeDeps?: WorkspaceBootDeps,
+): ReturnType<typeof createBoot> {
+  const deps = maybeDeps ?? (rawStateOrDeps as WorkspaceBootDeps);
+  const rawState =
+    maybeDeps === undefined ? createBootRawStateAdapter() : (rawStateOrDeps as ExtendedState);
+  return createBoot(rawState, deps);
+}
+
+function createBootRawStateAdapter(): ExtendedState {
+  const shell = sessionShellStore();
+  const list = sessionListStore();
+  return {
+    get loading() {
+      return shell.loading;
+    },
+    set loading(value: boolean) {
+      shell.loading = value;
+    },
+    get mainView() {
+      return shell.mainView;
+    },
+    set mainView(value: ExtendedState['mainView']) {
+      shell.mainView = value;
+    },
+    get flatSessionsSeeded() {
+      return list.flatSessionsSeeded;
+    },
+    set flatSessionsSeeded(value: boolean) {
+      list.flatSessionsSeeded = value;
+    },
+    get flatSessionsNextPageToken() {
+      return list.flatSessionsNextPageToken;
+    },
+    set flatSessionsNextPageToken(value: string | null) {
+      list.flatSessionsNextPageToken = value;
+    },
+    get flatSessionsHasMore() {
+      return list.flatSessionsHasMore;
+    },
+    set flatSessionsHasMore(value: boolean) {
+      list.flatSessionsHasMore = value;
+    },
+  } as ExtendedState;
+}
+
+function createBoot(rawState: ExtendedState, deps: WorkspaceBootDeps) {
   const { pushOperationFailure } = useWarningActions();
   const { loadWorkspaces } = useWorkspaceLoader();
   const initialized = ref(false);

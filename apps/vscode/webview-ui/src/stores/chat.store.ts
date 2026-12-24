@@ -14,6 +14,26 @@ import { processEvent } from './event-handlers';
 import { getModelById, useSettingsStore } from './settings.store';
 
 const HANDSHAKE_TIMEOUT_MS = 30_000;
+let sessionEpoch = 0;
+
+function resetSessionState(sessionId: string | null) {
+  return {
+    sessionId,
+    messages: [],
+    isStreaming: false,
+    isCompacting: false,
+    handshakeReceived: false,
+    draftMedia: [],
+    lastStatus: null,
+    tokenUsage: createEmptyTokenUsage(),
+    activeTokenUsage: createEmptyTokenUsage(),
+    pendingInput: null,
+    queue: [],
+    pendingQuestion: null,
+    planMode: false,
+    goalJudge: null,
+  };
+}
 
 export interface UIToolCall {
   id: string;
@@ -36,7 +56,7 @@ export interface InlineError {
 export type UIStepItem =
   | { type: 'thinking'; content: string; finished?: boolean }
   | { type: 'text'; content: string; finished?: boolean }
-  | { type: 'compaction' }
+  | { type: 'compaction'; finished?: boolean }
   | { type: 'steer'; content: string | ContentPart[] }
   | {
       type: 'tool_use';
@@ -109,7 +129,7 @@ export interface ChatState {
 
   sendMessage: (text: string) => void;
   retryLastMessage: () => void;
-  processEvent: (event: UIStreamEvent) => void;
+  processEvent: (event: UIStreamEvent, options?: { replay?: boolean }) => void;
   loadSession: (sessionId: string, events: UIStreamEvent[]) => Promise<void>;
   startNewConversation: () => Promise<void>;
   abort: () => void;
@@ -202,6 +222,7 @@ async function dispatchAfterWorkspaceSwitch(
 
 function doSend(state: ChatState, content: string | ContentPart[], model: string) {
   const { sessionId, planMode } = state;
+  const epoch = sessionEpoch;
   const settings = useSettingsStore.getState();
 
   clearHandshakeTimer();
@@ -213,6 +234,7 @@ function doSend(state: ChatState, content: string | ContentPart[], model: string
       : bridge.streamChat(content, model, settings.thinkingEffort, planMode, sessionId ?? undefined);
 
   void callPromise.catch((error: unknown) => {
+    if (epoch !== sessionEpoch) return;
     const detail = error instanceof Error ? error.message : String(error);
     useChatStore.getState().processEvent({
       type: 'error',
@@ -297,42 +319,45 @@ export const useChatStore = create<ChatState>((set, get) => ({
     );
     useApprovalStore.getState().clearRequests();
 
-    doSend(get(), pendingInput.content, pendingInput.model);
+    const resolvedModel =
+      pendingInput.model || useSettingsStore.getState().currentModel;
+    doSend(get(), pendingInput.content, resolvedModel);
   },
 
-  processEvent: (event) => {
+  processEvent: (event, options) => {
+    const replay = options?.replay === true;
     // Mid-turn warnings (terminal === false) leave the turn, the composer, and
     // the queued messages untouched — the engine is still streaming, so they
     // are surfaced as a transient toast only.
     if (event.type === 'error' && 'terminal' in event && event.terminal === false) {
-      if (handshakeTimer !== null) armHandshakeTimer();
-      toast.warning(event.message);
+      if (!replay) {
+        if (handshakeTimer !== null) armHandshakeTimer();
+        toast.warning(event.message);
+      }
       return;
     }
-    // Clear handshake timeout on receiving valid response
-    if (event.type === 'TurnBegin' || event.type === 'StepBegin' || event.type === 'ContentPart') {
-      clearHandshakeTimer();
-      set({ handshakeReceived: true });
-    } else if (event.type === 'stream_complete' || event.type === 'error') {
-      clearHandshakeTimer();
-    } else if (handshakeTimer !== null) {
-      // The host is alive and still preparing the turn (session_start,
-      // StatusUpdate, ...): start the silence window over instead of counting
-      // the host's own preparation against it.
-      armHandshakeTimer();
+    if (!replay) {
+      // Clear handshake timeout on receiving valid response
+      if (event.type === 'TurnBegin' || event.type === 'StepBegin' || event.type === 'ContentPart') {
+        clearHandshakeTimer();
+        set({ handshakeReceived: true });
+      } else if (event.type === 'stream_complete' || event.type === 'error') {
+        clearHandshakeTimer();
+      } else if (handshakeTimer !== null) {
+        // The host is alive and still preparing the turn (session_start,
+        // StatusUpdate, ...): start the silence window over instead of counting
+        // the host's own preparation against it.
+        armHandshakeTimer();
+      }
     }
 
     set(
       produce((draft: ChatState) => {
-        processEvent(draft, event);
+        processEvent(draft, event, options);
       }),
     );
 
-    // Auto-send next queued item when streaming ends (complete or error).
-    // `sendNextQueued` re-checks `isStreaming` and the queue itself, and the
-    // host has already emitted its terminal event by the time the webview
-    // sees it, so no delay is needed before the next turn starts.
-    if (event.type === 'stream_complete' || event.type === 'error') {
+    if (!replay && event.type === 'stream_complete') {
       const { queue, isStreaming: stillStreaming } = get();
       if (!stillStreaming && queue.length > 0) {
         get().sendNextQueued();
@@ -341,34 +366,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   loadSession: async (sessionId, events) => {
+    const epoch = ++sessionEpoch;
     clearHandshakeTimer();
 
     // Abort any ongoing stream when switching sessions
     const { isStreaming: wasStreaming } = get();
     if (wasStreaming) {
-      await bridge.abortChat();
+      try {
+        await bridge.abortChat();
+      } catch (error) {
+        console.warn('[chat.store] abortChat failed while switching session:', error);
+      }
+      if (epoch !== sessionEpoch) return;
     }
 
-    set({
-      sessionId,
-      messages: [],
-      isStreaming: false,
-      isCompacting: false,
-      handshakeReceived: false,
-      draftMedia: [],
-      lastStatus: null,
-      tokenUsage: createEmptyTokenUsage(),
-      activeTokenUsage: createEmptyTokenUsage(),
-      pendingInput: null,
-      queue: [],
-      pendingQuestion: null,
-      planMode: false,
-      goalJudge: null,
-    });
+    set(resetSessionState(sessionId));
     useApprovalStore.getState().clearRequests();
 
     for (const event of events) {
-      get().processEvent(event);
+      get().processEvent(event, { replay: true });
     }
 
     // All steps are finished when loading from history
@@ -378,7 +394,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           if (msg.steps) {
             for (const step of msg.steps) {
               for (const item of step.items) {
-                if (item.type === 'text' || item.type === 'thinking') {
+                if (item.type === 'text' || item.type === 'thinking' || item.type === 'compaction') {
                   item.finished = true;
                 }
               }
@@ -395,32 +411,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   startNewConversation: async () => {
+    const epoch = ++sessionEpoch;
     clearHandshakeTimer();
 
     // Abort any ongoing stream before starting new conversation
     const { isStreaming: wasStreaming } = get();
     if (wasStreaming) {
-      await bridge.abortChat();
+      try {
+        await bridge.abortChat();
+      } catch (error) {
+        console.warn('[chat.store] abortChat failed while starting new conversation:', error);
+      }
+      if (epoch !== sessionEpoch) return;
     }
 
     await bridge.resetSession();
+    if (epoch !== sessionEpoch) return;
     await bridge.clearTrackedFiles();
-    set({
-      sessionId: null,
-      messages: [],
-      isStreaming: false,
-      isCompacting: false,
-      handshakeReceived: false,
-      draftMedia: [],
-      lastStatus: null,
-      tokenUsage: createEmptyTokenUsage(),
-      activeTokenUsage: createEmptyTokenUsage(),
-      pendingInput: null,
-      queue: [],
-      pendingQuestion: null,
-      planMode: false,
-      goalJudge: null,
-    });
+    if (epoch !== sessionEpoch) return;
+    set(resetSessionState(null));
     useApprovalStore.getState().clearRequests();
   },
 
@@ -493,8 +502,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   respondQuestion: async (answers) => {
     const { pendingQuestion } = get();
     if (!pendingQuestion) return;
-    await bridge.respondQuestion(pendingQuestion.id, pendingQuestion.id, answers);
-    set({ pendingQuestion: null });
+    const questionId = pendingQuestion.id;
+    await bridge.respondQuestion(questionId, questionId, answers);
+    set((s) => (s.pendingQuestion?.id === questionId ? { pendingQuestion: null } : s));
   },
 
   enqueue: (content, model) => {
@@ -509,7 +519,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   editQueueItem: (id, content) => {
     set((s) => ({
-      queue: s.queue.map((q) => (q.id === id ? { ...q, content } : q)),
+      queue: s.queue.map((q) => {
+        if (q.id !== id) return q;
+        if (typeof content === 'string' && Array.isArray(q.content)) {
+          const mediaParts = q.content.filter((part) => part.type !== 'text');
+          const nextContent =
+            mediaParts.length > 0 ? [{ type: 'text' as const, text: content }, ...mediaParts] : content;
+          return { ...q, content: nextContent };
+        }
+        return { ...q, content };
+      }),
     }));
   },
 
@@ -540,7 +559,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
         draft.isStreaming = true;
         draft.handshakeReceived = false;
         draft.pendingInput = { content: next.content, model: next.model };
-        draft.draftMedia = [];
       }),
     );
     useApprovalStore.getState().clearRequests();

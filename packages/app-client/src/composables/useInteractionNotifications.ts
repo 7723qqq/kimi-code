@@ -35,7 +35,7 @@ function clearInteractionNotified(sessionId: string, interactionId: string): voi
   notifiedInteractionIdsBySession.get(sessionId)?.delete(interactionId);
 }
 
-function forgetInteractionNotifications(sessionId: string): void {
+export function forgetInteractionNotifications(sessionId: string): void {
   notifiedInteractionIdsBySession.delete(sessionId);
 }
 
@@ -74,7 +74,8 @@ export function useInteractionNotifications() {
     },
   ): void {
     const goalActive = goalStore().goalBySession[sid]?.status === 'active';
-    const compactionPending = promptStore().pendingCompactionBySession[sid] !== undefined || isMainCompactingOrStarting(sid);
+    const compactionPending =
+      promptStore().pendingCompactionBySession[sid] !== undefined || isMainCompactingOrStarting(sid);
 
     if (opts.firstTurn) {
       sessionListStore().maybeGenerateSessionTitle(sid);

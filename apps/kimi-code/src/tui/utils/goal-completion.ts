@@ -36,7 +36,12 @@ function formatElapsed(ms: number): string {
     return t('tui.messages.goalFormat.elapsedSeconds', { count: totalSeconds });
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  if (minutes < 60) return t('tui.messages.goalFormat.elapsedMinutes', { minutes, seconds });
+  if (minutes < 60) {
+    return t('tui.messages.goalFormat.elapsedMinutes', {
+      minutes,
+      seconds: String(seconds).padStart(2, '0'),
+    });
+  }
   const hours = Math.floor(minutes / 60);
   return t('tui.messages.goalFormat.elapsedHours', { hours, minutes: minutes % 60 });
 }

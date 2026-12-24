@@ -1,4 +1,4 @@
-import type { AgentTaskStatus } from '#/agent/task/task';
+import type { AgentTaskStatus } from '#/features/task/agent/task';
 import type { ContentPart, Message } from '#/llm-adapter/contract/message';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';

@@ -3,6 +3,14 @@ import type { QueuedItem, TurnTrigger } from './inbox';
 import type { Cause, StepOutcome, TerminalTurnOutcome } from './outcome';
 import type { LoopProfile } from './profile';
 
+export interface HookToolResult {
+  content: ContentPart[];
+  isError?: boolean;
+  durationMs?: number;
+  blocked?: Cause;
+}
+
+
 export interface ToolResult {
   content: ContentPart[];
   isError?: boolean;
@@ -18,7 +26,7 @@ export interface TurnStartingEvent {
 
 export interface MessageAppendingEvent {
   readonly turnId: number;
-  readonly step: number;
+  readonly step?: number;
   readonly item: QueuedItem;
 }
 

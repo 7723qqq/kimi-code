@@ -4,7 +4,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
-} from '#/agent/fullCompaction/fullCompactionService';
+} from '#/features/compaction/fullCompactionService';
 import type { ToolCall } from '#/llm-adapter/contract/message';
 
 function user(text: string): ContextMessage {

@@ -134,10 +134,14 @@ export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "
 export { ProcessTerminal, type Terminal } from "./terminal.ts";
 // Terminal colors
 export {
+	isOsc11BackgroundColorResponse,
 	parseOsc11BackgroundColor,
+	parseOscColorResponse,
 	parseTerminalColorSchemeReport,
+	type OscColorTarget,
 	type RgbColor,
 	type TerminalColorScheme,
+	type TerminalColors,
 } from "./terminal-colors.ts";
 // Terminal image support
 export {
@@ -147,6 +151,11 @@ export {
 	deleteAllKittyImages,
 	deleteKittyImage,
 	detectCapabilities,
+	getTerminalColorMode,
+	type AsyncImageDecoder,
+	type DecodedImageAsset,
+	decodeImageAsync,
+	encodeHalfBlocks,
 	encodeITerm2,
 	encodeKitty,
 	encodeSixel,
@@ -170,6 +179,7 @@ export {
 	parseImageCapabilityResponse,
 	renderImage,
 	resetCapabilitiesCache,
+	setAsyncImageDecoder,
 	setCapabilities,
 	setCapabilityOverrides,
 	setCellDimensions,

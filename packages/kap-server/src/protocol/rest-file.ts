@@ -18,3 +18,4 @@ export const deleteFileResponseSchema = z.object({
   deleted: z.literal(true),
 });
 export type DeleteFileResponse = z.infer<typeof deleteFileResponseSchema>;
+export type FileMeta = z.infer<typeof fileMetaSchema>;

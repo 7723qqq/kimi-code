@@ -2,6 +2,7 @@
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import {
+  useAccount,
   useActivityRunFolding,
   useConfirmDialog,
   useExternalSessionSync,
@@ -54,8 +55,11 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ConversationStatus, PermissionMode } from '../../types';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
+import QuotaResetCardsSection from '../settings/QuotaResetCardsSection.vue';
+import QuotaResetHistoryPage from '../settings/QuotaResetHistoryPage.vue';
+import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const { isConfirmOpen } = useConfirmDialog();
 
@@ -116,7 +120,7 @@ const props = withDefaults(
   },
 );
 
-const view = ref<'main' | 'providers' | 'plugins' | 'mcp'>('main');
+const view = ref<'main' | 'providers' | 'plugins' | 'mcp' | 'quotaResetHistory'>('main');
 const {
   state: pluginsState,
   installedRows: installedPluginRows,
@@ -261,6 +265,37 @@ const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim()
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
 const rcMode = isRcLocation(window.location);
 const desktopBridge = hasDesktopBridge();
+const mobilePlanUsageCardRef = ref<InstanceType<typeof PlanUsageCard> | null>(null);
+const mobileQuotaResetPlanUnsupported = computed(
+  () =>
+    client.managedMembership?.value === 'free' ||
+    mobilePlanUsageCardRef.value?.isFreeAccountError === true,
+);
+const mobileQuotaResetAccountKey = computed(
+  () => `${props.managedUserInfo?.userId ?? ''}:${props.managedUserInfo?.workspaceName ?? ''}`,
+);
+const account = useAccount();
+const mobileQuotaResetCards = useQuotaResetCards({
+  api: account,
+  signedIn,
+  active: computed(
+    () => props.modelValue && (view.value === 'main' || view.value === 'quotaResetHistory'),
+  ),
+  locale,
+  accountKey: mobileQuotaResetAccountKey,
+  t,
+  onQuotaChanged: async () => {
+    await mobilePlanUsageCardRef.value?.reload();
+  },
+});
+const sheetCloseOnEsc = computed(
+  () =>
+    !isConfirmOpen.value &&
+    effortSwitchConfirmPending.value === null &&
+    fontPageTarget.value === null &&
+    mobileQuotaResetCards.confirmCard.value === null &&
+    mobileQuotaResetCards.noQuotaCard.value === null,
+);
 const mobileWorkspaceQuery = ref('');
 const showMobileWorkspaceSearch = computed(() => client.managedWorkspaces.value.length > 3);
 
@@ -398,9 +433,11 @@ function toggleAutoSessionTitle(): void {
           ? t('settings.tabs.plugins')
           : view === 'mcp'
             ? t('settings.tabs.mcp')
-            : t('mobile.settingsTitle')
+            : view === 'quotaResetHistory'
+              ? t('settings.quotaReset.historyTitle')
+              : t('mobile.settingsTitle')
     "
-    :close-on-esc="!isConfirmOpen && effortSwitchConfirmPending === null && fontPageTarget === null"
+    :close-on-esc="sheetCloseOnEsc"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template v-if="view === 'providers'">
@@ -434,6 +471,17 @@ function toggleAutoSessionTitle(): void {
       </button>
       <div class="mcp-page">
         <McpPanel :cwd="status.cwd" />
+      </div>
+    </template>
+    <template v-else-if="view === 'quotaResetHistory'">
+      <button type="button" class="srow back-row" @click="view = 'main'">
+        <Icon name="chevron-left" size="sm" aria-hidden="true" />
+        <span class="srow-main">
+          <span class="srow-label">{{ t('mobile.settingsTitle') }}</span>
+        </span>
+      </button>
+      <div class="usage pref-qr-history-sub">
+        <QuotaResetHistoryPage :controller="mobileQuotaResetCards" hide-header />
       </div>
     </template>
     <div v-else-if="fontPageTarget" class="font-page">
@@ -855,7 +903,17 @@ function toggleAutoSessionTitle(): void {
          desktop fork: its PlanUsageCard requires `active` (view telemetry);
          the sheet mounts the card only while open, so mounted == visible. -->
       <div v-if="signedIn && modelValue" class="usage">
-        <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue" />
+        <PlanUsageCard
+          ref="mobilePlanUsageCardRef"
+          :on-fetch-usage="client.getUsage"
+          :active="modelValue"
+        />
+        <QuotaResetCardsSection
+          v-if="signedIn"
+          :controller="mobileQuotaResetCards"
+          :plan-unsupported="mobileQuotaResetPlanUnsupported"
+          @open-history="view = 'quotaResetHistory'"
+        />
       </div>
     </template>
   </BottomSheet>
@@ -1050,6 +1108,12 @@ function toggleAutoSessionTitle(): void {
 }
 .usage :deep(.sec) {
   margin-bottom: 0;
+}
+.usage :deep(.sec + .sec) {
+  margin-top: var(--space-5);
+}
+.pref-qr-history-sub {
+  padding-top: var(--space-2);
 }
 
 .ctx-meter {

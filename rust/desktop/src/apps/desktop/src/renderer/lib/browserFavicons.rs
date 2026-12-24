@@ -16,18 +16,13 @@ pub fn host_of(url: &str) -> Option<String> {
 }
 
 fn digest(value: &str) -> String {
+    // JS: hash = imul(hash ^ charCodeAt, 0x01000193)
     let mut hash: u32 = 0x811c9dc5;
     for unit in value.encode_utf16() {
-        hash = hash.wrapping_mul(0x01000193) ^ (unit as u32);
+        let x = (hash ^ (unit as u32)) as i32;
+        hash = (x.wrapping_mul(0x01000193)) as u32;
     }
-    // JS: hash = imul(hash ^ charCodeAt, 0x01000193)
-    let mut hash2: u32 = 0x811c9dc5;
-    for unit in value.encode_utf16() {
-        let x = (hash2 ^ (unit as u32)) as i32;
-        hash2 = (x.wrapping_mul(0x01000193)) as u32;
-    }
-    let _ = hash;
-    to_base36(hash2)
+    to_base36(hash)
 }
 
 fn to_base36(mut n: u32) -> String {

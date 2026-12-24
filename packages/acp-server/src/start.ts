@@ -5,10 +5,10 @@
  * Composition root: `bootstrap()` builds the App `Scope`; a `@moonshot-ai/
  * klient` facade over the in-memory transport is created on top of it, and
  * every ACP method handler drives the engine through that facade. The
- * ACP-backed `IHostFileSystem` (./acp-fs) is imported for its Session-scope
- * registration side effect (see the import below) — being registered on the
- * same scope the memory transport dispatches against, it keeps working
- * unchanged.
+ * ACP-backed `IAcpConnection` is seeded at App scope, and the ACP-backed
+ * `IHostFileSystem` / `IAgentEnvironmentOverlay` are contributed as seeds to
+ * every Session scope it creates, so the `acp` handlers replace the engine's
+ * defaults on the same scope the memory transport dispatches against.
  */
 
 import { Readable, Writable } from 'node:stream';
@@ -21,19 +21,23 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentEnvironmentOverlay,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
   IAppendLogStore,
   IEventBus,
+  IHostFileSystem,
   ISessionContext,
   ISessionIndexMirror,
+  ISessionManager,
   logSeed,
   MAIN_AGENT_ID,
   planKey,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  SyncDescriptor,
   type Scope,
   type ScopeSeed,
   type ClientKind,
@@ -44,12 +48,8 @@ import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
 
 import { acpClientFromContext } from './acp-client';
-// Importing the `acp-fs` barrel also registers the ACP-backed Session-scope
-// `IHostFileSystem` and the App-scope `IAcpConnection` holder via the barrel's
-// module side effects. `IAcpConnection` is used below to bind the ACP client
-// connection.
-import { IAcpConnection } from './acp-fs';
-import './acp-terminal';
+import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
+import { AcpEnvironmentOverlay } from './acp-terminal';
 import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
@@ -129,14 +129,26 @@ export async function runAcpServerWithStream(
         clientKind: ACP_CLIENT_KIND,
       },
     },
-    [...logSeed(logging), ...(opts.extraSeeds ?? [])],
+    [
+      ...logSeed(logging),
+      [IAcpConnection, new SyncDescriptor(AcpConnection)],
+      ...(opts.extraSeeds ?? []),
+    ],
   );
+  const acpConnection = core.accessor.get(IAcpConnection);
+  const sessionOverrides = core.accessor.get(ISessionManager).onWillCreateSession?.((event) => {
+    const session = event.readSeed(ISessionContext);
+    event.contributeSeed(IHostFileSystem, new AcpHostFileSystem(session, acpConnection));
+    event.contributeSeed(
+      IAgentEnvironmentOverlay,
+      new AcpEnvironmentOverlay(session, acpConnection),
+    );
+  });
 
   // The klient dispatches against the same app scope — calls and events stay
   // in-process but observe wire-shaped (JSON-cloned) data. The klient does
   // NOT own the scope: lifecycle stays with this composition root.
   const klient = createKlient({ scope: core, validate: false, clonePayloads: false });
-  const acpConnection = core.accessor.get(IAcpConnection);
 
   // Route every inbound ACP method to the `AcpServer`. The app must be
   // connected before the outbound client surface (`conn.client`) — and thus
@@ -195,6 +207,7 @@ export async function runAcpServerWithStream(
   const close = async (): Promise<void> => {
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
+      sessionOverrides?.dispose();
       // Detach the klient's event subscriptions first so disposal below cannot
       // deliver into a torn-down scope.
       await klient.close();

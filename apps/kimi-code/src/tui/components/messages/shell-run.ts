@@ -35,8 +35,6 @@ const MAX_PENDING_SEQUENCE_CHARS = 4096;
 const COMPLETE_SEQUENCE_AT_START =
   /^\u001B(?:\][\s\S]*?(?:\u0007|\u001B\\)|\[[0-9:;<=>?]*[ -/]*[@-~]|[ -/][0-~]|[0-Z\\^-~])/;
 
-const TRUNCATED_RUNNING_NOTICE = '… (output truncated)';
-
 function indentedDimLine(text: string, selectable: boolean): Box {
   const box = new Box();
   box.style.paddingLeft = 2;
@@ -182,11 +180,6 @@ export class ShellRunComponent extends Container implements DomComponent {
     this.clearTimer();
   }
 
-  override invalidate(): void {
-    super.invalidate();
-    this.syncDomElement();
-  }
-
   [DOM_ELEMENT](): Box {
     if (this.domElement === undefined) {
       this.domElement = new Box();
@@ -240,6 +233,7 @@ export class ShellRunComponent extends Container implements DomComponent {
         this.rebuildResult();
       }
     }
+    this.syncDomElement();
     super.invalidate();
   }
 
@@ -298,7 +292,7 @@ export class ShellRunComponent extends Container implements DomComponent {
     const box = this.domElement;
     if (box === undefined) return;
     if (this.backgrounded) {
-      box.replaceChildren(indentedDimLine('Moved to background.', false));
+      box.replaceChildren(indentedDimLine(t('tui.messages.shellRun.backgrounded'), false));
       return;
     }
     if (!this.running) {
@@ -309,17 +303,17 @@ export class ShellRunComponent extends Container implements DomComponent {
     }
 
     const elapsed = Math.floor((Date.now() - this.startedAt) / 1000);
-    const trimmed = sanitizeShellOutput(this.combined).trimEnd();
+    const trimmed = this.clean.trimEnd();
     const lineCount = trimmed.length === 0 ? 0 : trimmed.split('\n').length;
     this.runningHidesRows = this.combinedTruncated || lineCount > RUNNING_TAIL_LINES;
 
     const children: Element[] = [];
     let extra = 0;
     if (trimmed.length === 0) {
-      children.push(indentedDimLine('Running…', false));
+      children.push(indentedDimLine(t('tui.messages.shellRun.running'), false));
     } else if (this.expanded) {
       if (this.combinedTruncated) {
-        children.push(indentedDimLine(TRUNCATED_RUNNING_NOTICE, false));
+        children.push(indentedDimLine(t('tui.messages.shellRunOutputTruncated'), false));
       }
       children.push(indentedDimLine(trimmed, true));
     } else {
@@ -329,9 +323,12 @@ export class ShellRunComponent extends Container implements DomComponent {
       children.push(indentedDimLine(tail.join('\n'), true));
     }
 
-    const timingText = `${extra > 0 ? `+${String(extra)} lines ` : ''}(${String(elapsed)}s)`;
+    const timingText =
+      extra > 0
+        ? t('tui.messages.shellRun.timing', { extra: String(extra), elapsed: String(elapsed) })
+        : t('tui.messages.shellRun.timingNoExtra', { elapsed: String(elapsed) });
     children.push(buildTimingRow(timingText, this.runningHidesRows));
-    children.push(indentedDimLine('(ctrl+b to run in background)', false));
+    children.push(indentedDimLine(t('tui.messages.shellRun.hint'), false));
     box.replaceChildren(...children);
   }
 
@@ -355,7 +352,7 @@ export class ShellRunComponent extends Container implements DomComponent {
       let body: string;
       let extra = 0;
       if (trimmed.length === 0) {
-        body = `  ${dim('Running…')}`;
+        body = `  ${dim(t('tui.messages.shellRun.running'))}`;
       } else if (this.expanded) {
         const notice = this.combinedTruncated
           ? `  ${dim(t('tui.messages.shellRunOutputTruncated'))}\n`
@@ -372,7 +369,11 @@ export class ShellRunComponent extends Container implements DomComponent {
         extra = Math.max(0, lines.length - RUNNING_TAIL_LINES);
         body = tail.map((line) => `  ${dim(line)}`).join('\n');
       }
-      const timing = `  ${dim(`${extra > 0 ? `+${extra} lines ` : ''}(${elapsed}s)`)}`;
+      const timingText =
+        extra > 0
+          ? t('tui.messages.shellRun.timing', { extra: String(extra), elapsed: String(elapsed) })
+          : t('tui.messages.shellRun.timingNoExtra', { elapsed: String(elapsed) });
+      const timing = `  ${dim(timingText)}`;
       const hint = `  ${dim(t('tui.messages.shellRun.hint'))}`;
       return `${body}\n${timing}\n${hint}`;
     } catch {

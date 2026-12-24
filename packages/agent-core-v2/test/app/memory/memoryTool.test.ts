@@ -9,7 +9,7 @@ import { LockFile } from '#/_base/lockfile/lockfile';
 import { legacyProjectIdFromCwd, projectIdFromCwd } from '#/app/memory/memoryPaths';
 import { MemoryRepo } from '#/app/memory/memoryRepo';
 import { MemoryTool, type MemoryToolInput } from '#/app/memory/tools/memoryTool';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 
 const logStub = { debug() {}, info() {}, warn() {}, error() {} } as never;

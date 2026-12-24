@@ -29,4 +29,4 @@ export const MARKDOWN_CODE_THEME_DEFINITION = {
 };
 
 registerCustomTheme(MARKDOWN_CODE_THEME, () => Promise.resolve(MARKDOWN_CODE_THEME_DEFINITION));
-registerCustomTheme(MARKDOWN_CODE_THEME_DARK, () => Promise.resolve({ ...MARKDOWN_CODE_THEME_DEFINITION, name: MARKDOWN_CODE_THEME_DARK }));
+registerCustomTheme(MARKDOWN_CODE_THEME_DARK, () => Promise.resolve({ ...MARKDOWN_CODE_THEME_DEFINITION, name: MARKDOWN_CODE_THEME_DARK, type: 'dark' as const }));

@@ -11,17 +11,21 @@ import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
 import { lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentProfileService } from '#/agent/profile/profile';
+import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
-import type { AgentTaskInfo } from '#/agent/task/types';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import { runLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { ToolsSettled } from '#/agent/loop/turnOps';
+import { ToolSelectToolsChanged, toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IConfigService } from '#/app/config/config';
@@ -37,7 +41,7 @@ import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity'
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
+import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -79,14 +83,22 @@ import {
   hasPinnedPermissionMode,
   IAgentTowerService,
   REMOVED_TOWER_TOOL_API,
+  TOWER_EXEC_TOOL_NAME,
   TOWER_FLAG_ID,
   TOWER_SANDBOX_OP_METADATA,
   TOWER_TOOL_NAMES,
   TOWER_WORKER_PROFILE,
+  towerEnterFailureMessage,
   type TowerAutoWakeState,
   type TowerEnterResult,
   type TowerExitReason,
 } from './tower';
+import {
+  isLegacyTowerToolName,
+  migrateTowerToolNames,
+  reconcileTowerBaselineTools,
+  toTowerToolDescription,
+} from './restoreToolsMigration';
 import { isTowerFeatureAssembled } from './towerFeature';
 import { TowerInboxSent, TowerModeEnter, TowerModeExit, towerKey, towerOwnerKey } from './towerOps';
 
@@ -126,6 +138,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
@@ -157,8 +170,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         permissionModeCoordinator.pin((member) => hasPinnedPermissionMode(member.profileName)),
       );
     }
+    this._register(this.loop.beforeStart('tower.restore-tools', () => this.reconcileRestoredTools()));
     this._register(
       this.dispatcher.afterRestore('tower', async () => {
+        this.migrateRestoredActiveTools();
         await this.reconcileForeignTower();
         this.restoreTowerTools();
         if (this.isActive) {
@@ -408,11 +423,6 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           return;
         }
         if ((args as { readonly run_in_background?: unknown }).run_in_background === true) return;
-        const backgroundAvailable =
-          this.toolPolicy.isToolActive('TaskList') &&
-          this.toolPolicy.isToolActive('TaskOutput') &&
-          this.toolPolicy.isToolActive('TaskStop');
-        if (!backgroundAvailable) return;
         event.veto(
           denyToolExecution(
             this.toolApproval.formatDenyMessage(
@@ -1222,10 +1232,56 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     );
   }
 
+  private canUseTowerExec(): boolean {
+    return this.flags.enabled(TOWER_FLAG_ID) && isTowerFeatureAssembled(this.flags);
+  }
+
+  private migrateRestoredActiveTools(): void {
+    if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
+    const migrated = migrateTowerToolNames(this.loop.getActiveToolNames());
+    if (migrated !== undefined) this.loop.update({ activeToolNames: migrated });
+  }
+
+  private async reconcileRestoredTools(): Promise<void> {
+    if (this.agentCtx.agentId !== 'main' || !this.canUseTowerExec()) return;
+    this.migrateRestoredActiveTools();
+    const info = this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME)
+      ? this.toolRegistry.list().find((entry) => entry.name === TOWER_EXEC_TOOL_NAME)
+      : undefined;
+    if (info === undefined) {
+      if (!this.isActive) return;
+      this.log.warn('tower: TowerExec is unavailable in restored session; exiting tower mode');
+      const message = towerEnterFailureMessage({ entered: false, reason: 'tool-unavailable' });
+      await this.exit('tool-unavailable');
+      await this.dispatcher.dispatch(
+        new WarningIssued({ agentId: this.agentCtx.agentId, code: 'tower.tool_unavailable', message }),
+      );
+      return;
+    }
+    const execDescription = toTowerToolDescription(info);
+    const reconciled = reconcileTowerBaselineTools(this.loop.settledTools?.(), execDescription);
+    if (reconciled !== undefined) {
+      this.loop.loop.seedProfile({ ...this.loop.loop.state.profile, tools: [...reconciled] });
+      await this.dispatcher.dispatch(
+        new ToolsSettled({ agentId: this.agentCtx.agentId, tools: reconciled }),
+      );
+    }
+    const selectState = this.agentState.get(toolSelectKey);
+    if (selectState.initial === undefined) return;
+    const removed = selectState.current.filter((tool) => isLegacyTowerToolName(tool.name));
+    const hasExec = selectState.current.some((tool) => tool.name === TOWER_EXEC_TOOL_NAME);
+    if (removed.length === 0 && hasExec) return;
+    await this.dispatcher.dispatch(
+      new ToolSelectToolsChanged({
+        agentId: this.agentCtx.agentId,
+        added: hasExec ? [] : [{ ...execDescription, source: info.source, origin: 'initial' }],
+        removed,
+      }),
+    );
+  }
+
   private restoreTowerTools(): void {
-    if (!this.flags.enabled(TOWER_FLAG_ID)) return;
-    if (!this.isActive) return;
-    if (this.agentCtx.agentId !== 'main') return;
+    if (!this.isEffectivelyActive()) return;
     this.startReconcileWatch();
     this.lastPublished = true;
     void this.dispatcher
@@ -1235,13 +1291,17 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   private lastPublished: boolean | undefined;
 
+  private isEffectivelyActive(): boolean {
+    return this.isActive && this.toolPolicy.isToolActive(TOWER_EXEC_TOOL_NAME);
+  }
+
   private reconcileTowerProjection(): void {
     if (this.agentCtx.agentId !== 'main') return;
     if (!this.agentState.get(towerKey)) {
       this.lastPublished = false;
       return;
     }
-    const effective = this.isActive;
+    const effective = this.isEffectivelyActive();
     if (!effective) this.dropInboxWake();
     if (this.lastPublished === effective) return;
     this.lastPublished = effective;

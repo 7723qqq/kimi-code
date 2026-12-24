@@ -5,6 +5,7 @@ import {
 	getCapabilities,
 	getCellDimensions,
 	getImageDimensions,
+	getPngDimensions,
 	type ImageDimensions,
 	imageFallback,
 	renderImage,
@@ -45,6 +46,7 @@ export class Image implements Component {
 
 	private cachedLines?: string[];
 	private cachedWidth?: number;
+	private pngData?: string;
 
 	constructor(
 		base64Data: string,
@@ -98,7 +100,8 @@ export class Image implements Component {
 				const pixelWidth = this.options.pixelWidth;
 				const pixelHeight = this.options.pixelHeight;
 				if (pixels && pixelWidth && pixelHeight) {
-					const size = calculateImageCellSize(this.dimensions, maxWidth, maxHeight, getCellDimensions());
+					const sixelDimensions = { widthPx: pixelWidth, heightPx: pixelHeight };
+					const size = calculateImageCellSize(sixelDimensions, maxWidth, maxHeight, getCellDimensions());
 					const sequence = encodeSixel(pixels, pixelWidth, pixelHeight, {
 						maxWidthCells: maxWidth,
 						maxHeightCells: maxHeight,
@@ -117,11 +120,11 @@ export class Image implements Component {
 					const fallback = imageFallback(this.mimeType, this.dimensions, this.options.filename);
 					lines = [truncateToWidth(this.theme.fallbackColor(fallback), width)];
 				}
-			} else {
+			} else if (data !== null) {
 				if (caps.images === "kitty" && this.imageId === undefined) {
 					this.imageId = allocateImageId();
 				}
-				const result = renderImage(this.base64Data, this.dimensions, {
+				const result = renderImage(data, dimensions, {
 					maxWidthCells: maxWidth,
 					maxHeightCells: maxHeight,
 					imageId: this.imageId,
@@ -146,8 +149,8 @@ export class Image implements Component {
 					} else {
 						// Return `rows` lines so TUI accounts for image height.
 						// First (rows-1) lines are empty and cleared before the image is drawn.
-						// Last line: move cursor back up, draw the image, then move back down
-						// so TUI cursor accounting stays inside the scroll area.
+						// Last line: move cursor back up and draw the image; the image fills
+						// down to this bottom row so cursor accounting stays inside the scroll area.
 						lines = [];
 						for (let i = 0; i < result.rows - 1; i++) {
 							lines.push("");
@@ -160,6 +163,9 @@ export class Image implements Component {
 					const fallback = imageFallback(this.mimeType, this.dimensions, this.options.filename);
 					lines = [truncateToWidth(this.theme.fallbackColor(fallback), width)];
 				}
+			} else {
+				const fallback = imageFallback(this.mimeType, this.dimensions, this.options.filename);
+				lines = [truncateToWidth(this.theme.fallbackColor(fallback), width)];
 			}
 		} else {
 			const fallback = imageFallback(this.mimeType, this.dimensions, this.options.filename);

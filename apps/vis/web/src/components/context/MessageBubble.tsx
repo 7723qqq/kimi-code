@@ -54,9 +54,8 @@ function UserBubble({ m }: { m: ProjectedMessage }) {
 }
 
 function AssistantBubble({ m }: { m: ProjectedMessage }) {
-  const thinkPart = m.message.content.find((p) => p.type === 'think');
-  const think = thinkPart && thinkPart.type === 'think' ? thinkPart.think : undefined;
-  const visibleParts = m.message.content.filter((p) => p.type !== 'think');
+  const hasThink = m.message.content.some((p) => p.type === 'think' && p.think.length > 0);
+  const parts = m.message.content.filter((p) => p.type !== 'think' || p.think.length > 0);
   const toolCalls = m.message.toolCalls;
   return (
     <article className={baseClass()} style={{ borderLeftColor: 'var(--color-assistant)' }}>
@@ -67,7 +66,7 @@ function AssistantBubble({ m }: { m: ProjectedMessage }) {
         <span className="font-mono text-[10px] text-fg-3 tabular">
           {t('context.line', { no: m.lineNo })}
         </span>
-        {think ? (
+        {hasThink ? (
           <Pill tone="config" variant="outline">
             {t('context.think')}
           </Pill>
@@ -85,8 +84,7 @@ function AssistantBubble({ m }: { m: ProjectedMessage }) {
           </Pill>
         ) : null}
       </header>
-      {think ? <ThinkBlock text={think} /> : null}
-      <MessageContent parts={visibleParts} />
+      <MessageContent parts={parts} />
       {toolCalls.length > 0 ? (
         <div className="mt-2 space-y-1">
           {toolCalls.map((tc) => (
@@ -238,16 +236,24 @@ function MessageContent({ parts }: { parts: readonly ContentPart[] }): ReactNode
           return <ImagePreview key={i} url={p.imageUrl.url} />;
         }
         if (p.type === 'audio_url') {
+          const url = p.audioUrl.url;
+          const displayUrl = url.length > 256 ? `${url.slice(0, 256)}… (${url.length.toLocaleString()} chars)` : url;
           return (
-            <div key={i} className="font-mono text-[11px] text-fg-2">
-              {t('context.audio', { url: p.audioUrl.url })}
+            <div key={i} className="space-y-1 font-mono text-[11px] text-fg-2">
+              <div>{t('context.audio', { url: displayUrl })}</div>
+              {url.startsWith('data:audio/') || /^https?:\/\//.test(url) ? (
+                <audio src={url} controls preload="none" className="w-full" />
+              ) : null}
             </div>
           );
         }
         if (p.type === 'video_url') {
-          return (
+          const url = p.videoUrl.url ?? '';
+          return url ? (
+            <ImagePreview key={i} url={url} label="video_url" />
+          ) : (
             <div key={i} className="font-mono text-[11px] text-fg-2">
-              {t('context.video', { url: p.videoUrl.url ?? '—' })}
+              {t('context.video', { url: '—' })}
             </div>
           );
         }
@@ -279,7 +285,12 @@ function firstTextPreview(parts: readonly ContentPart[]): string {
   return t('context.empty');
 }
 
+const MAX_PRETTY_JSON_CHARS = 50_000;
+
 function prettyJson(s: string): string {
+  if (s.length > MAX_PRETTY_JSON_CHARS) {
+    return `${s.slice(0, MAX_PRETTY_JSON_CHARS)}… (${s.length.toLocaleString()} chars)`;
+  }
   try {
     return JSON.stringify(JSON.parse(s), null, 2);
   } catch {

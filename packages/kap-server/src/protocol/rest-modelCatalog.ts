@@ -3,6 +3,11 @@ import {
   modelCatalogItemSchema,
   providerCatalogItemSchema,
 } from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
+
+export type {
+  ModelCatalogItem,
+  ProviderCatalogItem,
+} from '@moonshot-ai/agent-core-v2/llm-adapter/model/catalog';
 import { z } from 'zod';
 
 export const listModelsResponseSchema = z.object({
@@ -221,3 +226,38 @@ export const fetchProviderModelsResponseSchema = z.discriminatedUnion('ok', [
   }),
 ]);
 export type FetchProviderModelsResponse = z.infer<typeof fetchProviderModelsResponseSchema>;
+
+export const setDefaultModelResponseSchema = z.object({
+  default_model: z.string().min(1),
+  model: modelCatalogItemSchema,
+});
+export type SetDefaultModelResponse = z.infer<typeof setDefaultModelResponseSchema>;
+
+export const providerRefreshChangeSchema = z.object({
+  provider_id: z.string().min(1),
+  provider_name: z.string().min(1),
+  added: z.number().int().min(0),
+  removed: z.number().int().min(0),
+});
+export type ProviderRefreshChange = z.infer<typeof providerRefreshChangeSchema>;
+
+export const providerRefreshFailureSchema = z.object({
+  provider: z.string().min(1),
+  reason: z.string().min(1),
+});
+export type ProviderRefreshFailure = z.infer<typeof providerRefreshFailureSchema>;
+
+export const retiredDefaultSchema = z.object({
+  from: z.string().min(1),
+  to: z.string().min(1),
+  from_display_name: z.string().min(1),
+});
+export type RetiredDefault = z.infer<typeof retiredDefaultSchema>;
+
+export const refreshProviderModelsResponseSchema = z.object({
+  changed: z.array(providerRefreshChangeSchema),
+  unchanged: z.array(z.string().min(1)),
+  failed: z.array(providerRefreshFailureSchema),
+  retired_default: retiredDefaultSchema.optional(),
+});
+export type RefreshProviderModelsResponse = z.infer<typeof refreshProviderModelsResponseSchema>;

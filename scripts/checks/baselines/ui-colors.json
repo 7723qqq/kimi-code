@@ -29,7 +29,6 @@
     "packages/app-components/src/chat/DiffView.vue": 2,
     "packages/app-markdown/src/MarkdownLinkStyles.test.ts": 2,
     "packages/app-markdown/src/lib/codeSelection.test.ts": 14,
-    "packages/app-markdown/src/lib/inlineMath.test.ts": 3,
-    "packages/app-ui/src/components/ui/Dialog.vue": 1
+    "packages/app-markdown/src/lib/inlineMath.test.ts": 3
   }
 }

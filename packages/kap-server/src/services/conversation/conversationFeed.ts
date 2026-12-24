@@ -34,7 +34,7 @@ import {
   TurnPrompt,
   TurnSteer,
 } from '@moonshot-ai/agent-core-v2';
-import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
+import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';

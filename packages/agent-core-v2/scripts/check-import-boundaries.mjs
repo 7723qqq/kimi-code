@@ -13,7 +13,7 @@ const LOOP_MACHINE_ADAPTER_ROOT = join(SRC_ROOT, 'agent/loop/machine');
 const SESSION_LIFECYCLE_ADAPTER_ROOT = join(SRC_ROOT, 'session/agentLifecycle');
 const REMOTE_SERVER_ROOT = join(SRC_ROOT, 'remote/server');
 const REMOTE_SERVER_ALLOWED_RE =
-  /^#\/(?:(?:remote\/protocol|os\/interface|_base\/execEnv)(?:\/|$)|os\/backends\/host\/(?:hostFsService|hostProcessService)$)/;
+  /^#\/(?:(?:remote\/protocol|os\/interface|_base\/execEnv)(?:\/|$)|os\/backends\/node-local\/(?:hostFsService|hostProcessService)$)/;
 const REMOTE_SERVER_MODULE_RE = /\/remote\/server(?:\/|$)/;
 const REMOTE_ASKPASS_FILE = join(SRC_ROOT, 'remote/askpass.ts');
 const OS_REMOTE_BACKEND_ROOT = join(SRC_ROOT, 'os/backends/remote');
@@ -109,6 +109,7 @@ const HUMAN_VOCABULARY = new Set([
   'llm/usage',
   'llm/capability',
   'llm/thinking',
+  'llm/modelFamily',
   'llm/finish-reason',
   'llm/response-format',
   'llm/media/upload',

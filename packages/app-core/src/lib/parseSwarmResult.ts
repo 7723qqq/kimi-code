@@ -87,9 +87,11 @@ function parseSubagents(text: string): SwarmResultSubagent[] {
   return subs;
 }
 
+const SWARM_MODE_OFF_PREFIX = 'Swarm mode is off, so AgentSwarm did not run';
+
 export function isSwarmRejection(output: string[] | string | undefined | null): boolean {
-  const text = Array.isArray(output) ? output.join('\n') : (output ?? '');
-  return parseSwarmResult(text) === null && !/\b(?:aborted|cancelled|interrupted)\b/i.test(text);
+  const text = (Array.isArray(output) ? output.join('\n') : (output ?? '')).trim();
+  return text.startsWith(SWARM_MODE_OFF_PREFIX);
 }
 
 export function parseSwarmResult(output: string[] | string | undefined | null): SwarmResult | null {

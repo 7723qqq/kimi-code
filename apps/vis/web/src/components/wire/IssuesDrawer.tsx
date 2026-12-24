@@ -63,7 +63,7 @@ export function IssuesDrawer({ issues, onClose, onJumpTo, isLineVisible }: Issue
         className="absolute inset-0 z-10 bg-black/20"
       />
       <aside
-        className="absolute right-0 top-0 bottom-0 z-20 flex w-[360px] flex-col border-l border-border bg-surface-1 shadow-[-8px_0_32px_rgba(0,0,0,0.25)]"
+        className="absolute right-0 top-0 bottom-0 z-20 flex w-[360px] max-w-full flex-col border-l border-border bg-surface-1 shadow-[-8px_0_32px_rgba(0,0,0,0.25)]"
         role="dialog"
         aria-label={t('wire.issues')}
       >

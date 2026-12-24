@@ -50,6 +50,17 @@ export function dehydrateLoopJournalRecord(
       const message = transformMessage(record['message'], transform);
       return message === record['message'] ? record : { ...record, message };
     }
+    case 'context.replace': {
+      const messages = record['messages'];
+      if (!Array.isArray(messages)) return record;
+      let changed = false;
+      const next = messages.map((message) => {
+        const transformed = transformMessage(message, transform);
+        if (transformed !== message) changed = true;
+        return transformed;
+      });
+      return changed ? { ...record, messages: next } : record;
+    }
     case 'context.append_loop_event':
       return dehydrateContextAppendLoopEvent(record, transform);
     case 'turn.prompt':

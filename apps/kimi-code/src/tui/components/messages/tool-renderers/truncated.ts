@@ -337,15 +337,15 @@ export class TruncatedOutputComponent extends WidthAwareDomBox {
     if (this.tail) {
       const hintRow = buildExpandHintRow(
         this.indent,
-        `… (${String(remaining)} earlier lines)`,
+        t('tui.statusMessages.truncatedEarlierLines', { remaining }),
         this.expandHint,
       );
       box.replaceChildren(hintRow, clipBox);
       return;
     }
     const hintText = this.expandHint
-      ? `… (${String(remaining)} more lines, ctrl+o to expand)`
-      : `… (${String(remaining)} more lines)`;
+      ? t('tui.statusMessages.truncatedMoreLinesExpandable', { remaining })
+      : t('tui.statusMessages.truncatedMoreLines', { remaining });
     const hintRow = buildExpandHintRow(this.indent, hintText, this.expandHint);
     box.replaceChildren(clipBox, hintRow);
   }

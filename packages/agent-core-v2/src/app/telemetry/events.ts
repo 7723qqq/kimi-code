@@ -1,4 +1,5 @@
 import type { CacheBreakCause } from '#/features/usage/agent/cacheBreak';
+import type { AutoReviewFailureReason } from '#/features/autoReview/review';
 import type { DegradedLocation } from '#/app/git/workTree';
 import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { TowerExitReason } from '#/features/tower/tower';
@@ -167,6 +168,16 @@ export interface ToolCallEvent {
   request_id?: string;
 }
 
+export interface BashCommandExecutedEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  request_id?: string;
+  run_in_background: boolean;
+  nonsense_kind: 'raw_sleep' | 'no_output' | 'noop_only' | 'sleep_with_output';
+  sleep_seconds?: number;
+  output_content?: string;
+}
+
 export interface ApiErrorEvent {
   error_type: string;
   model: string;
@@ -236,6 +247,24 @@ export interface PermissionPolicyDecisionEvent {
   [key: string]: TelemetryPrimitive;
 }
 
+export interface AutoReviewDecisionEvent {
+  turn_id: number;
+  tool_call_id: string;
+  tool_name: string;
+  trigger_policy: string;
+  model: string;
+  decision: 'allow' | 'deny' | 'escalate' | 'failed';
+  risk?: 'low' | 'medium' | 'high';
+  failure_kind?: 'unavailable' | 'config';
+  failure_reason?: AutoReviewFailureReason;
+  duration_ms: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  request_id?: string;
+}
+
 export interface PermissionApprovalResultEvent {
   turn_id: number;
   tool_call_id: string;
@@ -290,7 +319,13 @@ export interface PlanToTodoConvertedEvent {
 
 export interface TowerModeEnterEvent {
   outcome: 'entered' | 'rejected';
-  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'tools-disabled' | 'owned-by-live-session';
+  reason?:
+    | 'not-main-agent'
+    | 'experiment-off'
+    | 'feature-not-assembled'
+    | 'tools-disabled'
+    | 'tool-unavailable'
+    | 'owned-by-live-session';
 }
 
 export interface TowerModeExitEvent {
@@ -433,6 +468,17 @@ export interface WaitForCompletedEvent {
 
 export interface ModelSwitchEvent {
   model: string;
+}
+
+export interface ModelSystemPromptAppliedEvent {
+  model: string;
+  config_version?: number;
+}
+
+export interface ClientConfigRefreshEvent {
+  name: string;
+  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  duration_ms: number;
 }
 
 export interface ThinkingToggleEvent {
@@ -1196,6 +1242,21 @@ export const telemetryEventDefinitions = {
       request_id: 'Request id',
     },
   }),
+  bash_command_executed: defineAgentTelemetryEvent<BashCommandExecutedEvent>({
+    owner: 'kimi-code',
+    comment: 'A Bash tool call with a sleep command or a no-op-only command such as true settles execution.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      request_id: 'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      run_in_background: 'Whether the command was launched with run_in_background=true',
+      nonsense_kind:
+        'raw_sleep for sleep-only commands, no_output for sleep plus no-op commands (true, :, exit 0), noop_only for no-op-only commands without sleep (such as bare true), and sleep_with_output for other sleep-containing commands',
+      sleep_seconds: 'Parsed total duration in seconds of sleep segment duration arguments when present',
+      output_content:
+        'Non-empty text output delivered with the settled tool call, truncated to 8000 code units on UTF-16 code point boundaries; omitted when empty',
+    },
+  }),
   api_error: defineAgentTelemetryEvent<ApiErrorEvent>({
     owner: 'kimi-code',
     comment: 'An LLM API request fails.',
@@ -1283,6 +1344,30 @@ export const telemetryEventDefinitions = {
       command_count: 'Number of commands in an approved compound read-only invocation',
       executable_name: 'Normalized executable basename considered by read-only analysis',
       read_only_rejection: 'Coarse reason static read-only analysis did not approve the command',
+    },
+  }),
+  auto_review_decision: defineAgentTelemetryEvent<AutoReviewDecisionEvent>({
+    owner: 'kimi-code',
+    comment: 'An LLM auto review of a pending tool call finishes.',
+    properties: {
+      turn_id: 'Per-agent turn index; pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Tool being reviewed',
+      trigger_policy: 'Policy that would have asked the user without the mode-level approval',
+      model: 'Reviewer model alias',
+      decision: 'Whether the reviewer allowed, denied, escalated, or failed to decide',
+      risk: 'Reviewer risk classification; absent when review failed',
+      failure_kind: 'Whether a failed review was unavailable (fell back to native policy) or a config/auth error',
+      failure_reason:
+        "Bounded cause of a failed review: an api_error error_type for reviewer request failures ('other' also covers failures before the request, such as a missing main model), 'deadline' when the review timeout fired, 'config' for invalid review configuration, 'invalid_response' when every attempt returned an unparseable decision, or 'tool_call' when the reviewer attempted a tool call",
+      duration_ms: 'Total review time in milliseconds',
+      input_tokens:
+        'Provider-reported reviewer input tokens summed over all attempts (other + cache read + cache creation); absent when no attempt reported usage',
+      output_tokens: 'Provider-reported reviewer output tokens summed over all attempts; absent when no attempt reported usage',
+      input_cache_read: 'Provider-reported reviewer cache-read input tokens summed over all attempts; absent when not reported',
+      input_cache_creation:
+        'Provider-reported reviewer cache-creation input tokens summed over all attempts; absent when no attempt reported usage',
+      request_id: 'Provider request id of the last reviewer attempt that returned one; absent when no attempt returned a request id',
     },
   }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
@@ -1577,6 +1662,25 @@ export const telemetryEventDefinitions = {
     owner: 'kimi-code',
     comment: 'The active model is bound or switched.',
     properties: { model: 'Model alias' },
+  }),
+  model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config at session bind.',
+    properties: {
+      model: 'Model alias',
+      config_version: 'version field of the model_system_prompt config; absent when the config omits it',
+    },
+  }),
+  client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
+    owner: 'kimi-code',
+    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
+    properties: {
+      name: 'Client config name, such as business_system_prompt or model_system_prompt',
+      outcome:
+        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      duration_ms: 'Fetch duration in milliseconds',
+    },
   }),
   thinking_toggle: defineAgentTelemetryEvent<ThinkingToggleEvent>({
     owner: 'kimi-code',

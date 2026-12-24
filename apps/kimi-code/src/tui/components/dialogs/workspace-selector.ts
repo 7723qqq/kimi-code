@@ -76,6 +76,7 @@ interface ChoiceRow {
   readonly choice: WorkspaceChoice;
   readonly pointer: Span;
   readonly name: Span;
+  readonly nameCell: TextBlock;
   index: number;
 }
 
@@ -150,7 +151,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const result = this.applyMouse(event);
-    this.updateElements();
+    if (this.elements?.root.isConnected !== true) this.updateElements();
     return result;
   }
 
@@ -269,11 +270,9 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     if (pageChoices.length === 0) {
       lines.push(currentTheme.fg('textMuted', '   ' + t('tui.commands.workspace.noMatches')));
     } else {
-      // Measured over every filtered choice so the sliding window does not
-      // resize the column (and shift alignment) on every step.
       const nameWidth = Math.min(
         Math.max(8, Math.floor(width * 0.5)),
-        Math.max(0, ...view.items.map((choice) => visibleWidth(choice.name))),
+        Math.max(0, ...pageChoices.map((choice) => visibleWidth(choice.name))),
       );
 
       for (const [offset, choice] of pageChoices.entries()) {
@@ -299,8 +298,8 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     const view = this.list.view();
     const hintParts: string[] = ['↑↓ navigate'];
     if (view.page.pageCount > 1) hintParts.push('←→ page');
-    if (view.query.length > 0) hintParts.push('Backspace clear');
-    hintParts.push('Enter select', 'Esc cancel');
+    if (view.query.length > 0) hintParts.push(t('tui.commands.workspace.backspaceClear'));
+    hintParts.push(t('tui.commands.workspace.enterSelect'), t('tui.commands.workspace.escCancel'));
     return hintParts.join(' · ');
   }
 
@@ -314,13 +313,13 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
   protected createElements(): SelectorElements {
     const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
-    title.append(span('Switch workspace', { color: themeColor('primary'), bold: true }), searchHint);
+    title.append(span(t('tui.commands.workspace.title'), { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
     const searchLine = singleLine('');
     searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
     const hint = singleLine('', { color: themeColor('textMuted') });
     const warning = new Box();
-    warning.append(...wrappedText(1, DISABLED_WORKSPACE_WARNING, 'warning'));
+    warning.append(...wrappedText(1, disabledWorkspaceWarning(), 'warning'));
     const footerNote = singleLine('', { color: themeColor('textMuted') });
     const footer = new Box();
     footer.append(blankRow(), indented(1, footerNote));
@@ -331,7 +330,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       warning,
       search: indented(1, searchLine),
       query,
-      noMatches: indented(3, singleLine('No matches', { color: themeColor('textMuted') })),
+      noMatches: indented(3, singleLine(t('tui.commands.workspace.noMatches'), { color: themeColor('textMuted') })),
       rows: new Box(),
       footer,
       footerNote,
@@ -371,13 +370,25 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       elements.choices.some((row, offset) => row.choice !== shown[offset])
     ) {
       const nameWidth = Math.max(0, ...shown.map((choice) => visibleWidth(choice.name)));
+      const existing = new Map(elements.choices.map((row) => [row.choice, row]));
       elements.choices = shown.map((choice) => {
+        const reused = existing.get(choice);
+        if (reused !== undefined) {
+          existing.delete(choice);
+          Object.assign(reused.nameCell.style, {
+            width: 4 + nameWidth,
+            minWidth: 4 + Math.min(NAME_KEPT_WHOLE, nameWidth),
+          });
+          return reused;
+        }
         const row = choiceRow(choice, nameWidth);
         this.press.bind(row.element, {
           active: () => this.focused,
+          preventDefaultOnPress: true,
           shownAt: this.shownAt,
           select: () => {
-            if (this.selectIndex(row.index)) this.updateElements();
+            this.selectIndex(row.index);
+            if (!this.press.isPressed()) this.updateElements();
           },
           activate: () => {
             const chosen = this.list.view().items[row.index];
@@ -410,10 +421,10 @@ function choiceRow(choice: WorkspaceChoice, nameWidth: number): ChoiceRow {
   const details = singleLine(choice.secondaryLabel, { color: themeColor('textMuted') });
   if (choice.workspace.disabled) details.append(span('  disabled', { color: themeColor('textDim') }));
   if (choice.workspace.current) {
-    details.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
+    details.append(span(` ${getCurrentMark()}`, { color: themeColor('success'), userSelect: 'none' }));
   }
   const element = new Box();
   Object.assign(element.style, { flexDirection: 'row', gap: 2 });
   element.append(nameCell, details);
-  return { element, choice, pointer, name, index: 0 };
+  return { element, choice, pointer, name, nameCell, index: 0 };
 }

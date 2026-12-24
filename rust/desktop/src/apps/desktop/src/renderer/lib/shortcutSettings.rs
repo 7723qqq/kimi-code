@@ -86,7 +86,7 @@ pub fn is_valid_custom_ua(s: &str) -> bool {
     if s.chars().any(|c| (c as u32) < 0x20 || (c as u32) == 0x7f) {
         return false;
     }
-    s.chars().any(|c| !(c as u32) < 0x20 && c != ' ' && (c as u32) != 0x7f)
+    s.chars().any(|c| (c as u32) >= 0x20 && c != ' ' && (c as u32) != 0x7f)
 }
 
 pub fn display_binding(binding: &str) -> String {

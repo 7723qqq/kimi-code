@@ -20,8 +20,8 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
@@ -34,7 +34,7 @@ import type {
 } from '#/agent/loop/turnEvents';
 import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { ExecutableTool } from '#/tool/toolContract';
-import type { ProcessTaskInfo } from '#/agent/task/types';
+import type { ProcessTaskInfo } from '#/features/task/agent/types';
 
 import {
   configServices,

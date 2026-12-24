@@ -6,10 +6,11 @@ import {
   IconX,
   IconBolt,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ContentPart } from 'shared/legacy-sdk';
 
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui/sonner';
 import { t } from '@/i18n';
 import { Content } from '@/lib/content';
 import { bridge } from '@/services';
@@ -30,11 +31,27 @@ function QueueItem({
   const text = Content.getText(content);
   const hasMedia = Content.hasMedia(content);
   const isFirst = queue[0]?.id === id;
+  const [isSteering, setIsSteering] = useState(false);
+  const steeringRef = useRef(false);
 
   const handleSteer = async () => {
-    const result = await bridge.steerChat(content);
-    if (result.ok) {
-      removeFromQueue(id);
+    if (steeringRef.current) return;
+    steeringRef.current = true;
+    setIsSteering(true);
+    try {
+      const result = await bridge.steerChat(content);
+      if (result.ok) {
+        removeFromQueue(id);
+      }
+    } catch (error) {
+      toast.error(
+        t('bridgeErrors.requestFailed', {
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      steeringRef.current = false;
+      setIsSteering(false);
     }
   };
 
@@ -48,12 +65,13 @@ function QueueItem({
           <span className="text-[10px] text-muted-foreground">{t('queuedMessages.mediaSuffix')}</span>
         )}
       </div>
-      <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+      <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
         {isStreaming && (
           <Button
             variant="ghost"
             size="icon"
-            className="size-5 border-0! text-amber-500 hover:text-amber-600"
+            disabled={isSteering}
+            className="size-5 border-0! text-amber-500 hover:text-amber-600 disabled:opacity-50"
             onClick={() => {
               void handleSteer();
             }}
@@ -120,17 +138,22 @@ function EditingItem({
 
   return (
     <div className="flex items-center px-2.5 py-0.5">
-      <input
+      <textarea
         autoFocus
+        rows={Math.min(4, Math.max(1, text.split('\n').length))}
         value={text}
         onChange={(e) => {
           setText(e.target.value);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') handleSave();
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSave();
+          }
           if (e.key === 'Escape') onDone();
         }}
-        className="flex-1 min-w-0 text-xs bg-transparent border-b border-border outline-none py-0.5"
+        className="flex-1 min-w-0 text-xs bg-transparent border-b border-border outline-none py-0.5 resize-none"
       />
       <Button variant="ghost" size="icon" className="size-5 border-0!" onClick={handleSave}>
         <IconCheck className="size-3" />

@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+import assert from "node:assert";
 import { expect, describe, it, setSystemTime, afterEach, jest } from "bun:test";
 import { type AutocompleteProvider, CombinedAutocompleteProvider } from "../src/autocomplete.ts";
 import { Editor, wordWrapLine } from "../src/components/editor.ts";

@@ -94,7 +94,9 @@ pub fn server_endpoint_label(direct_env: Option<&str>, injected: Option<&str>, p
         }
     }
     if let Some(origin) = injected {
-        let _ = origin;
+        if !origin.trim().is_empty() {
+            return short_origin(&normalize_server_origin(Some(origin)));
+        }
     }
     short_origin(page_origin.unwrap_or(""))
 }

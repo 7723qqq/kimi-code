@@ -11,8 +11,7 @@ import type {
   QuestionResult,
 } from '#/features/interaction/question';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService } from '#/agent/task/task';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { QuestionAnsweredEvent, QuestionDismissedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -38,7 +37,6 @@ import {
 
 import {
   AskUserQuestionInputSchema,
-  AskUserQuestionInputSchemaWithBackground,
   type IAskUserQuestionTool,
   questionUniquenessError,
   type AskUserQuestionInput,
@@ -56,11 +54,7 @@ const QUESTION_NON_INTERACTIVE_MESSAGE = 'Nobody can answer questions in a non-i
 const BACKGROUND_DESCRIPTION =
   '- Set background=true when you can keep working without the answer. This starts a background question task and returns a task_id immediately. The answer arrives automatically in a later turn — you do not need to poll, sleep, or check on it. Continue with other work; never fabricate or predict the answer.';
 
-const BACKGROUND_UNAVAILABLE_MESSAGE =
-  'Background questions are not available for this agent because TaskList, TaskOutput, and TaskStop are not enabled.';
-
-const PARAMETERS_WITH_BACKGROUND = toInputJsonSchema(AskUserQuestionInputSchemaWithBackground);
-const PARAMETERS_FOREGROUND_ONLY = toInputJsonSchema(AskUserQuestionInputSchema);
+const PARAMETERS = toInputJsonSchema(AskUserQuestionInputSchema);
 
 export class AskUserQuestionTool implements IAskUserQuestionTool {
   declare readonly _serviceBrand: undefined;
@@ -73,16 +67,15 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentTaskService private readonly tasks: IAgentTaskService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   get description(): string {
-    return `${DESCRIPTION}${this.allowBackground() ? BACKGROUND_DESCRIPTION : ''}`;
+    return `${DESCRIPTION}${BACKGROUND_DESCRIPTION}`;
   }
 
   get parameters(): Record<string, unknown> {
-    return this.allowBackground() ? PARAMETERS_WITH_BACKGROUND : PARAMETERS_FOREGROUND_ONLY;
+    return PARAMETERS;
   }
 
   resolveExecution(args: AskUserQuestionInput): ToolExecution {
@@ -104,10 +97,6 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
       return { isError: true, output: QUESTION_NON_INTERACTIVE_MESSAGE };
     }
 
-    if (args.background === true && !this.allowBackground()) {
-      return { isError: true, output: BACKGROUND_UNAVAILABLE_MESSAGE };
-    }
-
     const uniquenessError = questionUniquenessError(args.questions);
     if (uniquenessError !== null) {
       return { isError: true, output: uniquenessError };
@@ -118,14 +107,6 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
     }
 
     return this.executeQuestion(args, { toolCallId, turnId, signal, trace });
-  }
-
-  private allowBackground(): boolean {
-    return (
-      this.toolPolicy.isToolActive('TaskList') &&
-      this.toolPolicy.isToolActive('TaskOutput') &&
-      this.toolPolicy.isToolActive('TaskStop')
-    );
   }
 
   private executeInBackground(

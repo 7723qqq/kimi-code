@@ -11,8 +11,13 @@ export class FeatureAssemblyService extends Service implements IFeatureAssemblyS
 
   constructor(@IFeatureManager featureManager: IFeatureManager) {
     super();
+    const existing = new Set(featureManager.units().map((unit) => unit.name));
     for (const recipe of getFeatureRecipes()) {
+      const name =
+        typeof recipe === 'function' ? (recipe as { readonly name?: string }).name : undefined;
+      if (name !== undefined && existing.has(name)) continue;
       featureManager.provideUnit(recipe);
+      if (name !== undefined) existing.add(name);
     }
   }
 }

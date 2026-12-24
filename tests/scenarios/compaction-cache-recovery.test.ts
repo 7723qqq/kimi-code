@@ -5,12 +5,10 @@ import { join } from 'node:path';
 import { createTestHome, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess } from '@moonshot-ai/testkit/kap';
 import { askUserQuestion, fakeModelConfig, say, withUsage } from '@moonshot-ai/testkit/model';
-import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { modelFixtures, modelTest } from '@moonshot-ai/testkit/bun';
+import { expect } from 'bun:test';
 
-import { untilTurnEndedInWire } from './support/released-corpus';
-
-const test = base.extend<ModelFixtures>(modelFixtures());
+const test = modelTest(modelFixtures());
 
 async function mainWire(home: TestHome, id: string): Promise<string> {
   const sessions = join(home.dataDir, 'sessions');
@@ -19,6 +17,20 @@ async function mainWire(home: TestHome, id: string): Promise<string> {
     if (existsSync(wire)) return wire;
   }
   throw new Error('Missing main session history');
+}
+
+async function untilTurnEndedInWire(
+  wire: string,
+  label: string,
+  turnNumber: unknown,
+): Promise<void> {
+  await until(`the ${label} turn is on disk before the process is killed`, async () => {
+    const lines = (await readFile(wire, 'utf8')).trimEnd().split('\n');
+    return lines.some((line) => {
+      const record = JSON.parse(line) as { type?: string; turnId?: number; reason?: string };
+      return record.type === 'turn.ended' && record.turnId === turnNumber && record.reason === 'completed';
+    });
+  });
 }
 
 test('keeps the pending correction across a crash during a question, a smaller window and another restart', { timeout: 60_000 }, async ({ model }) => {

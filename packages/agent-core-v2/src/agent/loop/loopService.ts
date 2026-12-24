@@ -86,12 +86,12 @@ import { PromptAborted, PromptCompleted, PromptStarted } from '#/agent/prompt/pr
 import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { restoreTaskCompletions } from '#/agent/task/completionRestore';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
-import { IAgentTaskOutputService, taskNotificationId } from '#/agent/task/taskOutput';
-import { TERMINAL_STATUSES } from '#/agent/task/types';
+import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
+import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/agent/taskOutput';
+import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolCallStarted, ToolResultEvent } from '#/agent/toolExecutor/toolExecutorEvents';
@@ -103,7 +103,7 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IFileService } from '#/app/file/fileService';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService, withManagedInstructions } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
@@ -624,6 +624,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   baselineTools(): readonly Tool[] {
     return this.loop?.state.profile.tools ?? this.activeToolDescriptions();
+  }
+
+  settledTools(): readonly Tool[] | undefined {
+    return this.loop?.state.profile.tools;
   }
 
   private activeToolDescriptions(): readonly Tool[] {
@@ -1204,6 +1208,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         },
         messages: seededMessages === undefined ? snapshot.input.messages : [...seededMessages],
       }));
+      this.journal.resetTrackedMessages();
       await this.ready();
       this.requesterExecution.recoveries.clear();
       return;
@@ -1228,6 +1233,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           historyRevision,
         });
       });
+      this.journal.resetTrackedMessages();
       this.requesterExecution.recoveries.clear();
       this.syncRequester();
       this.turns.invalidateHistory();
@@ -1767,7 +1773,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   quiesceAndClose(options: QuiesceAndCloseOptions = {}): Promise<void> {
     if (this.quiesceClosePromise !== undefined) return this.quiesceClosePromise;
     if (this.closePromise !== undefined) return this.closePromise;
-    this.disposing = true;
+    this.states.set(loopDisposingKey, true);
     const reason = options.reason ?? abortError('Agent loop disposed');
     const activeTurnId = this.loop.state.turn?.id;
     if (activeTurnId !== undefined) {

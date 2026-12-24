@@ -13,7 +13,10 @@ const PROMPT_DIR = 'packages/agent-core-v2/src/app/agentProfileCatalog';
 const agents = readFileSync(join(ROOT, 'AGENTS.md'), 'utf8');
 const develop = readFileSync(join(ROOT, 'DEVELOP.md'), 'utf8');
 const contract = readFileSync(join(ROOT, PROMPT_DIR, 'behaviorContract.ts'), 'utf8');
-const skeleton = readFileSync(join(ROOT, PROMPT_DIR, 'system.md'), 'utf8');
+const skeleton = [
+  readFileSync(join(ROOT, PROMPT_DIR, 'system.md'), 'utf8'),
+  readFileSync(join(ROOT, PROMPT_DIR, 'runtime-context.md'), 'utf8'),
+].join('\n');
 const profileShared = readFileSync(join(ROOT, PROMPT_DIR, 'profile-shared.ts'), 'utf8');
 
 check(/\]\(DEVELOP\.md\)/.test(agents), 'AGENTS.md must link to DEVELOP.md');
@@ -40,6 +43,7 @@ check(
 const ids = [
   'authority_and_untrusted_content',
   'act_and_verify',
+  'hardest_first',
   'tools_and_repository_context',
   'safety_and_scope',
   'communication',
@@ -64,7 +68,7 @@ const SECTIONS = [
     placeholder: 'delivering_work_section',
     file: 'delivering-work.md',
     readOnlyFile: 'delivering-work-read-only.md',
-    mustContain: 'Do what was asked',
+    mustContain: 'Execution requests',
   },
   {
     placeholder: 'agents_section',
@@ -84,7 +88,7 @@ for (const section of SECTIONS) {
   }
   check(
     skeleton.includes(`\${${section.placeholder}}`),
-    `system.md must keep the \${${section.placeholder}} placeholder that injects ${section.file}`,
+    `system.md or runtime-context.md must keep the \${${section.placeholder}} placeholder that injects ${section.file}`,
   );
   check(
     profileShared.includes(section.placeholder),

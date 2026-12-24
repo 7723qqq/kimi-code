@@ -472,6 +472,97 @@ describe('wire renderers', () => {
     expect(markup).toContain('&lt;missing result&gt;');
   });
 
+  it('renders the newer durable record kinds with readable summaries and details', () => {
+    const replaceRenderer = WIRE_RENDERERS['context.replace'];
+    const replaceRecord = {
+      type: 'context.replace',
+      agentId: 'main',
+      start: 1,
+      deleteCount: 2,
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'rewritten' }], toolCalls: [] },
+      ],
+    } as unknown as Parameters<typeof replaceRenderer.headline>[0];
+    const replaceHeadline = renderToStaticMarkup(replaceRenderer.headline(replaceRecord).main);
+    expect(replaceHeadline).toContain('start 1');
+    expect(replaceHeadline).toContain('delete 2');
+    expect(replaceHeadline).toContain('1 message(s)');
+    const replaceDetail = renderToStaticMarkup(replaceRenderer.detail?.(replaceRecord));
+    expect(replaceDetail).toContain('content');
+
+    const budgetRenderer = WIRE_RENDERERS['media.budget_dropped'];
+    const budgetRecord = {
+      type: 'media.budget_dropped',
+      agentId: 'main',
+      keys: ['image-a', 'image-b'],
+    } as unknown as Parameters<typeof budgetRenderer.headline>[0];
+    const budgetHeadline = renderToStaticMarkup(budgetRenderer.headline(budgetRecord).main);
+    expect(budgetHeadline).toContain('media budget dropped');
+    expect(budgetHeadline).toContain('2 key(s)');
+    expect(budgetHeadline).toContain('image-a');
+    expect(renderToStaticMarkup(budgetRenderer.detail?.(budgetRecord))).toContain('image-b');
+
+    const hiddenRenderer = WIRE_RENDERERS['media.hidden_read_calls'];
+    const hiddenRecord = {
+      type: 'media.hidden_read_calls',
+      agentId: 'main',
+      callIds: ['call-abc12345'],
+    } as unknown as Parameters<typeof hiddenRenderer.headline>[0];
+    const hiddenHeadline = renderToStaticMarkup(hiddenRenderer.headline(hiddenRecord).main);
+    expect(hiddenHeadline).toContain('hidden read calls');
+    expect(hiddenHeadline).toContain('1 call(s)');
+    expect(hiddenHeadline).toContain('call-abc12345');
+
+    const frozenRenderer = WIRE_RENDERERS['profile.skill_listing_frozen'];
+    const frozenRecord = {
+      type: 'profile.skill_listing_frozen',
+      agentId: 'main',
+      listing: 'skill-a\nskill-b',
+    } as unknown as Parameters<typeof frozenRenderer.headline>[0];
+    const frozenHeadline = renderToStaticMarkup(frozenRenderer.headline(frozenRecord).main);
+    expect(frozenHeadline).toContain('skills frozen');
+    expect(frozenHeadline).toContain('skill-a');
+    expect(renderToStaticMarkup(frozenRenderer.detail?.(frozenRecord))).toContain('skill-b');
+  });
+
+  it.each([
+    ['context.replace', { type: 'context.replace', agentId: 'main', start: 'x', deleteCount: null, messages: 'bad' }],
+    ['media.budget_dropped', { type: 'media.budget_dropped', agentId: 'main', keys: 'bad' }],
+    ['media.hidden_read_calls', { type: 'media.hidden_read_calls', agentId: 'main', callIds: null }],
+    ['profile.skill_listing_frozen', { type: 'profile.skill_listing_frozen', agentId: 'main', listing: 42 }],
+  ] as const)('renders malformed %s payloads without throwing', (type, record) => {
+    const renderer = WIRE_RENDERERS[type];
+    const headline = renderer.headline(record as never);
+    expect(() => renderToStaticMarkup(headline.main)).not.toThrow();
+    expect(() => renderToStaticMarkup(renderer.detail?.(record as never))).not.toThrow();
+  });
+
+  it('renders media content parts and prediction llm requests', () => {
+    const mediaDetail = WIRE_RENDERERS['context.append_message'].detail?.({
+      type: 'context.append_message',
+      agentId: 'main',
+      message: {
+        role: 'user',
+        content: [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAA' } }],
+        toolCalls: [],
+      },
+    } as never);
+    expect(renderToStaticMarkup(mediaDetail)).toContain('data:image/png;base64,AAA');
+
+    const predictionRequest = WIRE_RENDERERS['llm.request'].headline({
+      type: 'llm.request',
+      agentId: 'main',
+      kind: 'prediction',
+      provider: 'kimi',
+      model: 'kimi-k2',
+      toolSelect: false,
+      systemPromptHash: 'system',
+      toolsHash: 'tools',
+      messageCount: 2,
+    } as never);
+    expect(renderToStaticMarkup(predictionRequest.main)).toContain('prediction');
+  });
+
   it('still renders the replaced output of a well-formed record', () => {
     const renderer = WIRE_RENDERERS['context.replace_tool_result'];
     const record = {

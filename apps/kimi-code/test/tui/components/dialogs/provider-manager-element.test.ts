@@ -54,6 +54,7 @@ function manager(
   return new ProviderManagerComponent({
     providers,
     activeProviderId,
+    onEdit: (id) => record(`edit ${id}`),
     onAdd: () => record('add'),
     onDeleteSource: (ids) => record(`delete ${ids.join(',')}`),
     onClose: () => record('close'),

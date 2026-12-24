@@ -163,6 +163,7 @@ export interface SelectableItemBinding {
   readonly active?: () => boolean;
   readonly clickActive?: () => boolean;
   readonly selectOnHover?: () => boolean;
+  readonly preventDefaultOnPress?: boolean;
   readonly shownAt: number;
   readonly select: () => void;
   readonly activate: (event: TuiPointerEvent) => void;
@@ -249,6 +250,10 @@ export class PointerPressTracker {
     return this.press?.x;
   }
 
+  isPressed(): boolean {
+    return this.press !== undefined;
+  }
+
   isPlainClick(event: TuiPointerEvent): boolean {
     const { press } = this;
     return (
@@ -280,7 +285,10 @@ export class PointerPressTracker {
       if (event.buttons === 0 && canSelectOnWheelHover()) options.select();
     });
     element.addEventListener('pointerdown', (event) => {
-      if (event.button === 'left' && canSelect()) options.select();
+      if (event.button === 'left' && canSelect()) {
+        if (options.preventDefaultOnPress === true) event.preventDefault();
+        options.select();
+      }
     });
     element.addEventListener('click', (event) => {
       if (!this.isPlainClick(event)) return;
@@ -289,6 +297,7 @@ export class PointerPressTracker {
       if (!canClick) return;
       event.preventDefault();
       if (isSettlingClick(options.shownAt)) return;
+      this.press = undefined;
       options.select();
       options.activate(event);
     });

@@ -155,21 +155,41 @@ function onDocClick(e: MouseEvent): void {
   closeMenu();
 }
 
+let openMenuTimer: ReturnType<typeof setTimeout> | null = null;
+let copyCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearMenuTimers(): void {
+  if (openMenuTimer !== null) {
+    clearTimeout(openMenuTimer);
+    openMenuTimer = null;
+  }
+  if (copyCloseTimer !== null) {
+    clearTimeout(copyCloseTimer);
+    copyCloseTimer = null;
+  }
+}
+
 async function openMenu(): Promise<void> {
   closePicker();
   closeHoverCard();
+  clearMenuTimers();
   menuOpen.value = true;
-  setTimeout(() => document.addEventListener('mousedown', onDocClick), 0);
+  openMenuTimer = setTimeout(() => {
+    openMenuTimer = null;
+    if (menuOpen.value) document.addEventListener('mousedown', onDocClick);
+  }, 0);
   window.addEventListener('resize', closeMenu);
   await nextTick();
 }
 function closeMenu(): void {
   menuOpen.value = false;
+  clearMenuTimers();
   document.removeEventListener('mousedown', onDocClick);
   window.removeEventListener('resize', closeMenu);
 }
 
 onUnmounted(() => {
+  clearMenuTimers();
   document.removeEventListener('mousedown', onDocClick);
   document.removeEventListener('mousedown', onPickerDocClick);
   window.removeEventListener('keydown', onPickerKeydown, true);
@@ -178,7 +198,9 @@ onUnmounted(() => {
 });
 
 const emojiSplit = computed(() => splitSessionEmoji(props.session.title));
+const untitled = computed(() => props.session.title.trim().length === 0);
 const displayText = computed(() => {
+  if (untitled.value) return t('sidebar.untitledSession');
   const e = emojiSplit.value.emoji;
   return e ? props.session.title.slice(e.length) : props.session.title;
 });
@@ -439,7 +461,9 @@ async function copyFromMenu(target: CopyTarget): Promise<void> {
   const ok = await copyTextToClipboard(target === 'id' ? props.session.id : sessionLink(props.session.id));
   copied.value = ok ? target : null;
   copyFailed.value = ok ? null : target;
-  setTimeout(() => {
+  if (copyCloseTimer !== null) clearTimeout(copyCloseTimer);
+  copyCloseTimer = setTimeout(() => {
+    copyCloseTimer = null;
     copied.value = null;
     copyFailed.value = null;
     closeMenu();
@@ -562,7 +586,7 @@ function openPullRequest(): void {
                 </IconButton>
               </Tooltip>
             </div>
-            <span v-else ref="titleRef" class="t" @dblclick.stop="startRename"><span ref="titleInnerRef" class="t-inner"><button
+            <span v-else ref="titleRef" class="t" :class="{ untitled }" @dblclick.stop="startRename"><span ref="titleInnerRef" class="t-inner"><button
               v-if="emojiSplit.emoji"
               type="button"
               class="emoji"
@@ -835,6 +859,9 @@ function openPullRequest(): void {
 }
 .se.env-invalid .t {
   color: var(--color-text-faint);
+}
+.t.untitled {
+  color: var(--color-text-muted);
 }
 .act .wt {
   color: var(--color-text-faint);

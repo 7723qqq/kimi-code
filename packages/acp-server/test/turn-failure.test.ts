@@ -307,10 +307,10 @@ test('streams a notification turn with no new input after the editor prompt ends
     const bus = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
     const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
     const turnId = 42;
-    emit({ type: 'turn.started', turnId, trigger: 'notify', message: { role: 'user', content: [] } });
+    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: [], message: { role: 'user', content: [] } });
     emit({ type: 'step.started', turnId, step: 1, stepId: 'notify-step' });
     emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Goal finished.' } });
-    emit({ type: 'turn.ended', turnId, outcome: { type: 'done', cause: { by: 'loop', reason: 'stop_turn' } } });
+    emit({ type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done', cause: { by: 'loop', reason: 'stop_turn' } } });
     await poll(() => {
       expect(agentText(client, sessionId)).toBe('First answer.Goal finished.');
       const usage = client
@@ -332,8 +332,8 @@ test('drops late output and accepts a new prompt when a notification is aborted 
     const bus = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IEventBus);
     const emit = (event: CoreLoopEvent['event']) => bus.publish(new CoreLoopEvent({ agentId: 'main', event }));
     const turnId = 42;
-    emit({ type: 'turn.started', turnId, trigger: 'notify', message: { role: 'user', content: [] } });
-    emit({ type: 'turn.ended', turnId, outcome: { type: 'aborted' } });
+    emit({ type: 'turn.started', turnId, trigger: 'notify', promptIds: [], message: { role: 'user', content: [] } });
+    emit({ type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'aborted' } });
     emit({ type: 'llm.delta.part', turnId, step: 1, part: { type: 'text', text: 'Stale reply.' } });
 
     expect(await promptAnswer(client, sessionId, 'Ready?')).toEqual({ result: { stopReason: 'end_turn' } });

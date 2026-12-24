@@ -18,9 +18,9 @@ import {
   windowsPowerShellPath,
   windowsPowerShell7Path,
 } from '#/app/capability/entries/kimiCu';
-import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
-import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
-import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
+import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
+import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
+import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 
 const WINDOWS_SETUP_BODY = "Write-Host 'official setup'";

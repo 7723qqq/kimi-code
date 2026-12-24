@@ -9,7 +9,7 @@ import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort'
 import { type AgentContext } from '#/agent/agentContext/agentContext';
 import { type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { type Turn } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
@@ -24,7 +24,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentProfileService } from '#/index';
@@ -39,7 +39,7 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 import { type AgentScopeCreatedEvent } from '../../../src/session/agentLifecycle/agentLifecycle';
 import { IAgentLifecycleService } from '../../../src/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata } from '../../../src/session/sessionMetadata/sessionMetadata';
-import { stubPluginService } from '../../app/plugin/stubs';
+import { stubPluginService } from '../../features/plugin/app/stubs';
 import { type TelemetryRecord, recordingTelemetry } from '../../app/telemetry/stubs';
 import {
   createTestAgent,
@@ -302,7 +302,7 @@ describe('Agent loop', () => {
             retryable: false,
           },
         },
-        stopReason: 'filtered',
+        stopReason: 'filtered', promptIds: [],
       },
     ]);
   });
@@ -2505,7 +2505,7 @@ describe('interruption reminder', () => {
         event: {
           type: 'turn.ended',
           turnId: 99,
-          outcome: { type: 'aborted', reason: new Error('user_cancelled') },
+          outcome: { type: 'aborted', reason: new Error('user_cancelled') }, promptIds: [],
         },
         committed: {
           agentId: 'main',
@@ -2935,7 +2935,7 @@ describe('aborted step tool execution', () => {
             turnId: 1,
             trigger: 'normal',
             promptOnly: true,
-            message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } },
+            message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } }, promptIds: [],
           },
         }),
       );

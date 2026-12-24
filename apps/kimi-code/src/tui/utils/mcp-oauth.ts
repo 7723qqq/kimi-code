@@ -19,11 +19,37 @@ export class McpOAuthAuthorizationUrlOpener {
   handleToolProgress(event: Pick<ToolProgressEvent, 'toolCallId' | 'update'>): void {
     const update = parseMcpOAuthAuthorizationUrlUpdate(event.update);
     if (update === undefined) return;
-    const key = `${event.toolCallId}\0${update.authorizationUrl}`;
+    this.openOnce(event.toolCallId, update.authorizationUrl);
+  }
+
+  handleToolUpdated(event: {
+    readonly toolCallId: string;
+    readonly fields: Readonly<Record<string, unknown>>;
+  }): void {
+    const update = parseMcpOAuthAuthorizationUrlToolUpdate(event.fields);
+    if (update === undefined) return;
+    this.openOnce(event.toolCallId, update.authorizationUrl);
+  }
+
+  private openOnce(toolCallId: string, authorizationUrl: string): void {
+    const key = `${toolCallId}\0${authorizationUrl}`;
     if (this.openedAuthorizationUrls.has(key)) return;
     this.openedAuthorizationUrls.add(key);
-    this.openUrl(update.authorizationUrl);
+    this.openUrl(authorizationUrl);
   }
+}
+
+export function parseMcpOAuthAuthorizationUrlToolUpdate(
+  fields: Readonly<Record<string, unknown>>,
+): Pick<McpOAuthAuthorizationUrlUpdateData, 'serverName' | 'authorizationUrl'> | undefined {
+  const data = fields[MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE];
+  if (!isRecord(data)) return undefined;
+  const serverName = data['serverName'];
+  const authorizationUrl = data['authorizationUrl'];
+  if (typeof serverName !== 'string' || serverName.length === 0) return undefined;
+  if (typeof authorizationUrl !== 'string' || authorizationUrl.length === 0) return undefined;
+  if (!isHttpUrl(authorizationUrl)) return undefined;
+  return { serverName, authorizationUrl };
 }
 
 export function parseMcpOAuthAuthorizationUrlUpdate(

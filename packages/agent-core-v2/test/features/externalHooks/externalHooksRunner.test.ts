@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Emitter, Event } from "#/_base/event";
 import type { ConfigSectionChangedEvent, IConfigService } from "#/app/config/config";
-import type { PluginReloadEvent } from "#/app/plugin/types";
+import type { PluginReloadEvent } from "#/features/plugin/app/types";
 import type { ContentPart } from "@moonshot-ai/core/llm/message";
 import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from "#/app/managedPolicy/managedPolicy";
 import { ITelemetryService } from "#/app/telemetry/telemetry";

@@ -292,6 +292,58 @@ export function projectContext(
         }
         break;
       }
+      case 'context.replace': {
+        const raw = rec as unknown as Record<string, unknown>;
+        const start = raw['start'];
+        const deleteCount = raw['deleteCount'];
+        const rawMessages = raw['messages'];
+        if (
+          typeof start !== 'number' ||
+          !Number.isInteger(start) ||
+          start < 0 ||
+          typeof deleteCount !== 'number' ||
+          !Number.isInteger(deleteCount) ||
+          deleteCount < 0 ||
+          !Array.isArray(rawMessages)
+        ) {
+          warnings.push(`line ${entry.lineNo}: context.replace skipped: malformed splice payload`);
+          break;
+        }
+        const replacement: ProjectedMessage[] = [];
+        for (const candidate of rawMessages) {
+          const message = readReplacementMessage(candidate);
+          if (message === undefined) {
+            warnings.push(`line ${entry.lineNo}: context.replace dropped malformed message`);
+            continue;
+          }
+          replacement.push({
+            lineNo: entry.lineNo,
+            time: rec.time,
+            source: 'append_message',
+            message: modelFacingMessage(normalizeLegacyOrigin(message)),
+            toolStepUuids: [],
+          });
+        }
+        const previousModel = [...modelMessages];
+        const removed = modelMessages.splice(start, deleteCount, ...replacement);
+        if (mode === 'model') {
+          messages = [...modelMessages];
+        } else {
+          const firstRemoved = previousModel[start];
+          let displayIndex =
+            firstRemoved === undefined ? messages.length : messages.indexOf(firstRemoved);
+          if (displayIndex === -1) displayIndex = messages.length;
+          for (const gone of removed) {
+            const index = messages.indexOf(gone);
+            if (index === -1) continue;
+            messages.splice(index, 1);
+            if (index < displayIndex) displayIndex -= 1;
+          }
+          messages.splice(displayIndex, 0, ...replacement);
+        }
+        resetFold();
+        break;
+      }
       case 'context.clear':
         resetFold();
         modelMessages = [];
@@ -636,6 +688,7 @@ export function projectContext(
       case 'spec_mode.exit':
       case 'spec.revision':
       case 'plugin.session_start':
+      case 'profile.skill_listing_frozen':
       case 'environment.set_binding':
       case 'staleGuard.recorded':
       case 'staleGuard.cleared':
@@ -656,6 +709,8 @@ export function projectContext(
       case 'tools.settled':
       case 'llm.tools_snapshot':
       case 'llm.request':
+      case 'media.budget_dropped':
+      case 'media.hidden_read_calls':
       case 'mcp.tools_discovered':
       case 'mcp.server_failed':
       case 'mcp.server_failure_resolved':
@@ -749,6 +804,15 @@ function readUsage(value: unknown): TokenUsage | undefined {
     (field) => typeof rec[field] === 'number',
   );
   return known ? usage : undefined;
+}
+
+/** Narrow one replacement message from an untrusted `context.replace` payload. */
+function readReplacementMessage(value: unknown): ContextMessage | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record['role'] !== 'string' || !Array.isArray(record['content'])) return undefined;
+  if (record['toolCalls'] !== undefined && !Array.isArray(record['toolCalls'])) return undefined;
+  return value as ContextMessage;
 }
 
 /** Apply a `context.replace_tool_result` payload to a tool message. Returns

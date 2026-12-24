@@ -96,7 +96,6 @@ function appendReminder(
   runtime: AgentActorContext<null>,
   content: string,
   notification: ReminderNotification,
-  intoRunningLoop = false,
 ): void {
   const message: ContextMessage = {
     role: 'user',
@@ -109,8 +108,8 @@ function appendReminder(
       ownerPromptId: notification.ownerPromptId,
     },
   };
-  const loop = intoRunningLoop ? runtime.get(IAgentLoopService) : undefined;
-  if (loop !== undefined && loop.snapshot().state === 'running') {
+  const loop = runtime.get(IAgentLoopService);
+  if (loop.snapshot().state === 'running') {
     const core = toCoreMessage(message as never);
     loop.remind({
       ...core,
@@ -393,7 +392,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
   }
 
   notify(content: string, notification: ReminderNotification): void {
-    appendReminder(this.actor, content, notification, notification.deliver === 'now');
+    appendReminder(this.actor, content, notification);
   }
 }
 

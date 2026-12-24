@@ -225,6 +225,7 @@ async function makeVsixFixture(target: string): Promise<string> {
       "/** @type {import('../types/index').Extension} */\nimport * as vscode from 'vscode';\nexport function activate() { return vscode; }\n",
     ),
     writeFile(join(distDir, 'webview.js'), 'globalThis.__kimiWebview = true;\n'),
+    writeFile(join(distDir, 'webview.css'), ':root {}\n'),
     writeFile(join(distDir, 'kimi-banner-dark.svg'), '<svg />'),
     writeFile(join(distDir, 'kimi-banner-light.svg'), '<svg />'),
     writeFile(join(distDir, 'kimi-logo.png'), 'fixture'),

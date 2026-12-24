@@ -245,9 +245,9 @@ describe('fake Kimi services: unknown requests', () => {
   it('answers unknown requests with 404 and fails verify', async () => {
     const services = track(createKimiServices());
 
-    const response = await services.fetch(`${services.baseUrl}/usages`);
+    const response = await services.fetch(`${services.baseUrl}/nothing-here`);
 
     expect(response.status).toBe(404);
-    expect(() => services.verify()).toThrow(/unexpected request GET \/coding\/v1\/usages/);
+    expect(() => services.verify()).toThrow(/unexpected request GET \/coding\/v1\/nothing-here/);
   });
 });

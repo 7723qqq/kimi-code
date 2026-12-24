@@ -7,7 +7,7 @@ import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';

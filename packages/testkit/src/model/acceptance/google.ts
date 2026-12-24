@@ -15,8 +15,7 @@ function signatureProblems(input: AcceptanceInput): string[] {
     const parts = asArray(content['parts']).map(asRecord);
     const partIndex = parts.findIndex((part) => part['functionCall'] !== undefined);
     if (partIndex === -1) return [];
-    const part = parts[partIndex];
-    if (part === undefined) return [];
+    const part = parts[partIndex]!;
     const id = asRecord(part['functionCall'])['id'];
     const signature = input.sent.call(id, input.model)?.extras?.['thought_signature_b64'];
     if (typeof signature !== 'string' || part['thoughtSignature'] === signature) return [];

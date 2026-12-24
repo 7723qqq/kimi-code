@@ -18,6 +18,7 @@ import { darkColors, lightColors } from '#/tui/theme/colors';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { editorSlotComponent, mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
+import { createEmptySessionStats } from '#/tui/utils/session-stats';
 import { MODEL_SWITCH_CACHE_WARNING } from '#/tui/utils/model-switch';
 
 vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
@@ -117,20 +118,30 @@ function createInitialAppState(fullscreen = true): AppState {
     sessionId: 'sess-model-dialog',
     permissionMode: 'manual',
     planMode: false,
+    specMode: false,
     inputMode: 'prompt',
     swarmMode: false,
+    helloWorldMode: false,
     towerMode: false,
     thinkingEffort: 'high',
     contextUsage: 0,
     contextTokens: 0,
     maxContextTokens: 200_000,
+    cacheReadTokens: 0,
+    cacheMissTokens: 0,
+    cacheOtherTokens: 0,
+    tokenSpeed: 0,
+    tokenSpeedAverage: 0,
+    sessionStats: createEmptySessionStats(),
     isCompacting: false,
     isReplaying: false,
     streamingPhase: 'idle',
     streamingStartTime: 0,
+    outputTokens: 0,
     stepRetry: null,
     theme: 'dark',
     version: '0.0.0-test',
+    locale: 'en',
     editorCommand: null,
     notifications: { enabled: true, condition: 'unfocused' },
     upgrade: { autoInstall: true },

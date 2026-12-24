@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
-import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '#/agent/mcp/tools/auth';
-import { createMcpAuthTool } from '#/agent/mcp/tools/auth';
+import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '#/features/mcp/agent/tools/auth';
+import { createMcpAuthTool } from '#/features/mcp/agent/tools/auth';
 import {
   AlreadyAuthorizedError,
   type BeginAuthorizationResult,

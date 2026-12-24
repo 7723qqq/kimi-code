@@ -9,19 +9,19 @@ import { ZipFile } from 'yazl';
 
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
-import * as binaryArchive from '#/os/backends/host/tools/binaryArchive';
+import * as binaryArchive from '#/os/backends/node-local/tools/binaryArchive';
 import {
   ensureFdPath,
   fdArchiveUrl,
   getFdAssetName,
   getRemoteFdAssetName,
   type FdProbe,
-} from '#/os/backends/host/tools/fdLocator';
+} from '#/os/backends/node-local/tools/fdLocator';
 import {
   hasOhosElfCodeSign,
   isElfBinary,
   selfSignOhosElf,
-} from '#/os/backends/host/tools/ohosElfCodeSign';
+} from '#/os/backends/node-local/tools/ohosElfCodeSign';
 import { asGlobalFetch } from '#test/helpers/stubs';
 
 const OHOS_FD_ASSET = 'fd-v10.4.2-aarch64-unknown-linux-ohos.tar.gz';

@@ -113,6 +113,8 @@ import {
 } from '@moonshot-ai/app-components';
 import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
 import { useStartupPopup } from './composables/useStartupPopup';
+import { newSessionComposerText, type NewSessionOptions } from './internal-page/internalPage';
+import { provideInternalPage, type InternalPageHandlers } from './internal-page/useInternalPage';
 import DesktopAnnouncementDialog from './components/DesktopAnnouncementDialog.vue';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
@@ -2254,6 +2256,11 @@ watch(showSettings, (open) => {
   if (!open) settingsShortcutAction.value = undefined;
 });
 
+const settingsPluginsTarget = ref<{ view: 'marketplace' | 'installed'; pluginId?: string } | undefined>(undefined);
+watch(showSettings, (open) => {
+  if (!open) settingsPluginsTarget.value = undefined;
+});
+
 type SubmitPayload = {
   text: string;
   attachments: PromptAttachment[];
@@ -2318,11 +2325,80 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   };
 }
 
+const SKILL_WAIT_TIMEOUT_MS = 5_000;
+
+async function openSettingsAt(apply: () => void): Promise<void> {
+  if (showSettings.value) {
+    showSettings.value = false;
+    await nextTick();
+  }
+  settingsInitialTab.value = undefined;
+  settingsShortcutAction.value = undefined;
+  browserSettingsRequested.value = false;
+  settingsBrowserSection.value = 'settings';
+  settingsPluginsTarget.value = undefined;
+  apply();
+  showSettings.value = true;
+}
+
+async function waitForWorkspaceSkills(): Promise<void> {
+  if (client.skillsLoaded.value) return;
+  let stop: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SKILL_WAIT_TIMEOUT_MS);
+    stop = watch(client.skillsLoaded, (loaded) => {
+      if (loaded) resolve();
+    });
+  });
+  stop?.();
+  clearTimeout(timer);
+}
+
+function openNewSessionFromInternalPage(options: NewSessionOptions): void {
+  handleCreateSession();
+  void (async () => {
+    await nextTick();
+    if (options.modelId !== undefined) {
+      const modelId = activeModels.value.find((model) => model.id === options.modelId)?.id;
+      if (modelId !== undefined) await client.selectModel(modelId);
+    }
+    if (options.prompt === undefined && options.skillId === undefined) return;
+    let skill: { name: string; path: string } | undefined;
+    if (options.skillId !== undefined) {
+      await waitForWorkspaceSkills();
+      skill = client.skills.value.find((item) => item.name === options.skillId);
+    }
+    const text = newSessionComposerText({ prompt: options.prompt, skill });
+    if (text !== '') conversationPaneRef.value?.loadComposerForEdit(text);
+    conversationPaneRef.value?.focusComposer();
+  })();
+}
+
+const internalPageHandlers: InternalPageHandlers = {
+  signedIn: () => signedIn.value,
+  openLogin: () => openLogin(),
+  openSettings: (tab) => {
+    void openSettingsAt(() => {
+      settingsInitialTab.value = tab;
+    });
+  },
+  openPlugins: (target) => {
+    void openSettingsAt(() => {
+      settingsPluginsTarget.value =
+        'pluginId' in target ? { view: 'marketplace', pluginId: target.pluginId } : { view: target.view };
+    });
+  },
+  openNewSession: openNewSessionFromInternalPage,
+};
+const internalPage = provideInternalPage(internalPageHandlers);
+
 const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
   enabled: desktopBridge,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
+  openInternalPage: internalPage.open,
   inBusinessWorkspace: async () => {
     await currentAccount.whenSettled();
     return currentAccount.inBusinessWorkspace.value;
@@ -2369,14 +2445,7 @@ usePanelExpandedEscape({
 });
 watch([activeSessionId, mainView, signedIn, anyOverlayOpen], () => {
   if (!signedIn.value) return;
-  desktopFeedback.closePopover(
-    undefined,
-    anyOverlayOpen.value
-      ? 'opened_dialog'
-      : mainView.value !== 'chat'
-        ? 'left_chat'
-        : 'switched_session',
-  );
+  desktopFeedback.closePopover(undefined, anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session');
 });
 const selectionContextMenuBridge = (
   window as { kimiDesktop?: { showSelectionContextMenu?: (selectionText: string) => void } }
@@ -5066,8 +5135,12 @@ function openPr(url: string): void {
               ? 'browser'
               : settingsShortcutAction
                 ? 'shortcuts'
-                : settingsInitialTab
+                : settingsPluginsTarget
+                  ? 'plugins'
+                  : settingsInitialTab
           "
+          :initial-plugins-view="settingsPluginsTarget?.view"
+          :initial-plugin-id="settingsPluginsTarget?.pluginId"
           :highlight-key="
             browserSettingsRequested || settingsShortcutAction ? undefined : settingsHighlightKey
           "
@@ -5508,9 +5581,7 @@ function openPr(url: string): void {
 }
 .app.layout-moving:not(.mobile) :deep(.chat-header),
 .app.layout-moving:not(.mobile) :deep(.session-admin .sa-head) {
-  transition:
-    padding-left var(--motion-layout),
-    padding-right var(--motion-layout);
+  transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {

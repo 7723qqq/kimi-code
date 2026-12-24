@@ -217,10 +217,10 @@ onUnmounted(() => {
       <div class="plo-hint">
         {{ googleState?.status === 'failed' || googleError ? '' : t('login.googleAIPlanWaitingHint') }}
       </div>
-      <Banner v-if="googleError || googleState?.error" tone="error">
+      <Banner v-if="googleError || googleState?.error" variant="danger">
         {{ googleError || t('login.googleAIPlanFailed', { error: googleState?.error ?? '' }) }}
       </Banner>
-      <Banner v-else-if="googleState?.status === 'cancelled'" tone="info">
+      <Banner v-else-if="googleState?.status === 'cancelled'" variant="info">
         {{ t('login.googleAIPlanCancelled') }}
       </Banner>
     </div>
@@ -256,10 +256,10 @@ onUnmounted(() => {
         type="password"
         :placeholder="t('login.apiKeyPlaceholder')"
         @update:model-value="(val: string) => (apiKey = val)"
-        @keydown.enter="verifyApiKey"
+        @keydown.enter="(e: KeyboardEvent) => { if (!e.isComposing && e.keyCode !== 229) verifyApiKey(); }"
       />
     </div>
-    <Banner v-if="apiError" tone="error">{{ apiError }}</Banner>
+    <Banner v-if="apiError" variant="danger">{{ apiError }}</Banner>
     <div class="plo-actions">
       <Button variant="secondary" :disabled="apiBusy" @click="backToList">{{ t('login.loginBack') }}</Button>
       <Button variant="primary" :disabled="apiBusy" @click="verifyApiKey">
@@ -291,7 +291,7 @@ onUnmounted(() => {
       v-model="thinkingEnabled"
       :label="t('login.apiKeyThinkingLabel')"
     />
-    <Banner v-if="apiError" tone="error">{{ apiError }}</Banner>
+    <Banner v-if="apiError" variant="danger">{{ apiError }}</Banner>
     <div class="plo-actions">
       <Button variant="secondary" :disabled="apiBusy" @click="mode = 'api-key'">
         {{ t('login.loginBack') }}

@@ -172,13 +172,19 @@ export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
       value: permissionModeDisplayName(permission),
     },
     { label: t('tui.messages.statusPanel.planModeLabel'), value: onOff(planMode) },
-    { label: t('tui.messages.statusPanel.specModeLabel'), value: onOff(specMode) },
-    { label: t('tui.messages.statusPanel.swarmModeLabel'), value: onOff(swarmMode) },
-    {
+  );
+  if (specMode !== undefined) {
+    rows.push({ label: t('tui.messages.statusPanel.specModeLabel'), value: onOff(specMode) });
+  }
+  if (swarmMode !== undefined) {
+    rows.push({ label: t('tui.messages.statusPanel.swarmModeLabel'), value: onOff(swarmMode) });
+  }
+  if (helloWorldMode !== undefined) {
+    rows.push({
       label: t('tui.messages.statusPanel.helloWorldModeLabel'),
       value: helloWorldStatusValue(helloWorldMode, options.status?.helloWorldRun?.stage),
-    },
-  );
+    });
+  }
   if (options.towerAvailable) {
     rows.push({
       label: t('tui.dialogs.experimentsSelector.features.tower.title'),
@@ -205,8 +211,6 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
   const value = (text: string) => currentTheme.fg('text', text);
   const muted = (text: string) => currentTheme.fg('textDim', text);
   const errorStyle = (text: string) => currentTheme.fg('error', text);
-  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
-    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
 
   const lines: string[] = [
     `${accent(`>_ ${PRODUCT_NAME}`)} ${muted(`(v${options.version})`)}`,

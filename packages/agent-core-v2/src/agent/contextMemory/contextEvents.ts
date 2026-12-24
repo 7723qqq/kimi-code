@@ -59,6 +59,28 @@ export interface ContextClear {
   readonly agentId: string;
 }
 
+const contextReplaceSchema = z.object({
+  agentId: z.string(),
+  start: z.number(),
+  deleteCount: z.number(),
+  messages: z.array(contextMessageSchema),
+});
+
+export class ContextReplace extends AgentEvent2<z.infer<typeof contextReplaceSchema>> {
+  static override readonly type = 'context.replace';
+  static override readonly durable = true;
+  static override readonly dehydrate = dehydrateLoopJournalRecord;
+  static override readonly schema = contextReplaceSchema;
+}
+export interface ContextReplace {
+  readonly agentId: string;
+  readonly start: number;
+  readonly deleteCount: number;
+  readonly messages: readonly ContextMessage[];
+}
+
+registerEvent2Class(ContextReplace);
+
 const contextCompactionBaseShape = {
   agentId: z.string(),
   inFlightTurn: z.array(contextMessageSchema).optional(),

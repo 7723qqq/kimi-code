@@ -52,12 +52,12 @@ import {
   type AgentMeta,
   type SessionMetadataChangedEvent,
 } from '#/session/sessionMetadata/sessionMetadata';
-import { type SpawnSubagentOptions, type SubagentSpawnPlanInput } from '#/session/subagent/spawn';
+import { type SpawnSubagentOptions, type SubagentSpawnPlanInput } from '#/features/subagent/session/spawn';
 import {
   type AgentRunHandle,
   type AgentTaskHooks,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { stubAgentContext } from '../../agent/agentContext/stubs';
@@ -632,6 +632,91 @@ describe('AgentRunBatch scheduling contract', () => {
 
     controller.abort();
     await expect(running).rejects.toThrow();
+  });
+
+  it('does not grow rate-limit capacity from completed tasks', async () => {
+    const host = createFakeHostTime();
+    const controller = new AbortController();
+    const { runBatch, attempts } = createMockAgentRunBatchRunner({ host });
+    const running = runBatch(
+      Array.from({ length: 12 }, (_, index) => queuedAgentRunTask(index + 1)),
+      { signal: controller.signal },
+    );
+    void running.catch(() => {});
+
+    await advanceHostTime(host, 0);
+    expect(attempts).toHaveLength(5);
+    attempts.forEach((attempt) => {
+      attempt.markReady();
+    });
+    for (let index = 0; index < 5; index += 1) {
+      attempts[index]!.outcome.resolve({
+        task: attempts[index]!.task,
+        agentId: `agent-${String(index + 1)}`,
+        status: 'completed',
+        result: `completed ${String(index + 1)}`,
+      });
+    }
+    await advanceHostTime(host, 700);
+    expect(attempts).toHaveLength(6);
+
+    attempts[5]!.markReady();
+    attempts[5]!.outcome.resolve({ type: 'rate_limited', agentId: 'agent-6' });
+    await advanceHostTime(host, 0);
+
+    await advanceHostTime(host, 3_000);
+    expect(attempts).toHaveLength(7);
+    attempts[6]!.markReady();
+    await advanceHostTime(host, 3_000);
+    expect(attempts).toHaveLength(7);
+
+    controller.abort();
+    await expect(running).rejects.toThrow();
+  });
+
+  it('keeps the member timeout deadline across rate-limit retries', async () => {
+    const host = createFakeHostTime();
+    const { runBatch, attempts } = createMockAgentRunBatchRunner({ host });
+    const running = runBatch(
+      [{ ...queuedAgentRunTask(1), timeout: 10_000 }, queuedAgentRunTask(2)],
+      { signal: new AbortController().signal },
+    );
+
+    await advanceHostTime(host, 0);
+    attempts.forEach((attempt) => {
+      attempt.markReady();
+    });
+    attempts[0]!.outcome.resolve({ type: 'rate_limited', agentId: 'agent-1' });
+    await advanceHostTime(host, 0);
+    attempts[1]!.outcome.resolve({
+      task: attempts[1]!.task,
+      agentId: 'agent-2',
+      status: 'completed',
+      result: 'completed 2',
+    });
+
+    await advanceHostTime(host, 3_000);
+    expect(attempts).toHaveLength(3);
+    expect(attempts[2]!.retryAgentId).toBe('agent-1');
+    attempts[2]!.markReady();
+
+    await advanceHostTime(host, 6_999);
+    await advanceHostTime(host, 1);
+    await expect(running).resolves.toMatchObject([
+      {
+        task: { data: 1 },
+        agentId: 'agent-1',
+        status: 'failed',
+        state: 'started',
+        error: 'Subagent timed out.',
+      },
+      {
+        task: { data: 2 },
+        agentId: 'agent-2',
+        status: 'completed',
+        result: 'completed 2',
+      },
+    ]);
   });
 
   it('task timeout fails only that task', async () => {
@@ -1830,7 +1915,9 @@ describe('SessionSwarmService metadata compatibility', () => {
         callerAgentId: 'main',
         tasks: [spawnSessionTask('src/a.ts')],
       }),
-    ).resolves.toMatchObject([{ status: 'failed', state: 'not_started', error: 'enqueue boom' }]);
+    ).resolves.toMatchObject([
+      { status: 'failed', agentId: 'agent-new', state: 'started', error: 'enqueue boom' },
+    ]);
 
     const failedEvents = published.filter((event) => event.type === 'subagent.failed');
     expect(failedEvents).toHaveLength(1);
@@ -2019,6 +2106,46 @@ describe('SessionSwarmService metadata compatibility', () => {
       { kind: 'prompt', prompt: 'Continue' },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it('projects each swarm member as a start and terminal task event', async () => {
+    agents['agent-a'] = { labels: { parentAgentId: 'main' } };
+    agents['agent-b'] = { labels: { parentAgentId: 'main' } };
+    handles.set('agent-a', agentHandle('agent-a', lifecycle, eventBus));
+    handles.set('agent-b', agentHandle('agent-b', lifecycle, eventBus));
+    const published: Event2[] = [];
+    (eventBus.publish as ReturnType<typeof mock>).mockImplementation((event: Event2) => {
+      published.push(event);
+    });
+    const service = ix.get(ISessionSwarmService);
+
+    await service.run({
+      callerAgentId: 'main',
+      tasks: [
+        { ...resumeSessionTask('agent-a'), swarmIndex: 1, description: 'Review #1 (resume)' },
+        { ...resumeSessionTask('agent-b'), swarmIndex: 2, description: 'Review #2 (resume)' },
+      ],
+    });
+
+    const eventsOf = (type: string) =>
+      published
+        .filter((event) => event.type === type)
+        .map((event) => event as unknown as { readonly agentId: string; readonly info: Record<string, unknown> });
+    const started = eventsOf('task.started').toSorted((left, right) =>
+      String(left.info['agentId']).localeCompare(String(right.info['agentId'])),
+    );
+    expect(started.map((event) => event.agentId)).toEqual(['main', 'main']);
+    expect(started.map((event) => event.info)).toMatchObject([
+      { kind: 'agent', taskId: 'agent-a', agentId: 'agent-a', swarmIndex: 1, status: 'running' },
+      { kind: 'agent', taskId: 'agent-b', agentId: 'agent-b', swarmIndex: 2, status: 'running' },
+    ]);
+    const terminated = eventsOf('task.terminated').toSorted((left, right) =>
+      String(left.info['agentId']).localeCompare(String(right.info['agentId'])),
+    );
+    expect(terminated.map((event) => event.info)).toMatchObject([
+      { taskId: 'agent-a', agentId: 'agent-a', status: 'completed', resultSummary: 'child summary' },
+      { taskId: 'agent-b', agentId: 'agent-b', status: 'completed', resultSummary: 'child summary' },
+    ]);
   });
 
   it('does not produce an unhandled rejection when the batch fails with a non-user abort', async () => {

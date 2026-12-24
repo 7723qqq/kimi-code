@@ -966,6 +966,49 @@ export type WireWorkspaceSwitchResult =
     }
   | { kind: 'error'; message: string; status?: number; error_code?: string };
 
+export interface WireQuotaResetCard {
+  id: string;
+  card_name: string;
+  status: 'available' | 'used' | 'expired';
+  expired_at: string;
+  used_at?: string;
+}
+
+export type WireQuotaResetCardsResult =
+  | {
+      kind: 'ok';
+      available_cards: WireQuotaResetCard[];
+      history_cards: WireQuotaResetCard[];
+      next_page_token?: string;
+    }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
+
+export type WireQuotaResetCardEligibilityResult =
+  | {
+      kind: 'ok';
+      usable: boolean;
+      reason:
+        | 'none'
+        | 'not_paid_member'
+        | 'no_quota_used'
+        | 'card_expired'
+        | 'card_used'
+        | 'processing'
+        | 'unspecified';
+      is_legacy_plan: boolean;
+      reset_code_5h: boolean;
+      reset_code_7d: boolean;
+    }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
+
+export type WireQuotaResetCardUseResult =
+  | {
+      kind: 'ok';
+      card: WireQuotaResetCard;
+      quota_refreshed: boolean;
+    }
+  | { kind: 'error'; message: string; status?: number; error_code?: string };
+
 export interface WireFileMeta {
   id: string;
   name: string;

@@ -24,7 +24,7 @@ import { createServices } from '#/_base/di/test';
 import { AsyncEmitter, Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import type { FetchLike } from '#/_base/utils/fetchLike';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import {
@@ -33,15 +33,15 @@ import {
   type McpServerStatus,
 } from '#/mcpCore/connection-manager';
 import { McpOAuthService, type McpOAuthEvent } from '#/mcpCore/oauth/service';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { WorkspaceMcpService } from '#/project/projectMcp/projectMcpService';
-import type { MergedMcpConnectionView } from '#/session/mcp/mergedConnectionView';
-import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import type { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
+import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IConfigService } from '#/app/config/config';
 import {

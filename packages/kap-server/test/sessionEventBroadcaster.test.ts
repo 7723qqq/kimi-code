@@ -573,7 +573,8 @@ function collectingTarget(): {
           frame.type === 'agent' ||
           frame.type === 'usage' ||
           frame.type === 'goal' ||
-          frame.type === 'todo'
+          frame.type === 'todo' ||
+          frame.type === 'queue'
         ) {
           taskMessages.push(frame as { readonly type: string });
           return;
@@ -1173,7 +1174,7 @@ describe('SessionEventBroadcaster', () => {
     sessionBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 1, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } },
+        event: { type: 'turn.started', turnId: 1, trigger: 'normal', promptOnly: true, promptIds: [], message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } },
       }) as unknown as Event2<any>,
       main.context,
     );
@@ -1183,7 +1184,7 @@ describe('SessionEventBroadcaster', () => {
     sessionBus.publish(
       new CoreLoopEvent({
         agentId: 'agent-1',
-        event: { type: 'turn.started', turnId: 9, trigger: 'normal', promptOnly: true, message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } },
+        event: { type: 'turn.started', turnId: 9, trigger: 'normal', promptOnly: true, promptIds: [], message: { role: 'user', content: [], attributes: { origin: { kind: 'user' } } } },
       }) as unknown as Event2<any>,
       sub.context,
     );

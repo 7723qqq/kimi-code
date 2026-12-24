@@ -79,6 +79,27 @@ function rehydrateRecord(
     );
     return;
   }
+  if (type === 'context.replace') {
+    const messages = record['messages'];
+    if (!Array.isArray(messages)) {
+      warnMalformed(warnings, 'context.replace.messages');
+      return;
+    }
+    for (const message of messages) {
+      if (message === null || typeof message !== 'object') {
+        warnMalformed(warnings, 'context.replace.messages entry');
+        continue;
+      }
+      rehydrateParts(
+        asContentParts((message as Record<string, unknown>)['content'], warnings),
+        sessionId,
+        agentId,
+        baseUrl,
+        warnings,
+      );
+    }
+    return;
+  }
   if (type === 'context.append_loop_event') {
     const event = record['event'];
     if (event === null || typeof event !== 'object') {

@@ -1,6 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { LegacyToolAgentContext, LegacyToolFields, LegacyToolPreparation, ToolExecutionHandler, ToolExecutor, ToolExecutorHook } from '#/tool/executor';
-import type { AgentTaskFields } from '#/agent/task/handler';
+import type { AgentTaskFields } from '#/features/task/agent/handler';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import type {
@@ -15,6 +15,9 @@ import type { ToolResult } from '#/tool/toolContract';
 import type { ToolExecutionOrigin, ToolSource } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { ToolCall } from '#human/llm/message';
+import type { SystemMessage, UserMessage } from '#human/llm/message';
+import type { AfterExecuteHookContext, ExecutableTool as CoreExecutableTool, ToolDecisionContext, ToolResult as CoreToolResult } from '@moonshot-ai/core/tool/types';
+import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
 
 export interface ToolCallStartedPayload {
   readonly toolCallId: string;
@@ -49,6 +52,23 @@ export type ToolCallGuard = (tool: {
 export type ToolCallDupType = 'same_step' | 'cross_step';
 
 
+
+export type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
+
+export interface AgentToolContext {
+  readonly origin: ToolExecutionOrigin;
+  readonly turnId: number;
+  readonly step?: number | undefined;
+  readonly trace?: LLMRequestTrace | undefined;
+  readonly metadata?: unknown;
+  readonly steerSignal?: AbortSignal | undefined;
+  readonly remind?: ((message: SystemMessage | UserMessage) => void) | undefined;
+}
+
+export type AgentCoreTool<Input = unknown, TPrepared = AgentToolPrepared> = CoreExecutableTool<Input, AgentToolContext, AgentToolFields, TPrepared>;
+export type AgentToolDecisionContext = ToolDecisionContext<unknown, AgentToolContext, AgentToolPreparation>;
+export type AgentToolAfterContext = AfterExecuteHookContext<unknown, AgentToolContext, AgentToolPreparation>;
+
 export interface AgentToolFields extends LegacyToolFields {
   readonly task?: AgentTaskFields;
 }
@@ -76,6 +96,7 @@ export interface IAgentToolExecutorService {
 
   recordDupType(toolCallId: string, dupType: ToolCallDupType): void;
 
+  registerResultSettler?(hook: (context: AgentToolAfterContext) => Promise<CoreToolResult> | CoreToolResult): IDisposable;
   registerToolCallGuard(guard: ToolCallGuard): IDisposable;
   registerUnavailableToolDescriber(describer: UnavailableToolDescriber): IDisposable;
   registerMissingToolDescriber(describer: MissingToolDescriber): IDisposable;

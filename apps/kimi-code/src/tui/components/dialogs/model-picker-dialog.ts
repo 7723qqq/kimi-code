@@ -29,13 +29,14 @@ import {
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/i18n';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { contrastingTextColor } from '#/tui/theme/color-mix';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
-import { printableChar } from '#/tui/utils/printable-key';
-import { cleanPastedText, isPrintableText, removeLastGrapheme } from '#/tui/utils/searchable-list';
+import { isPrintableText, printableChar } from '#/tui/utils/printable-key';
+import { cleanPastedText, removeLastGrapheme } from '#/tui/utils/searchable-list';
 
 import { singleLine, span } from './dialog-elements';
 import {
@@ -50,8 +51,11 @@ import {
   type ProviderNames,
 } from './model-selector';
 import type { TabbedModelSelectorOptions } from './tabbed-model-selector';
+import { baseEffortOf, isProEffort } from '#/tui/utils/thinking-label';
 
-const DEFAULT_TITLE = 'Select a model';
+function defaultTitle(): string {
+  return t('tui.dialogs.modelSelector.title');
+}
 const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 const DOUBLE_CLICK_WINDOW_MS = 480;
@@ -73,7 +77,7 @@ const TEXT_MUTED_UI = withAlpha(themeColor('text'), 0.62);
 const TEXT_SUBTLE_UI = withAlpha(themeColor('text'), 0.55);
 
 const SELECT_ROW_BG = withAlpha(themeColor('primary'), 0.16);
-const HOVER_ROW_BG = withAlpha(themeColor('text'), 0.08);
+const HOVER_ROW_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 
 const PILL_ACTIVE_BG = withAlpha(themeColor('primary'), 0.28);
 const PILL_ACTIVE_HOVER_BG = withAlpha(themeColor('primary'), 0.38);
@@ -87,15 +91,18 @@ const CTA_IDLE_BG = themeColor('primary');
 const CTA_HOVER_BG = withAlpha(themeColor('primary'), 0.82);
 const CTA_PRESS_BG = withAlpha(themeColor('primary'), 0.68);
 
-const DEFAULT_EFFORT_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-  off: 'Direct responses, lowest latency',
-  low: 'Fast responses for simple tasks',
-  medium: 'Balanced depth for everyday code',
-  high: 'Deep reasoning for complex tasks',
-  xhigh: 'Extended reasoning for hard tasks',
-  max: 'Max compute for hard problems',
-  on: 'Always-on extended reasoning',
-});
+function defaultEffortDescription(effort: string): string {
+  const key = {
+    off: 'off',
+    low: 'low',
+    medium: 'medium',
+    high: 'high',
+    xhigh: 'xhigh',
+    max: 'max',
+    on: 'on',
+  }[effort];
+  return key === undefined ? '' : t(`tui.dialogs.modelSelector.effortDescriptions.${key}`);
+}
 
 export type ModelPickerDialogOptions = Omit<TabbedModelSelectorOptions, 'layout'>;
 
@@ -109,7 +116,7 @@ interface ModelItem {
 }
 
 type ProviderTab =
-  | { readonly key: 'all'; readonly label: 'All'; readonly providerId: undefined }
+  | { readonly key: 'all'; readonly label: string; readonly providerId: undefined }
   | { readonly key: `provider:${string}`; readonly label: string; readonly providerId: string };
 
 type ButtonLook = 'idle' | 'hovered' | 'pressed';
@@ -217,7 +224,10 @@ function computeDialogHeight(rows: number): number {
 }
 
 function compactEffortLabel(effort: string): string {
-  return effort === 'medium' ? 'Med' : effortLabel(effort);
+  if (isProEffort(effort)) return `${compactEffortLabel(baseEffortOf(effort))}+`;
+  return effort === 'medium'
+    ? t('tui.dialogs.modelSelector.effortMediumShort')
+    : effortLabel(effort);
 }
 
 function buildModelItems(
@@ -241,7 +251,9 @@ function buildModelItems(
 
 function buildProviderTabs(items: readonly ModelItem[]): readonly ProviderTab[] {
   const seen = new Set<string>();
-  const tabs: ProviderTab[] = [{ key: 'all', label: 'All', providerId: undefined }];
+  const tabs: ProviderTab[] = [
+    { key: 'all', label: t('tui.dialogs.tabbedModelSelector.allTab'), providerId: undefined },
+  ];
   for (const item of items) {
     if (!seen.has(item.providerId)) {
       seen.add(item.providerId);
@@ -505,7 +517,7 @@ class ModelListView extends ScrollView {
     if (items.length === 0) {
       this.rowNodes = [];
       this.replaceChildren(
-        singleLine('   No matching models', {
+        singleLine(`   ${t('tui.dialogs.modelSelector.noMatchingModels')}`, {
           color: TEXT_MUTED_UI,
           userSelect: 'none',
         }),
@@ -680,7 +692,7 @@ class ModelListView extends ScrollView {
     if (this.showProvider) {
       node.metaText.hidden = false;
       node.metaText.textContent = `  ${node.item.providerLabel}`;
-      node.metaText.style.color = isSelected ? TEXT_SECONDARY : TEXT_MUTED_UI;
+      node.metaText.style.color = isSelected ? themeColor('text') : TEXT_MUTED_UI;
       node.metaText.style.backgroundColor = rowBg;
     } else {
       node.metaText.hidden = true;
@@ -746,7 +758,7 @@ class ThinkingWorkbench extends Box {
 
     Object.assign(this.pillsBox.style, {
       flexDirection: 'row',
-      gap: 1,
+      gap: 0,
       alignItems: 'center',
       flexShrink: 0,
       height: 1,
@@ -807,7 +819,10 @@ class ThinkingWorkbench extends Box {
       this.segmentKey = '__empty__';
       this.pillCtrls = [];
       this.pillsBox.replaceChildren(
-        singleLine('No model selected', { color: TEXT_MUTED_UI, userSelect: 'none' }),
+        singleLine(t('tui.dialogs.modelSelector.noModelSelected'), {
+          color: TEXT_MUTED_UI,
+          userSelect: 'none',
+        }),
       );
       this.topSpacer.hidden = true;
       this.rightDescText.hidden = true;
@@ -827,7 +842,7 @@ class ThinkingWorkbench extends Box {
       if (segments.length <= 1) {
         if (availability === 'always-on') {
           this.pillsBox.append(
-            singleLine(' Always On ', {
+            singleLine(` ${t('tui.dialogs.modelSelector.alwaysOn')} `, {
               backgroundColor: PILL_ACTIVE_BG,
               color: themeColor('primary'),
               bold: true,
@@ -836,7 +851,7 @@ class ThinkingWorkbench extends Box {
           );
         } else {
           this.pillsBox.append(
-            singleLine('Unsupported', {
+            singleLine(t('tui.dialogs.modelSelector.unsupported'), {
               color: TEXT_MUTED_UI,
               userSelect: 'none',
             }),
@@ -887,10 +902,10 @@ class ThinkingWorkbench extends Box {
     const customDesc = effortDescriptions?.[activeEffort]?.trim();
     const desc =
       availability === 'unsupported'
-        ? 'Standard non-reasoning model'
+        ? t('tui.dialogs.modelSelector.standardNonReasoning')
         : customDesc && customDesc.length > 0
           ? customDesc
-          : (DEFAULT_EFFORT_DESCRIPTIONS[activeEffort] ?? '');
+          : defaultEffortDescription(activeEffort);
 
     if (singleLineLayout) {
       this.topSpacer.hidden = desc.length === 0;
@@ -944,14 +959,14 @@ class DialogFooterBar extends Box {
     const actionsBox = new Box();
     Object.assign(actionsBox.style, {
       flexDirection: 'row',
-      gap: 1,
+      gap: 0,
       alignItems: 'center',
       flexShrink: 0,
       height: 1,
       userSelect: 'none',
     });
 
-    this.sessionBtn = singleLine(' Session only ', {
+    this.sessionBtn = singleLine(` ${t('tui.dialogs.modelSelector.sessionOnly')} `, {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -976,7 +991,7 @@ class DialogFooterBar extends Box {
       },
     });
 
-    this.applyBtn = singleLine(' Apply ↵ ', {
+    this.applyBtn = singleLine(` ${t('tui.dialogs.modelSelector.apply')} ↵ `, {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -1012,9 +1027,13 @@ class DialogFooterBar extends Box {
     this.refreshStyles();
 
     const parts: (readonly [string, string])[] = [
-      ['↑↓', 'select'],
-      ...(params.showThinkingHint ? ([['←→', 'effort']] as const) : []),
-      ...(params.showProviderHint ? ([['tab', 'provider']] as const) : []),
+      ['↑↓', t('tui.dialogs.modelSelector.hintWordSelect')],
+      ...(params.showThinkingHint
+        ? ([['←→', t('tui.dialogs.modelSelector.hintWordEffort')]] as const)
+        : []),
+      ...(params.showProviderHint
+        ? ([['tab', t('tui.dialogs.modelSelector.hintWordProvider')]] as const)
+        : []),
     ];
     const nodes: Span[] = [];
     parts.forEach(([keyText, labelText], idx) => {
@@ -1129,7 +1148,7 @@ export class ModelPickerDialog implements Component, Focusable {
       flexShrink: 0,
       userSelect: 'none',
     });
-    this.titleText = singleLine(opts.title?.trim() || DEFAULT_TITLE, {
+    this.titleText = singleLine(opts.title?.trim() || defaultTitle(), {
       color: themeColor('textStrong'),
       bold: true,
       flexGrow: 1,
@@ -1220,7 +1239,7 @@ export class ModelPickerDialog implements Component, Focusable {
       flexShrink: 0,
       userSelect: 'none',
     });
-    this.clearBtn = singleLine(' clear ', {
+    this.clearBtn = singleLine(` ${t('tui.dialogs.modelSelector.clear')} `, {
       color: TEXT_SECONDARY,
       flexShrink: 0,
       userSelect: 'none',
@@ -1649,15 +1668,25 @@ export class ModelPickerDialog implements Component, Focusable {
       this.searchCursorAnchor.style.left = 0;
       if (showHwCursor) {
         this.searchInputLine.replaceChildren(
-          span('Search models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
+          span(t('tui.dialogs.modelSelector.searchPlaceholder'), {
+            color: TEXT_MUTED_UI,
+            userSelect: 'none',
+          }),
         );
       } else {
+        const placeholder = t('tui.dialogs.modelSelector.searchPlaceholder');
+        const [first = '', ...rest] = Array.from(placeholder);
         this.searchInputLine.replaceChildren(
-          span('S', { inverse: true, color: themeColor('text'), userSelect: 'none' }),
-          span('earch models', { color: TEXT_MUTED_UI, userSelect: 'none' }),
+          span(first, { inverse: true, color: themeColor('text'), userSelect: 'none' }),
+          span(rest.join(''), { color: TEXT_MUTED_UI, userSelect: 'none' }),
         );
       }
-      this.searchCountText.textContent = `${String(choices.length)} ${choices.length === 1 ? 'model' : 'models'}`;
+      this.searchCountText.textContent = t(
+        choices.length === 1
+          ? 'tui.dialogs.modelSelector.modelCount_one'
+          : 'tui.dialogs.modelSelector.modelCount_other',
+        { count: choices.length },
+      );
       this.clearBtn.hidden = true;
     }
 

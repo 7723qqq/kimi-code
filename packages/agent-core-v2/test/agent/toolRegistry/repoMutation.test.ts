@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
+import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IFlagService } from '#/app/flag/flag';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from '#/features/associativeMemory/flag';
 import { GIT_MEMORY_FLAG_ID } from '#/features/gitMemory/flag';

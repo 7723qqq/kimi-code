@@ -185,7 +185,7 @@ function modelDisplayName(state: AppState): string {
  * exact text the ramp colours; a second copy of these effort rules that drifted
  * from the render path would either freeze the punctuation or repaint forever.
  */
-function thinkingSuffixLabel(state: AppState): string {
+function thinkingSuffixLabel(state: AppState, model = modelDisplayName(state)): string {
   const effort = state.thinkingEffort;
   if (effort === 'off') return '';
   const rawCurrentModel = state.availableModels[state.model];
@@ -194,13 +194,15 @@ function thinkingSuffixLabel(state: AppState): string {
   // Only effort-capable models (those declaring support_efforts) show the
   // concrete effort; legacy boolean models keep the plain "thinking" suffix.
   const hasEfforts = (currentModel?.supportEfforts?.length ?? 0) > 0;
-  const label =
-    state.persistent === true && supportsProEffort(effort)
-      ? effortLabel(proEffortOf(effort))
-      : effort;
-  return hasEfforts && effort !== 'on'
-    ? t('tui.chrome.footer.thinkingEffort', { effort: label })
-    : t('tui.chrome.footer.thinking');
+  if (hasEfforts && effort !== 'on') {
+    const label =
+      state.persistent === true && supportsProEffort(effort)
+        ? effortLabel(proEffortOf(effort))
+        : effort;
+    return t('tui.chrome.footer.thinkingEffort', { effort: label });
+  }
+  if (/thinking|思考/i.test(model)) return '';
+  return t('tui.chrome.footer.thinking');
 }
 
 function isRemoteEnvironment(environment: AppState['environment']): environment is EnvironmentSlotState {
@@ -638,7 +640,11 @@ export class FooterComponent implements Component {
   /** `ctrl+o expand` / `ctrl+o collapse`, or null when there is nothing to toggle. */
   private expandShortcut(): string | null {
     const hint = this.expandHintProvider?.() ?? null;
-    return hint === null ? null : `ctrl+o ${hint}`;
+    if (hint === null) return null;
+    const label = t(
+      hint === 'expand' ? 'tui.chrome.footer.expand' : 'tui.chrome.footer.collapse',
+    );
+    return `ctrl+o ${label}`;
   }
 
   private buildRightText(tips: readonly string[], remaining: number, colors: ColorPalette): string {
@@ -692,30 +698,36 @@ export class FooterComponent implements Component {
     if (state.permissionMode === 'unrestricted')
       modes.push(chalk.hex(colors.error).bold(permissionModeDisplayName('unrestricted')));
     if (state.planMode && state.swarmMode) {
-      modes.push(renderSwarmPlanBadge('swarm-plan'));
+      modes.push(renderSwarmPlanBadge(t('tui.chrome.footer.swarmPlan')));
     } else {
-      if (state.planMode) modes.push(chalk.hex(colors.primary).bold('plan'));
-      if (state.swarmMode) modes.push(chalk.hex(colors.accent).bold('swarm'));
+      if (state.planMode) modes.push(chalk.hex(colors.primary).bold(t('tui.chrome.footer.plan')));
+      if (state.swarmMode) modes.push(chalk.hex(colors.accent).bold(t('tui.chrome.footer.swarm')));
     }
     const helloWorldStage = state.helloWorldStage;
-    const helloWorldLabel = `hello-world${helloWorldStage === undefined ? '' : `:${helloWorldStage}`}`;
-    const helloWorldPlanLabel = `hello-world-plan${helloWorldStage === undefined ? '' : `:${helloWorldStage}`}`;
+    const helloWorldLabel = `${t('tui.chrome.footer.helloWorld')}${helloWorldStage === undefined ? '' : `:${helloWorldStage}`}`;
+    const helloWorldPlanLabel = `${t('tui.chrome.footer.helloWorldPlan')}${helloWorldStage === undefined ? '' : `:${helloWorldStage}`}`;
     if (state.planMode && state.helloWorldMode && !state.swarmMode) {
       modes.push(renderSwarmPlanBadge(helloWorldPlanLabel));
     } else if (state.helloWorldMode) {
       modes.push(chalk.hex(colors.accent).bold(helloWorldLabel));
     }
-    if (state.towerMode) modes.push(chalk.hex(colors.accent).bold('tower'));
+    if (state.towerMode) modes.push(chalk.hex(colors.accent).bold(t('tui.chrome.footer.tower')));
     if (state.specMode) {
       const goal = state.specGoal;
       if (goal !== undefined) {
         const round = goal.round > 0 ? ` ${String(goal.round)}` : '';
         modes.push(
-          chalk.hex(colors.accent).bold(`spec-goal:${goal.phase}${round}`),
+          chalk.hex(colors.accent).bold(`${t('tui.chrome.footer.specGoal')}:${goal.phase}${round}`),
         );
       } else {
         const stage = state.specStage;
-        modes.push(chalk.hex(colors.accent).bold(stage === undefined ? 'spec' : `spec:${stage}`));
+        modes.push(
+          chalk.hex(colors.accent).bold(
+            stage === undefined
+              ? t('tui.chrome.footer.spec')
+              : `${t('tui.chrome.footer.spec')}:${stage}`,
+          ),
+        );
       }
     }
     if (modes.length > 0) slots['mode'] = [modes.join(' ')];
@@ -725,7 +737,7 @@ export class FooterComponent implements Component {
 
     const model = modelDisplayName(state);
     if (model) {
-      const thinkingLabel = thinkingSuffixLabel(state);
+      const thinkingLabel = thinkingSuffixLabel(state, model);
       // `pulseSuffixColor` is shared with the pulse timer, which decides whether
       // a tick would repaint anything by comparing the string this colour
       // produces — so both paths must derive the colour identically.

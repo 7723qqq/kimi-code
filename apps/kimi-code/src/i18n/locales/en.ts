@@ -990,6 +990,13 @@ export default {
         plan: 'plan',
         swarm: 'swarm',
         swarmPlan: 'swarm-plan',
+        tower: 'tower',
+        helloWorld: 'hello-world',
+        helloWorldPlan: 'hello-world-plan',
+        spec: 'spec',
+        specGoal: 'spec-goal',
+        expand: 'expand',
+        collapse: 'collapse',
         turns: 'turns',
       },
       welcome: {
@@ -1529,6 +1536,11 @@ export default {
       managed: 'organization-managed',
     },
     dialogs: {
+      reportDialog: {
+        copied: 'Copied!',
+        moreScroll: '▼ {{count}} more · ↑↓ scroll',
+        scroll: '↑↓ scroll',
+      },
       modelSwitchConfirm: {
         title: 'Switch model?',
         keyboardHint: '↑↓ navigate · Enter select · Esc cancel',
@@ -1718,14 +1730,14 @@ export default {
         more: '… {{count}} more',
       },
       helpPanel: {
-        title: ' help ',
+        title: 'help',
         cancelHint: '· Esc / Enter / q to cancel · ↑↓ scroll',
         greeting: 'Sure, Kimi is ready to help! Just send a message to get started.',
         keyboardShortcuts: 'Keyboard shortcuts',
         slashCommands: 'Slash commands',
         showing: ' showing {{from}}-{{to}} of {{total}}',
         shortcuts: {
-          shiftTab: 'Cycle review modes (Plan → Spec → off)',
+          shiftTab: 'Toggle plan mode',
           ctrlF: 'Search conversation',
           ctrlG: 'Edit in external editor ($VISUAL / $EDITOR)',
           ctrlO: 'Toggle tool output / compaction summary expansion',
@@ -1787,6 +1799,36 @@ export default {
         on: 'On',
         off: 'Off',
         unsupported: 'Unsupported',
+        effortOff: 'Off',
+        effortLow: 'Low',
+        effortMedium: 'Medium',
+        effortMediumShort: 'Med',
+        effortHigh: 'High',
+        effortXHigh: 'XHigh',
+        effortMax: 'Max',
+        effortOn: 'On',
+        noMatchingModels: 'No matching models',
+        noModelSelected: 'No model selected',
+        sessionOnly: 'Session only',
+        apply: 'Apply',
+        clear: 'clear',
+        searchPlaceholder: 'Search models',
+        modelCount_one: '{{count}} model',
+        modelCount_other: '{{count}} models',
+        hintWordSelect: 'select',
+        hintWordEffort: 'effort',
+        hintWordProvider: 'provider',
+        alwaysOn: 'Always On',
+        standardNonReasoning: 'Standard non-reasoning model',
+        effortDescriptions: {
+          off: 'Direct responses, lowest latency',
+          low: 'Fast responses for simple tasks',
+          medium: 'Balanced depth for everyday code',
+          high: 'Deep reasoning for complex tasks',
+          xhigh: 'Extended reasoning for hard tasks',
+          max: 'Max compute for hard problems',
+          on: 'Always-on extended reasoning',
+        },
       },
       tabbedModelSelector: {
         allTab: 'All',
@@ -2013,6 +2055,16 @@ export default {
       },
       experimentsSelector: {
         title: 'Experimental features',
+        alignedTitle: 'Lab',
+        groupBetaTitle: 'Beta',
+        groupBetaHint: '  Coming soon — try them early',
+        groupExperimentalTitle: 'Experimental',
+        groupExperimentalHint: '  Agent explorations — still evolving, review and enable as needed',
+        betaMasterTitle: 'Enable all Beta features',
+        betaMasterDescription:
+          'Turn on all Beta features at once without overwriting individual settings.',
+        effectNewSessions: ' · new sessions',
+        effectRestart: ' · restart required',
         hintSpace: 'Space toggle',
         hintEnter: 'Enter apply',
         hintPage: 'PgUp/PgDn page',
@@ -2163,6 +2215,45 @@ export default {
         moreSearching: 'searching all…',
         moreScroll: 'scroll for more',
       },
+      goalStartPermissionPromptDom: {
+        titleYolo: 'Start a goal in Ask When Needed mode?',
+        titleManual: 'Start a goal with approvals on?',
+        noticeManual:
+          'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and is not suitable for unattended goal work.',
+        noticeBack: 'You can go back without losing your command.',
+        yoloNotice1:
+          'Ask When Needed mode approves tools automatically, but can still stop for questions.',
+        yoloNotice2: 'Switch to Never Ask if you want questions skipped during goal work.',
+        optionAutoLabel: 'Switch to Never Ask and start',
+        optionAutoDesc:
+          'Best if you want Kimi Code to keep working while you are away. Tools are approved automatically and questions are skipped; only plans in Plan mode wait for your review.',
+        optionYoloLabel: 'Switch to Ask When Needed and start',
+        optionYoloDesc:
+          'Tools are approved automatically. Kimi Code may still ask you questions.',
+        optionYoloKeepLabel: 'Keep Ask When Needed and start',
+        optionYoloKeepDesc:
+          'Tools stay approved automatically. Kimi Code may still ask you questions.',
+        optionManualLabel: 'Start in Always Ask',
+        optionManualDesc:
+          'Keep approvals on. Kimi Code will ask before risky actions, so the goal may stop and wait for you.',
+        optionCancelLabel: 'Do not start',
+        optionCancelDesc: 'Return to the input box with your goal command.',
+      },
+      swarmStartPermissionPromptDom: {
+        title: 'Start a swarm task with approvals on?',
+        notice1:
+          'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and can block swarm work while agents are running.',
+        notice2: 'You can go back without losing your command.',
+        optionAutoLabel: 'Switch to Never Ask and start',
+        optionAutoDesc:
+          'Best for swarm tasks. Tools are approved automatically and questions are skipped; only plans in Plan mode wait for your review.',
+        optionYoloLabel: 'Switch to Ask When Needed and start',
+        optionYoloDesc:
+          'Tools are approved automatically. Kimi Code may still ask you questions.',
+        optionManualLabel: 'Start in Always Ask',
+        optionManualDesc:
+          'Keep approvals on. Kimi Code may stop and wait for you during the swarm task.',
+      },
       goalStartPermissionPrompt: {
         titleYolo: 'Start a goal in Ask When Needed mode?',
         titleManual: 'Start a goal with approvals on?',
@@ -2231,11 +2322,11 @@ export default {
         used: 'Used',
       },
       trustPrompt: {
-        title: ' Trust this folder?',
+        title: ' Trust this project?',
         navHint: ' ↑↓ navigate · Enter select · Esc exit',
         trustLabel: 'Trust and continue',
         distrustLabel: 'Exit',
-        remembered: 'Trust is remembered for this folder, including future project config changes.',
+        remembered: 'Trust is remembered for this project, including future project config changes.',
         approvals: 'Tool approvals follow your permission settings.',
         enlargeTerminal: 'Enlarge terminal to review sources. Esc exit.',
         pageIndicator: ' ←→ page · {{page}} / {{total}}',
@@ -2266,6 +2357,7 @@ export default {
       providerManager: {
         title: 'Providers',
         headerHint: '↑↓ navigate · E edit · D delete · Esc cancel',
+        headerHintCompact: '↑↓ navigate · D delete · Esc cancel',
         addRowLabel: '[ Add New Platform ]',
         empty: 'No providers configured.',
         deleteConfirmSingle: 'Delete platform "{{label}}"?',
@@ -2361,6 +2453,7 @@ export default {
         mcpManaged: 'Managed by organization',
         webBridgeDescription:
           'Control your real browser from Kimi Code — navigate, click, and screenshot',
+        webBridgeName: 'Kimi Browser Extension',
         statusEnabled: 'enabled',
         statusDisabled: 'disabled',
         statusManaged: 'managed',
@@ -2545,6 +2638,16 @@ export default {
       },
     },
     statusMessages: {
+      retryFailedMcpServers: 'retry failed',
+      npmPrefixMismatch: 'The npm prefix does not match the running installation.',
+      npmRefusingReplace: 'Refusing to replace {{bin}}. Check the existing command first.',
+      npmInstallVerifyFailed:
+        'npm exited successfully but {{root}} does not contain {{package}}@{{version}}.',
+      updateUnsupportedSourceAutoInstall: 'unsupported install source cannot be auto-installed',
+      updateNpmCommandNotReady: 'npm finished but the new kimi command is not ready.',
+      updateInstallFailureMessage: 'failed to install {{package}}@{{version}}: {{error}}',
+      updateCommandNotFound: '{{command}} was not found in PATH; cannot install the update',
+      updateNpmCommandVerifyFailed: 'Could not verify the npm command before updating.',
       diagnosticsCaptured:
         'A background warning or error occurred. See the diagnostic log for details if logging is enabled.',
       terminalCleanupFailed: 'Terminal startup cleanup failed.',
@@ -2574,6 +2677,7 @@ export default {
       cacheCompactFailed: 'Compaction failed: {{error}}',
       cacheCompactNotStarted: 'Compaction did not start in time — your input was restored.',
       mcpServerConnected: 'MCP server "{{name}}" connected · {{count}} tools ({{transport}})',
+      mcpServerConnectedOne: 'MCP server "{{name}}" connected · {{count}} tool ({{transport}})',
       mcpServerFailed: 'MCP server "{{name}}" failed',
       mcpServerFailedWithError: 'MCP server "{{name}}" failed: {{error}}',
       mcpServerNeedsAuth: 'MCP server "{{name}}" needs OAuth — run /mcp-config login {{name}}',
@@ -3083,7 +3187,7 @@ export default {
       feedbackPreviewZipHint:
         'session.zip also includes the application log, which may mention other sessions.',
       feedbackPreviewCount: '{{count}} session files · showing {{from}}–{{to}}',
-      feedbackPreviewMore: '{{count}} more files · → next page',
+      feedbackPreviewMore: '{{count}} more files',
       feedbackPreviewPrevious: '← previous page',
       apiKeySavedTo: 'Saved to ~/.kimi-code/config.toml',
       // sub/upgrade.ts
@@ -3779,6 +3883,16 @@ export default {
           toolCount: '{{n}} tool(s)',
         },
       },
+      reportContent: {
+        workspaceLoading: 'Loading workspace…',
+        workspaceLoadFailed: 'Could not load workspace: {{error}}',
+        mcpLoading: 'Loading MCP servers…',
+        mcpLoadFailed: 'Could not load MCP servers: {{error}}',
+        sessionUsageLoading: 'Loading session usage…',
+        planUsageLoading: 'Loading plan usage…',
+        planUsageLoadFailed: 'Could not load plan usage: {{error}}',
+        usageBreakdown: 'kimi {{kimi}}% · code {{code}}%',
+      },
       mcpStatusPanel: {
         noServers: 'No MCP servers configured. Run /mcp-config to add one.',
         servers: 'Servers',
@@ -4305,6 +4419,13 @@ export default {
       notifyPanelFinishedExpandedTab: '−{{count}} done',
       notifyPanelHintFocused: '← → agent · ↑ ↓ scroll · [ ] update · esc close',
       notifyPanelHintUnfocused: 'ctrl+n page',
+      notifyPanelEscapeBack: 'esc back',
+      notifyPanelEscapeClose: 'esc close',
+      notifyPanelBrowseHint: 'ctrl+n to browse',
+      notifyPanelExpandHint: 'ctrl+n to expand',
+      notifyPanelFocusedHintAgent: '←→ agent',
+      notifyPanelFocusedHintScroll: '↑↓ scroll',
+      notifyPanelFocusedHintUpdate: 'shift+←→ update',
       notifyPanelPage: 'Updates {{page}}',
       notifyPanelUpdateCount_one: '{{count}} update',
       notifyPanelUpdateCount_other: '{{count}} updates',
@@ -4378,6 +4499,8 @@ export default {
     labels: {
       current: '← current',
       jumpToBottom: ' ↓ Jump to bottom ',
+      searchPrevious: '↑ Previous',
+      searchNext: '↓ Next',
     },
     permissionMode: {
       manual: 'Always Ask',

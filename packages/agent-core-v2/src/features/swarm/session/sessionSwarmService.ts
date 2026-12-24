@@ -26,8 +26,8 @@ import {
   mirrorAgentRun,
   SubagentCancelled,
   SubagentFailed,
-} from '#/session/subagent/mirrorAgentRun';
-import { type AgentRunHandle, ISessionSubagentService } from '#/session/subagent/subagent';
+} from '#/features/subagent/session/mirrorAgentRun';
+import { type AgentRunHandle, ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -46,6 +46,7 @@ import {
   type SessionSwarmRunResult,
   type SessionSwarmTask,
 } from './sessionSwarm';
+import { SwarmMemberTasks } from './swarmMemberTask';
 
 export interface SubagentSuspendedPayload {
   readonly subagentId: string;
@@ -91,6 +92,7 @@ export class SessionSwarmService implements ISessionSwarmService {
 
   run<T>(args: SessionSwarmRunArgs<T>): Promise<readonly SessionSwarmRunResult<T>[]> {
     const { callerAgentId, tasks } = args;
+    const maxConcurrency = resolveSwarmMaxConcurrency();
     const controller = new AbortController();
     this.inFlight.set(callerAgentId, controller);
     const unlinks: Array<() => void> = [];
@@ -98,6 +100,11 @@ export class SessionSwarmService implements ISessionSwarmService {
       if (task.signal !== undefined) unlinks.push(linkAbortSignal(task.signal, controller));
       return { ...task, signal: controller.signal };
     });
+    const members = new SwarmMemberTasks(
+      this.agentLifecycle.handleOf(callerAgentId)?.accessor.get(IEventDispatcher),
+      callerAgentId,
+      linkedTasks,
+    );
     const terminalized = new Set<string>();
     const terminalize: TerminalizeSubagent = (agentId, event) => {
       if (terminalized.has(agentId)) return;
@@ -118,6 +125,7 @@ export class SessionSwarmService implements ISessionSwarmService {
             reason: event.reason,
           }),
         );
+        members.suspended(event.task, event.reason);
       },
       abandoned: (event) => {
         terminalize(
@@ -131,12 +139,28 @@ export class SessionSwarmService implements ISessionSwarmService {
         );
       },
     };
-    const maxConcurrency = resolveSwarmMaxConcurrency();
-    const promise = new AgentRunBatch(launcher, linkedTasks, {
+    const promise = new AgentRunBatch<T>(launcher, linkedTasks, {
       maxConcurrency,
       clock: this.clock,
       timers: this.timers,
+      signal: controller.signal,
+      onStarted: (task, handle) => {
+        members.started(task, handle);
+      },
+      onSettled: (result) => {
+        members.settled(result);
+      },
     }).run();
+    void promise.then(
+      (results) => {
+        for (const result of results) members.settled(result);
+        return results.length;
+      },
+      (error: unknown) => {
+        members.failAll(error);
+        return 0;
+      },
+    );
     void promise
       .finally(() => {
         for (const unlink of unlinks) unlink();
@@ -169,6 +193,7 @@ export class SessionSwarmService implements ISessionSwarmService {
       labels: subagentLabels(callerAgentId, { swarmItem: options.swarmItem }),
       prompt: options.prompt,
     });
+    options.onAgentCreated?.(spawned.agentId);
     emitAgentRunSpawned(caller, spawned.agentId, {
       profileName: plan.profileName,
       parentToolCallId: options.parentToolCallId,
@@ -207,6 +232,7 @@ export class SessionSwarmService implements ISessionSwarmService {
       this.agentLifecycle.handleOf(agentId) ??
       (await this.rebuildSubagent(agentId, meta, caller, options.signal));
     this.requireIdleSubagent(agentId, child);
+    options.onAgentCreated?.(agentId);
     const profileName =
       child.accessor.get(IAgentProfileService).data().profileName ?? RESUMED_PROFILE_FALLBACK;
     if (!retryTurn) {
@@ -253,9 +279,12 @@ export class SessionSwarmService implements ISessionSwarmService {
       signal: options.signal,
       terminalize,
     });
+    const profile = child.accessor.get(IAgentProfileService);
     return {
       agentId,
       profileName,
+      model: profile.data().modelAlias,
+      thinkingEffort: profile.getEffectiveThinkingLevel(),
       completion: mirrored.then((r) => ({
         result: r.summary,
         usage: r.usage,

@@ -155,6 +155,7 @@ pub const RENDERER_EVENT_NAMES: &[&str] = &[
     "cli_session_import_notice_action",
     "cli_session_import_dialog_opened",
     "cli_session_import_completed",
+    "desktop_announcement",
     "forced_upgrade_prompt_shown",
     "forced_upgrade_action",
     "forced_upgrade_state_changed",
@@ -1543,6 +1544,20 @@ pub fn parse_renderer_track_event(value: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+pub fn parse_desktop_announcement_properties(value: &Value) -> Option<Value> {
+    let object = object_of(value)?;
+    let action = enum_value(object.get("action")?, &["shown", "click", "close"])?;
+    let announcement_id = capped_128_string(object.get("announcement_id")?)?;
+    let button_action = caught(object, "button_action", capped_string);
+    let close_method = caught(object, "close_method", |v| enum_value(v, &["button", "dismiss"]));
+    let mut out = serde_json::Map::new();
+    insert(&mut out, "action", string_value(&action));
+    insert(&mut out, "announcement_id", string_value(&announcement_id));
+    insert_opt(&mut out, "button_action", button_action.map(|v| string_value(&v)));
+    insert_opt(&mut out, "close_method", close_method.map(|v| string_value(&v)));
+    Some(Value::Object(out))
+}
+
 fn parse_renderer_event_properties(event: &str, properties: &Value) -> Option<Value> {
     let parsed = match event {
         "action_invoked" => parse_action_invoked_properties(properties),
@@ -1552,6 +1567,7 @@ fn parse_renderer_event_properties(event: &str, properties: &Value) -> Option<Va
         "cli_session_import_notice_action" => parse_cli_session_import_notice_action_properties(properties),
         "cli_session_import_dialog_opened" => parse_cli_session_import_dialog_opened_properties(properties),
         "cli_session_import_completed" => parse_cli_session_import_completed_properties(properties),
+        "desktop_announcement" => parse_desktop_announcement_properties(properties),
         "forced_upgrade_prompt_shown" => parse_forced_upgrade_prompt_shown_properties(properties),
         "forced_upgrade_action" => parse_forced_upgrade_action_properties(properties),
         "forced_upgrade_state_changed" => parse_forced_upgrade_state_changed_properties(properties),
@@ -1625,7 +1641,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn event_names_cover_the_discriminator() {
-        assert_eq!(RENDERER_EVENT_NAMES.len(), 66);
+        assert_eq!(RENDERER_EVENT_NAMES.len(), 67);
         let mut unique = RENDERER_EVENT_NAMES.to_vec();
         unique.sort_unstable();
         unique.dedup();

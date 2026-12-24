@@ -1,5 +1,5 @@
 ---
-"@moonshot-ai/kimi-code-oauth": minor
+"@moonshot-ai/kimi-code-account": minor
 "@moonshot-ai/kimi-code-sdk": minor
 ---
 

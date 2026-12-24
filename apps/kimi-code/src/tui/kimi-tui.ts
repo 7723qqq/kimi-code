@@ -208,7 +208,7 @@ import { QuestionController } from './reverse-rpc/question/controller';
 import { createQuestionAskHandler } from './reverse-rpc/question/handler';
 import type { ApprovalPanelData, QuestionPanelData } from './reverse-rpc/types';
 import type { TUIState } from './state';
-import { currentTheme, getColorPalette, getBuiltInPalette, isBuiltInTheme } from './theme';
+import { currentTheme, getColorPalette, getBuiltInPalette } from './theme';
 import type { ColorToken, ResolvedTheme, ThemeName } from './theme';
 import type { TuiModeSwitchResult } from './tui-renderer';
 import { createTUIState, invalidateThemedContent, setEditorSlot } from './tui-state';
@@ -522,7 +522,6 @@ export class KimiTUI {
   private readonly skillVariantPaths = new Map<number, { commandName: string; path: string }>();
   private pluginCommands: readonly KimiSlashCommand[] = [];
   readonly pluginCommandMap = new Map<string, string>();
-  private readonly imageStore = new ImageAttachmentStore();
   // Detected lazily in startBackgroundFdAutocomplete() — detection spawns
   // `fd --version`, which must not happen before the workspace trust gate:
   // on Windows a bare command name resolves into the (untrusted) cwd first.
@@ -4998,7 +4997,11 @@ export class KimiTUI {
           return new GoalSetMessageComponent();
         }
         if (entry.goalData?.kind === 'lifecycle') {
-          return buildGoalMarker(entry.goalData.change, this.state.transcriptContainer.toolOutputExpanded);
+          return buildGoalMarker(
+            entry.goalData.change,
+            this.state.transcriptContainer.toolOutputExpanded,
+            entry.goalData.change.actor,
+          );
         }
         return null;
       case 'assistant': {
@@ -5813,8 +5816,6 @@ export class KimiTUI {
 
   refreshTerminalThemeTracking(): void {
     this.stopTerminalThemeTracking();
-    if (!isBuiltInTheme(this.state.appState.theme) || this.state.appState.theme !== 'auto') return;
-
     this.terminalThemeTrackingDispose = installTerminalThemeTracking(
       this.state.ui,
       (resolved) => {
@@ -5822,6 +5823,7 @@ export class KimiTUI {
       },
       (background) => {
         currentTheme.setTerminalBackground(background);
+        this.state.ui.requestRender();
       },
     );
   }

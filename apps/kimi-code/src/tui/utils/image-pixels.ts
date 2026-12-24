@@ -17,6 +17,7 @@ export interface DecodedImagePixels {
   readonly pixels: Uint8Array;
   readonly width: number;
   readonly height: number;
+  readonly pngBase64?: string;
 }
 
 /** Longest edge kept after decode; sixel thumbnails never need more. */
@@ -57,19 +58,23 @@ function releaseDecodeSlot(): void {
 const cache = new Map<string, Promise<DecodedImagePixels | null>>();
 
 /**
- * Decode a base64 image payload to RGBA8888 pixels, downscaling to
- * `MAX_DECODE_EDGE_PX` first. Returns null when the payload is not a
- * decodable image (the caller keeps its placeholder).
+ * Decode a base64 image payload to RGBA8888 pixels (and optional transcoded
+ * PNG base64 when `needPng` is true), downscaling to `MAX_DECODE_EDGE_PX` first.
+ * Returns null when the payload is not a decodable image (the caller keeps its
+ * placeholder).
  */
-export function decodeImagePixels(base64: string): Promise<DecodedImagePixels | null> {
-  const key = cacheKey(base64);
+export function decodeImagePixels(
+  base64: string,
+  needPng = false,
+): Promise<DecodedImagePixels | null> {
+  const key = `${needPng ? 'p' : 'r'}:${cacheKey(base64)}`;
   const cached = cache.get(key);
   if (cached !== undefined) {
     cache.delete(key);
     cache.set(key, cached);
     return cached;
   }
-  const promise = decodeToPixels(base64).then((decoded) => {
+  const promise = decodeToPixels(base64, needPng).then((decoded) => {
     if (decoded === null) cache.delete(key);
     return decoded;
   });
@@ -86,7 +91,7 @@ function cacheKey(base64: string): string {
   return `${base64.length}:${hash}`;
 }
 
-async function decodeToPixels(base64: string): Promise<DecodedImagePixels | null> {
+async function decodeToPixels(base64: string, needPng: boolean): Promise<DecodedImagePixels | null> {
   await acquireDecodeSlot();
   try {
     const { Jimp } = await import('jimp');
@@ -100,10 +105,14 @@ async function decodeToPixels(base64: string): Promise<DecodedImagePixels | null
       });
     }
     const { data, width, height } = image.bitmap;
+    const pngBase64 = needPng
+      ? (await image.getBuffer('image/png')).toString('base64')
+      : undefined;
     return {
       pixels: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
       width,
       height,
+      ...(pngBase64 !== undefined ? { pngBase64 } : {}),
     };
   } catch {
     return null;

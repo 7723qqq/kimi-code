@@ -14,3 +14,7 @@ Use this tool to maintain a deliverable-level TODO list for multi-step work. Kee
 - Call with `todos: [...]` to replace the full list (statuses: pending / in_progress / done), with no `todos` argument to read the current list, or with `todos: []` to clear it.
 - Keep exactly one task `in_progress` while working; mark items done in the same response as your next tool call rather than batching at the end.
 - Before you write your final message, make sure the list matches what you actually completed and that the original request is fully satisfied.
+
+**Keeping the list current:**
+- As soon as a task is finished, mark it `done`, before you start the next one. Do not batch completions at the end.
+- Before you write your final message, make sure the list matches what you actually did.

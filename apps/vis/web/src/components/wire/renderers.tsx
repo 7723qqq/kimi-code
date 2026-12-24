@@ -62,6 +62,20 @@ export interface WireRenderer<K extends RecordType> {
  *  over the full `RecordType` union, so TypeScript forces an entry per kind. */
 type RendererMap = { [K in RecordType]: WireRenderer<K> };
 
+/** Call a component with props and separate children args so the component's
+ *  required `children` type does not force a `children` prop literal. */
+function withChildren<P extends { children?: ReactNode }>(
+  component: (props: P) => ReactNode,
+  props: Omit<P, 'children'> | null,
+  ...children: ReactNode[]
+): ReactNode {
+  return createElement(
+    component as (props: Omit<P, 'children'>) => ReactNode,
+    props,
+    ...children,
+  );
+}
+
 interface CompactionSummaryView {
   label: 'summary' | 'contextSummary';
   text: string;
@@ -446,6 +460,56 @@ export const WIRE_RENDERERS: RendererMap = {
     },
   },
 
+  'profile.skill_listing_frozen': {
+    tone: 'config',
+    label: 'skills·frozen',
+    headline: (r) => {
+      const record = r as unknown as UnknownObject;
+      const listing = typeof record.listing === 'string' ? record.listing : undefined;
+      return {
+        main: createElement(
+          'span',
+          { className: 'flex items-center gap-2 min-w-0' },
+          withChildren(
+            Pill,
+            { tone: 'config', variant: 'soft' },
+            t('wireRenderer.skillListingFrozen'),
+          ),
+          listing === undefined
+            ? withChildren(Dim, null, t('wireRenderer.invalidEntry'))
+            : withChildren(
+                Dim,
+                { className: 'truncate' },
+                `${t('wireRenderer.bytesCount', { count: listing.length })} · ${truncate(listing, 80)}`,
+              ),
+        ),
+      };
+    },
+    detail: (r) => {
+      const record = r as unknown as UnknownObject;
+      const listing = typeof record.listing === 'string' ? record.listing : undefined;
+      return createElement(
+        'div',
+        { className: 'grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]' },
+        withChildren(
+          FieldRow,
+          { label: 'listing', wide: true },
+          listing === undefined
+            ? withChildren(Dim, null, invalidValue(record.listing))
+            : withChildren(
+                SizePreview,
+                { label: 'listing', sizeBytes: listing.length, preview: listing },
+                createElement(
+                  'pre',
+                  { className: 'whitespace-pre-wrap break-words text-fg-1' },
+                  listing,
+                ),
+              ),
+        ),
+      );
+    },
+  },
+
   'turn.prompt': {
     tone: 'turn',
     label: 'prompt',
@@ -622,6 +686,79 @@ export const WIRE_RENDERERS: RendererMap = {
     tone: 'warning',
     label: 'clear',
     headline: () => ({ main: <Dim>{t('wireRenderer.contextCleared')}</Dim> }),
+  },
+
+  'context.replace': {
+    tone: 'assistant',
+    label: 'replace',
+    headline: (r) => {
+      const record = r as unknown as UnknownObject;
+      const added = Array.isArray(record.messages)
+        ? t('wireRenderer.messagesCount', { count: record.messages.length })
+        : t('wireRenderer.entryUnavailable');
+      return {
+        main: createElement(
+          'span',
+          { className: 'flex items-center gap-2 min-w-0' },
+          withChildren(
+            Pill,
+            { tone: 'assistant', variant: 'soft' },
+            t('wireRenderer.contextReplace'),
+          ),
+          withChildren(
+            Dim,
+            { className: 'truncate' },
+            t('wireRenderer.replaceRange', {
+              start: numberValue(record.start),
+              deleteCount: numberValue(record.deleteCount),
+              added,
+            }),
+          ),
+        ),
+      };
+    },
+    detail: (r) => {
+      const record = r as unknown as UnknownObject;
+      const messages = Array.isArray(record.messages) ? record.messages : undefined;
+      return createElement(
+        'div',
+        { className: 'grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]' },
+        withChildren(
+          FieldRow,
+          { label: 'start' },
+          createElement(
+            'span',
+            { className: 'text-[var(--color-sev-info)]' },
+            numberValue(record.start),
+          ),
+        ),
+        withChildren(
+          FieldRow,
+          { label: 'deleteCount' },
+          createElement(
+            'span',
+            { className: 'text-[var(--color-sev-info)]' },
+            numberValue(record.deleteCount),
+          ),
+        ),
+        withChildren(
+          FieldRow,
+          { label: 'messages' },
+          createElement(
+            'span',
+            { className: 'text-[var(--color-sev-info)]' },
+            messages === undefined
+              ? t('wireRenderer.entryUnavailable')
+              : t('wireRenderer.messagesCount', { count: messages.length }),
+          ),
+        ),
+        withChildren(
+          FieldRow,
+          { label: 'messages', wide: true },
+          createElement(JsonViewer, { value: messages ?? null, defaultOpenDepth: 2 }),
+        ),
+      );
+    },
   },
 
   'context.apply_compaction': {
@@ -1465,7 +1602,16 @@ export const WIRE_RENDERERS: RendererMap = {
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">
-            <Pill tone={r.kind === 'compaction' ? 'compaction' : 'turn'} variant="soft">
+            <Pill
+              tone={
+                r.kind === 'compaction'
+                  ? 'compaction'
+                  : r.kind === 'prediction'
+                    ? 'subagent'
+                    : 'turn'
+              }
+              variant="soft"
+            >
               {r.kind}
             </Pill>
             <Mono>{r.model}</Mono>
@@ -1606,6 +1752,94 @@ export const WIRE_RENDERERS: RendererMap = {
           <Mono>#{r.hash.slice(0, 8)}</Mono>
         ),
     }),
+  },
+
+  'media.budget_dropped': {
+    tone: 'warning',
+    label: 'media·budget',
+    headline: (r) => {
+      const record = r as unknown as UnknownObject;
+      const keys = Array.isArray(record.keys)
+        ? record.keys.filter((key): key is string => typeof key === 'string')
+        : undefined;
+      return {
+        main: createElement(
+          'span',
+          { className: 'flex items-center gap-2 min-w-0' },
+          withChildren(
+            Pill,
+            { tone: 'warning', variant: 'soft' },
+            t('wireRenderer.mediaBudgetDropped'),
+          ),
+          withChildren(
+            Dim,
+            null,
+            keys === undefined
+              ? t('wireRenderer.invalidEntry')
+              : t('wireRenderer.keysCount', { count: keys.length }),
+          ),
+          keys !== undefined && keys.length > 0
+            ? withChildren(Dim, { className: 'truncate' }, keys.slice(0, 3).join(', '))
+            : null,
+        ),
+      };
+    },
+    detail: (r) => {
+      const record = r as unknown as UnknownObject;
+      return createElement(
+        'div',
+        { className: 'grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]' },
+        withChildren(
+          FieldRow,
+          { label: 'keys', wide: true },
+          createElement(JsonViewer, { value: record.keys ?? null, defaultOpenDepth: 2 }),
+        ),
+      );
+    },
+  },
+
+  'media.hidden_read_calls': {
+    tone: 'meta',
+    label: 'read·hidden',
+    headline: (r) => {
+      const record = r as unknown as UnknownObject;
+      const callIds = Array.isArray(record.callIds)
+        ? record.callIds.filter((id): id is string => typeof id === 'string')
+        : undefined;
+      return {
+        main: createElement(
+          'span',
+          { className: 'flex items-center gap-2 min-w-0' },
+          withChildren(
+            Pill,
+            { tone: 'meta', variant: 'soft' },
+            t('wireRenderer.mediaHiddenReadCalls'),
+          ),
+          withChildren(
+            Dim,
+            null,
+            callIds === undefined
+              ? t('wireRenderer.invalidEntry')
+              : t('wireRenderer.callsCount', { count: callIds.length }),
+          ),
+          callIds !== undefined && callIds.length > 0
+            ? withChildren(Dim, { className: 'truncate' }, callIds.slice(0, 3).join(', '))
+            : null,
+        ),
+      };
+    },
+    detail: (r) => {
+      const record = r as unknown as UnknownObject;
+      return createElement(
+        'div',
+        { className: 'grid grid-cols-[140px_1fr] gap-x-3 gap-y-[2px]' },
+        withChildren(
+          FieldRow,
+          { label: 'callIds', wide: true },
+          createElement(JsonViewer, { value: record.callIds ?? null, defaultOpenDepth: 2 }),
+        ),
+      );
+    },
   },
 
   'turn.ended': {

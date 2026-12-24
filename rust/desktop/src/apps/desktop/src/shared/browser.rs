@@ -2,7 +2,6 @@
 #![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
-use crate::prelude::*;
 use crate::pathEncoding::*;
 
 pub const BROWSER_STATE_URL_MAX: usize = 4_096;

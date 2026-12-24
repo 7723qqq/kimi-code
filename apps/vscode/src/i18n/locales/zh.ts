@@ -18,6 +18,7 @@ export default {
     notOpen: '会话已关闭。',
     turnCancelled: '对话已取消',
     turnEnded: '对话已结束',
+    providerRetry: 'Provider 重试 {{attempt}}/{{maxAttempts}}，{{delayMs}}ms 后',
   },
   turn: {
     endedWithReason: '对话结束，原因：{{reason}}',

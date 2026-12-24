@@ -60,6 +60,7 @@ export interface TuiDomScreenOptions
 		| "wheelScrollLines"
 		| "onRightClickPaste"
 		| "scrollToEndIndicator"
+		| "searchNavigationLabels"
 		| "copySelection"
 	> {
 	/** The colors the terminal shows, which colors are written down to. Defaults to what the environment reports. */
@@ -424,15 +425,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const selectedLayer = selected && this.selectionModel.layerOf(selected);
 		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
-		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
-		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
+		const cursorRow = this.findCursor(frame, scrollbars)?.row ?? -1;
+		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator, cursorRow);
+		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay, cursorRow));
 		const screen = { x: 0, y: 0, width, height };
 		const popovers = topLayerRects(this.document, contentOffset).map(({ rect, modal }) => (modal ? screen : rect));
 		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
 			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		});
 		endDocumentFrame(this.document);
-		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
+		for (const flash of frame.flashes) this.drawPatch(buffer, flash, cursorRow);
 		const images = uncoveredImages(layers);
 
 		const shiftedDocumentCursor =
@@ -459,6 +461,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				showHardwareCursor: this.getShowHardwareCursor(),
 			}),
 		);
+		this.markFrameOutput();
 		this.presentedWidth = width;
 		this.presentedHeight = height;
 		this.images = images;
@@ -486,8 +489,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const rowChanged = (row: number): boolean =>
 			row >= 0 && row < buffer.height && !rowsEqual(previousBuffer, buffer, row);
 		return images.some(({ row, covers }) => {
-			if (this.imageProtocol !== "kitty") return rowChanged(row);
-			// Some terminals keep a Kitty image in the cells it covers, and writing such a row erases that part of it.
+			if (this.imageProtocol !== "kitty" && this.imageProtocol !== "sixel" && this.imageProtocol !== "iterm2") {
+				return rowChanged(row);
+			}
+			// Terminals that bind inline images to cells erase covered regions when those rows change.
 			for (let covered = covers.y; covered < covers.y + covers.height; covered++) {
 				if (rowChanged(covered)) return true;
 			}
@@ -524,7 +529,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 	}
 
-	private drawPatch(buffer: CellBuffer, patch: ScreenPatch): FrameLayer {
+	private drawPatch(buffer: CellBuffer, patch: ScreenPatch, cursorRow: number): FrameLayer {
 		const images: ImagePlacement[] = [];
 		patch.lines.forEach((line, index) => {
 			const row = patch.row + index;
@@ -535,7 +540,8 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				images.push(...placed.images);
 				text = placed.text;
 			}
-			this.drawPatchLine(buffer, text, patch.col, row, patch.width);
+			const resolved = this.resolveFakeCursors([row === cursorRow ? text.replaceAll(CURSOR_MARKER, "") : text])[0]!;
+			this.drawPatchLine(buffer, resolved, patch.col, row, patch.width);
 		});
 		return { images, boxes: [{ x: patch.col, y: patch.row, width: patch.width, height: patch.lines.length }] };
 	}

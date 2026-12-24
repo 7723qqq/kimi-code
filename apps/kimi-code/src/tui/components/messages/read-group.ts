@@ -251,13 +251,16 @@ export class ReadGroupComponent extends Container implements DomComponent {
     pathSpan.style.color = themeColor('text');
     const tailSpan = new Span();
     if (snap.phase === 'pending') {
-      tailSpan.textContent = ' · reading…';
+      tailSpan.textContent = ` · ${t('tui.messages.readGroup.reading')}`;
       tailSpan.style.dim = true;
     } else if (snap.phase === 'failed') {
-      tailSpan.textContent = ' · failed';
+      tailSpan.textContent = ` · ${t('tui.messages.readGroup.failed')}`;
       tailSpan.style.color = themeColor('error');
     } else {
-      tailSpan.textContent = ` · ${String(snap.lines)} ${snap.lines === 1 ? 'line' : 'lines'}`;
+      tailSpan.textContent = ` · ${t(
+        snap.lines === 1 ? 'tui.messages.readGroup.line_one' : 'tui.messages.readGroup.line_other',
+        { count: snap.lines },
+      )}`;
       tailSpan.style.dim = true;
     }
     return buildTreeBranchRow(isLast ? '└─ ' : '├─ ', 3, [pathSpan, tailSpan]);
@@ -327,7 +330,7 @@ export class ReadGroupComponent extends Container implements DomComponent {
   }
 
   private buildBodyLine(snap: ToolCallReadSnapshot, isLast: boolean): string {
-    const dim = (text: string): string => currentTheme.dim(text);
+    const dim = (text: string): string => currentTheme.fg('textDim', text);
     const branch = isLast ? '└─' : '├─';
     const path = snap.filePath ?? '';
     const pathPart = currentTheme.fg('text', path);

@@ -30,7 +30,7 @@ import { IBootstrapService, type HostArgs } from "#/app/bootstrap/bootstrap";
 import { IGitService } from "#/app/git/git";
 import { findGitWorkTree } from "#/app/git/workTree";
 import { ITelemetryService } from "#/app/telemetry/telemetry";
-import { HostFileSystem } from "#/os/backends/host/hostFsService";
+import { HostFileSystem } from "#/os/backends/node-local/hostFsService";
 import { IHostEnvironment, type IHostEnvironment as HostEnvironmentService } from "#/os/interface/hostEnvironment";
 import { ISessionWorkspaceContext } from "#/session/workspaceContext/workspaceContext";
 import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from "#/tool/rule-match";

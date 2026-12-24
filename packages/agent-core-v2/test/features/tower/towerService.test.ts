@@ -22,8 +22,8 @@ import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskTerminatedNotice } from '#/agent/task/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
@@ -78,7 +78,7 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { SubagentStarted } from '#/session/subagent/mirrorAgentRun';
+import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { ToolAccesses } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import type { ToolCall } from '#human/llm/message';
@@ -3363,7 +3363,7 @@ describe('AgentTowerService', () => {
               turnId: turn.id,
               trigger: 'normal',
               promptOnly: true,
-              message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } },
+              message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } }, promptIds: [],
             },
           }),
         );
@@ -3371,7 +3371,7 @@ describe('AgentTowerService', () => {
           ix,
           new CoreLoopEvent({
             agentId: 'main',
-            event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } },
+            event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } , promptIds: []},
           }),
         );
       }
@@ -3474,7 +3474,7 @@ describe('AgentTowerService', () => {
                 turnId,
                 trigger: 'normal',
                 promptOnly: true,
-                message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } },
+                message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } }, promptIds: [],
               },
             }),
           );
@@ -3483,7 +3483,7 @@ describe('AgentTowerService', () => {
             ix,
             new CoreLoopEvent({
               agentId: 'main',
-              event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+              event: { type: 'turn.ended', turnId, outcome: { type: 'done' } , promptIds: []},
             }),
           );
         }
@@ -3543,7 +3543,7 @@ describe('AgentTowerService', () => {
                 turnId,
                 trigger: 'normal',
                 promptOnly: true,
-                message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } },
+                message: { role: 'user', content: [], attributes: { origin: wakeOrigin as never } }, promptIds: [],
               },
             }),
           );
@@ -3551,7 +3551,7 @@ describe('AgentTowerService', () => {
             ix,
             new CoreLoopEvent({
               agentId: 'main',
-              event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+              event: { type: 'turn.ended', turnId, outcome: { type: 'done' } , promptIds: []},
             }),
           );
         }
@@ -4469,7 +4469,7 @@ describe('AgentTowerService', () => {
                 attributes: {
                   origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
                 },
-              },
+              }, promptIds: [],
             },
           }),
         );
@@ -4499,7 +4499,7 @@ describe('AgentTowerService', () => {
               role: 'user',
               content: [],
               attributes: { origin: { kind: 'injection', variant: 'cron' } as never },
-            },
+            }, promptIds: [],
           },
         }),
       );
@@ -4522,7 +4522,7 @@ describe('AgentTowerService', () => {
               attributes: {
                 origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
               },
-            },
+            }, promptIds: [],
           },
         }),
       );
@@ -4564,7 +4564,7 @@ describe('AgentTowerService', () => {
               attributes: {
                 origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
               },
-            },
+            }, promptIds: [],
           },
         }),
       );
@@ -4572,7 +4572,7 @@ describe('AgentTowerService', () => {
         ix,
         new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
+          event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } , promptIds: []},
         }),
       );
       publishPrompt('p1', { kind: 'user' });
@@ -4611,7 +4611,7 @@ describe('AgentTowerService', () => {
               attributes: {
                 origin: { kind: 'injection', variant: TOWER_INBOX_WAKE_VARIANT } as never,
               },
-            },
+            }, promptIds: [],
           },
         }),
       );
@@ -4626,7 +4626,7 @@ describe('AgentTowerService', () => {
           event: {
             type: 'turn.ended',
             turnId: wakeTurn.id,
-            outcome: { type: 'aborted', reason: 'cancelled' },
+            outcome: { type: 'aborted', reason: 'cancelled' }, promptIds: [],
           },
         }),
       );
@@ -4634,7 +4634,7 @@ describe('AgentTowerService', () => {
         ix,
         new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 99, outcome: { type: 'done' } },
+          event: { type: 'turn.ended', turnId: 99, outcome: { type: 'done' } , promptIds: []},
         }),
       );
       await flushWake();
@@ -4791,7 +4791,7 @@ describe('AgentTowerService', () => {
       expect(formatDenyMessage).not.toHaveBeenCalled();
     });
 
-    it('abstains on a foreground roster resume when background task tools are unavailable', async () => {
+    it('vetoes a foreground roster resume even when background task tools are unavailable', async () => {
       policyInactiveTools = ['TaskStop'];
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
@@ -4800,9 +4800,10 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision).toBeUndefined();
-      expect(permissionGateRan).toBe(true);
-      expect(formatDenyMessage).not.toHaveBeenCalled();
+      expect(decision?.veto?.isError).toBe(true);
+      expect(decision?.veto?.output).toContain('run_in_background');
+      expect(permissionGateRan).toBe(false);
+      expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
 
     it('abstains on a foreground roster resume while tower mode is inactive', async () => {

@@ -58,9 +58,12 @@ export interface ModelSwitchConfirmDialogOptions {
   readonly fromModel: string;
   /** Display name of the model the user is switching to. */
   readonly toModel: string;
+  readonly sessionType?: 'old' | 'new';
+  readonly kind?: 'model' | 'effort';
   /** Body text explaining the consequences of the switch; no body line when
    *  absent. */
   readonly hint?: string;
+  readonly warning?: string;
   readonly onSelect: (action: ModelSwitchAction) => void;
   readonly onCancel: () => void;
 }
@@ -77,7 +80,10 @@ export class ModelSwitchConfirmDialogComponent extends AlignedChoiceDialogCompon
     return {
       title: t('tui.dialogs.modelSwitchConfirm.title'),
       titleNote: `${this.opts.fromModel} → ${this.opts.toModel}`,
-      notes: noteLines(this.opts.hint, 'text'),
+      notes: [
+        ...noteLines(this.opts.hint, 'text'),
+        ...noteLines(this.opts.warning, 'warning', true),
+      ],
     };
   }
 }

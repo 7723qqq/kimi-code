@@ -21,6 +21,7 @@
 
 import {
   Container,
+  encodeHalfBlocks,
   Image,
   Text,
   truncateToWidth,
@@ -28,6 +29,7 @@ import {
   getCapabilities,
   type ImageProtocol,
 } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, Image as DomImage } from '@moonshot-ai/pi-tui/dom';
 
 import { currentTheme } from '#/tui/theme';
 import { formatBytes } from '#/tui/utils/format-bytes';
@@ -53,6 +55,10 @@ export interface InlineImageOptions {
   readonly label: string;
   /** Encoded byte size for the fallback marker. */
   readonly byteLength?: number;
+  /** Override the 60-column cap (transcript thumbnails keep the upstream 40-column limit). */
+  readonly maxWidthCells?: number;
+  /** Override the 16-row cap (transcript thumbnails keep the upstream 12-row limit). */
+  readonly maxHeightCells?: number;
   /**
    * Called when this component's output changes outside of a parent-driven
    * render (the async sixel pixel swap). Parents that render this component
@@ -80,8 +86,10 @@ export class InlineImage extends Container {
   private lastRenderWidth = 80;
   private lastBuiltWidth: number | undefined;
   private lastBuiltProtocol: ImageProtocol | undefined;
+  private lastBuiltTrueColor: boolean | undefined;
   private pixels: DecodedImagePixels | undefined;
   private pixelsRequested = false;
+  private domElement: Box | undefined;
 
   constructor(options: InlineImageOptions) {
     super();
@@ -93,6 +101,7 @@ export class InlineImage extends Container {
     this.clear();
     const caps = getCapabilities();
     this.lastBuiltProtocol = caps.images;
+    this.lastBuiltTrueColor = caps.trueColor;
 
     if (caps.images === 'sixel') {
       if (this.pixels !== undefined) {
@@ -105,8 +114,32 @@ export class InlineImage extends Container {
       return;
     }
 
+    if (caps.images === 'kitty' && this.options.mime.trim().toLowerCase() !== 'image/png') {
+      if (this.pixels?.pngBase64 !== undefined) {
+        this.addChild(this.buildImage(width, undefined, this.pixels.pngBase64));
+      } else {
+        this.addChild(new Text(this.truncatedFallbackText(width), 0, 0));
+        this.requestPixels(true);
+      }
+      this.lastBuiltWidth = width;
+      return;
+    }
+
     if (caps.images !== 'kitty' && caps.images !== 'iterm2') {
-      this.addChild(new Text(this.truncatedFallbackText(width), 0, 0));
+      if (caps.trueColor) {
+        if (this.pixels !== undefined) {
+          const lines = encodeHalfBlocks(this.pixels.pixels, this.pixels.width, this.pixels.height, {
+            maxWidthCells: this.imageWidthCells(width),
+            maxHeightCells: this.options.maxHeightCells ?? MAX_IMAGE_ROWS,
+          });
+          this.addChild(new Text(lines.join('\n'), 0, 0));
+        } else {
+          this.addChild(new Text(this.truncatedFallbackText(width), 0, 0));
+          this.requestPixels(false);
+        }
+      } else {
+        this.addChild(new Text(this.truncatedFallbackText(width), 0, 0));
+      }
       this.lastBuiltWidth = width;
       return;
     }
@@ -122,11 +155,13 @@ export class InlineImage extends Container {
    */
   private imageWidthCells(width: number): number {
     const available = Math.max(1, width - 2);
+    const cap = this.options.maxWidthCells;
+    if (cap !== undefined) return Math.max(1, Math.min(cap, available));
     const target = Math.floor(available * IMAGE_WIDTH_RATIO);
     return Math.max(MIN_IMAGE_WIDTH, Math.min(MAX_IMAGE_WIDTH, target));
   }
 
-  private buildImage(width: number, pixels?: DecodedImagePixels): Image {
+  private buildImage(width: number, pixels?: DecodedImagePixels, transcodedPng?: string): Image {
     const theme: ImageTheme = {
       fallbackColor: (s: string) => currentTheme.fg('textDim', s),
     };
@@ -134,18 +169,19 @@ export class InlineImage extends Container {
     // Sixel renders from the decoded pixel buffer and never reads the base64
     // payload, so the multi-megabyte string is not retained next to it.
     const sixel = pixels !== undefined;
+    const isTranscoded = transcodedPng !== undefined;
     const intrinsic =
       pixels !== undefined
         ? { widthPx: pixels.width, heightPx: pixels.height }
-        : widthPx !== undefined && heightPx !== undefined
+        : !isTranscoded && widthPx !== undefined && heightPx !== undefined
           ? { widthPx, heightPx }
           : undefined;
     return new Image(
-      sixel ? '' : base64,
-      mime,
+      sixel ? '' : (transcodedPng ?? base64),
+      isTranscoded ? 'image/png' : mime,
       theme,
       {
-        maxHeightCells: MAX_IMAGE_ROWS,
+        maxHeightCells: this.options.maxHeightCells ?? MAX_IMAGE_ROWS,
         maxWidthCells: this.imageWidthCells(width),
         filename: this.options.label,
         pixels: pixels?.pixels,
@@ -156,15 +192,12 @@ export class InlineImage extends Container {
     );
   }
 
-  private requestPixels(): void {
+  private requestPixels(needPng = false): void {
     if (this.pixelsRequested) return;
     this.pixelsRequested = true;
     void (async () => {
-      const decoded = await decodeImagePixels(this.options.base64);
-      if (decoded === null) {
-        // Undecodable payload — release the in-flight guard so a later
-        // re-render (e.g. after a transcript reload or width change) gets a
-        // chance to decode again instead of being stuck on the placeholder.
+      const decoded = await decodeImagePixels(this.options.base64, needPng);
+      if (decoded === null || (needPng && decoded.pngBase64 === undefined)) {
         this.pixelsRequested = false;
         return;
       }
@@ -191,6 +224,20 @@ export class InlineImage extends Container {
     return truncateToWidth(this.fallbackText(), Math.max(0, width - 2));
   }
 
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const box = new Box();
+      const image = new DomImage();
+      image.src = `data:${this.options.mime};base64,${this.options.base64}`;
+      image.alt = this.fallbackText();
+      image.style.maxWidth = this.options.maxWidthCells ?? MAX_IMAGE_WIDTH;
+      image.style.maxHeight = this.options.maxHeightCells ?? MAX_IMAGE_ROWS;
+      box.append(image);
+      this.domElement = box;
+    }
+    return this.domElement;
+  }
+
   override render(width: number): readonly string[] {
     const safeWidth = Math.max(0, width);
     this.lastRenderWidth = safeWidth;
@@ -202,7 +249,11 @@ export class InlineImage extends Container {
     }
 
     const caps = getCapabilities();
-    if (this.lastBuiltWidth !== safeWidth || this.lastBuiltProtocol !== caps.images) {
+    if (
+      this.lastBuiltWidth !== safeWidth ||
+      this.lastBuiltProtocol !== caps.images ||
+      this.lastBuiltTrueColor !== caps.trueColor
+    ) {
       this.buildChildren(safeWidth);
     }
     return super.render(safeWidth);

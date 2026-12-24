@@ -621,7 +621,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
     const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
     const { state, vt, screen } = await mountDom(80, 32);
     try {
-      const panel = new NotifyPanelComponent({ maxBodyRows: 8, screenRows: () => vt.rows });
+      const panel = new NotifyPanelComponent(() => vt.rows, () => screen.requestRender(), { maxBodyRows: 8 });
       panel.upsert({
         id: 'tc-1',
         agentId: 'main',

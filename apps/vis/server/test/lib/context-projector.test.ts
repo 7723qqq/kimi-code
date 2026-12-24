@@ -2475,6 +2475,122 @@ describe('context-projector', () => {
     });
   });
 
+  it('splices projected history for a context.replace record in both views', () => {
+    const entries = [
+      {
+        lineNo: 1,
+        data: {
+          type: 'context.append_message' as const,
+          message: {
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: 'first' }],
+            toolCalls: [],
+          },
+        },
+        raw: {},
+      },
+      {
+        lineNo: 2,
+        data: {
+          type: 'context.append_message' as const,
+          message: {
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: 'second' }],
+            toolCalls: [],
+          },
+        },
+        raw: {},
+      },
+      {
+        lineNo: 3,
+        data: {
+          type: 'context.replace' as const,
+          agentId: 'main',
+          start: 1,
+          deleteCount: 1,
+          messages: [
+            {
+              role: 'user' as const,
+              content: [{ type: 'text' as const, text: 'rewritten' }],
+              toolCalls: [],
+            },
+          ],
+        },
+        raw: {},
+      },
+      {
+        lineNo: 4,
+        data: {
+          type: 'context.append_message' as const,
+          message: {
+            role: 'user' as const,
+            content: [{ type: 'text' as const, text: 'third' }],
+            toolCalls: [],
+          },
+        },
+        raw: {},
+      },
+    ];
+
+    for (const mode of ['model', 'full'] as const) {
+      const proj = projectContext(entries as any, mode);
+      expect(proj.messages.map((message) => projectedText(message))).toEqual([
+        'first',
+        'rewritten',
+        'third',
+      ]);
+      expect(proj.warnings).toEqual([]);
+    }
+  });
+
+  it('skips malformed context.replace payloads and replacement messages with warnings', () => {
+    const base = {
+      lineNo: 1,
+      data: {
+        type: 'context.append_message' as const,
+        message: {
+          role: 'user' as const,
+          content: [{ type: 'text' as const, text: 'kept' }],
+          toolCalls: [],
+        },
+      },
+      raw: {},
+    };
+    const entries = [
+      base,
+      {
+        lineNo: 2,
+        data: {
+          type: 'context.replace' as const,
+          agentId: 'main',
+          start: -1,
+          deleteCount: 1,
+          messages: [],
+        },
+        raw: {},
+      },
+      {
+        lineNo: 3,
+        data: {
+          type: 'context.replace' as const,
+          agentId: 'main',
+          start: 0,
+          deleteCount: 0,
+          messages: [null, { type: 'text' }],
+        },
+        raw: {},
+      },
+    ];
+
+    const proj = projectContext(entries as any);
+    expect(proj.messages.map((message) => projectedText(message))).toEqual(['kept']);
+    expect(proj.warnings).toEqual([
+      'line 2: context.replace skipped: malformed splice payload',
+      'line 3: context.replace dropped malformed message',
+      'line 3: context.replace dropped malformed message',
+    ]);
+  });
+
   // ---- Malformed-record guards (audit a37/F3 + a37/F4) -----------------------
   // `usageScope` is a compile-time-only assertion upstream (`z.custom<…>()`),
   // and `context.replace_tool_result.result.output` is a plain type assertion

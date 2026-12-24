@@ -10,7 +10,7 @@ const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
 const { t } = useI18n();
 const frame = ref<HTMLElement | null>(null);
 
-const percent = (value: number, total: number) => `${Math.min(1, Math.max(0, value / total)) * 100}%`;
+const percent = (value: number, total: number) => total <= 0 ? '0%' : `${Math.min(1, Math.max(0, value / total)) * 100}%`;
 
 const boxes = computed(() => props.marks.flatMap((mark) => {
   if (mark.type !== 'box') return [];
@@ -58,14 +58,12 @@ function open(): void {
   <button class="bshot" type="button" :aria-label="t('tools.browser.detail.openShot')" @click="open">
     <span ref="frame" class="bshot-frame" :style="{ '--bshot-ratio': `${width} / ${height}`, '--bshot-aspect': width / height }">
       <AuthMedia
-        v-if="media.fileId"
         :url="media.url"
         kind="image"
         :file-id="media.fileId"
         :session-id="media.sessionId"
         media-class="bshot-img"
       />
-      <img v-else class="bshot-img" :src="media.url" alt="" loading="lazy" />
       <span class="bshot-marks" aria-hidden="true">
         <svg v-if="arrows.length > 0" class="bshot-lines" :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="none">
           <template v-for="(arrow, index) in arrows" :key="index">
@@ -153,6 +151,7 @@ function open(): void {
   position: absolute;
   left: calc(var(--browser-shot-mark-width) * -1);
   bottom: 100%;
+  max-width: 100%;
   padding: 0 var(--space-1);
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   background: var(--browser-shot-mark-color);
@@ -161,6 +160,8 @@ function open(): void {
   font-size: var(--text-2xs);
   line-height: var(--leading-normal);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bshot-label.inside {
   top: 0;

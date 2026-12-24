@@ -21,6 +21,7 @@ import { extractZip } from './zip.mjs';
 
 const REQUIRED_WEBVIEW_FILES = [
   'dist/webview.js',
+  'dist/webview.css',
   'dist/kimi-banner-dark.svg',
   'dist/kimi-banner-light.svg',
   'dist/kimi-logo.png',

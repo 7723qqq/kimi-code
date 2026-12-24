@@ -48,6 +48,8 @@ const ENV_KEYS = [
 	"WEZTERM_PANE",
 	"ITERM_SESSION_ID",
 	"WT_SESSION",
+	"ZELLIJ",
+	"ZELLIJ_SESSION_NAME",
 	"ALACRITTY_WINDOW_ID",
 	"CMUX_WORKSPACE_ID",
 	"WARP_SESSION_ID",
@@ -454,10 +456,33 @@ describe("detectCapabilities", () => {
 		});
 	});
 
-	it("enables sixel images for Alacritty", () => {
+	it("disables images inside Zellij", () => {
+		withEnv({ ZELLIJ: "0", KITTY_WINDOW_ID: "1", WT_SESSION: "s" }, () => {
+			expect(detectCapabilities().images).toBe(null);
+		});
+		withEnv({ ZELLIJ_SESSION_NAME: "work", TERM_PROGRAM: "ghostty" }, () => {
+			expect(detectCapabilities().images).toBe(null);
+		});
+	});
+
+	it("prioritizes VS Code over inherited outer terminal env vars", () => {
+		withEnv({ TERM_PROGRAM: "vscode", WT_SESSION: "s", KITTY_WINDOW_ID: "1", ITERM_SESSION_ID: "i" }, () => {
+			const caps = detectCapabilities();
+			expect(caps.images).toBe(null);
+			expect(caps.hyperlinks).toBe(true);
+		});
+	});
+
+	it("accepts sixel in PI_IMAGE_PROTOCOL", () => {
+		withEnv({ PI_IMAGE_PROTOCOL: "sixel" }, () => {
+			expect(detectCapabilities().images).toBe("sixel");
+		});
+	});
+
+	it("keeps images disabled for official Alacritty (no upstream sixel support)", () => {
 		withEnv({ TERM_PROGRAM: "alacritty" }, () => {
 			const caps = detectCapabilities();
-			expect(caps.images).toBe("sixel");
+			expect(caps.images).toBe(null);
 			expect(caps.trueColor).toBe(true);
 			expect(caps.hyperlinks).toBe(true);
 		});
@@ -494,12 +519,12 @@ describe("detectCapabilities", () => {
 		});
 	});
 
-	it("enables sixel for Alacritty without TERM_PROGRAM", () => {
+	it("keeps images disabled for Alacritty without TERM_PROGRAM", () => {
 		withEnv({ TERM: "alacritty", COLORTERM: "truecolor" }, () => {
-			expect(detectCapabilities()).toEqual({ images: "sixel", trueColor: true, hyperlinks: true });
+			expect(detectCapabilities()).toEqual({ images: null, trueColor: true, hyperlinks: true });
 		});
 		withEnv({ TERM: "xterm-256color", COLORTERM: "truecolor", ALACRITTY_WINDOW_ID: "1" }, () => {
-			expect(detectCapabilities()).toEqual({ images: "sixel", trueColor: true, hyperlinks: true });
+			expect(detectCapabilities()).toEqual({ images: null, trueColor: true, hyperlinks: true });
 		});
 	});
 
@@ -554,15 +579,42 @@ describe("iTerm2 image encoding", () => {
 });
 
 describe("sixel encoding", () => {
-	it("wraps the palette and pixel data in a DCS sequence", () => {
+	function splitSixelBody(sequence: string): { raster: string; palette: string; pixels: string } {
+		const body = sequence.slice(sequence.indexOf("\x1bP0;1q") + 6, sequence.lastIndexOf("\x1b\\"));
+		const rasterMatch = /^"1;1;\d+;\d+/.exec(body);
+		const afterRaster = rasterMatch ? body.slice(rasterMatch[0].length) : body;
+		const paletteMatch = /^(?:#\d+;2;\d+;\d+;\d+)*/.exec(afterRaster);
+		const palette = paletteMatch ? paletteMatch[0] : "";
+		return {
+			raster: rasterMatch ? rasterMatch[0] : "",
+			palette,
+			pixels: afterRaster.slice(palette.length),
+		};
+	}
+
+	it("wraps only used palette entries, raster dimensions, and RLE pixel data in a DCS sequence", () => {
 		setCellDimensions({ widthPx: 10, heightPx: 10 });
 		try {
 			const pixels = new Uint8Array(2 * 2 * 4).fill(255); // 2x2 opaque white
 			const sequence = encodeSixel(pixels, 2, 2, { maxWidthCells: 2 });
 			expect(sequence.startsWith("\x1bP0;1q"), "must open with DCS").toBeTruthy();
 			expect(sequence.endsWith("\x1b\\"), "must close with ST").toBeTruthy();
-			expect(sequence.includes("#0;2;0;0;0"), "must define palette entry 0").toBeTruthy();
-			expect(sequence.includes("#239;2;93;93;93"), "must define the last grayscale entry").toBeTruthy();
+			const { raster, palette, pixels: pixelPart } = splitSixelBody(sequence);
+			expect(raster).toBe('"1;1;20;18');
+			expect(palette).toBe("#215;2;100;100;100");
+			expect(pixelPart.includes("!20~"), "expected RLE run for 20 identical columns").toBeTruthy();
+		} finally {
+			setCellDimensions({ widthPx: 9, heightPx: 18 });
+		}
+	});
+
+	it("skips transparent pixels", () => {
+		setCellDimensions({ widthPx: 10, heightPx: 10 });
+		try {
+			const pixels = new Uint8Array(2 * 2 * 4); // all alpha = 0
+			const sequence = encodeSixel(pixels, 2, 2, { maxWidthCells: 2 });
+			const { palette } = splitSixelBody(sequence);
+			expect(palette).toBe("");
 		} finally {
 			setCellDimensions({ widthPx: 9, heightPx: 18 });
 		}
@@ -577,7 +629,7 @@ describe("sixel encoding", () => {
 			// P2 as the background select (0 means an opaque fill), so both have
 			// to be stated explicitly.
 			expect(sequence.startsWith("\x1bP0;1q"), "P2=1 must select a transparent background").toBeTruthy();
-			expect(sequence.includes('"1;1'), "raster attributes must declare a 1:1 aspect").toBeTruthy();
+			expect(sequence.includes('"1;1;'), "raster attributes must declare a 1:1 aspect with dimensions").toBeTruthy();
 			expect(isImageLine(sequence), "the emitted sequence must survive line truncation").toBe(true);
 		} finally {
 			setCellDimensions({ widthPx: 9, heightPx: 18 });
@@ -595,25 +647,19 @@ describe("sixel encoding", () => {
 				pixels[(y * 2 + 1) * 4 + 3] = 255;
 			}
 			const sequence = encodeSixel(pixels, 2, 2, { maxWidthCells: 2 });
-			const body = sequence.slice(sequence.indexOf("\x1bP0;1q") + 6, sequence.lastIndexOf("\x1b\\"));
-			const pixelPart = body.slice(body.indexOf("#239;2;93;93;93") + "#239;2;93;93;93".length);
-			// targetH rounds down to 18 rows -> 3 bands, each holding two color
-			// runs, so each band needs one carriage return between them.
+			const { pixels: pixelPart } = splitSixelBody(sequence);
 			const bands = pixelPart.split("-");
 			expect(bands.length, "18 pixel rows emit 3 bands").toBe(3);
 			for (const band of bands) {
 				const runs = band.split("$");
 				expect(runs.length, "each band holds a red and a green run").toBe(2);
-				for (const run of runs) {
-					expect(run.replace(/^#\d+/, "").length, "every color run spans the full width").toBe(20);
-				}
 			}
 		} finally {
 			setCellDimensions({ widthPx: 9, heightPx: 18 });
 		}
 	});
 
-	it("quantizes pure red to the 6x6x6 cube corner and paints full columns", () => {
+	it("quantizes pure red to the 6x6x6 cube corner and paints full columns with RLE", () => {
 		setCellDimensions({ widthPx: 10, heightPx: 10 });
 		try {
 			const pixels = new Uint8Array(2 * 2 * 4);
@@ -622,17 +668,10 @@ describe("sixel encoding", () => {
 				pixels[i * 4 + 3] = 255; // A
 			}
 			const sequence = encodeSixel(pixels, 2, 2, { maxWidthCells: 2 });
-			expect(sequence.includes("#180;2;100;0;0"), "palette must define the red cube corner").toBeTruthy();
-			const body = sequence.slice(sequence.indexOf("\x1bP0;1q") + 6, sequence.lastIndexOf("\x1b\\"));
-			const pixelPart = body.slice(body.indexOf("#239;2;93;93;93") + "#239;2;93;93;93".length);
-			// targetW = 2 cells x 10px = 20 columns; every pixel is red, so each
-			// band emits `#180` followed by 20 chars of 63+63 ('~': all 6 rows lit).
+			const { palette, pixels: pixelPart } = splitSixelBody(sequence);
+			expect(palette).toBe("#180;2;100;0;0");
 			const firstBand = pixelPart.split("-")[0]!;
-			expect(
-				firstBand.startsWith("#180"),
-				`expected a color selector, got ${JSON.stringify(firstBand.slice(0, 6))}`,
-			).toBeTruthy();
-			expect(firstBand.slice("#180".length), "every column must paint all 6 rows red").toBe("~".repeat(20));
+			expect(firstBand).toBe("#180!20~");
 		} finally {
 			setCellDimensions({ widthPx: 9, heightPx: 18 });
 		}
@@ -661,10 +700,7 @@ describe("sixel encoding", () => {
 		try {
 			const pixels = new Uint8Array(2 * 2 * 4).fill(255); // 2x2 white
 			const sequence = encodeSixel(pixels, 2, 2, { maxWidthCells: 2 });
-			const body = sequence.slice(sequence.indexOf("\x1bP0;1q") + 6, sequence.lastIndexOf("\x1b\\"));
-			const pixelPart = body.slice(body.indexOf("#239;2;93;93;93") + "#239;2;93;93;93".length);
-			// targetH rounds down to 18 pixel rows -> 3 bands (2 x - separator).
-			// A single-color band needs no graphics carriage return.
+			const { pixels: pixelPart } = splitSixelBody(sequence);
 			const dollars = (pixelPart.match(/\$/g) ?? []).length;
 			const dashes = (pixelPart.match(/-/g) ?? []).length;
 			expect(dollars, "one color per band needs no carriage return").toBe(0);
@@ -915,14 +951,23 @@ describe("parseImageCapabilityResponse", () => {
 		});
 	});
 
-	it("detects sixel from a DA1 reply carrying param 62", () => {
+	it("does not treat DA1 param 62 (VT220 conformance) as sixel", () => {
 		expect(parseImageCapabilityResponse("\x1b[?1;2;62c")).toStrictEqual({
+			kind: "unsupported",
+		});
+		expect(parseImageCapabilityResponse("\x1b[?62c")).toStrictEqual({
+			kind: "unsupported",
+		});
+	});
+
+	it("parses capability replies batched with other terminal responses", () => {
+		expect(parseImageCapabilityResponse("\x1b[6;20;10t\x1b[?62;4c")).toStrictEqual({
 			kind: "detected",
 			protocol: "sixel",
 		});
-		expect(parseImageCapabilityResponse("\x1b[?62c")).toStrictEqual({
+		expect(parseImageCapabilityResponse("\x1b[6;20;10t\x1b_Gi=1;OK\x1b\\")).toStrictEqual({
 			kind: "detected",
-			protocol: "sixel",
+			protocol: "kitty",
 		});
 	});
 

@@ -10,8 +10,15 @@ function promptIdOf(message: AppMessage): string | undefined {
   return typeof promptId === 'string' ? promptId : undefined;
 }
 
+function isAwaitingServerQueue(message: AppMessage): boolean {
+  return (
+    message.metadata?.['kimiWeb.queued'] === true &&
+    message.metadata?.['kimiWeb.dequeued'] !== true
+  );
+}
+
 export function useOptimisticPrompts() {
-  const { mainConversationOf, mainTurnsOf, openerPromptId } = useMainConversation();
+  const { mainConversationOf, mainTurnsOf, mainTurnRunning, mainCompacting, openerPromptId } = useMainConversation();
 
   function nextOptimisticMsgId(): string {
     optimisticMsgSeq += 1;
@@ -37,6 +44,32 @@ export function useOptimisticPrompts() {
     }
   }
 
+  function pruneSettledOptimisticPrompts(sid: string): void {
+    if (promptStore().inFlightBySession[sid] === true) return;
+    if (mainTurnRunning(sid) || mainCompacting(sid)) return;
+    const current = promptStore().optimisticMessagesBySession[sid] ?? [];
+    if (current.length === 0) return;
+    const queued = new Set((promptStore().queuedBySession[sid] ?? []).map((entry) => entry.id));
+    const turns = mainTurnsOf(sid);
+    const remaining = current.filter((message) => {
+      const promptId = promptIdOf(message);
+      if (promptId === undefined) return false;
+      if (queued.has(promptId) || isAwaitingServerQueue(message)) return true;
+      return findPromptMessage(turns, promptId) !== undefined;
+    });
+    if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
+  }
+
+  function keepQueuedOptimisticPrompts(sid: string): void {
+    const queued = new Set((promptStore().queuedBySession[sid] ?? []).map((entry) => entry.id));
+    const current = promptStore().optimisticMessagesBySession[sid] ?? [];
+    const retained = current.filter((message) => {
+      const promptId = promptIdOf(message);
+      return promptId !== undefined && (queued.has(promptId) || isAwaitingServerQueue(message));
+    });
+    promptStore().setOptimisticMessages(sid, retained);
+  }
+
   function mainPromptIdToAbort(sessionId: string): string | undefined {
     const tail = mainTurnsOf(sessionId).at(-1);
     if (tail?.status === 'running') return openerPromptId(tail);
@@ -49,6 +82,8 @@ export function useOptimisticPrompts() {
     nextOptimisticMsgId,
     unechoedOptimisticMessages,
     pruneEchoedPrompts,
+    pruneSettledOptimisticPrompts,
+    keepQueuedOptimisticPrompts,
     mainPromptIdToAbort,
   };
 }

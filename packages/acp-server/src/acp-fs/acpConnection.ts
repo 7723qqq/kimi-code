@@ -1,10 +1,4 @@
-import {
-  createDecorator,
-  LifecycleScope,
-  registerScopedService,
-  ScopeActivation,
-  type ServiceIdentifier,
-} from '@moonshot-ai/agent-core-v2';
+import { createDecorator, type ServiceIdentifier } from '@moonshot-ai/agent-core-v2';
 
 export interface IAcpFsClient {
   readTextFile(params: {
@@ -127,11 +121,3 @@ export class AcpConnection implements IAcpConnection {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IAcpConnection,
-  AcpConnection,
-  ScopeActivation.OnDemand,
-  'acp',
-);

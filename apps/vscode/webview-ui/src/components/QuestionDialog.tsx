@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { toast } from "@/components/ui/sonner";
 import { t } from "@/i18n";
 import { useChatStore } from "@/stores";
 import { cn } from "@/lib/utils";
@@ -11,6 +12,7 @@ export function QuestionDialog() {
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const questions = pendingQuestion?.questions ?? [];
   const question = questions[questionIndex];
@@ -28,6 +30,7 @@ export function QuestionDialog() {
       setQuestionIndex(0);
       setAnswers({});
       setIsSubmitting(false);
+      submittingRef.current = false;
     }
   }, [pendingQuestion?.id]);
 
@@ -45,12 +48,21 @@ export function QuestionDialog() {
       setShowCustom(false);
       setSelectedIndex(1);
     } else {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
       setIsSubmitting(true);
       try {
         await respondQuestion(
           Object.fromEntries(Object.entries(nextAnswers).map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : value])),
         );
+      } catch (error) {
+        toast.error(
+          t('bridgeErrors.requestFailed', {
+            detail: error instanceof Error ? error.message : String(error),
+          }),
+        );
       } finally {
+        submittingRef.current = false;
         setIsSubmitting(false);
       }
     }

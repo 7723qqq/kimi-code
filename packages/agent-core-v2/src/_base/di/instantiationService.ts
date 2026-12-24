@@ -35,6 +35,7 @@ import {
   type ServicesAccessor,
 } from './instantiation';
 import { isDisposable, type DisposableStore, type IDisposable } from './lifecycle';
+import type { ScopedServices } from './scope';
 import { ServiceCollection } from './serviceCollection';
 
 const enum TraceType {
@@ -183,6 +184,8 @@ export class InstantiationService implements IInstantiationService {
   private _fiberHost: FiberHost | undefined;
 
   private readonly _seedTokens = new Set<ServiceIdentifier<unknown>>();
+
+  private _scopedServices: Readonly<Partial<Record<string, ScopedServices>>> | undefined;
 
   private _disposed = false;
 
@@ -475,6 +478,14 @@ export class InstantiationService implements IInstantiationService {
 
   get fiberHost(): FiberHost {
     return this._getFiberHost();
+  }
+
+  setScopedServices(services: Readonly<Partial<Record<string, ScopedServices>>>): void {
+    this._scopedServices = services;
+  }
+
+  scopedServicesFor(kind: string): ScopedServices | undefined {
+    return this._scopedServices?.[kind] ?? this._parent?.scopedServicesFor(kind);
   }
 
   hasSeed(id: ServiceIdentifier<unknown>): boolean {

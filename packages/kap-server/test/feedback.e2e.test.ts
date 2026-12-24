@@ -114,6 +114,9 @@ function createTestOAuthService(accessToken: string): IOAuthService {
     getManagedUserInfo: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
     listManagedWorkspaces: () => Promise.resolve({ kind: 'ok', workspaces: [] }),
     switchManagedWorkspace: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
+    listQuotaResetCards: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
+    getQuotaResetCardEligibility: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
+    useQuotaResetCard: () => Promise.resolve({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: () => Promise.resolve(accessToken) }),
     getCachedAccessToken: () => Promise.resolve(accessToken),
     getTelemetryIdentity: () => Promise.resolve(null),
@@ -750,6 +753,9 @@ alternate = ""
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'Unavailable in this test.' }),
+      listQuotaResetCards: () => Promise.resolve({ kind: 'error' as const, message: 'Unavailable in this test.' }),
+      getQuotaResetCardEligibility: () => Promise.resolve({ kind: 'error' as const, message: 'Unavailable in this test.' }),
+      useQuotaResetCard: () => Promise.resolve({ kind: 'error' as const, message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({
         getAccessToken: async () => {
           if (!signedIn) throw new OAuthUnauthorizedError('Not signed in.');

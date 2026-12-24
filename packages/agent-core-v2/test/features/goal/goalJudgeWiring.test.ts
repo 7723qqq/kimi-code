@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentGoalService } from '#/features/goal/goalService';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { agentService, createTestAgent } from '../../harness';

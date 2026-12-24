@@ -18,6 +18,7 @@ import {
   type TextBlockStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/i18n';
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import type { ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
@@ -193,7 +194,12 @@ export class ReportDialog implements Component, Focusable {
 
   show(pages: readonly (readonly Element[])[]): void {
     const { width } = this.dialog.getBoundingClientRect();
-    this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width);
+    const contentWidth = Math.max(
+      0,
+      ...(pages[this.selected] ?? []).map((element) => naturalElementWidth(element)),
+    );
+    const fitted = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, contentWidth + PADDING_X * 2 + 2));
+    this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width, fitted);
     const shown = reuse([...this.view.children], pages[this.selected] ?? []);
     this.pages = pages.map((page, index) => (index === this.selected ? shown : page));
     this.view.replaceChildren(...shown);
@@ -330,7 +336,7 @@ export class ReportDialog implements Component, Focusable {
 
   private async copy(text: string): Promise<void> {
     const result = await copySelection(text);
-    if (result === true) this.host.flash('Copied!');
+    if (result === true) this.host.flash(t('tui.dialogs.reportDialog.copied'));
     else this.host.flash(result, COPY_ERROR_FLASH_MS);
   }
 
@@ -352,8 +358,8 @@ export class ReportDialog implements Component, Focusable {
     const { view } = this;
     const hidden = Math.max(0, view.scrollHeight - view.clientHeight - view.scrollTop);
     let footer = '';
-    if (hidden > 0) footer = ` ▼ ${hidden} more · ↑↓ scroll `;
-    else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
+    if (hidden > 0) footer = ` ${t('tui.dialogs.reportDialog.moreScroll', { count: hidden })} `;
+    else if (view.scrollHeight > view.clientHeight) footer = ` ${t('tui.dialogs.reportDialog.scroll')} `;
     if (this.footer.textContent !== footer) {
       this.footer.textContent = footer;
       this.host.requestRender();
@@ -413,4 +419,35 @@ function tabStep(data: string): number {
   if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) return 1;
   if (matchesKey(data, Key.shift('tab')) || matchesKey(data, Key.left)) return -1;
   return 0;
+}
+
+interface LayoutStyle {
+  readonly width?: number;
+  readonly minWidth?: number;
+  readonly maxWidth?: number;
+  readonly flexDirection?: string;
+  readonly gap?: number;
+  readonly paddingLeft?: number;
+  readonly paddingRight?: number;
+}
+
+function naturalElementWidth(element: Element): number {
+  const style = (element as { readonly style?: LayoutStyle }).style;
+  const padding = (style?.paddingLeft ?? 0) + (style?.paddingRight ?? 0);
+  if (element instanceof TextBlock) {
+    const text = Math.max(
+      0,
+      ...element.textContent.split(String.fromCharCode(10)).map((line) => visibleWidth(line)),
+    );
+    const width = style?.width === undefined ? text : Math.max(text, style.width);
+    return Math.max(style?.minWidth ?? 0, Math.min(style?.maxWidth ?? width, width)) + padding;
+  }
+  const children = element.children;
+  const inner =
+    style?.flexDirection === 'row'
+      ? children.reduce((sum, child) => sum + naturalElementWidth(child), 0) +
+        Math.max(0, children.length - 1) * (style.gap ?? 0)
+      : Math.max(0, ...children.map((child) => naturalElementWidth(child)));
+  const width = Math.max(inner, style?.minWidth ?? 0);
+  return Math.min(style?.maxWidth ?? width, width) + padding;
 }

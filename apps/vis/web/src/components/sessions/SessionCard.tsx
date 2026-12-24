@@ -15,7 +15,7 @@ export function SessionCard({ session, onDelete, deleting }: SessionCardProps) {
   const { sessionId } = useParams<{ sessionId: string }>();
   const selected = sessionId === session.sessionId;
   const workspaceLabel = session.workDir
-    ? session.workDir.split('/').slice(-2).join('/')
+    ? session.workDir.split(/[\\/]/).filter(Boolean).slice(-2).join('/')
     : t('sessionCard.noWorkspace');
   const shortId = session.sessionId.replace(/^session_/, '').slice(0, 10);
   const title = session.title;

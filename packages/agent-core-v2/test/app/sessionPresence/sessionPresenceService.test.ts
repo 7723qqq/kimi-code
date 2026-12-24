@@ -13,7 +13,7 @@ import {
   SESSION_PRESENCE_DIR,
 } from '#/app/sessionPresence/sessionPresence';
 import { SessionPresenceService } from '#/app/sessionPresence/sessionPresenceService';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import {
   projectPersistenceScope,

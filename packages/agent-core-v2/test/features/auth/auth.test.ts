@@ -106,6 +106,9 @@ interface FakeToolkit {
   readonly tokenProvider: ReturnType<typeof jest.fn>;
   readonly getManagedUsage: ReturnType<typeof jest.fn>;
   readonly getManagedUserInfo: ReturnType<typeof jest.fn>;
+  readonly listQuotaResetCards: ReturnType<typeof jest.fn>;
+  readonly getQuotaResetCardEligibility: ReturnType<typeof jest.fn>;
+  readonly useQuotaResetCard: ReturnType<typeof jest.fn>;
   readonly getCachedIdentity: ReturnType<typeof jest.fn>;
   readonly ensureIdentity: ReturnType<typeof jest.fn>;
 }
@@ -183,6 +186,11 @@ describe('OAuthService', () => {
       tokenProvider: jest.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: jest.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: jest.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      listQuotaResetCards: jest.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      getQuotaResetCardEligibility: jest
+        .fn()
+        .mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      useQuotaResetCard: jest.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getCachedIdentity: jest.fn().mockResolvedValue(null),
       ensureIdentity: jest.fn().mockResolvedValue(null),
     };

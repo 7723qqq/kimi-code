@@ -17,9 +17,9 @@ import { IAgentToolSelectSchemasService } from '#/features/toolSelect/toolSelect
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
-import { MCP_SECTION } from '#/app/mcpConfig/configSection';
+import { MCP_SECTION } from '#/features/mcp/app/mcpConfig/configSection';
 import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
 import { startEchoHttpMcpServer } from '#test/mcpCore/stubs';

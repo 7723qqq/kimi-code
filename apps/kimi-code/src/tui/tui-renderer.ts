@@ -1,6 +1,7 @@
 import chalk, { type ChalkInstance } from 'chalk';
 import {
   isViewportTUI,
+  setAsyncImageDecoder,
   TuiAltScreen,
   TuiDomScreen,
   TuiMainScreen,
@@ -26,7 +27,21 @@ import { openUrl } from '#/utils/open-url';
 
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
+import { contrastingTextColor } from './theme/color-mix';
 import { copySelection } from './utils/copy-selection';
+import { decodeImagePixels } from './utils/image-pixels';
+
+setAsyncImageDecoder(async (base64, mimeType, needPng) => {
+  if (!mimeType.startsWith('image/')) return null;
+  const decoded = await decodeImagePixels(base64, needPng);
+  if (!decoded) return null;
+  return {
+    pixels: decoded.pixels,
+    widthPx: decoded.width,
+    heightPx: decoded.height,
+    ...(decoded.pngBase64 !== undefined ? { pngBase64: decoded.pngBase64 } : {}),
+  };
+});
 
 export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
@@ -84,7 +99,17 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
         };
         void pasteClipboard().catch(() => {});
       },
-      scrollToEndIndicator: () => currentTheme.fg('primary', t('tui.labels.jumpToBottom')),
+      scrollToEndIndicator: () => {
+        const background = currentTheme.color('primary');
+        return chalk
+          .bgHex(background)
+          .hex(contrastingTextColor(background))
+          .bold(t('tui.labels.jumpToBottom'));
+      },
+      searchNavigationLabels: {
+        previous: t('tui.labels.searchPrevious'),
+        next: t('tui.labels.searchNext'),
+      },
       copySelection,
     };
     return options.tuiDom === true

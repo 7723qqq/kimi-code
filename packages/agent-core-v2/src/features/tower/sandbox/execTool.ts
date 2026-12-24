@@ -3,8 +3,8 @@ import type { z } from 'zod';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
+import { agentTaskInfo } from '#/features/task/agent/handler';
+import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
   extractToolResultFilePath,
@@ -64,13 +64,9 @@ import {
 } from './ops/support';
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
-import type {
-  ITowerExecTool} from './exec';
-import {
-  TOWER_EXEC_TOOL_NAME,
-  TowerExecToolInputSchema,
-  type TowerExecToolInput,
-} from './exec';
+import { TOWER_EXEC_TOOL_NAME } from '../tower';
+import type { ITowerExecTool } from './exec';
+import { TowerExecToolInputSchema, type TowerExecToolInput } from './exec';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 const MAX_TOWER_EXEC_OPS = 64;

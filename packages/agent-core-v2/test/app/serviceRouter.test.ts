@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 
 import '#/index';
 import type { Scope } from '#/_base/di/scope';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { IProjectService } from '#/app/project/project';
 import { LifecycleScope } from '#/app/scopes';
 import {

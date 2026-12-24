@@ -102,7 +102,7 @@ export class ShellExecutionComponent extends Container implements CloneableDomCo
     previewLines: number | undefined,
   ): Box | undefined {
     if (command.length === 0) return undefined;
-    const allLines = command.split('\n');
+    const allLines = sanitizeShellOutput(command).split('\n');
     const lines = previewLines === undefined ? allLines : allLines.slice(0, previewLines);
     const box = new Box();
     Object.assign(box.style, { paddingLeft: 2, paddingRight: 2 });

@@ -84,10 +84,12 @@ export function onCoreTurnLifecycle(
       turnTriggers.set(agentId, event.trigger);
     } else if (
       event.type === 'message.appended' &&
-      (event.source === 'normal' || event.source === 'notify') &&
-      event.message.role === 'user'
+      (event.source === 'normal' || event.source === 'notify')
     ) {
-      turnMessages.set(agentId, event.message);
+      const message = event.message;
+      if (message !== undefined && message.role === 'user') {
+        turnMessages.set(agentId, message);
+      }
     }
     if (event.type === 'turn.ended') {
       turnMessages.delete(agentId);

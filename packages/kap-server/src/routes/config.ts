@@ -10,7 +10,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelTelemetry';
+import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelTelemetry';
 import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { errEnvelope, okEnvelope } from '../envelope';

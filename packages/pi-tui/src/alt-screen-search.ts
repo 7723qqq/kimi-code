@@ -227,9 +227,18 @@ function formatKey(key: KeyId | undefined): string {
 		: "Unbound";
 }
 
-function formatSearchNavigationLabel(direction: -1 | 1, key: KeyId | undefined): string {
-	if (direction === -1 && key?.toLowerCase() === "up") return "↑ Previous";
-	if (direction === 1 && key?.toLowerCase() === "down") return "↓ Next";
+export interface AltScreenSearchNavigationLabels {
+	readonly previous?: string;
+	readonly next?: string;
+}
+
+function formatSearchNavigationLabel(
+	direction: -1 | 1,
+	key: KeyId | undefined,
+	labels?: AltScreenSearchNavigationLabels,
+): string {
+	if (direction === -1 && key?.toLowerCase() === "up") return labels?.previous ?? "↑ Previous";
+	if (direction === 1 && key?.toLowerCase() === "down") return labels?.next ?? "↓ Next";
 	return `${direction < 0 ? "↑" : "↓"} ${formatKey(key)}`;
 }
 
@@ -261,15 +270,18 @@ export class AltScreenSearchComponent implements Component, Focusable {
 	private inputAreaWidth = 0;
 	private hoveredNavigationDirection: -1 | 1 | undefined;
 	private _focused = false;
+	private readonly navigationLabels: AltScreenSearchNavigationLabels | undefined;
 	/** False when the host draws the box itself and shows the component only to give it the keyboard focus. */
 	rendersBox = true;
 
 	constructor(
 		onQueryChange: (query: string) => void,
 		navigationButtonStyle: (text: string, hovered: boolean) => string = (text) => text,
+		navigationLabels?: AltScreenSearchNavigationLabels,
 	) {
 		this.onQueryChange = onQueryChange;
 		this.navigationButtonStyle = navigationButtonStyle;
+		this.navigationLabels = navigationLabels;
 	}
 
 	get focused(): boolean {
@@ -345,8 +357,16 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		this.inputAreaWidth = inputWidth;
 
 		const keybindings = getKeybindings();
-		let previous = formatSearchNavigationLabel(-1, keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
-		let next = formatSearchNavigationLabel(1, keybindings.getKeys("tui.altScreen.searchNext")[0]);
+		let previous = formatSearchNavigationLabel(
+			-1,
+			keybindings.getKeys("tui.altScreen.searchPrevious")[0],
+			this.navigationLabels,
+		);
+		let next = formatSearchNavigationLabel(
+			1,
+			keybindings.getKeys("tui.altScreen.searchNext")[0],
+			this.navigationLabels,
+		);
 		let separator = " · ";
 		// One column of rule at each end, and a space at each side of the buttons.
 		const controlsSpace = Math.max(0, innerWidth - 3);

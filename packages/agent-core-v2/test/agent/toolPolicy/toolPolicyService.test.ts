@@ -119,7 +119,7 @@ describe('AgentToolPolicyService', () => {
           turnId: 1,
           trigger: 'normal',
           promptOnly: true,
-          message: { role: 'user', content: [], attributes: { origin: USER_PROMPT_ORIGIN } },
+          message: { role: 'user', content: [], attributes: { origin: USER_PROMPT_ORIGIN } }, promptIds: [],
         },
       }),
     );
@@ -132,7 +132,7 @@ describe('AgentToolPolicyService', () => {
     bus.publish(
       new CoreLoopEvent({
         agentId: MAIN_AGENT_ID,
-        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', turnId: 1, outcome: { type: 'done' } , promptIds: []},
       }),
     );
     bus.publish(
@@ -143,7 +143,7 @@ describe('AgentToolPolicyService', () => {
           turnId: 2,
           trigger: 'normal',
           promptOnly: true,
-          message: { role: 'user', content: [], attributes: { origin: USER_PROMPT_ORIGIN } },
+          message: { role: 'user', content: [], attributes: { origin: USER_PROMPT_ORIGIN } }, promptIds: [],
         },
       }),
     );

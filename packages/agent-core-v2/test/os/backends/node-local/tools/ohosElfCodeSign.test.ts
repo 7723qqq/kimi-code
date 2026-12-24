@@ -6,7 +6,7 @@ import {
   hasOhosElfCodeSign,
   isElfBinary,
   selfSignOhosElf,
-} from '#/os/backends/host/tools/ohosElfCodeSign';
+} from '#/os/backends/node-local/tools/ohosElfCodeSign';
 
 const PAGE_SIZE = 4096;
 const SECTION_HEADER_SIZE = 64;

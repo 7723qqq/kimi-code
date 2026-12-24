@@ -2,9 +2,6 @@
 
 use crate::api::*;
 use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
-use crate::prelude::*;
 use crate::pathEncoding::*;
 
 pub fn shell_word_at(text: &str, start: usize, word: &str) -> bool {
@@ -161,7 +158,7 @@ pub fn detect_shell_danger(command: &str) -> Option<&'static str> {
                 }
                 let octal_writable = (tok.len() == 3 || tok.len() == 4)
                     && tok.chars().all(|c| ('0'..='7').contains(&c))
-                    && tok.parse::<u32>().map(|v| v & 0o022 != 0).unwrap_or(false);
+                    && u32::from_str_radix(tok, 8).map(|v| v & 0o022 != 0).unwrap_or(false);
                 let symbolic_writable = tok.split(',').any(|clause| {
                     (clause.contains('+') || clause.contains('='))
                         && clause.chars().rev().take_while(|c| c.is_alphabetic()).any(|c| c == 'w')

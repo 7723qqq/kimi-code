@@ -653,7 +653,7 @@ export function isPointerTarget(component: Component): boolean {
 	return !(node && component.handleMouse === Container.prototype.handleMouse);
 }
 
-function collectPointerIndex(root: LayoutBox): {
+export function collectPointerIndex(root: LayoutBox): {
 	pointerBoxes: LayoutBox[];
 	scrollBoxes: LayoutBox[];
 } {

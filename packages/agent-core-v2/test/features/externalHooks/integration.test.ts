@@ -26,7 +26,7 @@ import {
   type ContextCompactionResult,
 } from '#/agent/contextMemory/contextMemory';
 import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
@@ -34,9 +34,9 @@ import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService } from '#/agent/task/task';
-import { type AgentTaskInfo } from '#/agent/task/task';
-import { TaskStarted } from '#/agent/task/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { type AgentTaskInfo } from '#/features/task/agent/task';
+import { TaskStarted } from '#/features/task/agent/taskOps';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
@@ -47,7 +47,7 @@ import { type ConfigSectionChangedEvent, IConfigService } from '#/app/config/con
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { WorkspaceFilesChanged } from '#/session/workspaceContext/workspaceEvents';
@@ -63,7 +63,7 @@ import { ISessionExternalHooksService } from '#/features/externalHooks/session/s
 import { SessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooksService';
 import { createHooks } from '#/hooks';
 import { IModelService } from '#/llm-adapter/model/model';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 import { IHostTimers, type IHostTimerHandle } from '#/os/interface/hostTimers';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
@@ -74,7 +74,7 @@ import {
   type AgentTaskHooks,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IWireService } from '#/wire/wire';
@@ -409,7 +409,7 @@ function publishCoreTurnStarted(
           role: 'user',
           content: prompt === undefined ? [] : [{ type: 'text', text: prompt }],
           attributes: { origin },
-        },
+        }, promptIds: [],
       },
     }),
   );
@@ -433,7 +433,7 @@ function publishCoreTurnEnded(
       event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
     }),
   );
-  eventBus.publish(new CoreLoopEvent({ agentId, event: { type: 'turn.ended', turnId, outcome } }));
+  eventBus.publish(new CoreLoopEvent({ agentId, event: { type: 'turn.ended', turnId, outcome , promptIds: []} }));
 }
 
 describe('IExternalHooksRunnerService integration', () => {

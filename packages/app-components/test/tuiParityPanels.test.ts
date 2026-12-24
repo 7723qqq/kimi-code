@@ -47,27 +47,33 @@ const apiMocks = vi.hoisted(() => ({
   experimentalFeatures: [] as Array<{ id: string; enabled: boolean; active: boolean }>,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/client')>()),
-  getKimiWebApi: () => ({
-    listMcpServers: apiMocks.listMcpServers,
-    inspectMcpServers: apiMocks.inspectMcpServers,
-    addMcpServer: apiMocks.addMcpServer,
-    removeMcpServer: apiMocks.removeMcpServer,
-    testMcpServer: apiMocks.testMcpServer,
-    getSuperAgentStatus: apiMocks.getSuperAgentStatus,
-    getSuperAgentHealth: apiMocks.getSuperAgentHealth,
-    getSuperAgentPolicy: apiMocks.getSuperAgentPolicy,
-    listSuperAgentTickets: apiMocks.listSuperAgentTickets,
-    listSuperAgentSources: apiMocks.listSuperAgentSources,
-    listSuperAgentEvaluations: apiMocks.listSuperAgentEvaluations,
-    pollSuperAgentSource: apiMocks.pollSuperAgentSource,
-    pauseSuperAgent: apiMocks.pauseSuperAgent,
-    resumeSuperAgent: apiMocks.resumeSuperAgent,
-    runSuperAgentTicketAction: apiMocks.runSuperAgentTicketAction,
-    connectSuperAgentEvents: apiMocks.connectSuperAgentEvents,
-  }),
-}));
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  const vue = await import('vue');
+  const activeSessionId = vue.ref<string | null>(null);
+  return {
+    ...actual,
+    useKimiWebClient: () => ({ activeSessionId }),
+    getKimiWebApi: () => ({
+      listMcpServers: apiMocks.listMcpServers,
+      inspectMcpServers: apiMocks.inspectMcpServers,
+      addMcpServer: apiMocks.addMcpServer,
+      removeMcpServer: apiMocks.removeMcpServer,
+      testMcpServer: apiMocks.testMcpServer,
+      getSuperAgentStatus: apiMocks.getSuperAgentStatus,
+      getSuperAgentHealth: apiMocks.getSuperAgentHealth,
+      getSuperAgentPolicy: apiMocks.getSuperAgentPolicy,
+      listSuperAgentTickets: apiMocks.listSuperAgentTickets,
+      listSuperAgentSources: apiMocks.listSuperAgentSources,
+      listSuperAgentEvaluations: apiMocks.listSuperAgentEvaluations,
+      pollSuperAgentSource: apiMocks.pollSuperAgentSource,
+      pauseSuperAgent: apiMocks.pauseSuperAgent,
+      resumeSuperAgent: apiMocks.resumeSuperAgent,
+      runSuperAgentTicketAction: apiMocks.runSuperAgentTicketAction,
+      connectSuperAgentEvents: apiMocks.connectSuperAgentEvents,
+    }),
+  };
+});
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   configStore: () => ({

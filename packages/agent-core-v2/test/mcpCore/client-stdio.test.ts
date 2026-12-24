@@ -15,7 +15,7 @@ import { mergeStdioEnv, StdioMcpClient, type StdioMcpClientOptions } from '#/mcp
 import { BoundedTail } from '#/mcpCore/client-stdio';
 import { StdioReadBuffer } from '#/mcpCore/stdio-read-buffer';
 import type { McpServerStdioConfig } from '#/mcpCore/config-schema';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { McpClassifiedStartupError } from '#/mcpCore/client-shared';
 import { expectRejection } from '#test/helpers/assertions';

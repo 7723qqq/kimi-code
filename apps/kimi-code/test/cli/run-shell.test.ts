@@ -1360,7 +1360,6 @@ describe('runShell', () => {
       stubTuiStartup();
       await runShell(minimalCliOptions, '1.2.3-test');
 
-      expect(mocks.harnessGetExperimentalFeatures).not.toHaveBeenCalled();
       expect(mocks.harnessCreateWorktree).not.toHaveBeenCalled();
       const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]! as [
         unknown,

@@ -21,6 +21,7 @@ import type { ColorPalette } from '../../theme/colors';
 import type { KimiMarkdownTheme } from '../../theme/pi-tui-theme';
 import type { InlineSkillActivation } from '../../types';
 import { createMarkdownOptions } from '../../utils/markdown-options';
+import { sanitizeShellOutput } from '../../utils/shell-output';
 import { mouseTarget, OverflowScrollView } from '../chrome/dock-section';
 import { Markdown } from '../markdown/markdown';
 
@@ -366,7 +367,7 @@ export class BtwPanelComponent extends VStack {
       lines.push(currentTheme.fg('textDim', t('tui.dialogs.btwPanel.readyForSideQuestion')));
     }
     for (const notice of this.transientNotices) {
-      lines.push(...new Text(currentTheme.fg('textDim', notice), 0, 0).render(width));
+      lines.push(...new Text(currentTheme.fg('textDim', sanitizeShellOutput(notice)), 0, 0).render(width));
     }
     return lines;
   }
@@ -426,7 +427,7 @@ export class BtwPanelComponent extends VStack {
     }
     const prompt = currentTheme.fg(
       'accent',
-      `${t('tui.dialogs.btwPanel.questionPrefix')}${turn.prompt}`,
+      `${t('tui.dialogs.btwPanel.questionPrefix')}${sanitizeShellOutput(turn.prompt)}`,
     );
     const lines = [...new Text(prompt, 0, 0).render(width)];
     const answer = turn.answer.trim();
@@ -450,7 +451,7 @@ export class BtwPanelComponent extends VStack {
       lines.push(currentTheme.fg('textDim', t('tui.dialogs.btwPanel.waitingForAnswer')));
     }
     if (turn.error !== undefined) {
-      const error = currentTheme.fg('error', turn.error);
+      const error = currentTheme.fg('error', sanitizeShellOutput(turn.error));
       lines.push(...new Text(error, 0, 0).render(width));
     }
     turn.renderCache = {

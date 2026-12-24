@@ -31,16 +31,22 @@
  * by hand — wheel, arrows or paging — cancels the walk immediately.
  */
 
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
+import { stripVTControlCharacters } from 'node:util';
+
+import type { Component, Focusable, TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
+import { Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { t } from '#/i18n';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { MAIN_AGENT_ID } from '#/tui/constant/kimi-tui';
-import { NOTIFY_AUTOSCROLL_INTERVAL_MS } from '#/tui/constant/rendering';
-import { currentTheme, type ColorPalette } from '#/tui/theme';
+import {
+  NOTIFY_AUTOSCROLL_INTERVAL_MS,
+  UPDATES_PROMPT_FOLD_SCREEN_ROWS,
+} from '#/tui/constant/rendering';
+import { currentTheme, type ColorPalette, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import {
   createMarkdownOptions,
@@ -48,6 +54,10 @@ import {
   type MermaidRenderMode,
 } from '#/tui/utils/markdown-options';
 import { ScrollMouseRouter } from '#/tui/utils/mouse';
+
+import { PointerPressTracker, singleLine, span } from '../dialogs/dialog-elements';
+import { ElementButtons } from '../dialogs/element-button';
+import { normalizeCapsLockedCtrl } from '../editor/custom-editor';
 
 export interface NotifyEntry {
   readonly id: string;
@@ -125,6 +135,10 @@ export const MIN_BODY_ROWS = 1;
 /** Rows the terminal currently has; the host wires the real reader in. */
 export type TerminalRowsProvider = () => number | undefined;
 
+function noScreenRows(): number | undefined {
+  return;
+}
+
 /**
  * A clickable span on the header row's tab strip.
  *
@@ -139,6 +153,41 @@ interface TabHitRange {
   /** Channel key, or `undefined` for the `+N done` aggregate tab. */
   readonly key: string | undefined;
 }
+
+type LayoutHeadAction =
+  | { readonly kind: 'channel'; readonly key: string }
+  | { readonly kind: 'prev' }
+  | { readonly kind: 'next' }
+  | { readonly kind: 'close' }
+  | { readonly kind: 'expand' };
+
+interface LayoutHeadSegment {
+  readonly text: string;
+  readonly color: ColorToken;
+  readonly bold?: boolean;
+  readonly action?: LayoutHeadAction;
+}
+
+interface LayoutHitTarget {
+  readonly from: number;
+  readonly to: number;
+  readonly action: LayoutHeadAction;
+}
+
+interface LayoutHeadElements {
+  readonly box: Box;
+  key: string;
+}
+
+interface LayoutBodyElements {
+  readonly box: Box;
+  entry: NotifyEntry | undefined;
+  palette: typeof currentTheme.palette | undefined;
+  hidden: boolean;
+}
+
+const BODY_INDENT = '  ';
+const LAYOUT_EXPAND: LayoutHeadAction = { kind: 'expand' };
 
 /**
  * One entry's rendered body and the inputs it was rendered from.
@@ -174,11 +223,11 @@ function padToVisibleWidth(text: string, target: number): string {
   return gap > 0 ? truncated + ' '.repeat(gap) : truncated;
 }
 
-export class NotifyPanelComponent extends DockSection implements Component {
+export class NotifyPanelComponent extends DockSection implements Component, Focusable {
   private readonly channels: NotifyChannel[] = [];
   /** Key of the channel on display; channels themselves are append-only. */
   private activeKey = MAIN_AGENT_ID;
-  private focused = false;
+  private _focused = false;
   private ended = false;
   /** Turn ended and no one is reading: the box folds to a one-line stub. */
   private collapsed = false;
@@ -213,12 +262,106 @@ export class NotifyPanelComponent extends DockSection implements Component {
    * Without it the panel simply never self-advances, which is what a standalone
    * mount in a test wants.
    */
+  private readonly terminalRows: TerminalRowsProvider;
+  private layoutScreenRows: (() => number | undefined) | undefined;
+  private keptOpen = false;
+  private promptPending = false;
+  private readonly buttons = new ElementButtons({
+    cancelsPress: () => this._focused,
+    onAct: () => {
+      this.syncLayoutView();
+    },
+  });
+  private readonly press = new PointerPressTracker();
+  private head: LayoutHeadElements | undefined;
+  private body: LayoutBodyElements | undefined;
+  private footBox: Box | undefined;
+  private layoutHitTargets: readonly LayoutHitTarget[] = [];
+  private pendingMouseFocus = false;
+  onReturnFocus?: (data?: string) => void;
+
   constructor(
-    private readonly terminalRows: TerminalRowsProvider = () => undefined,
+    terminalRowsOrOptions:
+      | TerminalRowsProvider
+      | { readonly maxBodyRows?: number; readonly screenRows?: TerminalRowsProvider } = noScreenRows,
     private readonly requestRender?: () => void,
     layout?: DockLayout,
   ) {
-    super(layout);
+    const options =
+      typeof terminalRowsOrOptions === 'object' && terminalRowsOrOptions !== null
+        ? terminalRowsOrOptions
+        : undefined;
+    super(
+      options !== undefined
+        ? {
+            maxBodyRows: options.maxBodyRows ?? 0,
+            ...(options.screenRows === undefined ? {} : { screenRows: options.screenRows }),
+          }
+        : layout,
+    );
+    this.terminalRows =
+      options !== undefined
+        ? (options.screenRows ?? noScreenRows)
+        : (terminalRowsOrOptions as TerminalRowsProvider);
+    this.layoutScreenRows = (options !== undefined ? options.screenRows : layout?.screenRows) as
+      | (() => number | undefined)
+      | undefined;
+  }
+
+  get focused(): boolean {
+    return this._focused;
+  }
+
+  set focused(value: boolean) {
+    if (value === this._focused) return;
+    if (value) this.focus();
+    else this.blur();
+  }
+
+  override setLayout(layout?: DockLayout): void {
+    this.layoutScreenRows = layout?.screenRows;
+    this.head = undefined;
+    this.body = undefined;
+    this.footBox = undefined;
+    super.setLayout(layout);
+    this.syncLayoutView();
+  }
+
+  setPrompt(prompt: boolean): void {
+    if (this.layout !== undefined) {
+      this.promptPending = prompt;
+      this.syncLayoutView();
+      return;
+    }
+    if (prompt) this.collapsed = false;
+  }
+
+  handleInput(data: string): void {
+    if (this.layout === undefined) {
+      if (!matchesKey(data, Key.escape)) return;
+      if (this.blur()) this.onReturnFocus?.();
+      return;
+    }
+    const key = normalizeCapsLockedCtrl(data);
+    if (matchesKey(key, Key.escape) || matchesKey(key, Key.ctrl('n'))) {
+      this.closeLayout();
+    } else if (matchesKey(key, 'shift+left')) {
+      this.prevPage();
+    } else if (matchesKey(key, 'shift+right')) {
+      this.nextPage();
+    } else if (matchesKey(key, Key.left)) {
+      this.prevChannel();
+    } else if (matchesKey(key, Key.right)) {
+      this.nextChannel();
+    } else if (matchesKey(key, Key.up)) {
+      this.scrollBody(-1);
+    } else if (matchesKey(key, Key.down)) {
+      this.scrollBody(1);
+    } else if (matchesKey(key, Key.enter)) {
+      this.onReturnFocus?.();
+    } else {
+      this.onReturnFocus?.(data);
+    }
   }
 
   /**
@@ -338,6 +481,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     this.ended = false;
     this.collapsed = false;
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
   }
 
   /**
@@ -386,6 +530,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     const ch = this.channels.find((channel) => channel.key === agentId);
     if (ch === undefined || ch.finished || ch.key === MAIN_AGENT_ID) return false;
     ch.finished = true;
+    this.syncLayoutView();
     return true;
   }
 
@@ -396,6 +541,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
    */
   setFinishedExpanded(expanded: boolean): void {
     this.finishedExpanded = expanded;
+    this.syncLayoutView();
   }
 
   isFinishedExpanded(): boolean {
@@ -414,6 +560,22 @@ export class NotifyPanelComponent extends DockSection implements Component {
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
+    if (this.layout !== undefined) {
+      if (this.head?.box.isConnected === true) {
+        return this.handleLayoutDomFocusMouse(event);
+      }
+      if (event.button !== 'left') return undefined;
+      const target =
+        part === 'head' && event.y === 0
+          ? this.layoutHitTargets.find((hit) => event.x >= hit.from && event.x < hit.to)
+          : undefined;
+      if (event.type === 'press' || event.type === 'release') {
+        return target === undefined ? undefined : { handled: true };
+      }
+      if (event.type !== 'click') return undefined;
+      const takesFocus = target === undefined || this.runLayoutAction(target.action);
+      return takesFocus ? { handled: true, focus: true } : { handled: true };
+    }
     if (part === 'foot') return undefined;
     if (this.channels.length === 0) return undefined;
 
@@ -447,6 +609,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
       return { handled: true, render: true };
     }
     this.switchToChannel(key);
+    this.syncLayoutView();
     return { handled: true, render: true };
   }
 
@@ -467,6 +630,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     ch.scroll = 0;
     ch.unreadIds.clear();
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
@@ -484,18 +648,21 @@ export class NotifyPanelComponent extends DockSection implements Component {
       ch.autoAdvance = false;
       ch.unreadIds.delete(id);
     }
-    if (this.channels.length === 0) this.focused = false;
+    if (this.channels.length === 0) this._focused = false;
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
   override clear(): void {
     this.channels.length = 0;
     this.activeKey = MAIN_AGENT_ID;
-    this.focused = false;
+    this._focused = false;
     this.ended = false;
     this.collapsed = false;
+    this.keptOpen = false;
     this.stopAutoScroll();
+    this.syncLayoutView();
   }
 
   isEmpty(): boolean {
@@ -521,42 +688,54 @@ export class NotifyPanelComponent extends DockSection implements Component {
    * focused user keeps reading — the fold lands when they blur.
    */
   setEnded(ended: boolean): void {
+    if (this.layout !== undefined) {
+      if (ended && !this.ended && this._focused) this.keptOpen = true;
+      this.ended = ended;
+      this.syncLayoutView();
+      return;
+    }
     this.ended = ended;
-    if (ended && !this.focused) this.collapsed = true;
+    if (ended && !this._focused) this.collapsed = true;
     if (!ended) this.collapsed = false;
   }
 
   /** Grab keyboard paging for the box; returns false when there is nothing to read. */
   focus(): boolean {
     if (this.channels.length === 0) return false;
-    this.focused = true;
+    if (this._focused) return true;
+    this._focused = true;
+    if (this.layout !== undefined && this.ended) this.keptOpen = true;
     this.collapsed = false;
     this.activeChannel().unreadIds.clear();
     // The keyboard is the reader taking over: stop the walk-through so their
     // first arrow key starts from what is on screen instead of fighting a timer.
     this.activeChannel().autoAdvance = false;
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
   blur(): boolean {
-    if (!this.focused) return false;
-    this.focused = false;
-    if (this.ended) this.collapsed = true;
+    if (!this._focused) return false;
+    this._focused = false;
+    if (this.layout === undefined && this.ended) this.collapsed = true;
+    this.syncLayoutView();
     // A browsing offset is left alone: focus and follow are separate concerns,
     // and losing focus (esc) should not throw away where the user was reading.
     return true;
   }
 
   isFocused(): boolean {
-    return this.focused;
+    return this._focused;
   }
 
   /** Older channel (`←`), landing on its latest update; false on the leftmost tab. */
   prevChannel(): boolean {
     const index = this.activeIndex();
     if (index <= 0) return false;
-    this.activeKey = this.channels[index - 1]!.key;
+    const previous = this.channels[index - 1];
+    if (previous === undefined) return false;
+    this.activeKey = previous.key;
     const ch = this.activeChannel();
     ch.page = ch.entries.length - 1;
     ch.scroll = 0;
@@ -564,6 +743,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     ch.autoAdvance = false;
     ch.unreadIds.clear();
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
@@ -571,7 +751,9 @@ export class NotifyPanelComponent extends DockSection implements Component {
   nextChannel(): boolean {
     const index = this.activeIndex();
     if (index >= this.channels.length - 1) return false;
-    this.activeKey = this.channels[index + 1]!.key;
+    const next = this.channels[index + 1];
+    if (next === undefined) return false;
+    this.activeKey = next.key;
     const ch = this.activeChannel();
     ch.page = ch.entries.length - 1;
     ch.scroll = 0;
@@ -579,6 +761,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     ch.autoAdvance = false;
     ch.unreadIds.clear();
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
@@ -592,6 +775,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     ch.followTail = true;
     ch.autoAdvance = false;
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
@@ -605,6 +789,7 @@ export class NotifyPanelComponent extends DockSection implements Component {
     ch.followTail = true;
     ch.autoAdvance = false;
     this.syncAutoScrollTimer();
+    this.syncLayoutView();
     return true;
   }
 
@@ -775,7 +960,10 @@ export class NotifyPanelComponent extends DockSection implements Component {
     return Math.max(0, this.lastBodyHeight - Math.max(MIN_BODY_ROWS, this.bodyBudget()));
   }
 
-  override invalidate(): void {}
+  override invalidate(): void {
+    super.invalidate();
+    this.syncLayoutView();
+  }
 
   /**
    * The body layout at `width`: what the displayed entry renders to, and the
@@ -792,7 +980,11 @@ export class NotifyPanelComponent extends DockSection implements Component {
    */
   private layoutBody(width: number): { bodyRows: string[]; budget: number; maxScroll: number } {
     const ch = this.activeChannel();
-    const entry = ch.entries[Math.min(ch.page, ch.entries.length - 1)]!;
+    const entry = ch.entries[Math.min(ch.page, ch.entries.length - 1)];
+    if (entry === undefined) {
+      const budget = Math.max(MIN_BODY_ROWS, this.bodyBudget());
+      return { bodyRows: [], budget, maxScroll: 0 };
+    }
     const bodyRows = this.bodyRows(entry, width);
 
     // Record the entry's full height and width so `scrollBy` can clamp against
@@ -809,7 +1001,44 @@ export class NotifyPanelComponent extends DockSection implements Component {
     return { bodyRows, budget, maxScroll: Math.max(0, bodyRows.length - budget) };
   }
 
+  protected override partElement(part: DockPart): (() => Box) | undefined {
+    if (this.layout === undefined) return undefined;
+    if (part === 'head') return () => this.ensureLayoutHead().box;
+    if (part === 'body') return () => this.ensureLayoutBody().box;
+    return () => (this.footBox ??= new Box());
+  }
+
+  override consumeOverflowChange(): boolean {
+    let changed = super.consumeOverflowChange();
+    if (this.layout !== undefined) {
+      if (this.syncLayoutBody()) changed = true;
+      if (this.syncLayoutHead()) changed = true;
+    }
+    return changed;
+  }
+
+  protected override handleDomFocusMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.layout === undefined) return super.handleDomFocusMouse(event);
+    if (event.button !== 'left') return undefined;
+    if (event.type === 'press' && !this._focused) return { handled: true };
+    if (event.type === 'click' && this.pendingMouseFocus) {
+      this.pendingMouseFocus = false;
+      return { handled: true, focus: true };
+    }
+    return undefined;
+  }
+
   protected renderPart(part: DockPart, width: number): string[] {
+    if (this.layout !== undefined) {
+      if (this.channels.length === 0) return [];
+      if (part === 'foot') return [];
+      const folded = this.layoutFolded();
+      if (part === 'body') return folded ? [] : this.layoutBodyRows(width);
+      const segments = folded
+        ? this.layoutStubSegments(width)
+        : this.layoutHeadSegments(width);
+      return [this.layoutPaintSegments(segments, width)];
+    }
     if (this.channels.length === 0) return [];
     // The head is the channel strip; the body is the selected channel's rows.
     // Neither part draws a frame: the editor replacement's box supplies it.
@@ -879,7 +1108,9 @@ export class NotifyPanelComponent extends DockSection implements Component {
   }
 
   private activeChannel(): NotifyChannel {
-    return this.channels[this.activeIndex()]!;
+    const channel = this.channels[this.activeIndex()];
+    if (channel === undefined) throw new Error(String());
+    return channel;
   }
 
   /**
@@ -1055,37 +1286,434 @@ export class NotifyPanelComponent extends DockSection implements Component {
     const label = channel.unreadIds.size > 0 ? `${channel.label}●` : channel.label;
     return channel.unreadIds.size > 0 ? chalk.hex(c.primary)(label) : chalk.hex(c.textDim)(label);
   }
+
+  private layoutPromptNeedsRows(): boolean {
+    const rows = this.layoutScreenRows?.() ?? this.terminalRows();
+    return (
+      this.promptPending && rows !== undefined && rows < UPDATES_PROMPT_FOLD_SCREEN_ROWS
+    );
+  }
+
+  private layoutFolded(): boolean {
+    return (
+      !this._focused &&
+      (this.layoutPromptNeedsRows() || (this.ended && !this.keptOpen))
+    );
+  }
+
+  private closeLayout(): void {
+    this.keptOpen = false;
+    if (this._focused) this.onReturnFocus?.();
+  }
+
+  private layoutCurrentEntry(): NotifyEntry {
+    const ch = this.activeChannel();
+    const entry = ch.entries[Math.min(ch.page, ch.entries.length - 1)];
+    if (entry === undefined) throw new Error(String());
+    return entry;
+  }
+
+  private layoutShowChannel(key: string): void {
+    const ch = this.channels.find((channel) => channel.key === key);
+    if (ch === undefined) return;
+    const moved = this.activeKey !== key || ch.page !== ch.entries.length - 1;
+    this.activeKey = key;
+    ch.page = ch.entries.length - 1;
+    ch.scroll = 0;
+    ch.followTail = true;
+    ch.autoAdvance = false;
+    ch.unreadIds.clear();
+    if (moved) this.scrollBodyToTop();
+    this.syncLayoutView();
+  }
+
+  private runLayoutAction(action: LayoutHeadAction): boolean {
+    switch (action.kind) {
+      case 'channel':
+        this.layoutShowChannel(action.key);
+        return true;
+      case 'prev':
+        this.prevPage();
+        return true;
+      case 'next':
+        this.nextPage();
+        return true;
+      case 'expand':
+        return true;
+      case 'close':
+        this.closeLayout();
+        return false;
+    }
+  }
+
+  private syncLayoutView(): void {
+    this.syncLayoutBody();
+    this.syncLayoutHead();
+  }
+
+  private handleLayoutDomFocusMouse(
+    event: TuiMouseEvent,
+  ): TuiMouseEventResult | undefined {
+    if (event.button !== 'left') return undefined;
+    if (event.type === 'press' && !this._focused) return { handled: true };
+    if (event.type === 'click' && this.pendingMouseFocus) {
+      this.pendingMouseFocus = false;
+      return { handled: true, focus: true };
+    }
+    return undefined;
+  }
+
+  private layoutWatchFocusClick(box: Box): void {
+    this.press.watch(box);
+    box.addEventListener('click', (event) => {
+      if (!this._focused && !event.defaultPrevented && this.press.isPlainClick(event)) {
+        this.pendingMouseFocus = true;
+      }
+    });
+  }
+
+  private ensureLayoutHead(): LayoutHeadElements {
+    if (this.head !== undefined) return this.head;
+    const box = new Box();
+    Object.assign(box.style, { height: 1, userSelect: 'none' });
+    this.layoutWatchFocusClick(box);
+    this.head = { box, key: '' };
+    this.syncLayoutHead();
+    return this.head;
+  }
+
+  private ensureLayoutBody(): LayoutBodyElements {
+    if (this.body !== undefined) return this.body;
+    const box = new Box();
+    box.style.paddingLeft = BODY_INDENT.length;
+    this.layoutWatchFocusClick(box);
+    this.body = { box, entry: undefined, palette: undefined, hidden: false };
+    this.syncLayoutBody();
+    return this.body;
+  }
+
+  private syncLayoutBody(): boolean {
+    const body = this.body;
+    if (body === undefined) return false;
+    const hidden = this.channels.length === 0 || this.layoutFolded();
+    const entry = hidden ? undefined : this.layoutCurrentEntry();
+    const palette = currentTheme.palette;
+    if (hidden === body.hidden && entry === body.entry && palette === body.palette) {
+      return false;
+    }
+    body.hidden = hidden;
+    body.entry = entry;
+    body.palette = palette;
+    body.box.hidden = hidden;
+    if (entry === undefined) {
+      body.box.replaceChildren();
+      return true;
+    }
+    const nodes: Element[] = [];
+    if (entry.title !== undefined) {
+      const title = new TextBlock(entry.title);
+      Object.assign(title.style, { color: themeColor('textStrong'), bold: true });
+      nodes.push(title);
+    }
+    const text = entry.text.trim();
+    if (text.length > 0) {
+      const markdown = new Markdown(
+        text,
+        0,
+        0,
+        createMarkdownTheme(),
+        undefined,
+        createMarkdownOptions(),
+      );
+      nodes.push(markdown[DOM_ELEMENT]());
+    }
+    body.box.replaceChildren(...nodes);
+    return true;
+  }
+
+  private syncLayoutHead(): boolean {
+    const { head } = this;
+    if (head === undefined) return false;
+    const width = head.box.getBoundingClientRect().width;
+    const folded = this.layoutFolded();
+    const segments =
+      this.channels.length === 0 || width <= 0
+        ? []
+        : folded
+          ? this.layoutStubSegments(width)
+          : this.layoutHeadSegments(width);
+    const key = `${String(this.channels.length)} ${String(width)} ${String(folded)}\n${segments
+      .map(
+        (segment) =>
+          `${segment.text}\t${segment.color}\t${String(segment.bold === true)}\t${layoutActionKey(segment.action)}`,
+      )
+      .join('\n')}`;
+    if (key === head.key) return false;
+    head.key = key;
+    head.box.hidden = this.channels.length === 0;
+    this.buttons.clear();
+    if (folded) {
+      const stub = singleLine('');
+      stub.append(...segments.flatMap(layoutSegmentSpans));
+      const targets = layoutHitTargetsOf(segments, width);
+      this.buttons.set('stub', stub, (event) => {
+        const column = event.x - stub.getBoundingClientRect().x;
+        const target = targets.find((hit) => column >= hit.from && column < hit.to);
+        if (!this.runLayoutAction(target?.action ?? LAYOUT_EXPAND)) return;
+        if (!this._focused) this.pendingMouseFocus = true;
+        return { focus: true };
+      });
+      head.box.replaceChildren(stub);
+      return true;
+    }
+    const row = new Box();
+    row.style.flexDirection = 'row';
+    for (const [index, run] of layoutRunsOf(segments).entries()) {
+      const block = new TextBlock('');
+      Object.assign(block.style, { textWrap: 'nowrap', flexShrink: 0 });
+      block.append(...run.flatMap(layoutSegmentSpans));
+      row.append(block);
+      const action = run[0]?.action;
+      if (action === undefined) continue;
+      this.buttons.set(`${String(index)} ${layoutActionKey(action)}`, block, () => {
+        if (!this.runLayoutAction(action)) return;
+        if (!this._focused) this.pendingMouseFocus = true;
+        return { focus: true };
+      });
+    }
+    head.box.replaceChildren(row);
+    return true;
+  }
+
+  private layoutBodyRows(width: number): string[] {
+    const inner = Math.max(1, width - BODY_INDENT.length);
+    const entry = this.layoutCurrentEntry();
+    const titleRows =
+      entry.title === undefined
+        ? []
+        : wrapTextWithAnsi(entry.title, inner).map((row) =>
+            currentTheme.boldFg('textStrong', row),
+          );
+    const textRows = new Markdown(
+      entry.text.trim(),
+      0,
+      0,
+      createMarkdownTheme(),
+      undefined,
+      createMarkdownOptions(),
+    ).render(inner);
+    return [...titleRows, ...textRows].map((row) =>
+      truncateToWidth(`${BODY_INDENT}${row}`, width),
+    );
+  }
+
+  private layoutPaintSegments(segments: readonly LayoutHeadSegment[], width: number): string {
+    this.layoutHitTargets = layoutHitTargetsOf(segments, width);
+    return truncateToWidth(
+      segments
+        .map((segment) =>
+          segment.bold === true
+            ? currentTheme.boldFg(segment.color, segment.text)
+            : currentTheme.fg(segment.color, segment.text),
+        )
+        .join(''),
+      width,
+    );
+  }
+
+  private layoutHeadSegments(width: number): LayoutHeadSegment[] {
+    const ruleColor: ColorToken = this._focused ? 'primary' : 'border';
+    const ch = this.activeChannel();
+    const label = (tabs: LayoutHeadSegment[], hint: string): LayoutHeadSegment[] => {
+      const segments: LayoutHeadSegment[] = [{ text: '─ ', color: ruleColor }, ...tabs];
+      if (hint.length > 0) segments.push({ text: ` · ${hint}`, color: 'textDim' });
+      segments.push({ text: ' ', color: ruleColor });
+      return segments;
+    };
+    const leave = (text: string): LayoutHeadSegment[] => {
+      if (!this._focused && !this.keptOpen) return [];
+      return [
+        { text: ' ', color: ruleColor },
+        {
+          text: this._focused ? text : t('tui.messages.notifyPanelEscapeClose'),
+          color: 'textDim',
+          action: { kind: 'close' },
+        },
+        { text: ' ─', color: ruleColor },
+      ];
+    };
+    const focusedHints: string[] = [];
+    if (this.channels.length > 1) focusedHints.push(t('tui.messages.notifyPanelFocusedHintAgent'));
+    if (this.bodyOverflows(width)) focusedHints.push(t('tui.messages.notifyPanelFocusedHintScroll'));
+    if (ch.entries.length > 1) focusedHints.push(t('tui.messages.notifyPanelFocusedHintUpdate'));
+    const hint = this._focused
+      ? focusedHints.join(' · ')
+      : t('tui.messages.notifyPanelBrowseHint');
+    const escape =
+      this.ended || this.layoutPromptNeedsRows()
+        ? t('tui.messages.notifyPanelEscapeClose')
+        : t('tui.messages.notifyPanelEscapeBack');
+    const candidates: [LayoutHeadSegment[], LayoutHeadSegment[]][] = [
+      [label(this.layoutTabSegments(true), hint), leave(escape)],
+      [label(this.layoutTabSegments(true), ''), leave(escape)],
+      [label(this.layoutTabSegments(true, [ch]), ''), leave(t('tui.messages.notifyPanelEscapeBack'))],
+    ];
+    for (const [left, right] of candidates) {
+      const fill = width - layoutSegmentsWidth(left) - layoutSegmentsWidth(right);
+      if (fill >= 1) {
+        return [...left, { text: '─'.repeat(fill), color: ruleColor }, ...right];
+      }
+    }
+    return [{ text: '─'.repeat(width), color: ruleColor }];
+  }
+
+  private layoutStubSegments(width: number): LayoutHeadSegment[] {
+    const marker: LayoutHeadSegment = {
+      text: ' ▸ ',
+      color: 'primary',
+      action: LAYOUT_EXPAND,
+    };
+    const total = this.channels.reduce((sum, ch) => sum + ch.entries.length, 0);
+    const count = t(
+      total === 1
+        ? 'tui.messages.notifyPanelUpdateCount_one'
+        : 'tui.messages.notifyPanelUpdateCount_other',
+      { count: total },
+    );
+    const tail: LayoutHeadSegment = {
+      text: ` · ${t('tui.messages.notifyPanelExpandHint')}`,
+      color: 'textDim',
+      action: LAYOUT_EXPAND,
+    };
+    const head: LayoutHeadSegment[] = [
+      marker,
+      ...this.layoutTabSegments(),
+      { text: ` · ${count}`, color: 'textDim', action: LAYOUT_EXPAND },
+    ];
+    const preview = this.layoutPreviewText(this.layoutCurrentEntry());
+    if (preview !== undefined) {
+      const budget = width - layoutSegmentsWidth(head) - layoutSegmentsWidth([tail]) - 3;
+      if (budget >= 12) {
+        const text = ` · ${truncateToWidth(preview, budget)}`;
+        return [...head, { text, color: 'textDim', action: LAYOUT_EXPAND }, tail];
+      }
+    }
+    if (layoutSegmentsWidth(head) + layoutSegmentsWidth([tail]) <= width) {
+      return [...head, tail];
+    }
+    return [
+      marker,
+      {
+        text: `${count} · ${t('tui.messages.notifyPanelExpandHint')}`,
+        color: 'textDim',
+        action: LAYOUT_EXPAND,
+      },
+    ];
+  }
+
+  private layoutTabSegments(
+    withPager = false,
+    channels: readonly NotifyChannel[] = this.channels,
+  ): LayoutHeadSegment[] {
+    const segments: LayoutHeadSegment[] = [];
+    const strong: ColorToken = this._focused ? 'primary' : 'textDim';
+    for (const [index, channel] of channels.entries()) {
+      if (index > 0) segments.push({ text: ' · ', color: 'textDim' });
+      const active = channel.key === this.activeKey;
+      segments.push(...this.layoutTabSegment(channel, active));
+      if (withPager && active && channel.entries.length > 1) {
+        segments.push(
+          { text: ' ', color: strong, bold: true },
+          { text: '<', color: strong, bold: true, action: { kind: 'prev' } },
+          {
+            text: ` ${String(channel.page + 1)}/${String(channel.entries.length)} `,
+            color: strong,
+            bold: true,
+          },
+          { text: '>', color: strong, bold: true, action: { kind: 'next' } },
+        );
+      }
+    }
+    return segments;
+  }
+
+  private layoutTabSegment(channel: NotifyChannel, active: boolean): LayoutHeadSegment[] {
+    const action: LayoutHeadAction = { kind: 'channel', key: channel.key };
+    if (active) {
+      return [
+        {
+          text: channel.label,
+          color: this._focused ? 'primary' : 'textDim',
+          bold: true,
+          action,
+        },
+      ];
+    }
+    const label: LayoutHeadSegment = { text: channel.label, color: 'textDim', action };
+    if (channel.unreadIds.size === 0) return [label];
+    return [label, { text: '●', color: 'primary', action }];
+  }
+
+  private layoutPreviewText(entry: NotifyEntry): string | undefined {
+    if (entry.title !== undefined) return entry.title;
+    const firstLine = entry.text
+      .trim()
+      .split('\n')
+      .find((line) => line.trim().length > 0)
+      ?.trim()
+      .replace(/^[-*#>\s]+/, '')
+      .replaceAll('**', '');
+    return firstLine === undefined || firstLine.length === 0 ? undefined : firstLine;
+  }
 }
 
-function hitTargetsOf(segments: readonly HeadSegment[], width: number): HitTarget[] {
-  const targets: HitTarget[] = [];
+function layoutSegmentsWidth(segments: readonly LayoutHeadSegment[]): number {
+  return segments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
+}
+
+function layoutHitTargetsOf(
+  segments: readonly LayoutHeadSegment[],
+  width: number,
+): LayoutHitTarget[] {
+  const targets: LayoutHitTarget[] = [];
   let x = 0;
   for (const segment of segments) {
     const segmentWidth = visibleWidth(segment.text);
-    if (segment.action !== undefined) targets.push({ from: x, to: x + segmentWidth, action: segment.action });
+    if (segment.action !== undefined) {
+      targets.push({ from: x, to: x + segmentWidth, action: segment.action });
+    }
     x += segmentWidth;
   }
   return targets.filter((target) => target.to <= width);
 }
 
-function actionKey(action: HeadAction | undefined): string {
+function layoutActionKey(action: LayoutHeadAction | undefined): string {
   if (action === undefined) return '';
   return action.kind === 'channel' ? `channel ${action.key}` : action.kind;
 }
 
-function runsOf(segments: readonly HeadSegment[]): HeadSegment[][] {
-  const runs: HeadSegment[][] = [];
+function layoutRunsOf(segments: readonly LayoutHeadSegment[]): LayoutHeadSegment[][] {
+  const runs: LayoutHeadSegment[][] = [];
   for (const segment of segments) {
     const last = runs.at(-1);
-    if (last !== undefined && actionKey(last[0]!.action) === actionKey(segment.action)) last.push(segment);
-    else runs.push([segment]);
+    if (
+      last !== undefined &&
+      layoutActionKey(last[0]?.action) === layoutActionKey(segment.action)
+    ) {
+      last.push(segment);
+    } else {
+      runs.push([segment]);
+    }
   }
   return runs;
 }
 
-function segmentSpans(segment: HeadSegment): Span[] {
+function layoutSegmentSpans(segment: LayoutHeadSegment): Span[] {
   const style = { color: themeColor(segment.color), bold: segment.bold === true };
   const reset = segment.text.indexOf('\u001B[0m');
   if (reset < 0) return [span(segment.text, style)];
-  return [span(segment.text.slice(0, reset), style), new Span(stripVTControlCharacters(segment.text.slice(reset)))];
+  return [
+    span(segment.text.slice(0, reset), style),
+    new Span(stripVTControlCharacters(segment.text.slice(reset))),
+  ];
 }

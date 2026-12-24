@@ -136,7 +136,7 @@ export async function applyAgentConfigToSession(
   if (agentConfig.swarm_mode !== undefined) {
     const swarm = agent.accessor.get(IAgentSwarmService);
     if (swarm.isActive !== agentConfig.swarm_mode) {
-      if (agentConfig.swarm_mode) swarm.enter('manual');
+      if (agentConfig.swarm_mode) await agent.accessor.get(IAgentModeMutexService).switchTo('swarm');
       else swarm.exit();
     }
   }

@@ -3,6 +3,7 @@ import { WebSocket, type RawData } from 'ws';
 import { TestkitError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { waitForEvent } from '#/fixtures/wait';
+import type { KapTrace } from '#/kap/trace';
 import { isConversationFrame, turnsFromFrames, type KapFrame, type KapTurn } from '#/kap/frames';
 
 export const WS_BEARER_PROTOCOL_PREFIX = 'kimi-code.bearer.';
@@ -10,6 +11,11 @@ export const WS_BEARER_PROTOCOL_PREFIX = 'kimi-code.bearer.';
 export interface FrameWaitOptions {
   readonly timeoutMs?: number;
   readonly after?: number;
+}
+
+export interface KapUnsubscription {
+  readonly frame: number;
+  readonly sessionId: string;
 }
 
 export interface SubscribeOptions extends FrameWaitOptions {
@@ -32,27 +38,33 @@ export class KapSocket {
   private readonly unreadable: string[] = [];
   private readonly listeners = new Set<() => void>();
   private readonly readyAgents = new Map<string, Set<string>>();
+  private readonly ended = new Map<string, Set<string>>();
   private readonly unsubscribes = new Map<string, Readonly<Record<string, unknown>>>();
+  private readonly left: KapUnsubscription[] = [];
   private closeInfo: { readonly code: number; readonly reason: string } | undefined;
   private lastError: Error | undefined;
   private readonly closed: Promise<void>;
   private readonly opened: Promise<void>;
   private requests = 0;
 
-  private constructor(private readonly socket: WebSocket, private readonly onFrame?: (frame: KapFrame) => void) {
+  private constructor(private readonly socket: WebSocket, private readonly onFrame?: (frame: KapFrame) => void, private readonly trace?: KapTrace) {
     socket.on('message', (data: RawData) => this.onMessage(data));
     socket.on('error', (error: Error) => {
       this.lastError = error;
     });
     this.closed = new Promise((resolve) => {
       socket.once('close', (code: number, reason: Buffer) => {
+        this.trace?.socket('closed');
         this.closeInfo = { code, reason: reason.toString('utf8') };
         this.notify();
         resolve();
       });
     });
     this.opened = new Promise((resolve, reject) => {
-      socket.once('open', () => resolve());
+      socket.once('open', () => {
+        this.trace?.socket('open');
+        resolve();
+      });
       socket.once('error', reject);
       socket.once('unexpected-response', (_request, response) => {
         reject(new TestkitError(`KAP WebSocket upgrade failed with HTTP ${response.statusCode ?? 'unknown'}`));
@@ -62,10 +74,16 @@ export class KapSocket {
     });
   }
 
-  static async connect(url: string, token: string | undefined, onFrame?: (frame: KapFrame) => void): Promise<KapSocket> {
-    const socket = new KapSocket(new WebSocket(url, token === undefined ? [] : [`${WS_BEARER_PROTOCOL_PREFIX}${token}`]), onFrame);
-    await socket.opened;
-    return socket;
+  static async connect(url: string, token: string | undefined, onFrame?: (frame: KapFrame) => void, trace?: KapTrace): Promise<KapSocket> {
+    trace?.socket('connecting');
+    const socket = new KapSocket(new WebSocket(url, token === undefined ? [] : [`${WS_BEARER_PROTOCOL_PREFIX}${token}`]), onFrame, trace);
+    try {
+      await socket.opened;
+      return socket;
+    } catch (error) {
+      trace?.socket('failed');
+      throw error;
+    }
   }
 
   get frames(): readonly KapFrame[] {
@@ -86,6 +104,7 @@ export class KapSocket {
 
   send(frame: Readonly<Record<string, unknown>>): void {
     this.socket.send(JSON.stringify(frame));
+    if (typeof frame['type'] === 'string') this.trace?.frame('sent', { ...frame, type: frame['type'] });
     if (frame['type'] === 'unsubscribe' && typeof frame['request_id'] === 'string') this.unsubscribes.set(frame['request_id'], frame);
   }
 
@@ -152,6 +171,18 @@ export class KapSocket {
     return turnsFromFrames(this.conversation(sessionId, agentId));
   }
 
+  subscribedAgents(sessionId: string): readonly string[] {
+    return [...(this.readyAgents.get(sessionId) ?? [])];
+  }
+
+  endedAgents(sessionId: string): readonly string[] {
+    return [...(this.ended.get(sessionId) ?? [])];
+  }
+
+  get unsubscriptions(): readonly KapUnsubscription[] {
+    return this.left;
+  }
+
   async close(): Promise<void> {
     if (this.closeInfo === undefined) this.socket.close();
     await this.closed;
@@ -165,6 +196,7 @@ export class KapSocket {
       this.notify();
       return;
     }
+    this.trace?.frame('received', frame);
     if (frame.type === 'ping') {
       this.send({ type: 'pong' });
       return;
@@ -188,7 +220,13 @@ export class KapSocket {
         const ready = this.readyAgents.get(session) ?? new Set<string>();
         ready.add(agent);
         this.readyAgents.set(session, ready);
-      } else if (frame.type === 'turns.failed' || (frame.type === 'agent' && frame['status'] === 'ended')) {
+        this.ended.get(session)?.delete(agent);
+      } else if (frame.type === 'agent' && frame['status'] === 'ended' && this.readyAgents.get(session)?.delete(agent) === true) {
+        const ended = this.ended.get(session) ?? new Set<string>();
+        ended.add(agent);
+        this.ended.set(session, ended);
+        if (agent !== 'main' && this.readyAgents.get(session)?.size === 0) this.left.push({ frame: this.received.length - 1, sessionId: session });
+      } else if (frame.type === 'turns.failed') {
         this.readyAgents.get(session)?.delete(agent);
       }
     }
@@ -199,10 +237,15 @@ export class KapSocket {
     const sessionId = command['session_id'];
     const agentIds = command['agent_ids'];
     if (Array.isArray(agentIds)) {
-      for (const id of agentIds) this.readyAgents.get(sessionId)?.delete(String(id));
+      for (const id of agentIds) {
+        this.readyAgents.get(sessionId)?.delete(String(id));
+        this.ended.get(sessionId)?.delete(String(id));
+      }
     } else {
       this.readyAgents.delete(sessionId);
+      this.ended.delete(sessionId);
     }
+    if ((this.readyAgents.get(sessionId)?.size ?? 0) === 0) this.left.push({ frame: this.received.length - 1, sessionId });
   }
 
   private notify(): void {

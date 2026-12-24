@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useTaskActions } from '@moonshot-ai/app-client/composables';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import {
   createDockMetricsPublisher,
@@ -12,6 +12,7 @@ import {
 } from '@moonshot-ai/app-client/lib';
 import type { DockPillKey } from '@moonshot-ai/app-client/lib';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { tasksStore } from '@moonshot-ai/app-client/stores';
 import { Composer } from '@moonshot-ai/app-components';
 import { GoalPanel } from '@moonshot-ai/app-components';
 import { PlanPanel } from '@moonshot-ai/app-components';
@@ -27,6 +28,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { useAppearance } from '@moonshot-ai/app-core';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { storeToRefs } from 'pinia';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -125,6 +127,8 @@ const { fontScale } = useAppearance();
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { cancelTask } = useTaskActions();
+const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goal = client.goal;
 const goalEditing = ref(false);
 watch(
@@ -305,14 +309,14 @@ function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
   composerRef.value?.clearAfterDispatch(expectedSnapshot);
 }
 
-const isEmpty = () => composerRef.value?.isEmpty?.() ?? false;
+const isEmpty = () => composerRef.value?.isEmpty?.() ?? true;
 
 function onDocumentMouseDown(event: MouseEvent): void {
   if (!props.dockPanel) return;
   const target = event.target as Node | null;
   if (!target) return;
   if (workPanelRef.value?.contains(target)) return;
-  if (target instanceof Element && target.closest('.ui-pill')) return;
+  if (target instanceof Element && target.closest('.dock-workbar .ui-pill')) return;
   emit('close-dock-panel');
 }
 
@@ -341,10 +345,13 @@ function onWorkBodyScroll(e: Event): void {
 }
 
 let workBodyResizeObserver: ResizeObserver | null = null;
+let workBodyBindSeq = 0;
+let dockDisposed = false;
 
 watch(
   () => props.dockPanel,
   async (panel) => {
+    const seq = ++workBodyBindSeq;
     if (typeof document !== 'undefined') {
       document.removeEventListener('mousedown', onDocumentMouseDown, true);
       document.removeEventListener('keydown', onDocumentKeydown, true);
@@ -357,6 +364,7 @@ watch(
     workBodyResizeObserver = null;
     if (panel) {
       await nextTick();
+      if (dockDisposed || seq !== workBodyBindSeq || props.dockPanel !== panel) return;
       updateWorkBodyScrollState();
       if (typeof ResizeObserver === 'function' && workBodyRef.value) {
         workBodyResizeObserver = new ResizeObserver(updateWorkBodyScrollState);
@@ -472,7 +480,9 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  document.fonts?.ready.then(resetPillCollapse);
+  document.fonts?.ready.then(() => {
+    if (!dockDisposed) resetPillCollapse();
+  });
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
   dockResizeObserver.observe(dockRef.value);
@@ -480,6 +490,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  dockDisposed = true;
+  workBodyBindSeq += 1;
   if (typeof document !== 'undefined') {
     document.removeEventListener('mousedown', onDocumentMouseDown, true);
     document.removeEventListener('keydown', onDocumentKeydown, true);
@@ -645,14 +657,14 @@ defineExpose({
           <TasksPane
             v-if="dockPanel === 'bash'"
             :tasks="bashTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <SubagentGrid
             v-else-if="dockPanel === 'subagent'"
             :tasks="subagentTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <TodoCard v-else-if="dockPanel === 'todos'" :todos="todos ?? []" />
           <GoalPanel
@@ -825,9 +837,7 @@ defineExpose({
 .chat-dock.align-center {
   --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
   --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
-  max-width: calc(
-    var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px)
-  );
+  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
   margin-left: auto;
   margin-right: auto;
 }

@@ -2,6 +2,7 @@ import {
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentHelloWorldService,
+  IAgentLoopService,
   IAgentPermissionModeService,
   IAgentProfileService,
   IAgentStateService,
@@ -14,14 +15,22 @@ import {
   specKey,
   specRunKey,
   type IAgentScopeHandle,
+  type PromptOrigin,
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
-import type { AgentState, GoalState, TodoItemState, UsageState } from '../../../protocol/ws-agent';
+import type {
+  AgentState,
+  GoalState,
+  QueuedInput,
+  TodoItemState,
+  UsageState,
+} from '../../../protocol/ws-agent';
 import {
   missingConfiguredModelAlias,
   readLegacyStatus,
 } from '../../../services/legacyStatus/legacyStatus';
+import { projectPromptContentParts } from '../../../services/messages/messageProjection';
 
 interface ProfileSnapshot {
   readonly key: string;
@@ -121,6 +130,35 @@ export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined 
 export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
   const todos = optionalService(handle, IAgentTodoService)?.get() ?? [];
   return todos.map((todo) => ({ title: todo.title, status: todo.status }));
+}
+
+export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
+  const loop = optionalService(handle, IAgentLoopService)?.loop;
+  if (loop === undefined) return [];
+  return loop.state.inbox.normal.flatMap((message): QueuedInput[] => {
+    const promptId = text(message.attributes?.promptId);
+    if (promptId === undefined) return [];
+    const origin = message.attributes?.origin as PromptOrigin | undefined;
+    const user = origin?.kind === 'user' ? origin : undefined;
+    const skills = user?.skillActivations?.map((activation) => ({
+      name: activation.skillName,
+      ...(activation.skillPath === undefined ? {} : { path: activation.skillPath }),
+      ...(activation.skillArgs === undefined ? {} : { args: activation.skillArgs }),
+    }));
+    const clientMetadata = user?.clientMetadata?.[0];
+    const userMessageId = text(message.attributes?.userMessageId);
+    const createdAt = text(message.attributes?.createdAt);
+    return [
+      {
+        prompt_id: promptId,
+        user_message_id: userMessageId ?? promptId,
+        content: projectPromptContentParts(message.content),
+        ...(skills === undefined || skills.length === 0 ? {} : { skills }),
+        ...(clientMetadata === undefined ? {} : { client_metadata: clientMetadata }),
+        created_at: createdAt ?? new Date().toISOString(),
+      },
+    ];
+  });
 }
 
 function profileRevision(handle: IAgentScopeHandle, key: string): number {

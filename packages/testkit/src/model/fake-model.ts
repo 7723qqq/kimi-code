@@ -60,8 +60,8 @@ export interface FakeModel {
   uploads(): readonly FileUpload[];
   holdUploads(): void;
   promptCache(): readonly PromptCacheEntry[];
-  allowCacheBreak(request: number, reason: string): void;
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
+  allowCacheBreak(request: number, reason: string): void;
   promptCacheProblems(): readonly string[];
   promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined;
   problems(): readonly string[];
@@ -291,6 +291,7 @@ export class FakeModelImpl implements FakeModel {
   }
 
   private async dispatch(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    const receivedAt = performance.now();
     const path = incoming.path.split('?')[0] ?? incoming.path;
     if (incoming.method === 'GET' && path.endsWith('/models')) {
       this.respondModels(incoming, sink);
@@ -344,7 +345,7 @@ export class FakeModelImpl implements FakeModel {
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });
       return;
     }
-    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, () => this.notify(this.stateListeners));
+    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, receivedAt, () => this.notify(this.stateListeners));
     this.records.push(record);
     lane.record(record);
     this.cache.observe(

@@ -60,12 +60,12 @@ export function Header() {
         {goalJudge?.phase === 'started' && (
           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
             <IconRefresh className="size-3.5 animate-spin" />
-            <span className="hidden @max-[500px]:hidden">{t('header.goalVerifying')}</span>
+            <span className="@max-[500px]:hidden">{t('header.goalVerifying')}</span>
           </span>
         )}
         {goalJudge?.phase === 'completed' && (
           <span
-            className="text-[11px] text-amber-500 hidden @max-[500px]:hidden"
+            className="text-[11px] text-amber-500 @max-[500px]:hidden"
             title={goalJudge.reason}
           >
             {t('header.goalJudgeRejected')}

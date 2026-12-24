@@ -1,9 +1,15 @@
 import {
 	allocateImageId,
+	decodeImageAsync,
+	encodeHalfBlocks,
+	encodeITerm2,
 	encodeKitty,
+	encodeSixel,
 	getCapabilities,
 	getCellDimensions,
+	getImageDimensions,
 	getPngDimensions,
+	type ImageProtocol,
 	registerKittyImageMetadata,
 	transcodeToPng,
 } from "../terminal-image.ts";
@@ -24,10 +30,14 @@ import {
 } from "./element.ts";
 import { TEXT_ATTRIBUTES } from "./text.ts";
 
+type RenderProtocol = Exclude<ImageProtocol, null> | "halfblocks";
+
 interface Picture {
-	readonly png: string;
+	readonly protocol: RenderProtocol;
+	readonly data: string;
 	readonly widthPx: number;
 	readonly heightPx: number;
+	readonly pixels?: Uint8Array;
 }
 
 interface Size {
@@ -38,7 +48,8 @@ interface Size {
 /**
  * An image from a `data:` URL, as an `<img>` shows one. It takes the size Chrome gives an `<img>` with the same width,
  * height and limits in its style, except that it is never wider than the layout lets it be, as with `max-width: 100%`,
- * unless `minWidth` asks for more. Terminals without the Kitty graphics protocol show its `alt` text on one row instead.
+ * unless `minWidth` asks for more. Supports Kitty, iTerm2, and Sixel protocols; unsupported terminals show its `alt`
+ * text on one row instead.
  */
 export class Image extends Element {
 	declare readonly style: FlexItemStyle & CharStyle;
@@ -51,16 +62,21 @@ export class Image extends Element {
 	private source: `data:${string}` | "" = "";
 	private altText = "";
 	private picture: Picture | null | undefined;
+	private cachedProtocol: RenderProtocol | null | undefined;
+	private asyncRequested = false;
+	private asyncFailed = false;
+	private asyncRequestId = 0;
 	private imageId = 0;
 	private registered: { readonly picture: Picture; readonly size: Size } | undefined;
 	private placement: { readonly key: string; readonly sequence: string } | undefined;
+	private halfBlockPlacement: { readonly key: string; readonly lines: readonly ParsedLine[] } | undefined;
 
 	constructor() {
 		super();
 		ensureExtras(this[layoutSymbol]).layoutChanges = "polled";
 	}
 
-	/** A base64 `data:` URL of a PNG, or of an image a registered transcoder turns into one; "" for none. */
+	/** A base64 `data:` URL of an image; "" for none. */
 	get src(): `data:${string}` | "" {
 		return this.source;
 	}
@@ -68,7 +84,7 @@ export class Image extends Element {
 	set src(src: `data:${string}` | "") {
 		if (src === this.source) return;
 		this.source = src;
-		this.picture = undefined;
+		this.resetPicture();
 		invalidateLayout(this)?.requestRender();
 	}
 
@@ -94,6 +110,17 @@ export class Image extends Element {
 		return picture ? cells(naturalSize(picture).height) : 0;
 	}
 
+	private resetPicture(): void {
+		this.picture = undefined;
+		this.cachedProtocol = undefined;
+		this.asyncRequested = false;
+		this.asyncFailed = false;
+		this.asyncRequestId += 1;
+		this.registered = undefined;
+		this.placement = undefined;
+		this.halfBlockPlacement = undefined;
+	}
+
 	private measureWidth(width: number): number {
 		const picture = this.shownPicture();
 		return picture ? this.usedSize(picture, width).width : visibleWidth(this.altText);
@@ -112,13 +139,103 @@ export class Image extends Element {
 			return;
 		}
 		const size = this.usedSize(picture, context.width);
+		if (picture.protocol === "halfblocks" && picture.pixels) {
+			const key = `${size.width}x${size.height}`;
+			if (this.halfBlockPlacement?.key !== key) {
+				const rawLines = encodeHalfBlocks(picture.pixels, picture.widthPx, picture.heightPx, {
+					maxWidthCells: size.width,
+					maxHeightCells: size.height,
+				});
+				this.halfBlockPlacement = { key, lines: rawLines.map((line) => parseAnsiLine(line)) };
+			}
+			for (let row = 0; row < this.halfBlockPlacement.lines.length; row++) {
+				context.writeLine(this.halfBlockPlacement.lines[row]!, 0, row);
+			}
+			return;
+		}
 		context.placeImage({ x: 0, y: 0, ...size }, (shown) => this.sequence(picture, size, shown));
 	}
 
 	private shownPicture(): Picture | null {
-		if (getCapabilities().images !== "kitty") return null;
-		if (this.picture === undefined) this.picture = decode(this.source);
+		const caps = getCapabilities();
+		const protocol: RenderProtocol | null = caps.images ?? (caps.trueColor ? "halfblocks" : null);
+		if (protocol !== this.cachedProtocol) {
+			this.resetPicture();
+			this.cachedProtocol = protocol;
+		}
+		if (!protocol) return null;
+		if (this.picture === undefined) {
+			this.picture = this.decodeSync(this.source, protocol);
+			if (this.picture === null && !this.asyncRequested && !this.asyncFailed) {
+				this.requestAsync(this.source, protocol);
+			}
+		}
 		return this.picture;
+	}
+
+	private decodeSync(src: string, protocol: RenderProtocol): Picture | null {
+		const parsed = parseDataUrl(src);
+		if (!parsed) return null;
+		const { data, mimeType } = parsed;
+		if (protocol === "kitty") {
+			const png = mimeType === "image/png" ? data : transcodeToPng(data, mimeType);
+			const dimensions = png ? getPngDimensions(png) : null;
+			if (!png || !dimensions || dimensions.widthPx <= 0 || dimensions.heightPx <= 0) return null;
+			return { protocol, data: png, widthPx: dimensions.widthPx, heightPx: dimensions.heightPx };
+		}
+		if (protocol === "iterm2") {
+			const dimensions = getImageDimensions(data, mimeType);
+			if (!dimensions || dimensions.widthPx <= 0 || dimensions.heightPx <= 0) return null;
+			return { protocol, data, widthPx: dimensions.widthPx, heightPx: dimensions.heightPx };
+		}
+		// Sixel and half-blocks require decoded RGBA8888 pixels provided asynchronously by decodeImageAsync.
+		return null;
+	}
+
+	private requestAsync(src: string, protocol: RenderProtocol): void {
+		if (protocol === "iterm2") return;
+		const parsed = parseDataUrl(src);
+		if (!parsed) return;
+		const needPng = protocol === "kitty";
+		const promise = decodeImageAsync(parsed.data, parsed.mimeType, needPng);
+		if (!promise) return;
+		this.asyncRequested = true;
+		const reqId = ++this.asyncRequestId;
+		void promise.then((asset) => {
+			if (reqId !== this.asyncRequestId) return;
+			if (!asset || asset.widthPx <= 0 || asset.heightPx <= 0) {
+				this.asyncFailed = true;
+				return;
+			}
+			if (protocol === "kitty") {
+				if (!asset.pngBase64) {
+					this.asyncFailed = true;
+					return;
+				}
+				const dims = getPngDimensions(asset.pngBase64) ?? {
+					widthPx: asset.widthPx,
+					heightPx: asset.heightPx,
+				};
+				this.picture = {
+					protocol,
+					data: asset.pngBase64,
+					widthPx: dims.widthPx,
+					heightPx: dims.heightPx,
+				};
+			} else {
+				this.picture = {
+					protocol,
+					data: "",
+					widthPx: asset.widthPx,
+					heightPx: asset.heightPx,
+					pixels: asset.pixels,
+				};
+			}
+			this.registered = undefined;
+			this.placement = undefined;
+			this.halfBlockPlacement = undefined;
+			invalidateLayout(this)?.requestRender();
+		});
 	}
 
 	private usedSize(picture: Picture, available: number): Size {
@@ -129,33 +246,51 @@ export class Image extends Element {
 	}
 
 	private sequence(picture: Picture, size: Size, shown: Rect): string {
-		const { registered } = this;
-		if (
-			registered?.picture !== picture ||
-			registered.size.width !== size.width ||
-			registered.size.height !== size.height
-		) {
-			this.imageId ||= allocateImageId();
-			registerKittyImageMetadata({
+		const key = `${picture.protocol}:${shown.x},${shown.y},${shown.width},${shown.height}`;
+		if (picture.protocol === "kitty") {
+			const { registered } = this;
+			if (
+				registered?.picture !== picture ||
+				registered.size.width !== size.width ||
+				registered.size.height !== size.height
+			) {
+				this.imageId ||= allocateImageId();
+				registerKittyImageMetadata({
+					imageId: this.imageId,
+					columns: size.width,
+					rows: size.height,
+					widthPx: picture.widthPx,
+					heightPx: picture.heightPx,
+				});
+				this.registered = { picture, size };
+				this.placement = undefined;
+			}
+			if (this.placement?.key === key) return this.placement.sequence;
+			const whole = shown.width === size.width && shown.height === size.height;
+			const sequence = encodeKitty(picture.data, {
+				columns: shown.width,
+				rows: shown.height,
 				imageId: this.imageId,
-				columns: size.width,
-				rows: size.height,
-				widthPx: picture.widthPx,
-				heightPx: picture.heightPx,
+				moveCursor: false,
+				source: whole ? undefined : sourceRect(picture, size, shown),
 			});
-			this.registered = { picture, size };
-			this.placement = undefined;
+			this.placement = { key, sequence };
+			return sequence;
 		}
-		const key = `${shown.x},${shown.y},${shown.width},${shown.height}`;
 		if (this.placement?.key === key) return this.placement.sequence;
-		const whole = shown.width === size.width && shown.height === size.height;
-		const sequence = encodeKitty(picture.png, {
-			columns: shown.width,
-			rows: shown.height,
-			imageId: this.imageId,
-			moveCursor: false,
-			source: whole ? undefined : sourceRect(picture, size, shown),
-		});
+		const sequence =
+			picture.protocol === "iterm2"
+				? encodeITerm2(picture.data, {
+						width: shown.width,
+						height: shown.height,
+						preserveAspectRatio: true,
+					})
+				: picture.pixels
+					? encodeSixel(picture.pixels, picture.widthPx, picture.heightPx, {
+							maxWidthCells: shown.width,
+							maxHeightCells: shown.height,
+						})
+					: "";
 		this.placement = { key, sequence };
 		return sequence;
 	}
@@ -163,27 +298,30 @@ export class Image extends Element {
 	private altLine(): ParsedLine {
 		const { style } = this;
 		const line = parseAnsiLine(this.altText);
-		let attrs = 0;
+		const defaultFg = cellColor(style.color);
+		const defaultBg = cellColor(style.backgroundColor);
+		let defaultAttrs = 0;
 		for (const [key, attr] of TEXT_ATTRIBUTES) {
-			if (style[key]) attrs |= attr;
+			if (style[key]) defaultAttrs |= attr;
 		}
-		line.fg.fill(cellColor(style.color));
-		line.bg.fill(cellColor(style.backgroundColor));
-		line.attrs.fill(attrs);
+		for (let i = 0; i < line.fg.length; i++) {
+			if (line.fg[i] === 0 && defaultFg !== 0) line.fg[i] = defaultFg;
+			if (line.bg[i] === 0 && defaultBg !== 0) line.bg[i] = defaultBg;
+			if (line.attrs[i] === 0 && defaultAttrs !== 0) line.attrs[i] = defaultAttrs;
+		}
 		return line;
 	}
 }
 
-function decode(src: string): Picture | null {
+function parseDataUrl(src: string): { readonly data: string; readonly mimeType: string } | null {
+	if (!src.startsWith("data:")) return null;
 	const comma = src.indexOf(",");
 	if (comma === -1) return null;
 	const [mimeType = "", ...parameters] = src.slice("data:".length, comma).split(";");
 	if (parameters.at(-1)?.toLowerCase() !== "base64") return null;
 	const data = src.slice(comma + 1);
-	const png = mimeType.toLowerCase() === "image/png" ? data : transcodeToPng(data, mimeType);
-	const dimensions = png ? getPngDimensions(png) : null;
-	if (!png || !dimensions || dimensions.widthPx <= 0 || dimensions.heightPx <= 0) return null;
-	return { png, widthPx: dimensions.widthPx, heightPx: dimensions.heightPx };
+	if (data.length === 0) return null;
+	return { data, mimeType: mimeType.trim().toLowerCase() };
 }
 
 function naturalSize(picture: Picture): Size {

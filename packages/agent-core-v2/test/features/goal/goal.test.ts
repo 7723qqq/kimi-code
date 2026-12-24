@@ -36,7 +36,7 @@ import {
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { PermissionMode, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import {
   IAgentToolExecutorService,
@@ -44,7 +44,7 @@ import {
 } from '#/agent/toolExecutor/toolExecutor';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { SubagentTask } from '#/agent/tools/agent/subagent-task';
+import { SubagentTask } from '#/features/subagent/tools/agent/subagent-task';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -329,7 +329,7 @@ function publishCoreTurnStarted(eventBus: IEventBus, turnId: number, origin: Pro
           role: 'user',
           content: [{ type: 'text', text: 'goal turn' }],
           attributes: { origin },
-        },
+        }, promptIds: [],
       },
     }),
   );
@@ -353,7 +353,7 @@ function endTurn(
         ? { type: 'aborted' }
         : { type: 'failed', error: result.error ?? new Error('Turn failed') };
   eventBus.publish(
-    new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: turn.id, outcome } }),
+    new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId: turn.id, outcome , promptIds: []} }),
   );
 }
 
@@ -2007,7 +2007,7 @@ describe('AgentGoalService core workflow hooks', () => {
     eventBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.started', turnId: 5, trigger: 'normal' },
+        event: { type: 'turn.started', turnId: 5, trigger: 'normal' , promptIds: []},
       }),
     );
     eventBus.publish(
@@ -2020,7 +2020,7 @@ describe('AgentGoalService core workflow hooks', () => {
             type: 'blocked',
             at: 'turn.starting',
             cause: { by: 'prompt', reason: 'blocked' },
-          },
+          }, promptIds: [],
         },
       }),
     );

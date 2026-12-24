@@ -1,11 +1,15 @@
+import { renderPrompt } from '#/_base/utils/render-prompt';
+import { acquireOrWhenReady, type IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
 import type { IImageLimitsService } from '#/agent/media/imageLimits';
+import type { IMediaReadContext } from '#/agent/media/mediaReadContext';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import {
   buildDaemonFileUrl,
+  isDaemonFileUrl,
   parseDaemonFileUrl,
   type MediaDeliveryBudget,
 } from '#/agent/media/mediaRef';
-import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
+import { MEDIA_SNIFF_BYTES, detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import {
   IMAGE_BYTE_BUDGET,
   MAX_IMAGE_DECODE_BYTES,
@@ -21,17 +25,37 @@ import {
   isModelAcceptedImageMime,
 } from '#/agent/media/image-format-policy';
 import { inlineVideoPart, isMediaUploadAuthError } from '#/agent/media/videoUpload';
-import type { FileReadSource } from '#/agent/tools/fileReadSource';
+import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
+import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { isUnknownCapability, type ModelCapability } from '#/llm-adapter/contract/capability';
 import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
+import { toInputJsonSchema } from '#/tool/input-schema';
+import { resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
+import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
+import {
+  RepoMutations,
+  ToolAccesses,
+  ToolSideEffects,
+  type ExecutableTool,
+  type ExecutableToolResult,
+  type ToolExecution,
+} from '#/tool/toolContract';
 import { providerImagePolicy } from '#human/llm/media/image-formats';
 import type { ContentPart } from '#human/llm/message';
 
-import { MAX_MEDIA_BYTES, MAX_MEDIA_MEGABYTES, type VideoUploader } from './read-media-file';
+import {
+  MAX_MEDIA_BYTES,
+  MAX_MEDIA_MEGABYTES,
+  READ_MEDIA_FILE_TOOL_NAME,
+  ReadMediaFileInputSchema,
+  type ReadMediaFileInput,
+  type VideoUploader,
+} from './read-media-file';
+import readMediaDescriptionHead from './read-media.md?raw';
 
 export interface MediaReadRegion {
   readonly x: number;
@@ -469,5 +493,156 @@ export async function executeMediaRead(
       isError: true,
       output: `Failed to read ${args.path}: ${error instanceof Error ? error.message : String(error)}`,
     };
+  }
+}
+
+function buildDescription(): string {
+  return [
+    renderPrompt(readMediaDescriptionHead, { MAX_MEDIA_MEGABYTES }),
+    '- This tool supports image and video files.',
+  ].join('\n');
+}
+
+export class ReadMediaFileTool implements ExecutableTool<ReadMediaFileInput> {
+  readonly name = READ_MEDIA_FILE_TOOL_NAME;
+  readonly sideEffect = ToolSideEffects.read;
+  readonly repoMutation = RepoMutations.none;
+  readonly description = buildDescription();
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadMediaFileInputSchema);
+
+  constructor(
+    private readonly environment: IAgentEnvironmentService,
+    private readonly workspace: WorkspaceConfig,
+    private readonly mediaRead: IMediaReadContext,
+    private readonly attachmentStore: ISessionMediaStore,
+    private readonly telemetry?: ITelemetryService,
+  ) {}
+
+  private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
+    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
+  }
+
+  async resolveExecution(args: ReadMediaFileInput): Promise<ToolExecution> {
+    if (!args.path) {
+      return { isError: true, output: 'File path cannot be empty.' };
+    }
+    if (isDaemonFileUrl(args.path)) {
+      let source: FileReadSource;
+      try {
+        source = await attachmentFileSource(args.path, this.attachmentStore);
+      } catch (error) {
+        return { isError: true, output: error instanceof Error ? error.message : String(error) };
+      }
+      return {
+        accesses: ToolAccesses.readFile(source.localPath ?? args.path),
+        description: `Reading media: ${args.path}`,
+        display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
+        approvalRule: literalRulePattern(this.name, args.path),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+        execute: async ({ signal }) =>
+          withAttachmentLocation(
+            await this.executeSource(args, source, undefined, signal),
+            source,
+          ),
+      };
+    }
+    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
+    try {
+      const inspected = resolutionLease.environment;
+      const expectedGeneration = pinnedGeneration(inspected);
+      const view = new EnvironmentWorkspaceView(inspected, {
+        workDir: this.workspace.workspaceDir,
+        additionalDirs: this.workspace.additionalDirs,
+      });
+      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
+      const workspace = this.workspaceConfig(view);
+      const path = resolvePathAccessPath(args.path, {
+        env,
+        shellPathBridge: view.shellPathBridge,
+        workspace,
+        operation: 'read',
+      });
+      return {
+        accesses: ToolAccesses.readFile(path),
+        description: `Reading media: ${args.path}`,
+        display: { kind: 'file_io', operation: 'read', path },
+        approvalRule: literalRulePattern(this.name, path),
+        matchesRule: (ruleArgs) =>
+          matchesPathRuleSubject(ruleArgs, path, {
+            cwd: workspace.workspaceDir,
+            pathClass: env.pathClass,
+            homeDir: env.homeDir,
+          }),
+        execute: async ({ signal }) => {
+          const lease = await acquireOrWhenReady(this.environment, ['fs']);
+          try {
+            if (
+              expectedGeneration !== undefined &&
+              lease.environment.identity.generation !== expectedGeneration
+            ) {
+              return {
+                isError: true,
+                output: 'Environment changed before execution. Retry the tool call.',
+              };
+            }
+            const fs = lease.environment.fs;
+            if (fs === undefined) {
+              return {
+                isError: true,
+                output: 'Environment does not expose a filesystem.',
+              };
+            }
+            return await this.executeSource(
+              args,
+              environmentFileSource(fs, path),
+              lease.environment.host,
+              signal,
+            );
+          } finally {
+            lease.dispose();
+          }
+        },
+      };
+    } finally {
+      resolutionLease.dispose();
+    }
+  }
+
+  private async executeSource(
+    args: ReadMediaFileInput,
+    source: FileReadSource,
+    env: HostEnvironmentInfo | undefined,
+    signal?: AbortSignal,
+  ): Promise<ExecutableToolResult> {
+    const mediaCtx = this.mediaRead.getMediaReadContext();
+    if (mediaCtx === undefined) {
+      return { isError: true, output: 'Media reading is unavailable in the current runtime.' };
+    }
+    try {
+      signal?.throwIfAborted();
+      let head: HostFileHead;
+      try {
+        head = await source.readHead(MEDIA_SNIFF_BYTES);
+      } catch (error) {
+        if (isHostFsNotFound(error) || isHostFsNotDirectory(error)) {
+          return { isError: true, output: `"${args.path}" does not exist.` };
+        }
+        throw error;
+      }
+      if (!head.stat.isFile) {
+        return { isError: true, output: `"${args.path}" is not a file.` };
+      }
+      const ctx =
+        mediaCtx.telemetry === undefined && this.telemetry !== undefined
+          ? { ...mediaCtx, telemetry: this.telemetry }
+          : mediaCtx;
+      return await executeMediaRead(ctx, args, source, env, head.bytes, signal, this.attachmentStore);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return {
+        isError: true,
+        output: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 }

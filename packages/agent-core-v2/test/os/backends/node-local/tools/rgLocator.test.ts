@@ -19,11 +19,11 @@ import { ZipFile } from 'yazl';
 import type { FetchLike } from '#/_base/utils/fetchLike';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { Environment } from '#/environment/environment';
-import * as binaryInstall from '#/os/backends/host/tools/binaryInstall';
+import * as binaryInstall from '#/os/backends/node-local/tools/binaryInstall';
 import {
   hasOhosElfCodeSign,
   selfSignOhosElf,
-} from '#/os/backends/host/tools/ohosElfCodeSign';
+} from '#/os/backends/node-local/tools/ohosElfCodeSign';
 import {
   detectRemoteTarget,
   detectTarget,
@@ -35,7 +35,7 @@ import {
   rgUnavailableMessage,
   verifyArchiveChecksum,
   type RgProbe,
-} from '#/os/backends/host/tools/rgLocator';
+} from '#/os/backends/node-local/tools/rgLocator';
 import { asGlobalFetch } from '#test/helpers/stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
@@ -1172,7 +1172,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     });
     globalThis.fetch = asGlobalFetch(fetchMock);
     const checksumSpy = spyOn(
-      await import('#/os/backends/host/tools/binaryArchive'),
+      await import('#/os/backends/node-local/tools/binaryArchive'),
       'verifyBinaryArchiveChecksum',
     ).mockResolvedValue();
     try {

@@ -7,6 +7,8 @@ import type { ContentPart, ToolCall, ToolDescription as Tool } from '#human/llm/
 
 export type ExecutableToolOutput = string | ContentPart[];
 
+export type AnyNativeExecutableTool = ExecutableTool;
+
 export const DEFAULT_TOOL_RESULT_MAX_CHARS = 50_000;
 
 export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;

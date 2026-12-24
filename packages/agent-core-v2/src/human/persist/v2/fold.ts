@@ -454,6 +454,25 @@ export function foldV2WireRecords(records: readonly V2WireRecord[]): FoldedV2Age
         foldLoopEvent(loopEvent);
         break;
       }
+      case 'context.replace': {
+        const start = record['start'];
+        const deleteCount = record['deleteCount'];
+        const rawMessages = record['messages'];
+        if (
+          typeof start !== 'number' ||
+          typeof deleteCount !== 'number' ||
+          !Array.isArray(rawMessages)
+        ) {
+          break;
+        }
+        const replacement = rawMessages.flatMap((entry) => {
+          const message = asMessage(entry);
+          return message === undefined ? [] : [message];
+        });
+        messages.splice(Math.max(0, start), Math.max(0, deleteCount), ...replacement);
+        resetFold();
+        break;
+      }
       case 'context.clear': {
         messages.length = 0;
         resetFold();

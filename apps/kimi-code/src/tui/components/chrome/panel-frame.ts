@@ -203,11 +203,16 @@ export function wrapWithSideBorders(
       return paint(leftCorner + middle + rightCorner);
     }
     if (line.length === 0) return line;
-    const firstCh = line[0];
-    const lastCh = line.at(-1);
-    const head = firstCh === ' ' ? paint(PANEL_VERTICAL) : (firstCh ?? '');
-    const tail = line.length > 1 && lastCh === ' ' ? paint(PANEL_VERTICAL) : (lastCh ?? '');
-    if (line.length === 1) return head;
-    return head + line.slice(1, -1) + tail;
+    const leading = /^(?:\u001B\[[0-9;]*m)*/.exec(line)?.[0] ?? '';
+    const rest = line.slice(leading.length);
+    const trailing = /(?:\u001B\[[0-9;]*m)*$/.exec(rest)?.[0] ?? '';
+    const body = rest.slice(0, rest.length - trailing.length);
+    if (body.length === 0) return line;
+    const firstIsSpace = body[0] === ' ';
+    const lastIsSpace = body.length > 1 && body.at(-1) === ' ';
+    const head = firstIsSpace ? paint(PANEL_VERTICAL) + leading : leading;
+    const content = body.slice(firstIsSpace ? 1 : 0, lastIsSpace ? -1 : body.length);
+    const tail = lastIsSpace ? trailing + paint(PANEL_VERTICAL) : trailing;
+    return head + content + tail;
   });
 }

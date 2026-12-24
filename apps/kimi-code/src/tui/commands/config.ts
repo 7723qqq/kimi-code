@@ -10,6 +10,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import { isKittyProtocolActive, isViewportTUI, TuiDomScreen } from '@moonshot-ai/pi-tui';
 
+import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import type { Locale } from '#/i18n';
 import { getLocale, setLocale, t } from '#/i18n';
 import type { ThemeName } from '#/tui/theme';
@@ -21,6 +22,7 @@ import {
   type ModelSwitchAction,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
+import { peekEffortSwitchConfig } from '#/utils/effort-switch-config';
 
 import { formatTokenCount } from '../../utils/usage/usage-format';
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
@@ -92,6 +94,7 @@ import {
   type ToolResultMarkdownMode,
 } from '../utils/markdown-options';
 import {
+  MODEL_SWITCH_CACHE_WARNING,
   effectiveModelForHost,
   hasConversationHistory,
   performModelSwitch,
@@ -344,6 +347,16 @@ export async function handleThemeCommand(host: SlashCommandHost, args: string): 
   await applyThemeChoice(host, theme);
 }
 
+function effortDescriptions(): Record<string, string> | undefined {
+  const config = peekEffortSwitchConfig();
+  if (config?.descriptions?.enable !== true) return undefined;
+  const descriptions: Record<string, string> = {};
+  for (const [effort, localized] of Object.entries(config.descriptions.items ?? {})) {
+    if (localized.en !== undefined) descriptions[effort] = localized.en;
+  }
+  return Object.keys(descriptions).length === 0 ? undefined : descriptions;
+}
+
 export async function handleModelCommand(host: SlashCommandHost, args: string): Promise<void> {
   const alias = args.trim();
   await refreshModelsForPicker(host);
@@ -580,6 +593,8 @@ function showEffortPicker(
       warning: hasConversationHistory(host)
         ? cachedSwitchWarning(host, t('tui.messages.configEffortCachedWarning'))
         : undefined,
+      descriptions:
+        model.provider === DEFAULT_OAUTH_PROVIDER_NAME ? effortDescriptions() : undefined,
       onSelect: (effort) => {
         host.restoreEditor();
         void performModelSwitch(host, alias, effort, 'model');
@@ -755,6 +770,7 @@ export function showModelPicker(
       warning: hasConversationHistory(host)
         ? cachedSwitchWarning(host, t('tui.messages.configModelCachedWarning'))
         : undefined,
+      effortDescriptions: effortDescriptions(),
       onSelect: ({ alias, thinking }) => {
         host.restoreEditor();
         confirmThenPerformModelSwitch(host, alias, thinking, 'model');

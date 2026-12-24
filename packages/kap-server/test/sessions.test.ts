@@ -73,7 +73,7 @@ import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/conte
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
+import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
 import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
@@ -1153,6 +1153,10 @@ describe('server-v2 /api/v1/sessions', () => {
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
       listManagedWorkspaces: () => Promise.resolve({ kind: 'ok' as const, workspaces: [] }),
       switchManagedWorkspace: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      listQuotaResetCards: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      getQuotaResetCardEligibility: () =>
+        Promise.resolve({ kind: 'error' as const, message: 'unused' }),
+      useQuotaResetCard: () => Promise.resolve({ kind: 'error' as const, message: 'unused' }),
       onDidChangeIdentity: () => ({ dispose: () => {} }),
       notifyIdentityChanged: () => {},
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
@@ -4968,6 +4972,7 @@ kapTest(
     'item.started:assistant_message:recovered after backoff',
     'item.ended:assistant_message:recovered after backoff',
     'turn.step.completed',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);
@@ -4981,6 +4986,7 @@ kapTest(
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
     'turn.step.completed',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);

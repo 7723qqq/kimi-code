@@ -339,6 +339,8 @@ export class SessionEventHandler {
       if (event.sessionId !== sessionId) return;
       if (event.type === 'tool.progress') {
         mcpOAuthOpener.handleToolProgress(event);
+      } else if (event.type === 'tool.updated') {
+        mcpOAuthOpener.handleToolUpdated(event);
       }
       this.handleEvent(event, sendQueued);
     });
@@ -1473,11 +1475,16 @@ export class SessionEventHandler {
 
     switch (server.status) {
       case 'connected': {
-        const message = t('tui.statusMessages.mcpServerConnected', {
-          name: server.name,
-          count: server.toolCount,
-          transport: server.transport,
-        });
+        const message = t(
+          server.toolCount === 1
+            ? 'tui.statusMessages.mcpServerConnectedOne'
+            : 'tui.statusMessages.mcpServerConnected',
+          {
+            name: server.name,
+            count: server.toolCount,
+            transport: server.transport,
+          },
+        );
         this.finalizeMcpServerStatusRow(server.name, message, 'success');
         return;
       }

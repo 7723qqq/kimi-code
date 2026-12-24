@@ -138,6 +138,7 @@ import {
 import { editedFileCount } from '../lib/fileStaleness';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import ActivityNotice from './ActivityNotice.vue';
+import TurnFailedCard from './TurnFailedCard.vue';
 import ActivityRun from './ActivityRun.vue';
 import BlockList from './BlockList.vue';
 import CronNotice from './CronNotice.vue';
@@ -167,7 +168,7 @@ import { browserToolContexts } from './tool-calls/browserToolPresentation';
 import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
 import ToolCall from './ToolCall.vue';
 import TranscriptList from './TranscriptList.vue';
-import { createChatFilePathResolver } from './turnFilePathIndex';
+import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
 import TurnFilesSummary from './TurnFilesSummary.vue';
 import TurnFold from './TurnFold.vue';
 import { useTurnFileStats } from './useTurnFileStats';
@@ -667,27 +668,6 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-const turnFailedTitle = computed(() =>
-  props.turnError?.endReason === 'max_steps'
-    ? t('conversation.turnFailedMaxSteps')
-    : t('conversation.turnFailed'),
-);
-
-const turnErrorMeta = computed(() => {
-  const error = props.turnError;
-  if (!error) return '';
-  const parts: string[] = [];
-  if (error.code !== undefined && error.code.length > 0) parts.push(error.code);
-  if (error.statusCode !== undefined) parts.push(`HTTP ${error.statusCode}`);
-  if (error.requestId !== undefined && error.requestId.length > 0) parts.push(error.requestId);
-  return parts.join(' · ');
-});
-
-const turnErrorDisplayMessage = computed(() => {
-  const message = props.turnError?.message;
-  return message === undefined ? '' : formatProviderErrorMessage(message);
-});
-
 provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
@@ -870,27 +850,62 @@ function queueSnapshot(item: QueuedPromptView): ComposerDocumentSnapshot | undef
   return queueSnapshotCache.get(item) ?? undefined;
 }
 
-const filePathResolverCache = new WeakMap<
-  ChatTurn,
-  {
-    key: string;
-    fn: ReturnType<typeof createChatFilePathResolver>;
-    imageFn: (src: string) => Promise<string>;
-  }
->();
+interface TurnResolvers {
+  key: string;
+  fn: ReturnType<typeof createChatFilePathResolver>;
+  imageFn: (src: string) => Promise<string>;
+}
 
-function turnResolvers(turn: ChatTurn) {
+const turnResolverSignatures = new WeakMap<ChatTurn, string>();
+const turnResolverCache = new Map<string, TurnResolvers>();
+
+function turnResolverId(turn: ChatTurn): string {
+  return `${turn.sessionId ?? ''}:${turn.id}`;
+}
+
+watch(
+  () => props.turns,
+  (turns) => {
+    const live = new Set(turns.map(turnResolverId));
+    for (const id of turnResolverCache.keys()) {
+      if (!live.has(id)) turnResolverCache.delete(id);
+    }
+  },
+);
+
+function finishedToolCount(turn: ChatTurn): number {
+  let count = 0;
+  for (const block of turn.blocks ?? []) {
+    if (block.kind === 'tool' && block.tool.status !== 'running') count += 1;
+  }
+  for (const tool of turn.tools ?? []) {
+    if (tool.status !== 'running') count += 1;
+  }
+  return count;
+}
+
+function turnResolverSignature(turn: ChatTurn): string {
+  let signature = turnResolverSignatures.get(turn);
+  if (signature === undefined) {
+    signature = `${finishedToolCount(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
+    turnResolverSignatures.set(turn, signature);
+  }
+  return signature;
+}
+
+function turnResolvers(turn: ChatTurn): TurnResolvers {
   const cwd = props.cwd ?? '';
-  const key = `${cwd}:${turn.blocks?.length ?? 0}:${turn.tools?.length ?? 0}`;
-  const hit = filePathResolverCache.get(turn);
-  if (hit && hit.key === key) return hit;
+  const key = `${cwd}\0${turnResolverSignature(turn)}`;
+  const id = turnResolverId(turn);
+  const hit = turnResolverCache.get(id);
+  if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
     const resolved = fn(src);
     return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
   };
   const entry = { key, fn, imageFn };
-  filePathResolverCache.set(turn, entry);
+  turnResolverCache.set(id, entry);
   return entry;
 }
 
@@ -1973,17 +1988,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     <!-- Model-request failure (e.g. provider 429 after retry exhaustion): the
          turn died and nothing resumes it on its own — a persistent card, since
          the transient error toast alone leaves a silently dead session. -->
-    <div v-if="turnFailed" :ref="transcriptAux('failed')" class="turn-failed" role="alert">
-      <span class="tf-chip" aria-hidden="true"><Icon name="alert-triangle" size="sm" /></span>
-      <div class="tf-main">
-        <span class="tf-title">{{ turnFailedTitle }}</span>
-        <span v-if="turnErrorDisplayMessage" class="tf-sub">{{ turnErrorDisplayMessage }}</span>
-        <span v-if="turnErrorMeta" class="tf-meta" :title="turnErrorMeta">{{ turnErrorMeta }}</span>
-      </div>
-      <Button v-if="!readOnly" variant="outline" @click="emit('resumeTurn')">
-        {{ t('conversation.turnFailedResume') }}
-      </Button>
-    </div>
+    <TurnFailedCard
+      v-if="turnFailed"
+      :ref="transcriptAux('failed')"
+      :error="turnError ?? null"
+      :read-only="readOnly"
+      @resume="emit('resumeTurn')"
+    />
 
     <Transition name="sr-fade">
       <div v-if="ratingStandalone && ratingView" :ref="transcriptAux('rating')" class="sr-tailrow">
@@ -2524,68 +2535,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .chat > .turn-failed:first-child {
   margin-top: 0;
-}
-.turn-failed {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: var(--p-hairline) solid var(--color-danger-bd);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  box-shadow: var(--shadow-xs);
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
-}
-.turn-failed :deep(.ui-button) {
-  user-select: none;
-}
-.turn-failed :deep(.ui-button:not(:disabled)) {
-  background: var(--color-surface-raised);
-}
-.turn-failed :deep(.ui-button:not(:disabled):hover) {
-  background: var(--color-surface-raised);
-  border-color: var(--color-line-strong);
-}
-.tf-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--space-6);
-  height: var(--space-6);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-xs);
-  flex: none;
-  color: var(--color-danger);
-}
-.tf-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.tf-title {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  line-height: var(--leading-normal);
-}
-.tf-sub {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  line-height: var(--leading-normal);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.tf-meta {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  line-height: var(--leading-normal);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .a-msg {
   align-self: flex-start;

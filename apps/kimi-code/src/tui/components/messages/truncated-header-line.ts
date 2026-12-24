@@ -148,11 +148,28 @@ function keepTail(text: string, width: number): string {
   // plus headroom for zero-width escape sequences; only sequences denser than
   // that lose fitting clusters to the cut.
   const window = budget * TAIL_WINDOW_UNITS_PER_CELL + 64;
-  const windowed = text.length > window ? text.slice(-window) : text;
+  let cut = text.length > window ? text.length - window : 0;
+  if (cut > 0) {
+    // Advance past a split UTF-16 surrogate pair.
+    const code = text.charCodeAt(cut);
+    if (code >= 0xdc00 && code <= 0xdfff) cut += 1;
+    // Advance past any open ANSI CSI/OSC/DCS sequence split by the window edge.
+    const prevEsc = text.lastIndexOf('\x1b', cut - 1);
+    if (prevEsc !== -1) {
+      const seqSlice = text.slice(prevEsc, cut);
+      const closedCsi = /^\x1b\[[0-?]*[ -/]*[@-~]/.test(seqSlice);
+      const closedOsc = /^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/.test(seqSlice);
+      const closedDcs = /^\x1bP[\s\S]*?\x1b\\/.test(seqSlice);
+      if (!closedCsi && !closedOsc && !closedDcs) {
+        const after = text.slice(prevEsc);
+        const endMatch = /^(?:\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[\s\S]*?\x1b\\)/.exec(after);
+        if (endMatch) cut = prevEsc + endMatch[0].length;
+      }
+    }
+  }
+  const windowed = cut > 0 ? text.slice(cut) : text;
   const units = [...textUnits(windowed)];
-  // The window edge may have split a grapheme or an escape sequence; drop
-  // whatever partial unit it left behind the leading ellipsis.
-  if (windowed.length < text.length) units.shift();
+  if (cut > 0) units.shift();
   let out = '';
   let used = 0;
   let truncated = windowed.length < text.length;

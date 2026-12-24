@@ -51,7 +51,7 @@ export interface TUIState {
    */
   statusSurface: StatusSurfaceComponent;
   statusSurfaceContainer: GutterContainer;
-  notifyPanelContainer: GutterContainer;
+  notifyPanelContainer: Container;
   notifyPanel: NotifyPanelComponent;
   updatesRegion: UpdatesRegion;
   statsRegion: StatsRegion;
@@ -107,6 +107,8 @@ export interface TUIState {
     | 'prompt-optimize'
     | 'model-switch-confirm'
     | 'model'
+    | 'goal-start'
+    | 'report'
     | null;
   /**
    * True while an editor-replacement panel (help, trust prompt, goal queue

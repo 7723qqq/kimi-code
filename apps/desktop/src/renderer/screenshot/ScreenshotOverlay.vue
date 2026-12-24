@@ -886,8 +886,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', handleKeyUp, true);
   window.removeEventListener('blur', resetGesture);
   window.removeEventListener('focusin', onFocusIn);
-  releaseFrameBitmap();
   editor?.dispose();
+  releaseFrameBitmap();
 });
 </script>
 
@@ -1049,7 +1049,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .shot { position: relative; width: 100%; height: 100%; overflow: hidden; color: var(--shot-toolbar-text); user-select: none; }
 .shot__frame, .shot__canvas, .shot__selection-surface { position: absolute; inset: 0; width: 100%; height: 100%; }
-.shot__frame { object-fit: fill; pointer-events: none; animation: none; transition: none; transform: none; }
+.shot__frame { object-fit: contain; pointer-events: none; animation: none; transition: none; transform: none; }
 .shot__dim { position: absolute; z-index: 2; background: var(--shot-dim); pointer-events: none; }
 .shot__selection, .shot__hover { position: absolute; z-index: 5; border: 1px solid var(--shot-selection); box-shadow: 0 0 0 1px var(--shot-selection-edge); pointer-events: none; }
 .shot__selection-surface { z-index: 4; cursor: crosshair; pointer-events: none; }

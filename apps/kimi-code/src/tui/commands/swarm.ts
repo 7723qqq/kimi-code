@@ -141,13 +141,15 @@ async function applySwarmMode(
       commandText,
       t('tui.statusMessages.swarmModeNotEnabled'),
       async (choice) => {
-        if (
-          (choice === 'auto' || choice === 'yolo') &&
-          !(await setPermissionForSwarm(host, choice))
-        ) {
+        const previousMode = host.state.appState.permissionMode;
+        const switched = choice !== previousMode && (choice === 'auto' || choice === 'yolo');
+        if (switched && !(await setPermissionForSwarm(host, choice))) {
           return;
         }
-        if (!(await setSwarmMode(host, true, 'manual'))) return;
+        if (!(await setSwarmMode(host, true, 'manual'))) {
+          if (switched) await setPermissionForSwarm(host, previousMode);
+          return;
+        }
         renderSwarmModeMarker(host, 'active');
       },
     );

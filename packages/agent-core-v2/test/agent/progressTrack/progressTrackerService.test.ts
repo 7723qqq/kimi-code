@@ -6,6 +6,7 @@ import { EBM_REMINDER_VARIANT } from '#/agent/progressTrack/progressTrackerServi
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { ExecutableTool } from '#/tool/toolContract';
 import { ToolAccesses } from '#/tool/toolContract';
+import { IWireService } from '#/wire/wire';
 
 import { openTestAgent, permissionModeServices } from '../../harness';
 
@@ -89,6 +90,55 @@ describe('progress-track EBM reminder', () => {
       .get()
       .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === EBM_REMINDER_VARIANT);
     expect(reminders.length).toBe(1);
+  });
+
+  it('records the EBM reminder at a step boundary instead of inside the tool batch', async () => {
+    const ctx = await openTestAgent(permissionModeServices('yolo'));
+    ctx.get(IAgentToolRegistryService).register(mutateTool);
+    ctx.get(IAgentProfileService).update({ activeToolNames: ['Mutate'] });
+
+    ctx.mockNextResponse(
+      { type: 'text', text: 'mutating in parallel' },
+      mutateCall(1),
+      mutateCall(2),
+      mutateCall(3),
+      mutateCall(4),
+    );
+    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'mutate four files in one step' }] });
+    await ctx.untilTurnEnd();
+
+    const wire = ctx.get(IWireService);
+    await wire.flush();
+    const records = wire.readJournalChain();
+    let stepOpen = false;
+    let reminderInsideStep = false;
+    let reminderAtBoundary = false;
+    for (const record of records) {
+      if (record.type === 'context.append_loop_event') {
+        const event = record['event'] as { readonly type?: string };
+        if (event.type === 'step.begin') stepOpen = true;
+        else if (event.type === 'step.end') stepOpen = false;
+        continue;
+      }
+      if (record.type !== 'context.append_message') continue;
+      const message = record['message'] as { readonly origin?: { readonly variant?: string } };
+      if (message.origin?.variant !== EBM_REMINDER_VARIANT) continue;
+      if (stepOpen) reminderInsideStep = true;
+      else reminderAtBoundary = true;
+    }
+    expect(reminderAtBoundary).toBe(true);
+    expect(reminderInsideStep).toBe(false);
+    expect(
+      ctx
+        .get(IAgentContextMemoryService)
+        .get()
+        .filter(
+          (message) =>
+            message.origin?.kind === 'injection' &&
+            message.origin.variant === EBM_REMINDER_VARIANT,
+        ),
+    ).toHaveLength(1);
   });
 
   it('does not inject the reminder when a verification command clears the debt', async () => {

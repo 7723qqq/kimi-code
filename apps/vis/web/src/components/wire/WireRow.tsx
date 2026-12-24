@@ -64,29 +64,34 @@ export const WireRow = memo(function WireRow({
       ].join(' ')}
     >
       <div className="min-w-0 flex-1">
-        <button
-          onClick={onToggle}
-          className="flex w-full items-center gap-3 px-2 py-[5px] text-left min-h-[28px]"
-        >
-          <span className="font-mono text-[11px] text-fg-3 tabular w-[52px] shrink-0 text-right">
-            {entry.lineNo}
-          </span>
-          <span
-            className="font-mono text-[11px] text-fg-3 tabular w-[68px] shrink-0"
-            title={timeTitle}
+        <div className="flex w-full items-center gap-2 min-h-[28px] pr-2">
+          <button
+            type="button"
+            onClick={onToggle}
+            className="flex min-w-0 flex-1 items-center gap-3 px-2 py-[5px] text-left"
           >
-            {time !== undefined ? formatWallClock(time) : t('wireRow.noTime')}
-          </span>
-          <span className="shrink-0">
-            <TypeBadge type={record.type} />
-          </span>
-          <span className="flex-1 min-w-0 flex items-center gap-2">{h.main}</span>
+            <span className="font-mono text-[11px] text-fg-3 tabular w-[52px] shrink-0 text-right">
+              {entry.lineNo}
+            </span>
+            <span
+              className="font-mono text-[11px] text-fg-3 tabular w-[68px] shrink-0"
+              title={timeTitle}
+            >
+              {time !== undefined ? formatWallClock(time) : t('wireRow.noTime')}
+            </span>
+            <span className="shrink-0">
+              <TypeBadge type={record.type} />
+            </span>
+            <span className="flex-1 min-w-0 flex items-center gap-2">{h.main}</span>
+            {h.right ? <span className="flex items-center gap-2 shrink-0">{h.right}</span> : null}
+          </button>
           <span className="flex items-center gap-2 shrink-0">
-            {h.right}
             {pair !== undefined ? <PairIndicator pair={pair} onJumpTo={onJumpTo} /> : null}
-            <Chevron open={expanded} />
+            <button type="button" onClick={onToggle} className="p-0.5 text-fg-3 hover:text-fg-0">
+              <Chevron open={expanded} />
+            </button>
           </span>
-        </button>
+        </div>
         {expanded ? (
           <div className="border-t border-border bg-surface-1 px-2 pb-2 pt-1">
             <WireRowDetail entry={entry} onJumpTo={onJumpTo} />
@@ -154,7 +159,8 @@ function PairIndicator({
           onJumpTo(target);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
             e.stopPropagation();
             onJumpTo(target);
           }

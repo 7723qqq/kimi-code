@@ -19,7 +19,7 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
 import { WorkspaceService } from '#/app/project/projectService';
 import type { Project } from '#/app/project/project';

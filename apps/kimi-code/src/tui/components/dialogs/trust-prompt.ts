@@ -33,7 +33,7 @@ import {
 export type TrustPromptChoice = 'trust' | 'distrust';
 
 export interface TrustPromptOptions {
-  readonly workDir: string;
+  readonly workDir?: string;
   readonly info: WorkspaceTrustInfo;
   readonly getAvailableRows?: () => number;
   readonly onSelect: (choice: TrustPromptChoice) => void;
@@ -73,8 +73,8 @@ interface PromptElements {
 }
 
 export class TrustPromptComponent extends ElementDialog<PromptElements> {
-  // Pages its own disclosure text with PageUp/PageDown and Home/End.
   readonly ownsViewportKeys = true;
+  // Pages its own disclosure text with PageUp/PageDown and Home/End.
   readonly ownsViewportSearchKey = true;
   private selectedIndex = 0;
   private disclosureIndex = 0;
@@ -247,7 +247,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
 
   private bodyLines(width: number): string[] {
     return [
-      ...wrap(this.opts.workDir, 1, width, 'textStrong'),
+      ...wrap((this.opts.workDir ?? this.opts.info.projectRoot ?? ''), 1, width, 'textStrong'),
       '',
       ...this.disclosure().flatMap((row) =>
         row === undefined ? [''] : wrap(row.text, row.indent, width, row.tone),
@@ -286,7 +286,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
         },
         {
           text: t('tui.dialogs.trustPrompt.configSources', {
-            paths: origins.map((path) => relativize(this.opts.workDir, path)).join(', '),
+            paths: origins.map((path) => relativize((this.opts.workDir ?? this.opts.info.projectRoot ?? ''), path)).join(', '),
           }),
           indent: 3,
           tone: 'textMuted',
@@ -308,7 +308,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       if (additionalDirSources.length > 0) {
         rows.push({
           text: t('tui.dialogs.trustPrompt.configSources', {
-            paths: additionalDirSources.map((path) => relativize(this.opts.workDir, path)).join(', '),
+            paths: additionalDirSources.map((path) => relativize((this.opts.workDir ?? this.opts.info.projectRoot ?? ''), path)).join(', '),
           }),
           indent: 3,
           tone: 'textMuted',
@@ -333,7 +333,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
         {
           text: t('tui.dialogs.trustPrompt.checkSources', {
             paths: instructionSources.paths
-              .map((path) => relativize(this.opts.workDir, path))
+              .map((path) => relativize((this.opts.workDir ?? this.opts.info.projectRoot ?? ''), path))
               .join(' · '),
           }),
           indent: 3,
@@ -355,7 +355,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   protected createElements(): PromptElements {
     const content = new Box();
     content.append(
-      paragraph(1, this.opts.workDir, 'textStrong'),
+      paragraph(1, (this.opts.workDir ?? this.opts.info.projectRoot ?? ''), 'textStrong'),
       blankRow(),
       ...this.disclosure().map((row) =>
         row === undefined ? blankRow() : paragraph(row.indent, row.text, row.tone),
@@ -370,7 +370,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const full = new Box();
     const pageRow = indented(1, pageNote);
     full.append(
-      indented(1, singleLine(t('tui.dialogs.trustPrompt.navHint'), { color: themeColor('textMuted') })),
+      indented(1, singleLine(t('tui.dialogs.trustPrompt.navHint').trimStart(), { color: themeColor('textMuted') })),
       blankRow(),
       body,
       pageRow,
@@ -385,7 +385,10 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       root: ruledFrame(),
       title: indented(
         1,
-        singleLine(t('tui.dialogs.trustPrompt.title'), { color: themeColor('primary'), bold: true }),
+        singleLine(t('tui.dialogs.trustPrompt.title').trimStart(), {
+          color: themeColor('primary'),
+          bold: true,
+        }),
       ),
       enlarge: indented(1, singleLine(t('tui.dialogs.trustPrompt.enlargeTerminal'))),
       full,
@@ -409,7 +412,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
           }
         },
         activate: () => {
-          if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
+          if (this.confirmable()) this.opts.onSelect(getOptions()[index]!.value);
         },
       });
     });
@@ -440,7 +443,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
         ? t('tui.dialogs.trustPrompt.pageIndicator', {
             page: paging.page.page + 1,
             total: paging.page.pageCount,
-          })
+          }).trimStart()
         : '',
     );
     elements.options.forEach(({ pointer, label }, index) => {

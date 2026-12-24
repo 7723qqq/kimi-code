@@ -1,0 +1,1192 @@
+commit 5787b638d9485ecf2197556c7a46902c934d95aa
+Author: liruifengv <liruifeng1024@gmail.com>
+Date:   Thu Dec 17 14:57:54 2026 +0800
+
+    feat: store api.json credentials on provider registries (#6472)
+    
+    * feat(agent-core): resolve provider credentials through provider registries
+    
+    * feat(account): store api.json credentials on provider registries
+    
+    * feat(agent-core): migrate legacy api.json sources to provider registries
+    
+    * feat(kap-server): read and write registry keys through provider endpoints
+    
+    * test(agent-core): use toThrow in the registry credential conflict test
+    
+    * test(e2e): register provider registries in the cache catalog and feature map
+    
+    * fix(agent-core): keep provider registries in refresh and leave static registry providers alone
+    
+    * fix(agent-core): clear the registry key when a re-import sends an empty key
+    
+    * refactor: share provider lookup and toml entry mapping to drop duplicated blocks
+    
+    * refactor: share the provider registry schema between agent-core and node-sdk
+    
+    * fix: keep a copy of the registry key on each provider for older clients
+
+diff --git a/apps/kimi-code/src/cli/sub/provider.ts b/apps/kimi-code/src/cli/sub/provider.ts
+index fd3b072d44..2777803f5a 100644
+--- a/apps/kimi-code/src/cli/sub/provider.ts
++++ b/apps/kimi-code/src/cli/sub/provider.ts
+@@ -100,7 +100,7 @@ export async function handleProviderAdd(
+   }
+   for (const [id, envName] of Object.entries(result.credentialEnv)) {
+     deps.stdout.write(
+-      `provider "${id}" declares credential env var "${envName}" — set api_key_env in config.toml to use it\n`,
++      `provider "${id}" declares credential env var "${envName}" — set api_key_env under [provider_registries] in config.toml to use it\n`,
+     );
+   }
+ }
+@@ -151,7 +151,7 @@ export async function handleProviderList(
+   for (const id of providerIds) {
+     const provider = config.providers[id]!;
+     const aliases = modelsByProvider.get(id) ?? [];
+-    const sourceLabel = providerSourceLabel(provider);
++    const sourceLabel = providerSourceLabel(provider, config.providerRegistries);
+     deps.stdout.write(
+       `${id}  type=${provider.type}  models=${String(aliases.length)}  source=${sourceLabel}\n`,
+     );
+@@ -508,12 +508,12 @@ function resolveApiKey(flag: string | undefined, env: NodeJS.ProcessEnv): string
+   return undefined;
+ }
+ 
+-function providerSourceLabel(provider: KimiConfig['providers'][string]): string {
+-  const source = provider.source;
+-  if (source !== undefined) {
+-    if (source['kind'] === 'apiJson' && typeof source['url'] === 'string') {
+-      return `apiJson(${source['url']})`;
+-    }
++function providerSourceLabel(
++  provider: KimiConfig['providers'][string],
++  registries: KimiConfig['providerRegistries'],
++): string {
++  if (provider.registry !== undefined) {
++    return `apiJson(${registries?.[provider.registry]?.url ?? provider.registry})`;
+   }
+   if (provider.oauth !== undefined) return 'oauth';
+   return 'inline';
+diff --git a/apps/kimi-code/src/tui/components/dialogs/provider-manager.ts b/apps/kimi-code/src/tui/components/dialogs/provider-manager.ts
+index dc0303de10..3297090915 100644
+--- a/apps/kimi-code/src/tui/components/dialogs/provider-manager.ts
++++ b/apps/kimi-code/src/tui/components/dialogs/provider-manager.ts
+@@ -1,9 +1,5 @@
+ import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
+-import {
+-  getOpenPlatformById,
+-  isOpenPlatformId,
+-  type CustomRegistrySource,
+-} from '@moonshot-ai/kimi-code-account';
++import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
+ import {
+   Container,
+   Key,
+@@ -55,30 +51,6 @@ const ADD_ROW_LABEL = '[ Add New Platform ]';
+ const PAGE_SIZE = 8;
+ const HEADER_HINT = '↑↓ navigate · D delete · Esc cancel';
+ 
+-function readCustomRegistrySource(provider: unknown): CustomRegistrySource | undefined {
+-  if (typeof provider !== 'object' || provider === null) return undefined;
+-  const source = (provider as { readonly source?: unknown }).source;
+-  if (typeof source !== 'object' || source === null) return undefined;
+-  const candidate = source as {
+-    readonly kind?: unknown;
+-    readonly url?: unknown;
+-    readonly apiKey?: unknown;
+-  };
+-  if (candidate.kind !== 'apiJson') return undefined;
+-  if (typeof candidate.url !== 'string' || candidate.url.length === 0) return undefined;
+-  if (typeof candidate.apiKey !== 'string') return undefined;
+-  return { kind: 'apiJson', url: candidate.url, apiKey: candidate.apiKey };
+-}
+-
+-function sourceUrlLabel(url: string): string {
+-  try {
+-    const parsed = new URL(url);
+-    return parsed.host + parsed.pathname.replace(/\/+$/, '');
+-  } catch {
+-    return url;
+-  }
+-}
+-
+ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
+   const sources: SourceRow[] = [];
+ 
+@@ -106,10 +78,9 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
+         ? cfg.baseUrl
+         : undefined;
+ 
+-    const customSource = readCustomRegistrySource(cfg);
+-    if (customSource !== undefined) {
+-      const key = `${customSource.url}${customSource.apiKey}`;
+-      const existingIdx = customRegistryIndex.get(key);
++    const registryId = cfg.registry;
++    if (registryId !== undefined && registryId.length > 0) {
++      const existingIdx = customRegistryIndex.get(registryId);
+       if (existingIdx !== undefined) {
+         const existing = sources[existingIdx];
+         if (existing !== undefined && existing.kind === 'source') {
+@@ -124,11 +95,11 @@ function buildRows(opts: ProviderManagerOptions): readonly Row[] {
+         }
+         continue;
+       }
+-      customRegistryIndex.set(key, sources.length);
++      customRegistryIndex.set(registryId, sources.length);
+       sources.push({
+         kind: 'source',
+-        id: `custom:${key}`,
+-        label: sourceUrlLabel(customSource.url),
++        id: `custom:${registryId}`,
++        label: registryId,
+         providerIds: [id],
+         hasActive: isActive,
+         baseUrl,
+diff --git a/apps/kimi-code/test/cli/provider.test.ts b/apps/kimi-code/test/cli/provider.test.ts
+index 9b79bd1e51..738305c408 100644
+--- a/apps/kimi-code/test/cli/provider.test.ts
++++ b/apps/kimi-code/test/cli/provider.test.ts
+@@ -266,7 +266,7 @@ const CATALOG_BODY = {
+ };
+ 
+ describe('kimi provider add', () => {
+-  it('imports providers and models from a custom registry, persisting source on each provider', async () => {
++  it('imports providers and models from a custom registry, storing the key on the provider registry with a copy on each provider', async () => {
+     serveCatalog();
+     const { harness, current } = await makeRegistryHarness({ providers: {} } as KimiConfig);
+     const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
+@@ -286,10 +286,9 @@ describe('kimi provider add', () => {
+     expect(kohub.type).toBe('anthropic');
+     expect(kohub.baseUrl).toBe('https://registry.example.test');
+     expect(kohub.apiKey).toBe('sk-test-token');
+-    expect(kohub.source).toEqual({
+-      kind: 'apiJson',
+-      url: REGISTRY_URL,
+-      apiKey: 'sk-test-token',
++    expect(kohub.registry).toBe('registry-example-test');
++    expect(finalConfig.providerRegistries).toEqual({
++      'registry-example-test': { url: REGISTRY_URL, apiKey: 'sk-test-token' },
+     });
+ 
+     expect(finalConfig.models?.['kohub/claude-opus-4-7']).toMatchObject({
+@@ -310,18 +309,17 @@ describe('kimi provider add', () => {
+   it('persists registry removals and clears dangling defaults', async () => {
+     serveCatalog();
+     const initial: KimiConfig = {
++      providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'old' } },
+       providers: {
+         kohub: {
+           type: 'anthropic',
+           baseUrl: 'https://registry.example.test',
+-          apiKey: 'old',
+-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'old' },
++          registry: 'reg',
+         },
+         gone: {
+           type: 'openai',
+           baseUrl: 'https://registry.example.test/gone',
+-          apiKey: 'old',
+-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'old' },
++          registry: 'reg',
+         },
+       },
+       models: {
+@@ -359,12 +357,12 @@ describe('kimi provider add', () => {
+   it('does not change the config when the registry has no usable providers', async () => {
+     serveCatalog({});
+     const initial: KimiConfig = {
++      providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'sk-old' } },
+       providers: {
+         kohub: {
+           type: 'openai',
+           baseUrl: 'https://registry.example.test/v1',
+-          apiKey: 'sk-old',
+-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'sk-old' },
++          registry: 'reg',
+         },
+       },
+       models: {
+@@ -397,12 +395,12 @@ describe('kimi provider add', () => {
+   it('reuses the stored registry key when a re-import passes no key', async () => {
+     serveCatalog();
+     const initial: KimiConfig = {
++      providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'sk-stored' } },
+       providers: {
+         kohub: {
+           type: 'anthropic',
+           baseUrl: 'https://registry.example.test',
+-          apiKey: 'sk-stored',
+-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'sk-stored' },
++          registry: 'reg',
+         },
+       },
+     } as unknown as KimiConfig;
+@@ -457,12 +455,12 @@ describe('kimi provider remove', () => {
+ 
+ describe('kimi provider list', () => {
+   const config: KimiConfig = {
++    providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'k' } },
+     providers: {
+       kohub: {
+         type: 'anthropic',
+         baseUrl: 'https://x',
+-        apiKey: 'k',
+-        source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'k' },
++        registry: 'reg',
+       },
+       'managed:kimi-code': {
+         type: 'kimi',
+diff --git a/apps/kimi-code/test/tui/components/dialogs/provider-manager.test.ts b/apps/kimi-code/test/tui/components/dialogs/provider-manager.test.ts
+index 2b98b1a26b..e46a2ef894 100644
+--- a/apps/kimi-code/test/tui/components/dialogs/provider-manager.test.ts
++++ b/apps/kimi-code/test/tui/components/dialogs/provider-manager.test.ts
+@@ -128,6 +128,25 @@ describe('ProviderManagerComponent', () => {
+     expect(onDeleteSource).toHaveBeenCalledWith(['acme']);
+   });
+ 
++  it('groups the providers of one provider registry into a single row deleted together', () => {
++    const onDeleteSource = vi.fn();
++    const component = makeComponent({
++      providers: {
++        'corp-openai': { baseUrl: 'https://corp.test/v1', registry: 'corp-test' },
++        'corp-claude': { baseUrl: 'https://corp.test/anthropic', registry: 'corp-test' },
++        acme: { baseUrl: 'https://acme.test' },
++      } as unknown as Record<string, ProviderConfig>,
++      onDeleteSource,
++    });
++    const plain = rendered(component);
++    expect(plain).toContain('corp-test');
++    expect(plain).not.toContain('corp-openai');
++    expect(plain).not.toContain('corp-claude');
++    component.handleInput('D');
++    component.handleInput('y');
++    expect(onDeleteSource).toHaveBeenCalledWith(['corp-openai', 'corp-claude']);
++  });
++
+   it('closes on Esc', () => {
+     const onClose = vi.fn();
+     const component = makeComponent({
+diff --git a/packages/kap-server/schema/openapi.json b/packages/kap-server/schema/openapi.json
+index ef272e3d22..1ab711ca42 100644
+--- a/packages/kap-server/schema/openapi.json
++++ b/packages/kap-server/schema/openapi.json
+@@ -14142,7 +14142,7 @@
+         ]
+       },
+       "get": {
+-        "description": "Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form.",
++        "description": "Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form. For a provider that belongs to a provider registry this is the registry key.",
+         "parameters": [
+           {
+             "in": "path",
+@@ -14259,7 +14259,7 @@
+         ]
+       },
+       "put": {
+-        "description": "Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, \"\" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, \"\" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider's models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers' aliases are untouched, and a rebuild that would reuse another provider's alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.",
++        "description": "Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, \"\" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, \"\" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider's models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers' aliases are untouched, and a rebuild that would reuse another provider's alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead. A provider that belongs to a provider registry (imported from an api.json registry) is partly owned by that registry: `api_key` / `api_key_env` update the registry credential, which every provider of the registry shares; `display_name` and `default_model` apply as usual; `type`, `base_url`, `new_id` and the set of model ids must match the stored values or the call fails validation, and per-model fields are left to the registry.",
+         "operationId": "replaceProvider",
+         "parameters": [
+           {
+@@ -14631,7 +14631,7 @@
+     },
+     "/api/v1/providers{action}": {
+       "post": {
+-        "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
++        "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): the URL and key are stored once under `[provider_registries.<id>]` and every listed provider is written with `registry = \"<id>\"`, so scheduled refreshes rediscover them and all of them read that one key; re-importing the same URL reuses the registry, replaces its key when `api_key` is sent (keeping the stored credential otherwise), and removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
+         "operationId": "providerCollectionAction",
+         "parameters": [
+           {
+diff --git a/packages/kap-server/src/routes/config.ts b/packages/kap-server/src/routes/config.ts
+index 0baeffb6fe..ccf0d7f787 100644
+--- a/packages/kap-server/src/routes/config.ts
++++ b/packages/kap-server/src/routes/config.ts
+@@ -1,5 +1,7 @@
+ import { IConfigRegistry, IConfigService, type Scope } from '@moonshot-ai/agent-core-v2';
+ import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
++import { PROVIDER_REGISTRIES_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
++import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
+ 
+ import { errEnvelope, okEnvelope } from '../envelope';
+ import { requestLog } from '../lib/requestLog';
+@@ -96,7 +98,9 @@ export function toConfigResponse(
+   diagnostics: readonly { domain?: string; message: string }[] = [],
+ ): ConfigResponse {
+   const wire: Record<string, unknown> = {};
++  const registries = resolved[PROVIDER_REGISTRIES_SECTION];
+   for (const [domain, value] of Object.entries(resolved)) {
++    if (domain === PROVIDER_REGISTRIES_SECTION) continue;
+     let output = value;
+     if (domain === 'hosts') {
+       const section: Record<string, unknown> = {};
+@@ -105,7 +109,7 @@ export function toConfigResponse(
+     }
+     wire[camelToSnake(domain)] =
+       domain === 'providers'
+-        ? toProviderResponses(value)
++        ? toProviderResponses(value, registries)
+         : domain === 'models'
+           ? toModelResponses(value)
+           : domain === 'services'
+@@ -136,24 +140,47 @@ interface ProviderLike {
+   readonly apiKey?: unknown;
+   readonly apiKeyEnv?: unknown;
+   readonly oauth?: unknown;
++  readonly registry?: unknown;
+ }
+ 
+-function toProviderResponses(value: unknown): Record<string, ProviderResponse> {
++function toProviderResponses(
++  value: unknown,
++  registries: unknown,
++): Record<string, ProviderResponse> {
+   const result: Record<string, ProviderResponse> = {};
+   if (!isPlainObject(value)) return result;
+   for (const [id, raw] of Object.entries(value)) {
+     const provider = raw as ProviderLike;
++    const registryId = nonEmpty(provider.registry);
++    const registry =
++      registryId !== undefined && isPlainObject(registries) && isPlainObject(registries[registryId])
++        ? registries[registryId]
++        : undefined;
+     result[id] = {
+       type: typeof provider.type === 'string' ? provider.type : '',
+       base_url: nonEmpty(provider.baseUrl),
+       default_model: nonEmpty(provider.defaultModel),
+-      api_key_env: nonEmpty(provider.apiKeyEnv),
+-      has_api_key: hasProviderCredential(provider),
++      api_key_env: nonEmpty(registryId === undefined ? provider.apiKeyEnv : registry?.['apiKeyEnv']),
++      has_api_key:
++        registryId === undefined
++          ? hasProviderCredential(provider)
++          : hasRegistryCredential(id, provider, registry),
+     };
+   }
+   return result;
+ }
+ 
++function hasRegistryCredential(
++  id: string,
++  provider: ProviderLike,
++  registry: Record<string, unknown> | undefined,
++): boolean {
++  const declared = declaredProviderCredential(provider, id, registry);
++  if (declared.kind === 'inline') return true;
++  if (declared.kind === 'env') return nonEmpty(process.env[declared.apiKeyEnv]) !== undefined;
++  return false;
++}
++
+ function hasProviderCredential(provider: ProviderLike): boolean {
+   if (nonEmpty(provider.apiKey) !== undefined) return true;
+   const apiKeyEnv = nonEmpty(provider.apiKeyEnv);
+diff --git a/packages/kap-server/src/routes/modelCatalog.ts b/packages/kap-server/src/routes/modelCatalog.ts
+index 610e13d9fa..a22b568972 100644
+--- a/packages/kap-server/src/routes/modelCatalog.ts
++++ b/packages/kap-server/src/routes/modelCatalog.ts
+@@ -9,9 +9,11 @@ import {
+   type ModelRecord,
+   type ModelsSection,
+   type ProviderConfig,
++  type ProviderRegistriesSection,
+   type ProvidersSection,
+   type Scope,
+ } from '@moonshot-ai/agent-core-v2';
++import { syncProviderRegistryCredential } from '@moonshot-ai/kimi-code-account';
+ import {
+   apiKeyEnvMissingMessage,
+   declaredProviderCredential,
+@@ -23,6 +25,7 @@ import {
+   DEFAULT_MODEL_SECTION,
+   DEFAULT_PROVIDER_SECTION,
+   MODELS_SECTION,
++  PROVIDER_REGISTRIES_SECTION,
+   PROVIDERS_SECTION,
+ } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
+ import { z } from 'zod';
+@@ -98,6 +101,41 @@ async function loadConfig(core: Scope): Promise<IConfigService> {
+   return config;
+ }
+ 
++interface WritableProvider {
++  readonly config: IConfigService;
++  readonly providers: ProvidersSection;
++  readonly target: NonNullable<ProvidersSection[string]>;
++}
++
++function withWritableProvider(
++  core: Scope,
++  providerId: string,
++  reply: { send(payload: unknown): unknown },
++  requestId: string,
++  write: (provider: WritableProvider) => Promise<void>,
++): Promise<void> {
++  return enqueueProviderWrite(async () => {
++    const config = await loadConfig(core);
++    const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
++    const target = providers[providerId];
++    if (target === undefined) {
++      reply.send(errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, requestId));
++      return;
++    }
++    if (target.oauth !== undefined) {
++      reply.send(
++        errEnvelope(
++          ErrorCode.PROVIDER_OAUTH_MANAGED,
++          `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
++          requestId,
++        ),
++      );
++      return;
++    }
++    await write({ config, providers, target });
++  });
++}
++
+ async function loadDiscovery(core: Scope): Promise<IProviderDiscoveryService> {
+   await core.accessor.get(IConfigService).ready;
+   return core.accessor.get(IProviderDiscoveryService);
+@@ -315,34 +353,21 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
+         [ErrorCode.PROVIDER_ALREADY_EXISTS]: {},
+       },
+       description:
+-        'Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, "" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, "" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider\'s models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers\' aliases are untouched, and a rebuild that would reuse another provider\'s alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
++        'Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, "" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, "" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider\'s models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers\' aliases are untouched, and a rebuild that would reuse another provider\'s alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead. A provider that belongs to a provider registry (imported from an api.json registry) is partly owned by that registry: `api_key` / `api_key_env` update the registry credential, which every provider of the registry shares; `display_name` and `default_model` apply as usual; `type`, `base_url`, `new_id` and the set of model ids must match the stored values or the call fails validation, and per-model fields are left to the registry.',
+       tags: ['providers'],
+       operationId: 'replaceProvider',
+     },
+     async (req, reply) => {
+-      await enqueueProviderWrite(async () => {
+-        const config = await loadConfig(core);
+-        const { provider_id } = req.params;
+-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+-        const target = providers[provider_id];
+-        if (target === undefined) {
+-          reply.send(
+-            errEnvelope(
+-              ErrorCode.PROVIDER_NOT_FOUND,
+-              `provider ${provider_id} does not exist`,
+-              req.id,
+-            ),
+-          );
+-          return;
+-        }
+-        if (target.oauth !== undefined) {
+-          reply.send(
+-            errEnvelope(
+-              ErrorCode.PROVIDER_OAUTH_MANAGED,
+-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
+-              req.id,
+-            ),
+-          );
++      const { provider_id } = req.params;
++      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
++        if (target.registry !== undefined) {
++          const error = await replaceRegistryProvider(config, providers, provider_id, target, req.body);
++          if (error !== undefined) {
++            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error, req.id));
++            return;
++          }
++          const saved = await core.accessor.get(IProviderCatalogService).getProvider(provider_id);
++          reply.send(okEnvelope({ provider: saved }, req.id));
+           return;
+         }
+ 
+@@ -508,7 +533,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
+         [ErrorCode.CATALOG_UNAVAILABLE]: {},
+       },
+       description:
+-        'Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, "" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).',
++        'Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, "" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): the URL and key are stored once under `[provider_registries.<id>]` and every listed provider is written with `registry = "<id>"`, so scheduled refreshes rediscover them and all of them read that one key; re-importing the same URL reuses the registry, replaces its key when `api_key` is sent (keeping the stored credential otherwise), and removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).',
+       tags: ['providers'],
+       operationId: 'providerCollectionAction',
+     },
+@@ -579,7 +604,13 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
+         }
+         storedHeaders = stored.customHeaders;
+         if (nonEmptyString(apiKey) === undefined) {
+-          const declared = declaredProviderCredential(stored, providerId);
++          const registry =
++            stored.registry === undefined
++              ? undefined
++              : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
++                  stored.registry
++                ];
++          const declared = declaredProviderCredential(stored, providerId, registry);
+           if (declared.kind === 'conflict') {
+             reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, declared.message, req.id));
+             return;
+@@ -684,7 +715,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
+         [ErrorCode.PROVIDER_NOT_FOUND]: {},
+       },
+       description:
+-        'Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form.',
++        'Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form. For a provider that belongs to a provider registry this is the registry key.',
+       tags: ['providers'],
+     },
+     async (req, reply) => {
+@@ -693,7 +724,12 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
+         const provider = await (await loadCatalog(core)).getProvider(provider_id);
+         const config = await loadConfig(core);
+         const stored = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[provider_id];
+-        const apiKey = stored?.apiKey;
++        const apiKey =
++          stored?.registry === undefined
++            ? stored?.apiKey
++            : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
++                stored.registry
++              ]?.apiKey;
+         reply.send(
+           okEnvelope(
+             apiKey !== undefined && apiKey !== '' ? { ...provider, api_key: apiKey } : provider,
+@@ -731,31 +767,8 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
+       operationId: 'deleteProvider',
+     },
+     async (req, reply) => {
+-      await enqueueProviderWrite(async () => {
+-        const config = await loadConfig(core);
+-        const { provider_id } = req.params;
+-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+-        const target = providers[provider_id];
+-        if (target === undefined) {
+-          reply.send(
+-            errEnvelope(
+-              ErrorCode.PROVIDER_NOT_FOUND,
+-              `provider ${provider_id} does not exist`,
+-              req.id,
+-            ),
+-          );
+-          return;
+-        }
+-        if (target.oauth !== undefined) {
+-          reply.send(
+-            errEnvelope(
+-              ErrorCode.PROVIDER_OAUTH_MANAGED,
+-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
+-              req.id,
+-            ),
+-          );
+-          return;
+-        }
++      const { provider_id } = req.params;
++      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers }) => {
+ 
+         const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+         const restProviders = { ...providers };
+@@ -1027,3 +1040,66 @@ function modelDisplayNameFields(
+     overrides: Object.values(overrides).some((value) => value !== undefined) ? overrides : undefined,
+   };
+ }
++
++async function replaceRegistryProvider(
++  config: IConfigService,
++  providers: ProvidersSection,
++  providerId: string,
++  target: ProviderConfig,
++  body: z.infer<typeof replaceProviderRequestSchema>,
++): Promise<string | undefined> {
++  const registryId = target.registry as string;
++  const registries =
++    config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
++  const registry = registries[registryId];
++  if (registry === undefined) {
++    return `provider ${providerId} references provider registry "${registryId}", which is not configured`;
++  }
++  const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
++  const owned = Object.entries(models).filter(([, record]) => record.provider === providerId);
++  const storedModelIds = owned.map(([, record]) => record.model ?? '').toSorted();
++  const submittedModelIds = body.models.map((entry) => entry.model).toSorted();
++  const registryOwnedField =
++    body.new_id !== undefined && body.new_id !== providerId
++      ? 'new_id'
++      : body.type !== target.type
++        ? 'type'
++        : trimTrailingSlashes(body.base_url) !== trimTrailingSlashes(target.baseUrl)
++          ? 'base_url'
++          : JSON.stringify(storedModelIds) !== JSON.stringify(submittedModelIds)
++            ? 'models'
++            : undefined;
++  if (registryOwnedField !== undefined) {
++    return `provider ${providerId} is managed by provider registry "${registryId}"; ${registryOwnedField} comes from the registry and cannot be changed here`;
++  }
++  const credential = reconcileProviderCredentialUpdate(
++    registry,
++    { apiKey: body.api_key, apiKeyEnv: body.api_key_env },
++    registryId,
++  );
++  if (!credential.ok) return credential.message;
++
++  const provider: ProviderConfig = { ...target };
++  if (body.display_name !== undefined) {
++    provider.displayName = body.display_name === '' ? undefined : body.display_name;
++  }
++  provider.defaultModel =
++    body.default_model === undefined
++      ? undefined
++      : (owned.find(([, record]) => record.model === body.default_model)?.[0] ??
++        `${providerId}/${body.default_model}`);
++  const nextRegistry = { ...registry, apiKey: credential.apiKey, apiKeyEnv: credential.apiKeyEnv };
++  await config.replaceSections({
++    [PROVIDERS_SECTION]: syncProviderRegistryCredential(
++      { ...providers, [providerId]: provider },
++      registryId,
++      nextRegistry,
++    ),
++    [PROVIDER_REGISTRIES_SECTION]: { ...registries, [registryId]: nextRegistry },
++  });
++  return undefined;
++}
++
++function trimTrailingSlashes(value: string | undefined): string | undefined {
++  return value?.replace(/\/+$/, '');
++}
+diff --git a/packages/kap-server/test/config.test.ts b/packages/kap-server/test/config.test.ts
+index e9a54ee1ae..009bc97580 100644
+--- a/packages/kap-server/test/config.test.ts
++++ b/packages/kap-server/test/config.test.ts
+@@ -248,6 +248,51 @@ describe('server-v2 /api/v1/config', () => {
+     expect(empty.providers['acme']).toMatchObject({ has_api_key: false });
+   });
+ 
++  it('GET reports registry providers from the registry credential and never echoes the registry key', async () => {
++    await boot(
++      [
++        '[provider_registries.corp]',
++        'url = "https://corp.example.test/api.json"',
++        'api_key = "sk-registry-secret"',
++        '',
++        '[providers.corp-openai]',
++        'type = "openai"',
++        'base_url = "https://corp.example.test/v1"',
++        'registry = "corp"',
++        '',
++      ].join('\n'),
++    );
++    const res = await authedFetch(server as RunningServer, base, '/api/v1/config');
++    const raw = await res.text();
++    expect(raw).not.toContain('sk-registry-secret');
++    expect(raw).not.toContain('provider_registries');
++
++    const cfg = await getConfig();
++    expect(cfg.providers['corp-openai']).toMatchObject({ has_api_key: true });
++  });
++
++  it('GET reports a registry api_key_env on the registry providers', async () => {
++    await boot(
++      [
++        '[provider_registries.corp]',
++        'url = "https://corp.example.test/api.json"',
++        'api_key_env = "KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY"',
++        '',
++        '[providers.corp-openai]',
++        'type = "openai"',
++        'registry = "corp"',
++        '',
++      ].join('\n'),
++    );
++    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY', 'sk-live');
++    expect((await getConfig()).providers['corp-openai']).toMatchObject({
++      api_key_env: 'KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY',
++      has_api_key: true,
++    });
++    vi.stubEnv('KIMI_TEST_CONFIG_ROUTE_REGISTRY_KEY', '');
++    expect((await getConfig()).providers['corp-openai']).toMatchObject({ has_api_key: false });
++  });
++
+   it('session create with a broken subagent model pool still succeeds', async () => {
+     await boot('[secondary_model.models]\n"provider/fast" = "fast and cheap"\n');
+     const res = await authedFetch(server as RunningServer, base, '/api/v1/sessions', {
+diff --git a/packages/kap-server/test/modelCatalogCatalog.test.ts b/packages/kap-server/test/modelCatalogCatalog.test.ts
+index 9cf8ebe188..a15d17a25e 100644
+--- a/packages/kap-server/test/modelCatalogCatalog.test.ts
++++ b/packages/kap-server/test/modelCatalogCatalog.test.ts
+@@ -5,7 +5,7 @@ import { join } from 'node:path';
+ import { IConfigService } from '@moonshot-ai/agent-core-v2';
+ import { createModelCatalog, type ModelCatalog } from '@moonshot-ai/testkit/services';
+ import { parse as parseToml } from 'smol-toml';
+-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+ 
+ import {
+   resetModelsDevUpstreamForTest,
+@@ -182,6 +182,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
+     return { status: res.status, body: (await res.json()) as Envelope<T> };
+   }
+ 
++  async function putJson<T>(path: string, body: unknown): Promise<{ status: number; body: Envelope<T> }> {
++    const res = await fetch(`${base}${path}`, {
++      method: 'PUT',
++      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
++      body: JSON.stringify(body),
++    } as never);
++    return { status: res.status, body: (await res.json()) as Envelope<T> };
++  }
++
+   async function readConfigToml(): Promise<Record<string, unknown>> {
+     const text = await readFile(join(home as string, 'config.toml'), 'utf-8');
+     return parseToml(text) as Record<string, unknown>;
+@@ -597,7 +606,7 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
+     return registry;
+   }
+ 
+-  it('imports every valid registry entry with a source blob and full model metadata', async () => {
++  it('imports every valid registry entry into one provider registry with full model metadata', async () => {
+     const registry = serveRegistry(REGISTRY_DOC);
+     await boot();
+     const { status, body } = await postJson<{
+@@ -614,11 +623,14 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
+     const config = await readConfigToml();
+     const providers = config['providers'] as Record<string, Record<string, unknown>>;
+     expect(providers['bad-entry']).toBeUndefined();
+-    expect(providers['acme-claude']).toMatchObject({
++    expect(providers['acme-claude']).toEqual({
+       type: 'anthropic',
+       base_url: 'https://acme.example/anthropic',
++      registry: 'internal-example',
+       api_key: 'tok-1',
+-      source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-1' },
++    });
++    expect(config['provider_registries']).toEqual({
++      'internal-example': { url: REGISTRY_URL, api_key: 'tok-1' },
+     });
+     const models = config['models'] as Record<string, Record<string, unknown>>;
+     expect(models['acme-claude/claude-opus']).toMatchObject({
+@@ -696,7 +708,15 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
+     const after = await readConfigToml();
+     const providers = after['providers'] as Record<string, Record<string, unknown>>;
+     expect(providers['acme-claude']).toBeUndefined();
+-    expect(providers['acme-gpt']?.['api_key']).toBe('tok-2');
++    expect(providers['acme-gpt']).toEqual({
++      type: 'openai',
++      base_url: 'https://acme.example/v1',
++      registry: 'internal-example',
++      api_key: 'tok-2',
++    });
++    expect(after['provider_registries']).toEqual({
++      'internal-example': { url: REGISTRY_URL, api_key: 'tok-2' },
++    });
+     const models = after['models'] as Record<string, Record<string, unknown>>;
+     expect(models['acme-claude/claude-opus']).toBeUndefined();
+     expect(models['acme-gpt/gpt-x']).toEqual({
+@@ -709,6 +729,46 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
+     expect(after['default_model']).toBe('k2');
+   });
+ 
++  it('keeps a key rotated in settings across refreshes and fetches the registry with it', async () => {
++    const slimDoc = { 'acme-gpt': REGISTRY_DOC['acme-gpt'] };
++    const registry = serveRegistry(slimDoc);
++    await boot();
++    const imported = await postJson('/api/v1/providers:import_registry', {
++      url: REGISTRY_URL,
++      api_key: 'tok-1',
++    });
++    expect(imported.status).toBe(201);
++
++    const edited = await putJson<{ provider: unknown }>('/api/v1/providers/acme-gpt', {
++      type: 'openai',
++      base_url: 'https://acme.example/v1',
++      api_key: 'tok-2',
++      models: [{ model: 'gpt-x', max_context_size: 128000 }],
++    });
++    expect(edited.body.code).toBe(0);
++
++    const realFetch = globalThis.fetch;
++    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
++      const url = input instanceof Request ? input.url : String(input);
++      return url === REGISTRY_URL ? registry.fetch(input, init) : realFetch(input, init);
++    });
++    let refreshed: Awaited<ReturnType<typeof postJson<{ failed: unknown[] }>>>;
++    try {
++      refreshed = await postJson<{ failed: unknown[] }>('/api/v1/providers:refresh');
++    } finally {
++      vi.unstubAllGlobals();
++    }
++    expect(refreshed.body.code).toBe(0);
++    expect(refreshed.body.data.failed).toEqual([]);
++
++    const after = await getJson<{ api_key?: string }>('/api/v1/providers/acme-gpt');
++    expect(after.body.data.api_key).toBe('tok-2');
++    expect(registry.requests('catalog').map((request) => request.authorization)).toEqual([
++      'Bearer tok-1',
++      'Bearer tok-2',
++    ]);
++  });
++
+   it('answers 40003 when a registry entry id is OAuth-managed', async () => {
+     const managed = {
+       'managed-one': {
+diff --git a/packages/kap-server/test/modelCatalogProviderWrite.test.ts b/packages/kap-server/test/modelCatalogProviderWrite.test.ts
+index 0f81e029fc..e30e48ca49 100644
+--- a/packages/kap-server/test/modelCatalogProviderWrite.test.ts
++++ b/packages/kap-server/test/modelCatalogProviderWrite.test.ts
+@@ -697,6 +697,106 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
+     expect(onDisk['providers']).toMatchObject({ openai: { api_key: 'sk-openai' } });
+   });
+ 
++  describe('for a provider that belongs to a provider registry', () => {
++    const REGISTRY_TOML = [
++      '[provider_registries.corp]',
++      'url = "https://corp.example.test/api.json"',
++      'api_key = "sk-old"',
++      '',
++      '[providers.corp-openai]',
++      'type = "openai"',
++      'base_url = "https://corp.example.test/v1"',
++      'registry = "corp"',
++      'api_key = "sk-old"',
++      '',
++      '[providers.corp-claude]',
++      'type = "anthropic"',
++      'base_url = "https://corp.example.test/anthropic"',
++      'registry = "corp"',
++      'api_key = "sk-old"',
++      '',
++      '[models."corp-openai/gpt"]',
++      'provider = "corp-openai"',
++      'model = "gpt"',
++      'max_context_size = 1000',
++      '',
++    ].join('\n');
++    const REGISTRY_REPLACE_BODY = {
++      type: 'openai',
++      base_url: 'https://corp.example.test/v1',
++      models: [{ model: 'gpt', max_context_size: 1000 }],
++    };
++
++    it('returns the registry key so the edit form can prefill it', async () => {
++      await boot(REGISTRY_TOML);
++      const { body } = await getJson<{ api_key?: string; has_api_key: boolean }>(
++        '/api/v1/providers/corp-openai',
++      );
++      expect(body.data).toMatchObject({ api_key: 'sk-old', has_api_key: true });
++    });
++
++    it('writes a new key onto the registry and copies it onto every provider of the registry', async () => {
++      await boot(REGISTRY_TOML);
++      const { status, body } = await putJson<{ provider: { has_api_key: boolean } }>(
++        '/api/v1/providers/corp-openai',
++        { ...REGISTRY_REPLACE_BODY, api_key: 'sk-new', display_name: 'Corp GPT' },
++      );
++      expect(status).toBe(200);
++      expect(body.code).toBe(0);
++
++      const onDisk = await readConfigToml();
++      expect(onDisk['provider_registries']).toEqual({
++        corp: { url: 'https://corp.example.test/api.json', api_key: 'sk-new' },
++      });
++      expect((onDisk['providers'] as Record<string, unknown>)['corp-openai']).toEqual({
++        type: 'openai',
++        base_url: 'https://corp.example.test/v1',
++        registry: 'corp',
++        api_key: 'sk-new',
++        display_name: 'Corp GPT',
++      });
++      expect((onDisk['providers'] as Record<string, unknown>)['corp-claude']).toMatchObject({
++        registry: 'corp',
++        api_key: 'sk-new',
++      });
++      const sibling = await getJson<{ api_key?: string }>('/api/v1/providers/corp-claude');
++      expect(sibling.body.data.api_key).toBe('sk-new');
++    });
++
++    it('switches the registry to api_key_env when only api_key_env is sent', async () => {
++      await boot(REGISTRY_TOML);
++      await putJson('/api/v1/providers/corp-openai', {
++        ...REGISTRY_REPLACE_BODY,
++        api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY',
++      });
++      const onDisk = await readConfigToml();
++      expect(onDisk['provider_registries']).toEqual({
++        corp: { url: 'https://corp.example.test/api.json', api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY' },
++      });
++      for (const provider of Object.values(onDisk['providers'] as Record<string, Record<string, unknown>>)) {
++        expect(provider).toMatchObject({ api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY' });
++        expect(provider).not.toHaveProperty('api_key');
++      }
++    });
++
++    it.each([
++      ['base_url', { base_url: 'https://elsewhere.example.test/v1' }],
++      ['type', { type: 'anthropic' }],
++      ['models', { models: [{ model: 'gpt', max_context_size: 1000 }, { model: 'extra', max_context_size: 1 }] }],
++    ])('rejects a change to %s, which comes from the registry', async (field, change) => {
++      await boot(REGISTRY_TOML);
++      const before = await readConfigToml();
++      const { body } = await putJson<unknown>('/api/v1/providers/corp-openai', {
++        ...REGISTRY_REPLACE_BODY,
++        ...change,
++        api_key: 'sk-new',
++      });
++      expect(body.code).toBe(40001);
++      expect(body.msg).toContain(`${field} comes from the registry`);
++      expect(await readConfigToml()).toEqual(before);
++    });
++  });
++
+   it('creates a provider with api_key_env', async () => {
+     await boot('');
+     const created = await postJson<unknown>('/api/v1/providers', {
+diff --git a/packages/node-sdk/src/config/schema.ts b/packages/node-sdk/src/config/schema.ts
+index a302808082..c884a6863e 100644
+--- a/packages/node-sdk/src/config/schema.ts
++++ b/packages/node-sdk/src/config/schema.ts
+@@ -13,6 +13,7 @@ import {
+ import { AutoReviewConfigSchema as CoreAutoReviewConfigSchema } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewConfig';
+ import { HookDefSchema } from '@moonshot-ai/agent-core-v2/features/externalHooks/hookConfig';
+ import { ProtocolSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/protocol/protocol';
++import { ProviderRegistryConfigSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/providerRegistryConfig';
+ import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
+ import { z } from 'zod';
+ 
+@@ -52,11 +53,13 @@ export const ProviderConfigSchema = z.object({
+   oauth: OAuthRefSchema.optional(),
+   env: StringRecordSchema.optional(),
+   customHeaders: StringRecordSchema.optional(),
+-  source: z.record(z.string(), z.unknown()).optional(),
++  registry: z.string().optional(),
+ });
+ 
+ export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
+ 
++export type ProviderRegistryConfig = z.infer<typeof ProviderRegistryConfigSchema>;
++
+ const ModelUpgradeSchema = z.object({
+   model: z.string().min(1),
+   migrationMarkdown: z.string(),
+@@ -279,6 +282,7 @@ const sessionModeFields = {
+ 
+ export const KimiConfigSchema = z.object({
+   providers: z.record(z.string(), ProviderConfigSchema).default({}),
++  providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema).optional(),
+   defaultProvider: z.string().optional(),
+   defaultModel: z.string().optional(),
+   models: z.record(z.string(), ModelAliasSchema).optional(),
+@@ -330,6 +334,7 @@ const ServicesConfigPatchSchema = z.object({
+ export const KimiConfigPatchSchema = z
+   .object({
+     providers: z.record(z.string(), ProviderConfigPatchSchema).optional(),
++    providerRegistries: z.record(z.string(), ProviderRegistryConfigSchema.partial()).optional(),
+     defaultProvider: z.string().optional(),
+     defaultModel: z.string().optional(),
+     models: z.record(z.string(), ModelAliasPatchSchema).optional(),
+diff --git a/packages/node-sdk/src/config/toml.ts b/packages/node-sdk/src/config/toml.ts
+index 530854df08..a1677723f8 100644
+--- a/packages/node-sdk/src/config/toml.ts
++++ b/packages/node-sdk/src/config/toml.ts
+@@ -38,6 +38,7 @@ import {
+   type MoonshotServiceConfig,
+   type OAuthRef,
+   type ProviderConfig,
++  type ProviderRegistryConfig,
+   type SecondaryModelConfig,
+   type ServicesConfig,
+   type SubagentConfig,
+@@ -279,6 +280,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
+ 
+     if (targetKey === 'providers' && isPlainObject(value)) {
+       result[targetKey] = transformRecord(value, transformCredentialEntryData);
++    } else if (targetKey === 'providerRegistries' && isPlainObject(value)) {
++      result[targetKey] = transformRecord(value, transformPlainObject);
+     } else if (targetKey === 'models' && isPlainObject(value)) {
+       result[targetKey] = transformRecord(value, transformModelData);
+     } else if (targetKey === 'thinking' && isPlainObject(value)) {
+@@ -423,6 +426,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
+   }
+ 
+   setRecordSection(out, 'providers', config.providers, providerToToml);
++  setRecordSection(out, 'provider_registries', config.providerRegistries, providerRegistryToToml);
+   setRecordSection(out, 'models', config.models, modelToToml);
+   setSection(out, 'thinking', config.thinking, thinkingToToml);
+   setSection(out, 'services', config.services, servicesToToml);
+@@ -518,8 +522,25 @@ const PROVIDER_CREDENTIAL_FIELDS = [
+   'apiKeyEnv',
+   'searchUrl',
+   'feedbackUrl',
++  'registry',
+ ] as const;
+ 
++function providerRegistryToToml(
++  registry: ProviderRegistryConfig,
++  rawRegistry: unknown,
++): Record<string, unknown> {
++  const out = cloneRecord(rawRegistry);
++  for (const key of PROVIDER_REGISTRY_OPTIONAL_FIELDS) {
++    if (registry[key] === undefined) delete out[camelToSnake(key)];
++  }
++  for (const [key, value] of Object.entries(registry)) {
++    setDefined(out, camelToSnake(key), value);
++  }
++  return out;
++}
++
++const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv'] as const;
++
+ function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
+   const out = cloneRecord(rawModel);
+   if (!Object.hasOwn(model, 'upgrade')) delete out['upgrade'];
+diff --git a/packages/node-sdk/src/sdk-rpc-client-v2.ts b/packages/node-sdk/src/sdk-rpc-client-v2.ts
+index 15bb7abde1..97e5568dfe 100644
+--- a/packages/node-sdk/src/sdk-rpc-client-v2.ts
++++ b/packages/node-sdk/src/sdk-rpc-client-v2.ts
+@@ -1202,14 +1202,16 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
+    */
+   override async removeProvider(providerId: string): Promise<KimiConfig> {
+     await this.configReady;
+-    const [providers, models, defaultModel, defaultProvider] = await Promise.all([
++    const [providers, providerRegistries, models, defaultModel, defaultProvider] = await Promise.all([
+       this.klient.global.config.inspect<Record<string, unknown>>('providers'),
++      this.klient.global.config.inspect<Record<string, unknown>>('providerRegistries'),
+       this.klient.global.config.inspect<Record<string, Record<string, unknown>>>('models'),
+       this.klient.global.config.inspect<string>('defaultModel'),
+       this.klient.global.config.inspect<string>('defaultProvider'),
+     ]);
+     const plan = planProviderRemoval({
+       providers: providers.userValue,
++      providerRegistries: providerRegistries.userValue,
+       models: models.userValue,
+       defaultModel: defaultModel.userValue,
+       defaultProvider: defaultProvider.userValue,
+@@ -1219,6 +1221,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
+       providers: plan.providers,
+       models: plan.models,
+     };
++    if (plan.providerRegistries !== undefined) {
++      sections['providerRegistries'] = plan.providerRegistries;
++    }
+     if (plan.clearDefaultModel) {
+       sections['defaultModel'] = undefined;
+     }
+diff --git a/packages/node-sdk/src/v2/config-mapper.ts b/packages/node-sdk/src/v2/config-mapper.ts
+index 27593688b9..1daa5dced6 100644
+--- a/packages/node-sdk/src/v2/config-mapper.ts
++++ b/packages/node-sdk/src/v2/config-mapper.ts
+@@ -22,6 +22,7 @@ import type { ConfigDiagnostics, KimiConfig } from '#/types';
+  */
+ const KIMI_CONFIG_DOMAINS = [
+   'providers',
++  'providerRegistries',
+   'defaultProvider',
+   'defaultModel',
+   'models',
+@@ -91,6 +92,7 @@ export function diagnosticsToConfigDiagnostics(
+ /** The writes needed to reproduce v1 `removeKimiProvider` semantics. */
+ export interface ProviderRemovalPlan {
+   readonly providers: Record<string, unknown>;
++  readonly providerRegistries?: Record<string, unknown>;
+   readonly models: Record<string, unknown>;
+   readonly clearDefaultModel: boolean;
+   readonly clearDefaultProvider: boolean;
+@@ -99,7 +101,8 @@ export interface ProviderRemovalPlan {
+ /**
+  * Compute the v1 cascade for removing a provider: drop the provider entry,
+  * drop every model whose `provider` points at it, and clear the default
+- * pointers when they dangle. The v2 engine's own `providerService.delete`
++ * pointers when they dangle. Removing the last provider of a provider
++ * registry drops the registry too, so a refresh cannot bring it back. The v2 engine's own `providerService.delete`
+  * only clears the default-provider pointer, so the SDK replays the full v1
+  * cascade through the config facade. Inputs are the USER-layer values
+  * (`inspect().userValue`), matching v1's disk-config write base.
+@@ -111,13 +114,32 @@ export interface ProviderRemovalPlan {
+  */
+ export function planProviderRemoval(input: {
+   readonly providers: Record<string, unknown> | undefined;
++  readonly providerRegistries?: Record<string, unknown> | undefined;
+   readonly models: Record<string, Record<string, unknown>> | undefined;
+   readonly defaultModel: string | undefined;
+   readonly defaultProvider: string | undefined;
+   readonly providerId: string;
+ }): ProviderRemovalPlan {
+   const providers = { ...input.providers };
++  const removed = providers[input.providerId];
+   delete providers[input.providerId];
++  const registryId =
++    typeof removed === 'object' && removed !== null
++      ? (removed as Record<string, unknown>)['registry']
++      : undefined;
++  const orphanedRegistry =
++    typeof registryId === 'string' &&
++    !Object.values(providers).some(
++      (provider) =>
++        typeof provider === 'object' &&
++        provider !== null &&
++        (provider as Record<string, unknown>)['registry'] === registryId,
++    );
++  let providerRegistries: Record<string, unknown> | undefined;
++  if (orphanedRegistry && input.providerRegistries?.[registryId] !== undefined) {
++    providerRegistries = { ...input.providerRegistries };
++    delete providerRegistries[registryId];
++  }
+ 
+   const models: Record<string, unknown> = {};
+   let removedDefault = false;
+@@ -131,6 +153,7 @@ export function planProviderRemoval(input: {
+ 
+   return {
+     providers,
++    ...(providerRegistries === undefined ? {} : { providerRegistries }),
+     models,
+     clearDefaultModel: removedDefault,
+     clearDefaultProvider: input.defaultProvider === input.providerId,
+diff --git a/packages/node-sdk/test/sdk-rpc-client-v2.test.ts b/packages/node-sdk/test/sdk-rpc-client-v2.test.ts
+index 5dfe8f4e35..91ee75aca1 100644
+--- a/packages/node-sdk/test/sdk-rpc-client-v2.test.ts
++++ b/packages/node-sdk/test/sdk-rpc-client-v2.test.ts
+@@ -2780,6 +2780,28 @@ key = "${titleOAuthRef.key}"
+     }
+   });
+ 
++  it('drops a provider registry once removeProvider takes its last provider', async () => {
++    const { harness } = await makeHarness();
++    try {
++      await harness.setConfig({
++        providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-corp' } },
++        providers: {
++          a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'corp' },
++          b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'corp' },
++        },
++      });
++      const afterFirst = await harness.removeProvider('a');
++      expect(afterFirst.providerRegistries?.['corp']).toBeDefined();
++
++      await harness.removeProvider('b');
++      const reread = await harness.getConfig({ reload: true });
++      expect(reread.providers).toEqual({});
++      expect(reread.providerRegistries?.['corp']).toBeUndefined();
++    } finally {
++      await harness.close();
++    }
++  });
++
+   it('leaves the secondary_model pool untouched on removeProvider', async () => {
+     const { harness } = await makeHarness();
+     try {
+@@ -2842,7 +2864,14 @@ key = "${titleOAuthRef.key}"
+       });
+       expect(result.modelsImported).toBe(1);
+       const config = await harness.getConfig({ reload: true });
+-      expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
++      expect(config.providers['example']).toEqual({
++        type: 'openai',
++        baseUrl: 'https://api.example.test/v1',
++        registry: 'registry-example-test',
++      });
++      expect(config.providerRegistries).toEqual({
++        'registry-example-test': { url: 'https://registry.example.test/api.json' },
++      });
+       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
+       expect(config.defaultModel).toBeUndefined();
+       expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
+@@ -2866,12 +2895,9 @@ key = "${titleOAuthRef.key}"
+     const { harness } = await makeHarness();
+     try {
+       await harness.setConfig({
++        providerRegistries: { acme: { url: catalog.url, apiKey: 'sk-registry' } },
+         providers: {
+-          acme: {
+-            type: 'openai',
+-            apiKey: 'sk-acme',
+-            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
+-          },
++          acme: { type: 'openai', registry: 'acme' },
+         },
+         models: {
+           'acme/current': {

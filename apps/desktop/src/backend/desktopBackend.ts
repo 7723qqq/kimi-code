@@ -7,12 +7,12 @@ import { createDesktopAuthTokenService } from './auth';
 import { installGlobalProxyDispatcher, resolveKimiHome, type PluginNodeRunner } from '@moonshot-ai/kimi-code-sdk';
 import { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/kimi-code-sdk/runtime';
 
-import { registerBrowserDialogCleanup } from './browser/browser-dialog-reminder';
-import { HostBrowserFeature } from './browser/browser-feature';
-import { createDesktopBrowserHost, type DesktopBrowserHost as NativeDesktopBrowserHost } from './browser/browser-host';
-import { IHostBrowser } from './browser/browser-host-contract';
-import { startBrowserTestEndpoint, type BrowserTestEndpoint } from './browser/browser-test-endpoint';
-import type { DesktopBrowserHostClient } from './browser/host-client';
+import { registerBrowserDialogCleanup } from '../main/browser/browser-dialog-reminder';
+import { HostBrowserFeature } from '../main/browser/browser-feature';
+import { createDesktopBrowserHost, type DesktopBrowserHost as NativeDesktopBrowserHost } from '../main/browser/browser-host';
+import { IHostBrowser } from '../main/browser/browser-host-contract';
+import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../main/browser/browser-test-endpoint';
+import type { DesktopBrowserHostClient } from '../main/browser/host-client';
 import { startTelemetryInbox, type TelemetryInbox } from './diagnostics/inbox';
 import { wireDesktopTelemetry, type DesktopTelemetryIdentity } from './diagnostics/telemetry';
 import { DESKTOP_CLIENT_KIND } from '../shared/identity';

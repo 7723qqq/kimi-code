@@ -188,7 +188,7 @@ const capParts = computed<CapPart[]>(() =>
 
 .ui-button--primary.ui-button--danger {
   background: var(--color-danger);
-  color: #ffffff;
+  color: var(--color-text-on-accent, #ffffff);
 }
 .ui-button--primary.ui-button--danger:not(:disabled):hover,
 .ui-button--primary.ui-button--danger:not(:disabled):active {

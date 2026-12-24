@@ -21,17 +21,17 @@ import { IManagedPolicyTrustChecker, createPosixTrustChecker } from '#/app/manag
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IEnvironmentService } from '#/app/environment/environment';
-import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IMcpManagementService } from '#/app/mcpManagement/mcpManagement';
-import { McpManagementService } from '#/app/mcpManagement/mcpManagementService';
-import { IMcpRegistryService } from '#/app/mcpRegistry/mcpRegistry';
-import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IMcpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagement';
+import { McpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagementService';
+import { IMcpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistry';
+import { McpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistryService';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -40,7 +40,7 @@ import { IWireService } from '#/wire/wire';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 import { waitForAssertion } from '#test/helpers/waitFor';
 import {
@@ -68,6 +68,7 @@ interface FakeModel {
   script(...steps: readonly unknown[]): FakeModelLane;
   lane(name: string): FakeModelLane;
   requests(lane?: string): readonly FakeModelRequest[];
+  expectCacheBreak(reason: string, options?: { readonly at?: string }): void;
   close(): Promise<void>;
 }
 

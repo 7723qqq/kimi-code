@@ -15,11 +15,11 @@ import {
 import { GlobTool, splitCompletePaths } from '#/agent/tools/os/glob/globTool';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
-import { type RgProbe, type RgResolution } from '#/os/backends/host/tools/rgLocator';
-import * as rgLocator from '#/os/backends/host/tools/rgLocator';
-import type { RgHostProcessService } from '#/os/backends/host/tools/runRg';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import { type RgProbe, type RgResolution } from '#/os/backends/node-local/tools/rgLocator';
+import * as rgLocator from '#/os/backends/node-local/tools/rgLocator';
+import type { RgHostProcessService } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';

@@ -9,7 +9,7 @@
 3. **`KIMI_CODE_EXPERIMENTAL_FLAG` 可开全部 stage**：上游收窄为只开 `beta`；fork 保留 `master-env` 分支以继续支持非 beta 实验开关。
 4. **legacy 扁平 key 双桶迁移 & `exposedIds()` 保留 `ga`**：所有 legacy 扁平 key 均迁入 `cli` 与 `desktop` 双桶（已修复 `58326dcd80` 重新带回 `LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS` 的回归），并保持 `session_started.experimental_flags` 中 `'wait_for'` 的 SDK 契约。
 
-**关联文件**：`packages/agent-core-v2/src/app/flag/flagService.ts`、`packages/agent-core-v2/src/app/flag/experimentalConfig.ts`、`packages/agent-core-v2/src/agent/tools/task/task-wait/flag.ts`。
+**关联文件**：`packages/agent-core-v2/src/app/flag/flagService.ts`、`packages/agent-core-v2/src/app/flag/experimentalConfig.ts`、`packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts`。
 
 ## 2. 内置模型家族精编适配（`model-adaptations-curated`）
 
@@ -19,9 +19,9 @@
   - `minimax.md`
 - 经 `modelAdaptations.ts` 的 `BUILTIN_ADAPTATIONS` 按家族前缀载入 `${model_adaptation_section}`。
 
-## 3. 五条核心行为契约（`core-behavior-contract`）
+## 3. 六条核心行为契约（`core-behavior-contract`）
 
-- `packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts` 持有全部会话共享的五条核心条款：`authority_and_untrusted_content`、`act_and_verify`、`tools_and_repository_context`、`safety_and_scope`、`communication`。
+- `packages/agent-core-v2/src/app/agentProfileCatalog/behaviorContract.ts` 持有全部会话共享的六条核心条款：`authority_and_untrusted_content`、`act_and_verify`、`hardest_first`、`tools_and_repository_context`、`safety_and_scope`、`communication`。
 - 配套门禁：`bun run check:prompt-ownership`（`scripts/check-prompt-ownership.mjs`）。
 - 提示词文本即行为，删除或改写须视作行为变更评审。
 

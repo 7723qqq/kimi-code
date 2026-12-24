@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import { describe, it, expect } from "bun:test";
 import { WheelAxisLock, WheelScrollAccelerator } from "../src/wheel-scroll.ts";
 

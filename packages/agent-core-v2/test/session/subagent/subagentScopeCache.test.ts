@@ -15,7 +15,7 @@ import '#/agent/profile/profileService';
 import { type AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import '#/agent/permissionMode/permissionModeService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import '#/agent/contextMemory/contextMemoryService';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
@@ -25,17 +25,19 @@ import {
   permissionModeConfiguredKey,
   permissionModeKey,
 } from '#/agent/permissionMode/permissionModeOps';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
+import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { _clearAgentToolContributionsForTests } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import '#/agent/mcp/mcpService';
+import '#/features/mcp/agent/mcpService';
 import { IConfigService } from '#/app/config/config';
 import '#/state/eventDispatcherService';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
@@ -43,8 +45,8 @@ import { ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
-import { IPluginService } from '#/app/plugin/plugin';
+import { createMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -74,7 +76,7 @@ import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -91,7 +93,7 @@ import {
   SubagentCancelled,
   SubagentCompleted,
   SubagentStarted,
-} from '#/session/subagent/mirrorAgentRun';
+} from '#/features/subagent/session/mirrorAgentRun';
 import {
   DEFAULT_SUBAGENT_SCOPE_CACHE_SIZE,
   DEFAULT_SUBAGENT_SCOPE_EVICT_TIMEOUT_MS,
@@ -100,8 +102,8 @@ import {
   resolveSubagentScopeEvictTimeoutMs,
   SUBAGENT_SCOPE_CACHE_SIZE_ENV,
   SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV,
-} from '#/session/subagent/subagentScopeCache';
-import { SessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCacheService';
+} from '#/features/subagent/session/subagentScopeCache';
+import { SessionSubagentScopeCacheService } from '#/features/subagent/session/subagentScopeCacheService';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -344,6 +346,7 @@ describe('SessionSubagentScopeCacheService', () => {
     _clearAgentToolContributionsForTests();
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
+    ix.set(ISessionLockService, new InMemorySessionLockService());
     ix.set(ISessionStateService, new SessionStateService());
     ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { GitService } from '#/app/git/gitService';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 
 const DIFF_MAX_BYTES = 1_048_576;

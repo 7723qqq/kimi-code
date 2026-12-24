@@ -1870,11 +1870,12 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.mermaid-preview-area) { padding: 0 var(--markdown-code-padding-inline) var(--markdown-code-padding-bottom); }
 .md :deep(.image-error) { user-select: none; }
 .md :deep(.image-node-container) {
+  position: relative;
   overflow: hidden;
   border-radius: var(--markdown-image-radius);
   border: var(--markdown-image-border-width) solid var(--markdown-border-color);
   max-width: 100%;
-  background: var(--markdown-image-background);
+  background: var(--media-alpha-canvas, var(--markdown-image-background));
 }
 .md :deep(.image-node__img) {
   display: block;

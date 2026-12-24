@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -33,10 +33,10 @@ import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { SNIPPED_TOOL_RESULT_MARKER } from '#/agent/fullCompaction/compactionUtils';
-import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
+import { SNIPPED_TOOL_RESULT_MARKER } from '#/features/compaction/compactionUtils';
+import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { promptCacheKeyFor } from '#/agent/profile/profileService';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -44,6 +44,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
@@ -57,7 +58,7 @@ import { flattenChain } from '#/wire/tree/fork';
 import { breakpointFindings } from './anthropicBreakpoints';
 import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
-import { KNOWN_BUGS, type KnownBug } from './knownBugs';
+import { KNOWN_BUGS, UNDO_DROPS_SETTLED_TOOLS, type KnownBug } from './knownBugs';
 
 export const SHAPE_TOOL = 'Shape';
 export const TIMED_TOOL = 'mcp__probe__timed';
@@ -601,8 +602,11 @@ export class Conversation {
   readonly executed: unknown[] = [];
   readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
+  private readonly endedTurns = new Set<number>();
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
+  private readonly turnsSettlingTools: boolean[] = [];
+  private settledToolsUndone = false;
   private cursor = 0;
   private requestsChecked = 0;
   private breakpointsChecked = 0;
@@ -753,6 +757,7 @@ export class Conversation {
     const sent = this.model.requests().length;
     this.ledger.act();
     await this.agent.rpc.undoHistory({ count: 1 });
+    if (this.turnsSettlingTools.pop() === true) this.settledToolsUndone = true;
     const answersKeptWork = this.loop().snapshot().hasPendingRequests;
     if (breaks || answersKeptWork) this.expectUndoBreak(prompt);
     if (!answersKeptWork) return;
@@ -921,6 +926,9 @@ export class Conversation {
     this.agent = resumed;
     this.observeAutomaticCompaction();
     this.cursor = 0;
+    if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS)) {
+      this.expectSettledToolsLost(live.get(IAgentLoopService).baselineTools());
+    }
     await this.closeComparingResume(live, 'restart');
     await this.settle();
     const made = this.model.requests().slice(sent);
@@ -1262,6 +1270,40 @@ export class Conversation {
     return this.agent.get(IAgentLoopService);
   }
 
+  private expectSettledToolsLost(liveTools: readonly ToolDescription[]): void {
+    const resumedTools = this.loop().baselineTools();
+    const announces = this.agent.get(IAgentToolSelectService).enabled();
+    const listed = (tools: readonly ToolDescription[]): string =>
+      JSON.stringify(tools.filter((tool) => !announces || tool.deferred !== true));
+    const announced = (tools: readonly ToolDescription[]): string =>
+      tools
+        .flatMap((tool) => (announces && tool.deferred === true ? [tool.name] : []))
+        .toSorted()
+        .join('\n');
+    const sameListed = listed(resumedTools) === listed(liveTools);
+    if (sameListed && announced(resumedTools) === announced(liveTools)) return;
+    const part: CacheBreakPart = sameListed ? 'history' : 'header';
+    const sentTo = new Set(
+      this.model
+        .promptCache()
+        .flatMap((entry) =>
+          entry.role === 'main' && !entry.rejected && entry.model !== undefined
+            ? [threadKey(entry.model, entry.cacheKey)]
+            : [],
+        ),
+    );
+    this.pendingBreaks.push({
+      reason: `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`,
+      part,
+      since: this.model.requests().length,
+      sentTo,
+      declaredFor: new Set(),
+    });
+    this.log.push(
+      `  the agent resumed from the wire has another ${part === 'header' ? 'tool list' : 'list of tools to announce'} than the live agent; ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`,
+    );
+  }
+
   private async closeComparingResume(agent: Conversation['agent'], step: string): Promise<void> {
     const running = this.processes.count;
     try {
@@ -1269,6 +1311,16 @@ export class Conversation {
     } catch (error) {
       const found = (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
       if (!found.startsWith(RESUMED_AGENT_BREAKS)) throw error;
+      if (
+        this.settledToolsUndone &&
+        this.excludes(UNDO_DROPS_SETTLED_TOOLS) &&
+        /keeps: tools\[|tools_added/.test(found)
+      ) {
+        this.log.push(
+          `  ${found.slice(0, 300)}; not reported because of ${UNDO_DROPS_SETTLED_TOOLS.issue}: an undo dropped the tool list its turn settled`,
+        );
+        return;
+      }
       if (running > 0 && found.endsWith(RESUMED_AGENT_COMPACTED)) {
         this.log.push(`  ${found.slice(0, 300)}; not reported: ${String(running)} background task(s) still ran, so the resumed agent got a notice that each was lost, and the notices took it past the compaction threshold`);
         return;
@@ -1281,12 +1333,31 @@ export class Conversation {
     const entry = this.agent.snapshots.entries[this.cursor];
     if (entry === undefined) return false;
     this.cursor += 1;
+    if (entry.type === '[wire]') this.trackSettledTools(entry.event);
+    if (entry.type === '[wire]' && entry.event === 'turn.ended') {
+      const args = entry.args as { readonly turnId?: number };
+      if (typeof args.turnId === 'number') this.endedTurns.add(args.turnId);
+    }
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
   }
 
+  private trackSettledTools(record: string): void {
+    if (record === 'turn.prompt' || record === 'turn.steer') this.turnsSettlingTools.push(false);
+    if (record !== 'tools.settled') return;
+    this.settledToolsUndone = false;
+    if (this.turnsSettlingTools.length > 0) {
+      this.turnsSettlingTools[this.turnsSettlingTools.length - 1] = true;
+    }
+  }
+
   private answerApproval(entry: RecordedEventEntry): void {
+    const { turnId } = entry.args as { readonly turnId?: number };
+    if (typeof turnId === 'number' && this.endedTurns.has(turnId)) {
+      this.log.push(`  turn ${String(turnId)} asked for an approval after it ended; no answer of a later prompt is spent on it`);
+      return;
+    }
     const answer = this.answers.shift() ?? 'approve';
     if (answer === 'stop') {
       this.stopAnswers += 1;

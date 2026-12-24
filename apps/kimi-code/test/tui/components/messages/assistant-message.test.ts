@@ -108,7 +108,7 @@ describe('AssistantMessageComponent', () => {
   });
 
   it('highlights code in the final render once the reply stops streaming', () => {
-    const highlightSpy = vi.mocked(cliHighlight.highlight);
+    const highlightSpy = cliHighlight.highlight as unknown as Mock<typeof cliHighlight.highlight>;
     const component = new AssistantMessageComponent();
     const code = '```ts\nconst x = 1\n```';
 

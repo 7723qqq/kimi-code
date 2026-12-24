@@ -1,4 +1,4 @@
-import type { ContentPart, Message, ToolCall, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmRunEvent, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { HookPoint, ToolHookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
@@ -27,6 +27,11 @@ export function llmMessageTiming(timing: LlmTiming | undefined): LlmMessageTimin
   };
 }
 export type TurnContinuation = 'turn' | 'background' | 'none';
+
+export interface ContextCheckpoint {
+  readonly keepFrom?: number;
+  readonly fields?: Readonly<Record<string, unknown>>;
+}
 
 export type ScopedLlmRunEvent = LlmRunEvent & { readonly turnId: number; readonly step: number };
 
@@ -68,15 +73,25 @@ export type LoopEmitted =
   | { type: 'prompt.reminded'; message: RemindMessage }
   | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[] }
   | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
-  | { type: 'turn.started'; turnId: number; trigger: TurnTrigger; promptOnly?: true; message?: UserMessage }
-  | { type: 'turn.resumed'; turnId: number; step: number }
+  | { type: 'turn.started'; turnId: number; trigger: TurnTrigger; promptOnly?: true; message?: UserMessage; origin?: PromptOrigin; promptId?: string; promptIds: readonly string[] }
+  | { type: 'turn.resumed'; turnId: number; step: number; trigger: TurnTrigger; message?: UserMessage; origin?: PromptOrigin; promptId?: string; promptIds: readonly string[] }
   | {
       type: 'message.appended';
       turnId: number;
-      step: number;
+      step?: number;
       source: MessageSource;
+      promptId?: string;
       message: Message;
-      blocked?: Cause;
+      blocked?: never;
+    }
+  | {
+      type: 'message.appended';
+      turnId: number;
+      step?: number;
+      source: MessageSource;
+      promptId?: string;
+      message?: never;
+      blocked: Cause;
     }
   | { type: 'step.started'; turnId: number; step: number; stepId: string }
   | ScopedLlmRunEvent
@@ -90,9 +105,9 @@ export type LoopEmitted =
       timing?: LlmTiming;
       llmTiming?: LlmMessageTiming;
     }
-  | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; durationMs?: number; stopReason?: string; requestId?: string; continuation?: TurnContinuation }
-  | { type: 'context.settled'; messages: Message[]; reason?: string }
-  | { type: 'context.rejected'; messages: Message[]; reason?: string }
+  | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; promptId?: string; promptIds: readonly string[]; origin?: PromptOrigin; durationMs?: number; stopReason?: string; requestId?: string; continuation?: TurnContinuation }
+  | ({ type: 'context.settled'; messages: Message[]; reason?: string } & ContextCheckpoint)
+  | ({ type: 'context.rejected'; messages: Message[]; reason?: string } & ContextCheckpoint)
   | { type: 'system_prompt.settled'; systemPrompt: string }
   | { type: 'tools.settled'; tools: ToolDescription[] };
 

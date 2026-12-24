@@ -17,6 +17,7 @@ import {
 import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t } from '#/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import {
   finishDialogLines,
@@ -60,7 +61,6 @@ export interface AlignedChoiceHeader {
   readonly notes: readonly AlignedChoiceNote[];
 }
 
-const NAVIGATION_HINT = '↑↓ navigate · Enter select · Esc cancel';
 const POINTER_WIDTH = 4;
 const DESCRIPTION_GAP = 4;
 
@@ -148,7 +148,7 @@ export abstract class AlignedChoiceDialogComponent<
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ` ${header.title}`) + titleNote,
-      currentTheme.fg('textMuted', ` ${NAVIGATION_HINT}`),
+      currentTheme.fg('textMuted', ` ${t('tui.dialogs.modelSwitchConfirm.keyboardHint')}`),
       '',
       ...header.notes.map((note) =>
         note.bold === true
@@ -199,7 +199,7 @@ export abstract class AlignedChoiceDialogComponent<
     const rows = new Box();
     root.append(
       indented(1, title),
-      indented(1, singleLine(NAVIGATION_HINT, { color: themeColor('textMuted') })),
+      indented(1, singleLine(t('tui.dialogs.modelSwitchConfirm.keyboardHint'), { color: themeColor('textMuted') })),
       blankRow(),
       ...header.notes.map(noteElement),
       rows,

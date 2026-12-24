@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { normalize } from 'pathe';
 
 import { findGitWorkTree, locateCheckout } from '#/app/git/workTree';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 
 const MAX_POINTER_BYTES = 64 * 1024;
 

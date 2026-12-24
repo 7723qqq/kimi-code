@@ -16,6 +16,7 @@
  */
 
 import {
+  Box,
   Key,
   matchesKey,
   type Component,
@@ -27,6 +28,7 @@ import {
   visibleWidth,
 } from '@moonshot-ai/pi-tui';
 import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
+import { OverflowScrollView, mouseTarget } from '#/tui/components/chrome/dock-section';
 
 import { currentTheme } from '#/tui/theme';
 import { DialogMouse, mouseDispatch } from '#/tui/utils/mouse';
@@ -37,14 +39,9 @@ const ELLIPSIS = '…';
 export type ActionHintState = 'passive' | 'clickable' | 'hovered';
 
 export function formatActionHint(keys: string, label: string, state: ActionHintState): string {
-  const keyPart = currentTheme.boldFg('primary', keys);
-  if (state === 'passive') {
-    return `${keyPart} ${currentTheme.fg('textMuted', label)}`;
-  }
-  if (state === 'hovered') {
-    return currentTheme.underline(`${keyPart} ${currentTheme.boldFg('textStrong', label)}`);
-  }
-  return `${keyPart} ${currentTheme.fg('text', label)}`;
+  const text = `${keys} ${label}`;
+  if (state === 'hovered') return currentTheme.underline(currentTheme.boldFg('textStrong', text));
+  return currentTheme.fg('textDim', text);
 }
 
 export interface ScrollFrameBoxOptions {
@@ -173,7 +170,6 @@ export abstract class FramedScrollViewer implements Component, Focusable {
     if (
       matchesKey(data, Key.pageUp) ||
       (this.enableHalfPageCtrlKeys && matchesKey(data, Key.ctrl('u'))) ||
-      printable === ' ' ||
       data === '\u0002'
     ) {
       this.scrollViewerBy(-Math.max(1, visible - 1));
@@ -182,6 +178,7 @@ export abstract class FramedScrollViewer implements Component, Focusable {
     if (
       matchesKey(data, Key.pageDown) ||
       (this.enableHalfPageCtrlKeys && matchesKey(data, Key.ctrl('d'))) ||
+      printable === ' ' ||
       data === '\u0006'
     ) {
       this.scrollViewerBy(Math.max(1, visible - 1));
@@ -248,15 +245,27 @@ export abstract class FramedScrollViewer implements Component, Focusable {
     }
 
     const header = this.renderHeaderLine(width);
-    const top = currentTheme.fg('primary', '┌' + '─'.repeat(Math.max(0, width - 2)) + '┐');
-    const bottom = currentTheme.fg('primary', '└' + '─'.repeat(Math.max(0, width - 2)) + '┘');
+    const border = (text: string): string => currentTheme.fg('border', text);
+    const top = border('╭' + '─'.repeat(Math.max(0, width - 2)) + '╮');
+    const bottom = border('╰' + '─'.repeat(Math.max(0, width - 2)) + '╯');
     const window = this.getBodyWindow(this.scrollTop, viewRows, innerWidth, allLines);
+    const maxScroll = Math.max(0, allLines.length - viewRows);
+    const hasScrollbar = maxScroll > 0;
+    const thumbHeight = hasScrollbar
+      ? Math.max(1, Math.round((viewRows / allLines.length) * viewRows))
+      : 0;
+    const thumbTop = hasScrollbar
+      ? Math.round((this.scrollTop / maxScroll) * (viewRows - thumbHeight))
+      : 0;
     const body: string[] = [];
     for (let i = 0; i < viewRows; i++) {
+      const thumb = hasScrollbar && i >= thumbTop && i < thumbTop + thumbHeight;
+      const right = thumb ? currentTheme.fg('primary', '┃') : border('│');
       body.push(
-        currentTheme.fg('primary', '│ ') +
+        border('│ ') +
           fitViewerLine(window[i] ?? '', innerWidth) +
-          currentTheme.fg('primary', ' │'),
+          border(' ') +
+          right,
       );
     }
     const footer = this.renderFooterLine(width, bodyHeight, allLines.length);

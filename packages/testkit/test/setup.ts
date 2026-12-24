@@ -1,3 +1,3 @@
-import { useNetworkGuard } from '#/bun/index';
+import { useIsolatedTestProcess } from '#/vitest/preset';
 
-useNetworkGuard();
+useIsolatedTestProcess();

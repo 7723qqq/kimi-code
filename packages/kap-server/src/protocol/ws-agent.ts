@@ -2,6 +2,8 @@ import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDat
 import { z } from 'zod';
 
 import { goalBudgetReportSchema } from './events-zod';
+import { messageContentSchema } from './message';
+import { promptSkillActivationSchema } from './rest-prompt';
 
 const agentFrameFields = {
   session_id: z.string().min(1),
@@ -99,8 +101,27 @@ export const todoEventMessageSchema = z.object({
 });
 export type TodoEventMessage = z.infer<typeof todoEventMessageSchema>;
 
+export const queuedInputSchema = z.object({
+  prompt_id: z.string().min(1),
+  user_message_id: z.string().min(1).optional(),
+  content: z.array(messageContentSchema).optional(),
+  skills: z.array(promptSkillActivationSchema).optional(),
+  client_metadata: z.record(z.string(), z.unknown()).optional(),
+  created_at: isoDateTimeSchema,
+});
+export type QueuedInput = z.infer<typeof queuedInputSchema>;
+
+export const queueEventMessageSchema = z.object({
+  type: z.literal('queue'),
+  ...agentFrameFields,
+  inputs: z.array(queuedInputSchema),
+  canceled_prompt_ids: z.array(z.string().min(1)).optional(),
+});
+export type QueueEventMessage = z.infer<typeof queueEventMessageSchema>;
+
 export type AgentFeedMessage =
   | AgentEventMessage
   | UsageEventMessage
   | GoalEventMessage
-  | TodoEventMessage;
+  | TodoEventMessage
+  | QueueEventMessage;

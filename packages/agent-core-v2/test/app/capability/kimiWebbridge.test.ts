@@ -23,9 +23,9 @@ import {
 import type {
   IPluginMarketplaceService,
   MarketplacePluginInstall,
-} from '#/app/plugin/marketplaceService';
-import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
-import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
+} from '#/features/plugin/app/marketplaceService';
+import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
+import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 
 const DAEMON_BASE = 'http://127.0.0.1:10086';

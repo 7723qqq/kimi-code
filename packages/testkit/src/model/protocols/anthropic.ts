@@ -185,13 +185,14 @@ function promptPrefix(body: unknown): PromptPrefix {
         const message = asRecord(raw);
         const label = `messages[${index}] ${stringOf(message['role'])}`;
         const fromModel = message['role'] === 'assistant';
-        const segments = [promptSegment('messages', label, { ...message, content: undefined }, fromModel)];
-        for (const [position, block] of contentBlocks(message['content']).entries()) {
-          const entry = asRecord(block);
-          const resultId = entry['type'] === 'tool_result' ? optionalString(entry['tool_use_id']) : undefined;
-          segments.push(promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel, resultId));
-        }
-        return segments;
+        return [
+          promptSegment('messages', label, { ...message, content: undefined }, fromModel),
+          ...contentBlocks(message['content']).map((block, position) => {
+            const entry = asRecord(block);
+            const resultId = entry['type'] === 'tool_result' ? optionalString(entry['tool_use_id']) : undefined;
+            return promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel, resultId);
+          }),
+        ];
       }),
     ],
   };

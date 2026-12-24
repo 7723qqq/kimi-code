@@ -35,14 +35,14 @@ function forgetSession(sessionId: string): void {
   mainConversationProjector.forget(sessionId);
   clearSideChatForSession(sessionId);
   removeSession(sessionId);
-  sessionRuntimeStore().$resetSession(sessionId);
+  sessionRuntimeStore().dispose(sessionId);
   approvalsStore().$resetSession(sessionId);
   tasksStore().$resetSession(sessionId);
-  agentStatesStore().$resetSession(sessionId);
+  agentStatesStore().forgetSession(sessionId);
   goalStore().$resetSession(sessionId);
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
-  sessionInfoStore().$resetSession(sessionId);
+  sessionInfoStore().discard(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
   forgetInteractionNotifications(sessionId);
   forgetMainTurnState(sessionId);

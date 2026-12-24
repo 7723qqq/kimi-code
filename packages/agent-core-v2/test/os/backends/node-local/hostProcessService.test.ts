@@ -7,7 +7,7 @@ import { type Readable } from 'node:stream';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import {
   HostProcessError,
   HostProcessErrorCode,
@@ -544,7 +544,7 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
 
   it('starts absolute .exe and .EXE binaries with direct native spawn without cmd.exe wrapping', async () => {
     const { HostProcessService: WindowsHostProcessService } =
-      await import('#/os/backends/host/hostProcessService');
+      await import('#/os/backends/node-local/hostProcessService');
     const svc = new WindowsHostProcessService(createFakeTimers());
     for (const exePath of [process.execPath, process.execPath.toUpperCase()]) {
       const proc = await svc.spawn(exePath, ['-e', '0'], { shell: undefined });
@@ -563,7 +563,7 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
 
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
     const { HostProcessService: WindowsHostProcessService } =
-      await import('#/os/backends/host/hostProcessService');
+      await import('#/os/backends/node-local/hostProcessService');
     const timers = createFakeTimers();
     const proc = await new WindowsHostProcessService(timers).spawn(process.execPath, [
       '-e',
@@ -609,7 +609,7 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
     }) as never);
     try {
       const { HostProcessService: WindowsHostProcessService } =
-        await import('#/os/backends/host/hostProcessService');
+        await import('#/os/backends/node-local/hostProcessService');
       const proc = await new WindowsHostProcessService().spawn(process.execPath, [
         '-e',
         'setTimeout(() => {}, 30000)',

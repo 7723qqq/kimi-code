@@ -11,8 +11,8 @@ import {
   SubagentFailed,
   SubagentSpawned,
   SubagentStarted,
-} from '#/session/subagent/mirrorAgentRun';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+} from '#/features/subagent/session/mirrorAgentRun';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IAgentSpecService } from '#/features/spec/spec';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';

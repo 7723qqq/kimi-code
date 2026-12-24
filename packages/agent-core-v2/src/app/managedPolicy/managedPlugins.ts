@@ -1,11 +1,11 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "pathe";
 import { describeUnknownError } from "#/app/config/configPure";
-import { normalizePluginId } from "#/app/plugin/types";
+import { normalizePluginId } from "#/features/plugin/app/types";
 import { Error2 } from "#/errors";
 import { ManagedPolicyErrors } from "./errors";
 import type { IManagedPolicyTrustChecker } from "./trust";
-import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, PLUGIN_SYSTEM_PROMPT_MAX_BYTES, PluginManifestFileSchema, type PluginManifestFile } from "#/app/plugin/manifest";
+import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, PLUGIN_SYSTEM_PROMPT_MAX_BYTES, PluginManifestFileSchema, type PluginManifestFile } from "#/features/plugin/app/manifest";
 import { isPluginAllowedByPolicy, type ManagedPluginDescriptor, type ManagedPluginsPolicy, type ManagedPolicyDiagnostic } from "./managedPolicy";
 
 export interface ManagedPluginsLoadResult {

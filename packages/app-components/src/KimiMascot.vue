@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core';
 import rivUrl from './assets/mascot/kimi_avatar_default.riv?inline';
@@ -8,6 +8,7 @@ import { bindRivePlayback, fireTrigger, setInputValue, type RiveLike } from '@mo
 const THEME_INPUT = 'light/dark';
 const CLICK_TRIGGER = 'click_avator';
 const HOVER_INPUT = 'hoverspace';
+const bodyGradientId = useId();
 
 type MascotRive = RiveLike & {
   play: (stateMachine?: string) => void;
@@ -106,7 +107,7 @@ function onClick(): void {
     >
       <defs>
         <radialGradient
-          id="mascot-body-gradient"
+          :id="bodyGradientId"
           cx="0"
           cy="0"
           r="1"
@@ -125,7 +126,7 @@ function onClick(): void {
         />
         <path
           d="M125.388 0C191.877 0 245.776 53.8995 245.776 120.388C245.776 186.877 191.877 240.776 125.388 240.776C58.8996 240.776 5 186.877 5 120.388C5 53.8995 58.8996 0 125.388 0Z"
-          fill="url(#mascot-body-gradient)"
+          :fill="`url(#${bodyGradientId})`"
         />
       </g>
       <g transform="translate(-33.4 0)">

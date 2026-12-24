@@ -196,14 +196,12 @@ export class PromptCacheLedger {
 
   entries(): readonly PromptCacheEntry[] {
     const { comparisons, explanations } = this.explain();
-    const entries: PromptCacheEntry[] = [];
-    for (const { observation, baseline, break: found } of comparisons) {
+    return comparisons.map(({ observation, baseline, break: found }) => {
       const { source, segments: _segments, ...rest } = observation;
       const entry: PromptCacheEntry = { ...source, ...rest, baseline, break: found };
       const explanation = explanations.get(source.request);
-      entries.push(explanation === undefined ? entry : { ...entry, explanation });
-    }
-    return entries;
+      return explanation === undefined ? entry : { ...entry, explanation };
+    });
   }
 
   problems(): readonly string[] {
@@ -400,22 +398,15 @@ function mostSharedHistory(observation: Observation, candidates: readonly Observ
 
 function sharedSegments(previous: readonly PromptSegment[], next: readonly PromptSegment[]): number {
   let shared = 0;
-  while (shared < previous.length && shared < next.length) {
-    const before = previous[shared];
-    const after = next[shared];
-    if (before === undefined || after === undefined || !sameSegment(before, after)) break;
-    shared += 1;
-  }
+  while (shared < previous.length && shared < next.length && sameSegment(previous[shared]!, next[shared]!)) shared += 1;
   return shared;
 }
 
 function sharedCharacters(previous: readonly PromptSegment[], next: readonly PromptSegment[]): number {
   let shared = 0;
   for (let index = 0; index < previous.length && index < next.length; index += 1) {
-    const before = previous[index];
-    const after = next[index];
-    if (before === undefined || after === undefined || !sameSegment(before, after)) break;
-    shared += before.text.length;
+    if (!sameSegment(previous[index]!, next[index]!)) break;
+    shared += previous[index]!.text.length;
   }
   return shared;
 }
@@ -443,8 +434,7 @@ function sameSegment(previous: PromptSegment, next: PromptSegment): boolean {
 }
 
 function describeChange(previous: readonly PromptSegment[], next: readonly PromptSegment[], index: number): string {
-  const before = previous[index];
-  if (before === undefined) return 'the request changed before its history';
+  const before = previous[index]!;
   const after = next[index];
   if (after === undefined) return `${before.label} is missing`;
   if (after.region !== before.region) {

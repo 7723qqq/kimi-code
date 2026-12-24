@@ -3,9 +3,6 @@ import { PassThrough, Writable, type Readable } from 'node:stream';
 import {
   IAgentEnvironmentOverlay,
   LOCAL_ENVIRONMENT_ID,
-  LifecycleScope,
-  ScopeActivation,
-  overrideScopedService,
   type EnvironmentLease,
   type HostProcessOptions,
   type IHostProcess,
@@ -352,11 +349,3 @@ export class AcpEnvironmentOverlay implements IAgentEnvironmentOverlay {
     return { ...lease, environment };
   }
 }
-
-overrideScopedService(
-  LifecycleScope.Session,
-  IAgentEnvironmentOverlay,
-  AcpEnvironmentOverlay,
-  ScopeActivation.OnDemand,
-  'acp',
-);

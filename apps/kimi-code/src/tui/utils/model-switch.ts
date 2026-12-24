@@ -28,6 +28,8 @@ import {
  * then on resends the accumulated context, losing the cache. Shell-command
  * echoes are also 'user' transcript entries but carry an empty `bullet`, so
  * they're excluded. */
+export const MODEL_SWITCH_CACHE_WARNING = t('tui.messages.configModelCachedWarning');
+
 export function hasConversationHistory(host: SlashCommandHost): boolean {
   return host.state.transcriptEntries.some((entry) => entry.kind === 'user' && entry.bullet !== '');
 }

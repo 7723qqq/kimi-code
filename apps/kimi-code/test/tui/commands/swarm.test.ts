@@ -166,6 +166,27 @@ describe('handleSwarmCommand', () => {
     expect(host.sendNormalUserInput).not.toHaveBeenCalled();
   });
 
+  it('restores Manual permission when turning swarm mode on fails after confirmation', async () => {
+    const { host, session } = makeHost({ model: '', permissionMode: 'manual' });
+    session.setSwarmMode.mockRejectedValueOnce(new Error('denied'));
+
+    await handleSwarmCommand(host, 'on');
+    const picker = mountedPicker(host);
+    picker.handleInput(UP);
+    picker.handleInput(UP);
+    picker.handleInput(ENTER);
+
+    await waitForAssertion(() => {
+      expect(host.showError).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to enable swarm mode'),
+      );
+    });
+    expect(session.setPermission).toHaveBeenNthCalledWith(1, 'auto');
+    expect(session.setPermission).toHaveBeenNthCalledWith(2, 'manual');
+    expect(host.state.appState.permissionMode).toBe('manual');
+    expect(markerAddChild(host)).not.toHaveBeenCalled();
+  });
+
   it('turns swarm mode on when called without args while swarm mode is off', async () => {
     const { host, session } = makeHost({ model: '', swarmMode: false });
 

@@ -30,9 +30,9 @@ import { join, relative } from 'node:path';
  * `function`/method/getter declarations and class fields are never top-level
  * `const` declarations, so lazy getters and in-method `t()` calls pass.
  *
- * Note: string and template-literal contents are stripped before scanning, so
- * a top-level template literal embedding `${t(...)}` is not detected. Don't do
- * that either — wrap it in a getter.
+ * Template literal expressions (`${...}`) stay visible to the scan, so a
+ * top-level template embedding `${t(...)}`, and top-level object/array
+ * literals calling `t(...)`, are both detected. Wrap them in a getter too.
  */
 
 const SRC_ROOT = join(import.meta.dirname, '..', '..', 'src');
@@ -67,7 +67,8 @@ function walk(dir: string, files: string[] = []): string[] {
  */
 function stripStringsAndComments(src: string): string {
   let out = '';
-  let state: 'code' | 'line' | 'block' | 'sq' | 'dq' | 'tpl' = 'code';
+  let state: 'code' | 'line' | 'block' | 'sq' | 'dq' | 'tpl' | 'tpl-expr' = 'code';
+  let tplExpressionBrace = 0;
   let i = 0;
   const n = src.length;
   while (i < n) {
@@ -168,7 +169,23 @@ function stripStringsAndComments(src: string): string {
           i += 1;
           continue;
         }
+        if (c === '$' && c2 === '{') {
+          state = 'tpl-expr';
+          tplExpressionBrace = 1;
+          out += '${';
+          i += 2;
+          continue;
+        }
         out += nl;
+        i += 1;
+        continue;
+      case 'tpl-expr':
+        out += c;
+        if (c === '{') tplExpressionBrace += 1;
+        else if (c === '}') {
+          tplExpressionBrace -= 1;
+          if (tplExpressionBrace === 0) state = 'tpl';
+        }
         i += 1;
         continue;
     }

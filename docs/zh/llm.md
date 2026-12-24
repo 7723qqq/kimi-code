@@ -74,7 +74,7 @@ effort 词表是多对一收敛而不是集合不匹配（`minimal`→low、`low
 - 正因为 AGENTS.md 正文进不了 `minimal` 系统提示词，注入记账就不能把这些路径标记为"已投递"：那会压掉另一条指向它们的 reminder。只把模板真正承载过的路径记为已投递，其余保持可被该 reminder 命中。
 - 有些模板引用的是组合块（`skills_section`）而不是它构建自的原始变量（`skills`）。模板点名了块，就说明内容已投递，即便原始名字从未出现，因此不得把原始变量报为丢弃。块到变量的配对是显式声明的，而不是从名字推断；由本身并非变量的东西组合出的块（`plugin_sections`、`model_adaptation_section`）没有可配对的对象。
 - `valueDelivery` 为每个未被 profile 承载的非空变量给出分类：由独立通道投递的内容（model adaptation）标为 `reminder`；profile 有意不携带的内容（AGENTS.md、技能、插件、附加目录）标为 `intentionally_omitted` 并附原因。因此一次成功渲染不存在未分类的非空变量；未解析的 `${name}` 会产生 `warnings` 条目，而不是算作已投递。
-- `contractDelivery` 按 profile 报告 `behaviorContract.ts` 的五条核心行为契约。所有模型家族渲染同一份 system prompt，因此这些契约都在其中；profile 有意省略的契约标记为 `intentionally_omitted`。
+- `contractDelivery` 按 profile 报告 `behaviorContract.ts` 的六条核心行为契约。所有模型家族渲染同一份 system prompt，因此这些契约都在其中；profile 有意省略的契约标记为 `intentionally_omitted`。
 
 ## 模型适配
 

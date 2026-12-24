@@ -15,6 +15,7 @@ export interface ApprovalRequest {
 
 interface ApprovalState {
   pending: ApprovalRequest[];
+  respondingIds: Record<string, boolean>;
   addRequest: (request: ApprovalRequest) => void;
   removeRequest: (id: string) => void;
   respondToRequest: (id: string, response: ApprovalResponse) => Promise<void>;
@@ -23,31 +24,48 @@ interface ApprovalState {
 
 export const useApprovalStore = create<ApprovalState>((set, get) => ({
   pending: [],
+  respondingIds: {},
 
   addRequest: (request) => {
-    set((s) => ({ pending: [...s.pending, request] }));
+    set((s) =>
+      s.pending.some((r) => r.id === request.id)
+        ? s
+        : { pending: [...s.pending, request] },
+    );
   },
 
   removeRequest: (id) => {
-    set((s) => ({ pending: s.pending.filter((r) => r.id !== id) }));
+    set((s) => {
+      const { [id]: _, ...rest } = s.respondingIds;
+      return {
+        pending: s.pending.filter((r) => r.id !== id),
+        respondingIds: rest,
+      };
+    });
   },
 
   respondToRequest: async (id, response) => {
+    if (get().respondingIds[id]) return;
+    set((s) => ({ respondingIds: { ...s.respondingIds, [id]: true } }));
     try {
       await bridge.respondApproval(id, response);
     } catch (error) {
       // The engine is still waiting for this answer, so the request stays in
       // the queue — marked with the failure — instead of silently vanishing.
       const detail = error instanceof Error ? error.message : String(error);
-      set((s) => ({
-        pending: s.pending.map((r) => (r.id === id ? { ...r, error: detail } : r)),
-      }));
+      set((s) => {
+        const { [id]: _, ...rest } = s.respondingIds;
+        return {
+          pending: s.pending.map((r) => (r.id === id ? { ...r, error: detail } : r)),
+          respondingIds: rest,
+        };
+      });
       return;
     }
     get().removeRequest(id);
   },
 
   clearRequests: () => {
-    set({ pending: [] });
+    set({ pending: [], respondingIds: {} });
   },
 }));

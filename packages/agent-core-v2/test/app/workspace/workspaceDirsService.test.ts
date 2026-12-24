@@ -17,7 +17,7 @@ import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
 import { IProjectPersistence } from '#/app/project/projectPersistence';
 import { WorkspaceService } from '#/app/project/projectService';
 import { ErrorCodes, Error2 } from '#/errors';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';

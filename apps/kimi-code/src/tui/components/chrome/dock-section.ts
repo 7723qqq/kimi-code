@@ -13,6 +13,7 @@
 import {
   ScrollView,
   VStack,
+  truncateToWidth,
   wrapTextWithAnsi,
   type Component,
   type Focusable,
@@ -30,6 +31,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
+import { currentTheme } from '#/tui/theme';
 import { mouseDispatch } from '#/tui/utils/mouse';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
@@ -38,6 +40,7 @@ import { ElementGutter, GutterContainer } from './gutter-container';
 export interface DockLayout {
   readonly maxBodyRows: number;
   readonly follow?: 'none' | 'end';
+  readonly screenRows?: () => number | undefined;
 }
 
 export type DockPart = 'head' | 'body' | 'foot';
@@ -205,7 +208,6 @@ export abstract class DockSection extends VStack {
     const head = view('head');
     const body = view('body');
     const foot = view('foot');
-    this.partViews = { head, body, foot };
     if (DOM_ELEMENT in head || DOM_ELEMENT in body || DOM_ELEMENT in foot) {
       Object.assign(this, { [DOM_ELEMENT]: () => this.ensureDomRoot() });
     }
@@ -242,7 +244,7 @@ export abstract class DockSection extends VStack {
     const partNode = (part: DockPart): Element => {
       const create = this.partElement(part);
       if (create !== undefined) return create();
-      return new AnsiComponentElement(this.partViews[part]!);
+      return new AnsiComponentElement(this.partViews.get(part)!);
     };
     const root = new Box();
     const layout = this.currentLayout;

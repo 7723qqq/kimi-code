@@ -20,7 +20,7 @@ import { IDraftReviewService } from '#/features/draftReview/draftReview';
 import { TowerStore } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';
-import { HostEnvironmentService } from '#/os/backends/host/hostEnvironmentService';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';

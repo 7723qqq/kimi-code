@@ -24,7 +24,7 @@ const STATUS_PRIORITY: Record<McpServerInfo['status'], number> = {
   removed: 5,
 };
 
-function statusLabel(status: McpServerInfo['status']): string {
+export function mcpStatusLabel(status: McpServerInfo['status']): string {
   switch (status) {
     case 'connected':
       return t('tui.messages.mcpStatusPanel.status.connected');
@@ -42,12 +42,24 @@ function statusLabel(status: McpServerInfo['status']): string {
 }
 
 export const MCP_STATUS_LABEL: Record<McpServerInfo['status'], string> = {
-  connected: 'connected',
-  pending: 'pending',
-  'needs-auth': 'needs auth',
-  failed: 'failed',
-  disabled: 'disabled',
-  removed: 'removed',
+  get connected() {
+    return mcpStatusLabel('connected');
+  },
+  get pending() {
+    return mcpStatusLabel('pending');
+  },
+  get 'needs-auth'() {
+    return mcpStatusLabel('needs-auth');
+  },
+  get failed() {
+    return mcpStatusLabel('failed');
+  },
+  get disabled() {
+    return mcpStatusLabel('disabled');
+  },
+  get removed() {
+    return mcpStatusLabel('removed');
+  },
 };
 
 const SUMMARY_ORDER: readonly McpServerInfo['status'][] = [
@@ -115,7 +127,7 @@ export function buildSummary(servers: readonly McpServerInfo[]): string {
   for (const status of SUMMARY_ORDER) {
     const n = counts[status];
     if (n === undefined || n === 0) continue;
-    parts.push(`${n} ${statusLabel(status)}`);
+    parts.push(`${n} ${mcpStatusLabel(status)}`);
   }
   parts.push(formatToolsAvailable(toolsAvailable));
   return parts.join(' · ');
@@ -141,7 +153,7 @@ export function buildMcpStatusReportLines(options: McpStatusReportOptions): stri
   );
   const statusWidth = Math.max(
     visibleWidth(t('tui.messages.mcpStatusPanel.statusLabel')),
-    ...servers.map((server) => visibleWidth(statusLabel(server.status))),
+    ...servers.map((server) => visibleWidth(mcpStatusLabel(server.status))),
   );
   const transportWidth = Math.max(
     visibleWidth(t('tui.messages.mcpStatusPanel.transportLabel')),
@@ -158,7 +170,7 @@ export function buildMcpStatusReportLines(options: McpStatusReportOptions): stri
 
   for (const server of servers) {
     const status = statusPainter(server.status)(
-      padEndVisible(statusLabel(server.status), statusWidth),
+      padEndVisible(mcpStatusLabel(server.status), statusWidth),
     );
     lines.push(
       `  ${value(padEndVisible(server.name, nameWidth))}  ${status}  ${muted(

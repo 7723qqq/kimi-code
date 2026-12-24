@@ -127,7 +127,7 @@ export class ExternalConversationFeed implements ConversationFeedLike {
     this.state = createConversationState(
       agentId,
       undefined,
-      process.env['KIMI_CODE_DEBUG'] === '1',
+      true,
     );
     this.ready = this.initialSync().then(
       () => this,
@@ -694,7 +694,7 @@ function foldConversationFromRecords(
   const state = createConversationState(
     agentId,
     undefined,
-    process.env['KIMI_CODE_DEBUG'] === '1',
+    true,
   );
   for (const record of active) applyConversationRecord(state, record);
   if (!externalAlive) {

@@ -1,4 +1,5 @@
 import type { CollectionView } from '#/_base/di/collection';
+import { SyncDescriptor } from '#/_base/di/descriptors';
 import type {
   FiberHandle,
   FiberProvideOptions,
@@ -30,27 +31,31 @@ export class FeatureManagerService extends Service implements IFeatureManager {
   readonly onDidChangeUnits: Event<void> = this._onDidChangeUnits.event;
 
   constructor(
+    defaultFeatures: readonly ServiceClassRecipe[] = [],
     @FeatureServiceContribution
     private readonly _contributedServices: CollectionView<ContributedFeatureService>,
   ) {
     super();
     this._register(this._onDidChangeUnits);
+    for (const recipe of defaultFeatures) {
+      this.provideUnit(recipe);
+    }
   }
 
   provideUnit(recipe: ServiceRecipe, opts?: FiberProvideOptions): FiberHandle;
   provideUnit<T>(
     id: ServiceIdentifier<T>,
-    recipe: ServiceClassRecipe,
+    recipe: ServiceClassRecipe | SyncDescriptor<T>,
     opts?: FiberProvideOptions,
   ): FiberHandle<T>;
   provideUnit(
-    first: ServiceRecipe | ServiceIdentifier<any>,
-    second?: ServiceClassRecipe | FiberProvideOptions,
+    first: ServiceRecipe | ServiceIdentifier<unknown>,
+    second?: ServiceClassRecipe | SyncDescriptor<unknown> | FiberProvideOptions,
     third?: FiberProvideOptions,
   ): FiberHandle {
     const handle = isServiceIdentifier(first)
       ? this.provide(first, second as ServiceClassRecipe, third)
-      : this.provide(first as ServiceRecipe, second as FiberProvideOptions | undefined);
+      : this.provide(first, second as FiberProvideOptions | undefined);
     const name = handle.name;
     const previous = this._units.get(name);
     if (previous !== undefined && previous.handle !== handle) {
@@ -58,7 +63,10 @@ export class FeatureManagerService extends Service implements IFeatureManager {
         onUnexpectedError(error);
       });
     }
-    const statics = (isServiceIdentifier(first) ? second : first) as RecipeStatics;
+    const recipeSource: unknown = isServiceIdentifier(first) ? second : first;
+    const statics = (
+      recipeSource instanceof SyncDescriptor ? recipeSource.ctor : recipeSource
+    ) as RecipeStatics;
     this._units.set(name, { handle, meta: Object.freeze({ ...statics.meta }) });
     this._onDidChangeUnits.fire();
     return handle;

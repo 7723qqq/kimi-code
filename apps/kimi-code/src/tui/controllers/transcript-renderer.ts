@@ -154,7 +154,11 @@ export class TranscriptRendererController {
           return new GoalSetMessageComponent();
         }
         if (entry.goalData?.kind === 'lifecycle') {
-          return buildGoalMarker(entry.goalData.change, this.host.state.transcriptContainer.toolOutputExpanded);
+          return buildGoalMarker(
+            entry.goalData.change,
+            this.host.state.transcriptContainer.toolOutputExpanded,
+            entry.goalData.change.actor,
+          );
         }
         return null;
       case 'assistant': {

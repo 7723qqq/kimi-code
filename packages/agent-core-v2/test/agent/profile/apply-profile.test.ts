@@ -12,8 +12,8 @@ import type { Environment, EnvironmentCapability, EnvironmentStatus } from '#/en
 import { stubAgentEnvironment } from '../../environment/stubs';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { DEFAULT_PRODUCT_NAME } from '#/app/agentProfileCatalog/profile-shared';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { EnabledPluginSystemPrompt } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { EnabledPluginSystemPrompt } from '#/features/plugin/app/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import {
   BUILTIN_SKILL_SOURCE_ID,
@@ -37,7 +37,7 @@ import {
 } from '../../harness';
 import { type ResolvedAgentProfile } from '#/agent/profile/profile';
 import { IAgentProfileService } from '#/agent/profile/profile';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { type SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 

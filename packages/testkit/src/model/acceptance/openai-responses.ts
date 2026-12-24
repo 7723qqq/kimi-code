@@ -8,7 +8,7 @@ export function openaiResponsesRequestProblems(input: AcceptanceInput): string[]
     const item = asRecord(raw);
     if (item['type'] !== 'function_call_output') return [];
     const id = item['call_id'];
-    if (typeof id === 'string' && id.length > 0 && id.length <= MAX_CALL_ID_LENGTH) return [];
+    if (typeof id === 'string' && id.length >= 1 && id.length <= MAX_CALL_ID_LENGTH) return [];
     return [`input[${index}] (function_call_output) has call_id ${JSON.stringify(id)}, which OpenAI rejects: it must be 1 to ${MAX_CALL_ID_LENGTH} characters`];
   });
 }

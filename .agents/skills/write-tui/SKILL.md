@@ -77,10 +77,8 @@ Do not restate any of those rules in a component. A panel with its own hit model
 Themes are managed centrally under `src/tui/theme/`:
 
 - `colors.ts` — semantic tokens: `ColorPalette`, `darkColors`, `lightColors`.
-- `styles.ts` — common chalk helpers built on top of `ColorPalette`.
 - `pi-tui-theme.ts` — the markdown/pi-tui theme config.
 - `terminal-background.ts` — terminal background detection used by auto resolution.
-- `bundle.ts` — packs `colors`, `styles`, `markdownTheme` into a `KimiTUIThemeBundle`.
 - `index.ts` / `detect.ts` — theme type and auto/dark/light resolution.
 
 > **Keep the color-token set in sync.** `ColorPalette` in `colors.ts` is the source of truth for color tokens. When you add, rename, or remove one, update its mirrors in the same change: the custom-theme JSON schema (`apps/kimi-code/src/tui/theme/theme-schema.json`), the token tables in the custom-theme docs (`docs/en/customization/themes.md` and `docs/zh/customization/themes.md`), and the token table in the `custom-theme` built-in skill (`packages/agent-core-v2/src/features/skill/catalog/builtin/custom-theme.md`).

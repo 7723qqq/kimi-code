@@ -5,6 +5,7 @@ export default {
     "Type <kbd>{'@'}</kbd> to reference files, or start with <kbd>/</kbd> for commands and skills",
   commandArgumentHint: 'Type {argument} after {command}',
   promptPredictionHint: 'Prediction: {prediction}. Press Tab or Right Arrow to insert.',
+  promptPredictionChipLabel: 'Use suggestion: {prediction}',
   send: 'Send ↵',
   queueLabel: 'Queue',
   placeholderRunning:
@@ -24,6 +25,8 @@ export default {
   queueSteerMobile: 'Send into the running turn',
   queueDragTitle: 'Drag to reorder',
   editQueued: 'Edit (load back into the input)',
+  compactScheduled: 'Will compact context after this turn',
+  cancelScheduledCompact: 'Cancel scheduled compaction',
   queuedAttachments: 'attachment ×{n}',
   attachmentImage: 'Image',
   attachmentVideo: 'Video',

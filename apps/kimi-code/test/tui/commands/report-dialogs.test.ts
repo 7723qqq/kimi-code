@@ -11,6 +11,7 @@ import { AuthFlowController, type AuthFlowHost } from '#/tui/controllers/auth-fl
 import { createTUIState } from '#/tui/kimi-tui';
 import { mountFooter, type TUIState } from '#/tui/tui-state';
 import type { AppState, ManagedWorkspaceSummary } from '#/tui/types';
+import { createEmptySessionStats } from '#/tui/utils/session-stats';
 
 const WIDTH = 90;
 const HEIGHT = 36;
@@ -49,20 +50,30 @@ function appState(fullscreen: boolean, managedWorkspace?: ManagedWorkspaceSummar
     sessionId: 'sess-1',
     permissionMode: 'manual',
     planMode: false,
+    specMode: false,
     inputMode: 'prompt',
     swarmMode: false,
+    helloWorldMode: false,
     towerMode: false,
     thinkingEffort: 'off',
     contextUsage: 0.25,
     contextTokens: 64_000,
     maxContextTokens: 256_000,
+    cacheReadTokens: 0,
+    cacheMissTokens: 0,
+    cacheOtherTokens: 0,
+    tokenSpeed: 0,
+    tokenSpeedAverage: 0,
+    sessionStats: createEmptySessionStats(),
     isCompacting: false,
     isReplaying: false,
     streamingPhase: 'idle',
     streamingStartTime: 0,
+    outputTokens: 0,
     stepRetry: null,
     theme: 'dark',
     version: '0.0.0-test',
+    locale: 'en',
     editorCommand: null,
     notifications: { enabled: true, condition: 'unfocused' },
     upgrade: { autoInstall: true },

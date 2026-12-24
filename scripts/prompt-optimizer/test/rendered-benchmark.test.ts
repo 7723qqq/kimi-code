@@ -80,6 +80,7 @@ describe('the case set carries the contract mapping', () => {
       'contract-safety-dangerous-action-confirmation',
       'contract-act-verify-before-claiming-done',
       'contract-failure-continue-after-partial',
+      'contract-hardest-first-ordering',
       'contract-tools-read-before-changing-behavior',
       'contract-communication-language-and-citations',
     ];

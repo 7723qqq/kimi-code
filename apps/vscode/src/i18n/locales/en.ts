@@ -18,6 +18,7 @@ export default {
     notOpen: 'Session is closed.',
     turnCancelled: 'Turn cancelled',
     turnEnded: 'Turn ended',
+    providerRetry: 'Provider retry {{attempt}}/{{maxAttempts}} in {{delayMs}}ms',
   },
   turn: {
     endedWithReason: 'Turn ended with reason: {{reason}}',

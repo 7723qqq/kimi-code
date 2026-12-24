@@ -282,6 +282,7 @@ export function buildEvaluationReport(input: EvaluationReportInput): EvaluationR
 const CORE_CONTRACT_ORDER = [
   'authority_and_untrusted_content',
   'act_and_verify',
+  'hardest_first',
   'tools_and_repository_context',
   'safety_and_scope',
   'communication',

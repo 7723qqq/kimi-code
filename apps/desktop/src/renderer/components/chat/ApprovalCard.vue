@@ -121,6 +121,7 @@ watch(minimized, (isMin) => {
 });
 
 onUnmounted(() => {
+  clearFeedbackFocusTimer();
   paneAnim?.cancel();
   if (paneTimer !== null) clearTimeout(paneTimer);
 });
@@ -401,27 +402,37 @@ onUnmounted(() => {
   feedbackWidthObserver?.disconnect();
 });
 
+let feedbackFocusTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearFeedbackFocusTimer(): void {
+  if (feedbackFocusTimer !== null) {
+    clearTimeout(feedbackFocusTimer);
+    feedbackFocusTimer = null;
+  }
+}
+
 function openFeedback(): void {
   if (props.busy) return;
   feedbackOpen.value = true;
-  feedbackText.value = '';
-  setTimeout(() => feedbackRef.value?.el?.focus({ preventScroll: true }), 0);
+  clearFeedbackFocusTimer();
+  feedbackFocusTimer = setTimeout(() => {
+    feedbackFocusTimer = null;
+    feedbackRef.value?.el?.focus({ preventScroll: true });
+  }, 0);
 }
 
 function submitFeedback(): void {
   if (props.busy) return;
   const fb = feedbackText.value.trim();
-  if (planReview.value) {
-    act('feedback', { decision: 'rejected', selectedLabel: 'Revise', feedback: fb || undefined }, 'button');
-  } else {
-    act('feedback', { decision: 'rejected', feedback: fb || undefined }, 'button');
-  }
-  feedbackOpen.value = false;
-  feedbackText.value = '';
+  const payload = planReview.value
+    ? { decision: 'rejected' as const, selectedLabel: 'Revise', feedback: fb || undefined }
+    : { decision: 'rejected' as const, feedback: fb || undefined };
+  act('feedback', payload, 'button');
 }
 
 function cancelFeedback(): void {
   if (props.busy) return;
+  clearFeedbackFocusTimer();
   feedbackOpen.value = false;
   feedbackText.value = '';
 }
@@ -483,6 +494,8 @@ function handleKeydown(e: KeyboardEvent): void {
   if (tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable)) return;
   if (e.altKey || e.shiftKey || e.repeat || isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0 || e.defaultPrevented) return;
+  if (document.querySelector('[role="menu"], [role="listbox"]')) return;
+  if (active?.closest('[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]')) return;
   const plain = !e.metaKey && !e.ctrlKey;
   const modEnter = e.key === 'Enter' && (isApplePlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
   const enter = e.key === 'Enter' && plain && !active?.closest('button, a[href], select, summary, [role="button"]');
@@ -519,7 +532,15 @@ function handleKeydown(e: KeyboardEvent): void {
 
 onMounted(() => document.addEventListener('keydown', handleKeydown, true));
 onUnmounted(() => document.removeEventListener('keydown', handleKeydown, true));
-onDeactivated(() => document.removeEventListener('keydown', handleKeydown, true));
+onDeactivated(() => {
+  clearFeedbackFocusTimer();
+  paneAnim?.cancel();
+  if (paneTimer !== null) {
+    clearTimeout(paneTimer);
+    paneTimer = null;
+  }
+  document.removeEventListener('keydown', handleKeydown, true);
+});
 onActivated(() => {
   document.addEventListener('keydown', handleKeydown, true);
   if (!feedbackOpen.value) return;
@@ -767,7 +788,7 @@ onUpdated(updateScrollSeams);
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-warning-soft);
+  background: var(--color-warning);
 }
 .appr.minimized .ah { padding-bottom: var(--space-3); }
 .appr.minimized .ah.clickable { cursor: pointer; }

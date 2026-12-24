@@ -120,15 +120,33 @@ export function sliceMainRecordsForRunningFork(
   );
   if (promptIndex === -1) return latest;
   const prompt = records[promptIndex]!;
-  const match = matchWireTurnInputRecords(records, true).find(
-    (candidate) => candidate.inputIndex === promptIndex && candidate.turnId === activeTurnId,
-  );
-  const append = match === undefined ? userMessageRecordFromPrompt(prompt) : records[match.appendIndex]!;
+  const matches = matchWireTurnInputRecords(records, true);
+  const appendByInput = new Map<number, number>();
+  for (const match of matches) {
+    if (match.inputIndex !== undefined) appendByInput.set(match.inputIndex, match.appendIndex);
+  }
+  const included = new Set<number>([promptIndex]);
+  for (let index = promptIndex + 1; index < records.length; index += 1) {
+    const record = records[index]!;
+    if (record.type !== 'turn.prompt' && record.type !== 'turn.steer') continue;
+    if (record['turnId'] !== activeTurnId) continue;
+    included.add(index);
+    const appendIndex = appendByInput.get(index);
+    if (appendIndex !== undefined) included.add(appendIndex);
+  }
+  const promptAppendIndex = appendByInput.get(promptIndex);
+  if (promptAppendIndex !== undefined) included.add(promptAppendIndex);
+  const activeRecords = [...included]
+    .toSorted((left, right) => left - right)
+    .flatMap((index) =>
+      index === promptIndex && promptAppendIndex === undefined
+        ? [records[index]!, userMessageRecordFromPrompt(prompt)]
+        : [records[index]!],
+    );
   return {
     records: [
       ...latest.records,
-      prompt,
-      append,
+      ...activeRecords,
       {
         type: 'turn.ended',
         agentId: 'main',

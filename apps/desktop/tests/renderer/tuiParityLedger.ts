@@ -297,6 +297,27 @@ const EDITOR_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
       'cd packages/app-ui && bun --bun vitest run --configLoader native test/menuNavigation.test.ts',
     ),
   },
+  'components/editor/completion-menu.ts': {
+    desktopChange: 'packages/app-components/src/composer/SlashMenu.vue',
+    evidence: appComponentsVitestEvidence(
+      'composerInlineSlash.test.ts',
+      'opens a skills-only menu after a Chinese draft and / and inserts the pill mid-draft',
+    ),
+  },
+  'components/editor/editor-frame.ts': {
+    desktopChange: 'packages/app-components/src/composer/Composer.vue',
+    evidence: appComponentsVitestEvidence(
+      'composerMenuViewportClamp.test.ts',
+      'opens the context card on mouse hover without a tooltip and keeps it open across the card gap',
+    ),
+  },
+  'components/editor/image-preview.ts': {
+    desktopChange: 'packages/app-components/src/chat/MediaLightbox.vue',
+    evidence: appComponentsVitestEvidence(
+      'mediaLightbox.test.ts',
+      'shows a picture that is not in the gallery on its own instead of the first gallery image',
+    ),
+  },
 };
 
 const PANEL_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {  'components/panes/activity-pane.ts': {
@@ -676,11 +697,11 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
     ),
   },
   compaction: {
-    desktopChange: 'apps/desktop/src/renderer/components/inspector/ContextPanel.vue',
+    desktopChange: 'apps/desktop/src/renderer/components/chat/SessionInfoContext.vue',
     evidence: dialogEvidence(
-      'apps/desktop/tests/renderer/contextPanel.test.ts',
-      'keeps loaded pages and the open item when context usage changes',
-      'cd apps/desktop && bun --bun vitest run --configLoader native tests/renderer/contextPanel.test.ts',
+      'apps/desktop/tests/renderer/sessionInfoPanel.test.ts',
+      'renders context composition, toggles collapse, and offers compact as the only context action',
+      'cd apps/desktop && bun --bun vitest run --configLoader native tests/renderer/sessionInfoPanel.test.ts',
     ),
   },
   'workspace-selector': {
@@ -873,6 +894,50 @@ const DIALOG_EQUIVALENTS: Readonly<Record<string, DialogEquivalent>> = {
     evidence: appComponentsVitestEvidence(
       'readToolMarkdown.test.ts',
       'renders a Markdown file body through Markdown instead of the code view',
+    ),
+  },
+  'dialog-elements': {
+    desktopChange: 'packages/app-components/src/dialogs/ConfirmDialog.vue',
+    evidence: appComponentsVitestEvidence(
+      'dialog.test.ts',
+      'forwards Escape to outer handlers when requested',
+    ),
+  },
+  'element-button': {
+    desktopChange: 'packages/app-ui/src/components/ui/Button.vue',
+    evidence: dialogEvidence(
+      'packages/app-ui/test/button.test.ts',
+      'renders a real button when href is omitted and emits clicks',
+      'cd packages/app-ui && bun --bun vitest run --configLoader native --environment jsdom test/button.test.ts',
+    ),
+  },
+  'hover-row': {
+    desktopChange: 'apps/desktop/src/renderer/components/dialogs/StartPermissionDialog.vue',
+    evidence: dialogEvidence(
+      TUI_COMMANDS_TEST,
+      'asks for a permission mode before starting swarm, hello-world, and goal',
+      TUI_COMMANDS_COMMAND,
+    ),
+  },
+  'model-picker-dialog': {
+    desktopChange: 'packages/app-components/src/composer/ModelSelectMenu.vue',
+    evidence: appComponentsVitestEvidence(
+      'modelSelectMenu.test.ts',
+      'renders recent models as two-line rows and repeats the current provider group as single-line rows',
+    ),
+  },
+  'report-content': {
+    desktopChange: 'packages/app-components/src/dialogs/UsageDialog.vue',
+    evidence: appComponentsVitestEvidence(
+      'tuiParityDialogs.test.ts',
+      'renders session context metrics and managed account quota',
+    ),
+  },
+  'report-dialog': {
+    desktopChange: 'apps/desktop/src/renderer/components/chat/SessionInfoPanel.vue',
+    evidence: desktopEvidence(
+      'renderer/sessionInfoPanel.test.ts',
+      'renders context composition, toggles collapse, and offers compact as the only context action',
     ),
   },
 };

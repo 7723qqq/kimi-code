@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
 import VideoRailPreview from './VideoRailPreview.vue';
@@ -56,6 +56,8 @@ const accessibleLabel = computed(() => {
 });
 
 const isLocalUrl = computed(() => props.url?.startsWith('blob:') === true || props.url?.startsWith('data:') === true);
+const thumbFailed = ref(false);
+watch(() => props.thumbnailUrl, () => { thumbFailed.value = false; });
 </script>
 
 <template>
@@ -70,11 +72,12 @@ const isLocalUrl = computed(() => props.url?.startsWith('blob:') === true || pro
         @click="onActivate"
       >
         <img
-          v-if="thumbnailUrl"
+          v-if="thumbnailUrl && !thumbFailed"
           class="media-thumb-media"
           :src="thumbnailUrl"
           alt=""
           draggable="false"
+          @error="thumbFailed = true"
         />
         <VideoRailPreview
           v-else-if="kind === 'video' && fileId && !isLocalUrl"
@@ -83,8 +86,8 @@ const isLocalUrl = computed(() => props.url?.startsWith('blob:') === true || pro
           class="media-thumb-media media-thumb-tile"
         />
         <AuthMedia
-          v-else-if="url && (kind === 'image' || isLocalUrl)"
-          :url="url!"
+          v-else-if="(url && (kind === 'image' || isLocalUrl)) || (kind === 'image' && fileId)"
+          :url="url ?? ''"
           :kind="kind"
           :file-id="isLocalUrl ? undefined : fileId"
           :session-id="isLocalUrl ? undefined : sessionId"

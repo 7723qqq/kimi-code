@@ -16,6 +16,7 @@ export const BrowserReceiptReaderKey: InjectionKey<BrowserReceiptReader> = Symbo
 
 export interface BrowserReceipt {
   url: string;
+  mimeType: string;
   width: number;
   height: number;
   point?: { x: number; y: number };
@@ -38,6 +39,7 @@ export function loadBrowserReceipt(reader: BrowserReceiptReader, sessionId: stri
   const loading = reader(sessionId, receiptId).then(
     (image): BrowserReceipt | null => image === null ? null : {
       url: `data:${image.mimeType};base64,${image.data}`,
+      mimeType: image.mimeType,
       width: image.width,
       height: image.height,
       ...(image.point ? { point: image.point } : {}),

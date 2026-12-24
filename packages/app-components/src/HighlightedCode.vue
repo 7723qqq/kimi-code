@@ -113,7 +113,6 @@ const diffAfter = computed(() => diffTexts.value?.after ?? null);
 watch([plainText, diffBefore, diffAfter], scheduleHighlight);
 watch([language, isDark, () => props.fullTexts], () => {
   ticket++;
-  clearTokens();
   scheduleHighlight();
 });
 
@@ -422,6 +421,10 @@ function onCopy(event: ClipboardEvent): void {
   width: 100%;
 }
 .hl-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: inherit;
   flex: none;
   box-sizing: content-box;
   min-width: var(--gutter-ch, 4ch);

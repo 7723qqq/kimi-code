@@ -22,7 +22,7 @@ import { IAgentTowerService } from '#/features/tower/tower';
 import { TowerModeEnter } from '#/features/tower/towerOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { IAgentModeMutexService, type ExclusiveReviewMode } from './modeMutex';
+import { IAgentModeMutexService, type ExclusiveReviewMode, type ModeSwitchOptions } from './modeMutex';
 
 const CONFLICTS: Record<ExclusiveReviewMode, readonly ExclusiveReviewMode[]> = {
   'hello-world': ['spec', 'swarm', 'tower', 'superagent'],
@@ -85,6 +85,35 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
         this.pauseActiveGoal('Paused after superagent mode entered');
       }),
     );
+    if (typeof this.dispatcher.onDidDispatch === 'function') {
+      this._register(
+        this.dispatcher.onDidDispatch(PlanModeEnter, () => {
+          this.evictConflictsOf('plan');
+        }),
+      );
+      this._register(
+        this.dispatcher.onDidDispatch(SwarmModeEnter, () => {
+          this.evictConflictsOf('swarm');
+        }),
+      );
+      this._register(
+        this.dispatcher.onDidDispatch(HelloWorldModeEnter, () => {
+          this.evictConflictsOf('hello-world');
+        }),
+      );
+      this._register(
+        this.dispatcher.onDidDispatch(SpecModeEnter, () => {
+          this.evictConflictsOf('spec');
+          this.pauseActiveGoal('Paused after spec mode entered');
+        }),
+      );
+      this._register(
+        this.dispatcher.onDidDispatch(SuperAgentModeEnter, () => {
+          this.evictConflictsOf('superagent');
+          this.pauseActiveGoal('Paused after superagent mode entered');
+        }),
+      );
+    }
     this._register(
       eventBus.subscribe(GoalUpdated, (event) => {
         if (event.snapshot?.status !== 'active') return;
@@ -141,13 +170,13 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     return Promise.resolve();
   }
 
-  switchTo(target: ExclusiveReviewMode): Promise<void> {
-    const run = this.transitionChain.then(() => this.runSwitchTo(target));
+  switchTo(target: ExclusiveReviewMode, options?: ModeSwitchOptions): Promise<void> {
+    const run = this.transitionChain.then(() => this.runSwitchTo(target, options));
     this.transitionChain = run.catch(() => {});
     return run;
   }
 
-  private async runSwitchTo(target: ExclusiveReviewMode): Promise<void> {
+  private async runSwitchTo(target: ExclusiveReviewMode, options?: ModeSwitchOptions): Promise<void> {
     if (target !== 'spec' && this.specRunActive()) {
       throw new Error(
         `A spec-goal is running. Finish it, or cancel it with /spec off, before entering ${target} mode.`,
@@ -164,7 +193,7 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     if (previous.includes(target)) return;
 
     try {
-      await this.enter(target);
+      await this.enter(target, options);
     } catch (error) {
       for (const mode of toLeave) {
         try {
@@ -200,7 +229,7 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
     }
   }
 
-  private async enter(target: ExclusiveReviewMode): Promise<void> {
+  private async enter(target: ExclusiveReviewMode, options?: ModeSwitchOptions): Promise<void> {
     switch (target) {
       case 'hello-world':
         if (!this.helloWorld.isActive) this.helloWorld.enter('manual');
@@ -212,7 +241,7 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
         if (!this.agentState.get(specKey).active) await this.spec.enter();
         return;
       case 'swarm':
-        if (!this.swarm.isActive) this.swarm.enter('manual');
+        if (!this.swarm.isActive) this.swarm.enter(options?.trigger ?? 'manual');
         return;
       case 'tower':
         if (!this.tower.isActive) await this.tower.enter();

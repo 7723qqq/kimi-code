@@ -377,34 +377,34 @@ onUnmounted(() => {
         <p class="sa-panel__subtitle">{{ t('settings.superagent.subtitle') }}</p>
       </div>
       <div class="sa-panel__actions">
-        <Button v-if="!unavailable && status" variant="secondary" size="sm" @click="togglePause">
+        <Button v-if="!unavailable && status" variant="secondary" size="xs" @click="togglePause">
           {{ isPaused ? t('settings.superagent.resume') : t('settings.superagent.pause') }}
         </Button>
-        <Button variant="secondary" size="sm" :disabled="loading" @click="refresh()">
+        <Button variant="secondary" size="xs" :disabled="loading" @click="refresh()">
           {{ t('settings.superagent.refresh') }}
         </Button>
       </div>
     </div>
 
     <div v-if="unavailable" class="sa-panel__disabled">
-      <Banner v-if="errorText" tone="error">{{ errorText }}</Banner>
-      <Banner v-if="requiresRestart" tone="warning">{{ t('settings.superagent.restartHint') }}</Banner>
+      <Banner v-if="errorText" variant="danger">{{ errorText }}</Banner>
+      <Banner v-if="requiresRestart" variant="warning">{{ t('settings.superagent.restartHint') }}</Banner>
       <template v-else>
-        <Banner tone="info">{{ t('settings.superagent.disabledHint') }}</Banner>
-        <Button variant="primary" size="sm" @click="enableSuperAgentFlag">
+        <Banner variant="info">{{ t('settings.superagent.disabledHint') }}</Banner>
+        <Button variant="primary" size="xs" @click="enableSuperAgentFlag">
           {{ t('settings.superagent.enableFlag') }}
         </Button>
       </template>
     </div>
 
     <template v-else>
-      <Banner v-if="errorText" tone="error">{{ errorText }}</Banner>
+      <Banner v-if="errorText" variant="danger">{{ errorText }}</Banner>
       <div v-if="loading && !status" class="sa-panel__loading"><Spinner /></div>
 
       <template v-else-if="status">
         <Banner
           v-if="status.setup && !status.setup.ready && status.setup.problems.length > 0"
-          tone="warning"
+          variant="warning"
         >
           <div class="sa-panel__setup-list">
             <strong>{{ t('settings.superagent.setupProblemsTitle') }}</strong>

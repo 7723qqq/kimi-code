@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/session/mcp/mcpSource';
+import { arbitrateMcpSources, MCP_SOURCE_PRIORITY, type McpSource } from '#/features/mcp/session/mcpSource';
 
 function source(
   id: string,

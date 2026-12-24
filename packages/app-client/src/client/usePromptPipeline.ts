@@ -356,7 +356,10 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     const draftThinkingWrite = draftThinkingExplicit ? draftThinking : undefined;
     if (draftThinkingWrite !== undefined) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
-      markThinkingPending(rawState, sid);
+      markThinkingPending(
+        rawState.pendingThinkingBySession === undefined ? modeStore() : rawState,
+        sid,
+      );
     }
     markDraftPromotion({ workspaceId, sessionId: sid });
     modeStore().draftThinkingExplicit = false;

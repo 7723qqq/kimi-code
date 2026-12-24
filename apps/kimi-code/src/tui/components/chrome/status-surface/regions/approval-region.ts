@@ -519,8 +519,8 @@ export class ApprovalRegion implements StatusRegion {
   private renderSummary(data: ApprovalPanelData, ctx: RegionRenderContext): string[] {
     const palette = ctx.palette;
     const marker = ctx.focused
-      ? chalk.hex(palette.accent).bold('▶')
-      : chalk.hex(palette.primary).bold('▶');
+      ? chalk.hex(palette.accent).bold('❯')
+      : chalk.hex(palette.primary).bold('❯');
     // Prefer the panel's own tool-specific prompt: it is what the expanded
     // form shows, and a generic fallback here would be a second phrasing that
     // drifts from it (and drops the wording the tool provided).

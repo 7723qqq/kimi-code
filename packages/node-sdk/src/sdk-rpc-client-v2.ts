@@ -143,6 +143,7 @@ import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2';
 import { IProjectLocalConfigService, WorkspaceFsService } from '@moonshot-ai/agent-core-v2';
 import { ILogService } from '@moonshot-ai/agent-core-v2';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
@@ -156,6 +157,7 @@ import {
   ensureKimiHome,
   ensureMainAgent,
   getOrRestoreAgent,
+  knowledgeClose,
   reloadOnStale,
   agentContextOf,
   AgentStatusUpdated,
@@ -271,10 +273,10 @@ import {
   encodeWorkDirKey,
   isAncestorOrSelf,
 } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
+import { loadMcpServers } from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader';
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
-import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+
 import type {
   FsSuggestRequest,
   FsSuggestResponse,
@@ -693,6 +695,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       subscription.dispose();
     }
     await this.klient.close();
+    const sessions = this.app.accessor.get(ISessionManager);
+    await Promise.all(
+      sessions.list().map(async (handle) => {
+        await sessions.close(handle.id).catch(() => undefined);
+      }),
+    );
     // Same shutdown order as kap-server: drain the session-index mirror while
     // the query store is still open, then await the asynchronous closes that
     // disposal fires — a host that removes homeDir right after close() must
@@ -707,7 +715,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await remoteEnvironmentProvider?.dispose();
     const appendLogStore = this.app.accessor.get(IAppendLogStore);
     this.app.dispose();
+    await this.app.instantiation.disposeAsync();
     await appendLogStore.drainRetirements();
+    knowledgeClose();
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
     await drainLogCloses();
@@ -2051,19 +2061,23 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       input.forkId === undefined ? [input.id] : [input.id, input.forkId],
       async () => {
         try {
-          const program = await programForSession(this.engineAccessor, input.id);
-          if (program === undefined) throw SDKRpcClientV2.sessionNotFound(input.id);
-          const meta = await this.engineAccessor.get(ISessionManager).fork({
-            sourceSessionId: input.id,
-            newSessionId: input.forkId,
-            title: input.title,
-            metadata: input.metadata,
-            turnIndex: input.turnIndex,
-          });
-          const handle = await resumeSessionById(this.engineAccessor, meta.id);
-          if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(meta.id);
-          this.wireSession(handle);
-          return await this.resumedSessionSummary(handle);
+          const lease = await programForSession(this.engineAccessor, input.id);
+          if (lease === undefined) throw SDKRpcClientV2.sessionNotFound(input.id);
+          try {
+            const meta = await this.engineAccessor.get(ISessionManager).fork({
+              sourceSessionId: input.id,
+              newSessionId: input.forkId,
+              title: input.title,
+              metadata: input.metadata,
+              turnIndex: input.turnIndex,
+            });
+            const handle = await resumeSessionById(this.engineAccessor, meta.id);
+            if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(meta.id);
+            this.wireSession(handle);
+            return await this.resumedSessionSummary(handle);
+          } finally {
+            lease.dispose();
+          }
         } catch (error) {
           throw restateEngineError(error);
         }
@@ -3201,7 +3215,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       const swarm = agent.accessor.get(IAgentSwarmService);
       const mutex = agent.accessor.get(IAgentModeMutexService);
       if (input.enabled) {
-        await mutex.switchTo('swarm');
+        await mutex.switchTo('swarm', { trigger: input.trigger });
       } else {
         swarm.exit();
       }

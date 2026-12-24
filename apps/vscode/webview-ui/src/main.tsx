@@ -5,8 +5,17 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 
 function syncTheme() {
-  const isDark = document.body.classList.contains('vscode-dark');
+  const classes = document.body.classList;
+  const isHighContrast = classes.contains('vscode-high-contrast');
+  const isHighContrastLight = classes.contains('vscode-high-contrast-light');
+  const isDark =
+    !isHighContrastLight &&
+    (classes.contains('vscode-dark') || isHighContrast);
   document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.classList.toggle(
+    'high-contrast',
+    isHighContrast || isHighContrastLight,
+  );
 }
 
 syncTheme();

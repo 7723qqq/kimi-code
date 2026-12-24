@@ -34,7 +34,7 @@ import {
 import {
   secondaryModelFromToml,
   secondaryModelToToml,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

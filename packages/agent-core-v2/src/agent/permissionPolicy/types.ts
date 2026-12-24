@@ -1,6 +1,7 @@
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableToolResult, ToolExecutionOrigin } from '#/tool/toolContract';
+import type { ApprovalReviewDetail } from '#/features/interaction/approval';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export type PermissionMode = 'manual' | 'yolo' | 'auto' | 'unrestricted';
@@ -11,6 +12,7 @@ export interface ApprovalRequest {
   toolName: string;
   action: string;
   display: ToolInputDisplay;
+  approvalDetail?: ApprovalReviewDetail;
 }
 
 export interface ApprovalResponse {
@@ -35,13 +37,18 @@ export type PermissionPolicyResolution =
   | PermissionPolicyResult
   | { readonly kind: 'result'; readonly result: ExecutableToolResult };
 
-export interface PermissionPolicyContext extends ResolvedToolExecutionHookContext {}
+export interface PermissionPolicyContext extends ResolvedToolExecutionHookContext {
+  readonly origin?: ToolExecutionOrigin;
+}
+
+export type AskReviewable = 'never' | 'auto' | 'always';
 
 export type PermissionPolicyResult =
   | {
       readonly kind: 'approve';
       readonly reason?: PermissionDecisionReason;
       readonly executionMetadata?: unknown;
+      readonly unconditional?: boolean;
     }
   | {
       readonly kind: 'deny';
@@ -51,6 +58,8 @@ export type PermissionPolicyResult =
   | {
       readonly kind: 'ask';
       readonly reason?: PermissionDecisionReason;
+      readonly reviewable?: AskReviewable;
+      readonly approvalDetail?: ApprovalReviewDetail;
       readonly resolveApproval?: (
         result: ApprovalResponse,
       ) => PermissionPolicyResolution | undefined;

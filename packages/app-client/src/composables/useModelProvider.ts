@@ -66,6 +66,12 @@ function createModelProviderStateAdapter(): ExtendedState {
     set thinkingBySession(next: Record<string, ThinkingLevel>) {
       modeStore().thinkingBySession = next;
     },
+    get pendingThinkingBySession() {
+      return modeStore().pendingThinkingBySession;
+    },
+    set pendingThinkingBySession(next: Record<string, number>) {
+      modeStore().pendingThinkingBySession = next;
+    },
     get planArmedBySession() {
       return modeStore().planArmedBySession;
     },

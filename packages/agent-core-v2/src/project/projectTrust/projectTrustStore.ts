@@ -319,3 +319,4 @@ registerScopedService(
   ScopeActivation.OnScopeCreated,
   'workspaceTrustStore',
 );
+export { WorkspaceTrustStore as ProjectTrustStore };

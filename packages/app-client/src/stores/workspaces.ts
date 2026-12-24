@@ -407,6 +407,17 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return affected;
   }
 
+  function removeHostWorkspaceEntries(
+    hostIds: ReadonlySet<string>,
+    workspaceIds: readonly string[],
+  ): void {
+    workspaces.value = workspaces.value.filter(
+      (w) => w.hostId === undefined || !hostIds.has(w.hostId),
+    );
+    clearWorkspaceTrustState(workspaceIds, true);
+    clearWorkspacePaginationState(workspaceIds);
+  }
+
   watch(
     () => sessionsStore().sessions,
     (sessions) => {
@@ -444,6 +455,12 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     saveActiveWorkspace(id);
   }
 
+  function setStoredActiveWorkspaceId(id: string | null): void {
+    storedActiveWorkspaceId.value = id;
+    if (id) saveActiveWorkspace(id);
+    else safeRemove(STORAGE_KEYS.activeWorkspace);
+  }
+
   function setWorkspaceSortMode(mode: WorkspaceSortMode): void {
     if (workspaceSortMode.value === mode) return;
     workspaceSortMode.value = mode;
@@ -453,6 +470,11 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function reorderWorkspaces(ids: string[]): void {
     workspaceOrder.value = ids;
     saveWorkspaceOrder(ids);
+  }
+
+  function setWorkspaceRecencyFloor(next: Record<string, number>): void {
+    workspaceRecencyFloor.value = next;
+    saveWorkspaceRecencyFloor(next);
   }
 
   function setPinnedWorkspaceIds(ids: string[]): void {
@@ -535,6 +557,10 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   function removalCheckpoint(): number {
     return removalClock;
+  }
+
+  function holdRemoval(id: string): void {
+    removalSettledAt.set(id, Number.POSITIVE_INFINITY);
   }
 
   function settleRemoval(id: string): void {
@@ -806,6 +832,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     selectWorkspace,
     setWorkspaceSortMode,
     reorderWorkspaces,
+    setWorkspaceRecencyFloor,
     setPinnedWorkspaceIds,
     reconcileOrder,
     claimUnseenWorkspaceIds,
@@ -817,9 +844,14 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     nameOverridesById,
     forgetWorkspaceNameOverride,
     removalCheckpoint,
+    holdRemoval,
+    settleRemoval,
+    setStoredActiveWorkspaceId,
     upsertWorkspacePreserveOrder,
     hideWorkspace,
     removeWorkspaceEntries,
+    clearWorkspaceTrustState,
+    removeHostWorkspaceEntries,
     handleUnavailableHosts,
     removeHostWorkspaces,
     migrateActiveWorkspaceAfterRemoval,

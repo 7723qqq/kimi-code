@@ -10,7 +10,7 @@ import {
 } from '#/index';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';

@@ -174,16 +174,19 @@ function setView(next: View): void {
   writeSpacers();
 }
 
+function scheduleCascadeReset(): void {
+  if (cascadeReset) return;
+  cascadeReset = true;
+  requestAnimationFrame(() => {
+    cascade = 0;
+    cascadeReset = false;
+  });
+}
+
 function refresh(source: TranscriptRefreshSource, defer = false): void {
   if (disposed) return;
   if (!defer && ++cascade > MAX_CASCADE) defer = true;
-  if (!cascadeReset) {
-    cascadeReset = true;
-    requestAnimationFrame(() => {
-      cascade = 0;
-      cascadeReset = false;
-    });
-  }
+  scheduleCascadeReset();
   if (defer) {
     if (!deferredFrame) {
       deferredFrame = requestAnimationFrame(() => {
@@ -287,6 +290,7 @@ watch([view, modelRevision], () => {
   if (root.value) root.value.style.minHeight = '';
   const next = computeView('model');
   if (!sameView(next, view.value) && ++cascade <= MAX_CASCADE) {
+    scheduleCascadeReset();
     setView(next);
     return;
   }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
 
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 import {
   configuredAgentRoots,

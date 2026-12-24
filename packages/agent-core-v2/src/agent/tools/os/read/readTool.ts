@@ -17,11 +17,12 @@ import {
 } from '#/agent/environmentBinding/agentEnvironment';
 import { MEDIA_SNIFF_BYTES, detectFileType } from '#/agent/media/file-type';
 import { IMediaReadContext } from '#/agent/media/mediaReadContext';
+import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
 import { isDaemonFileUrl } from '#/agent/media/mediaRef';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { isTaskOutputFilePath } from '#/agent/task/persist';
+import { isTaskOutputFilePath } from '#/features/task/agent/persist';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -84,6 +85,7 @@ import {
   type ReadInput,
 } from './read';
 import readDescriptionTemplate from './read.md?raw';
+import readTextDescriptionTemplate from './read-text.md?raw';
 
 interface LineEndingFlags {
   hasCrLf: boolean;
@@ -289,13 +291,21 @@ export class ReadTool implements IReadTool {
   private forwardScan: ForwardScan | undefined;
   get description(): string {
     const limits = this.limits();
-    return renderPrompt(readDescriptionTemplate, {
+    if (this.mediaMerged()) {
+      return renderPrompt(readDescriptionTemplate, {
+        DEFAULT_MAX_CHARS: limits.defaultMaxChars,
+        MAX_CHARS: limits.maxChars,
+        MAX_MEDIA_MEGABYTES,
+      });
+    }
+    return renderPrompt(readTextDescriptionTemplate, {
       DEFAULT_MAX_CHARS: limits.defaultMaxChars,
       MAX_CHARS: limits.maxChars,
-      MAX_MEDIA_MEGABYTES,
     });
   }
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+  get parameters(): Record<string, unknown> {
+    return toInputJsonSchema(ReadInputSchema);
+  }
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
@@ -314,7 +324,12 @@ export class ReadTool implements IReadTool {
     @IHostEnvironment private readonly hostEnvironment?: IHostEnvironment,
     @ISessionContext private readonly session?: ISessionContext,
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
+    @IAgentReadMediaModeService private readonly readMediaMode?: IAgentReadMediaModeService,
   ) {}
+
+  private mediaMerged(): boolean {
+    return this.readMediaMode?.merged() ?? true;
+  }
 
   private limits(): { defaultMaxChars: number; maxChars: number } {
     const section = this.config.get<ReadConfig | undefined>(READ_SECTION);
@@ -540,6 +555,13 @@ export class ReadTool implements IReadTool {
 
       const fileType = detectFileType(source.name, header);
       if (fileType.kind === 'image' || fileType.kind === 'video' || fileType.kind === 'document') {
+        if (!this.mediaMerged()) {
+          const article = fileType.kind === 'image' ? 'an' : 'a';
+          return {
+            isError: true,
+            output: `"${args.path}" is ${article} ${fileType.kind} file. Only text files can be read.`,
+          };
+        }
         if (args.line_offset !== undefined || args.n_lines !== undefined) {
           return {
             isError: true,

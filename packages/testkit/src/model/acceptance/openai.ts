@@ -63,14 +63,14 @@ function kimiProblems(record: Json, messages: readonly Json[]): string[] {
     }
     declared.set(name, where);
   };
-  asArray(record['tools']).forEach((tool, index) => { declare(tool, `tools[${index}]`); });
+  asArray(record['tools']).forEach((tool, index) => declare(tool, `tools[${index}]`));
   messages.forEach((message, index) => {
     const where = `messages[${index}] (${String(message['role'])})`;
     if (message['tools'] !== undefined) {
       if (message['content'] !== undefined) {
         problems.push(`${where} carries content next to its tool declarations, which Kimi rejects: a dynamic tool message must omit content`);
       }
-      asArray(message['tools']).forEach((tool, toolIndex) => { declare(tool, `messages[${index}].tools[${toolIndex}]`); });
+      asArray(message['tools']).forEach((tool, toolIndex) => declare(tool, `messages[${index}].tools[${toolIndex}]`));
       return;
     }
     if (message['unload_tools'] !== undefined) {

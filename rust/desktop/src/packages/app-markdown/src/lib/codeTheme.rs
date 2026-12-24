@@ -3,7 +3,7 @@
 //! Theme definition data; the actual Shiki theme registration is a renderer
 //! concern. The Rust twin exposes the same theme names and definition so the
 //! syntax highlighter can consume them.
-#![allow(non_snake_case, non_uppercase_globals, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
+#![allow(non_snake_case, non_upper_case_globals, dead_code, unused_imports, unused_variables)]
 
 use crate::prelude::*;
 

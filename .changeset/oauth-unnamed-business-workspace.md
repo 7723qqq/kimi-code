@@ -1,5 +1,5 @@
 ---
-"@moonshot-ai/kimi-code-oauth": patch
+"@moonshot-ai/kimi-code-account": patch
 "@moonshot-ai/agent-core-v2": patch
 "@moonshot-ai/kap-server": patch
 "@moonshot-ai/kimi-code": patch

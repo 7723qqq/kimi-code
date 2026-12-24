@@ -24,7 +24,7 @@ import {
   IAgentEnvironmentBindingService,
 } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
@@ -41,7 +41,7 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import '#/agent/environmentBinding/environmentBindingService';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';

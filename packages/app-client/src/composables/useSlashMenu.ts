@@ -17,6 +17,7 @@ export interface SlashMenuDeps {
   currentDir?: () => string | undefined;
   emitCommand: (cmd: string) => void;
   beforeExecute?: (cmd: string) => boolean;
+  preserveDraftOnCommand?: (cmd: string) => boolean;
   historyPush: (entry: string) => void;
   clearDraft?: () => void;
   insertSkillMention?: (
@@ -49,10 +50,12 @@ export function resolveSlashMenuToken(
   text: string,
   caret: number,
   runEnd = text.length,
+  runStart = 0,
 ): SlashMenuToken | null {
   const end = Math.max(0, Math.min(caret, text.length));
+  const lowerBound = Math.max(0, Math.min(runStart, end));
   let start = end;
-  while (start > 0 && !/\s/.test(text[start - 1] ?? '')) start--;
+  while (start > lowerBound && !/\s/.test(text[start - 1] ?? '')) start--;
   if (start === end) return null;
   const trigger = text[start];
   if (trigger !== '/' && trigger !== '、') return null;
@@ -72,6 +75,7 @@ export function useSlashMenu(deps: SlashMenuDeps) {
     currentDir,
     emitCommand,
     beforeExecute,
+    preserveDraftOnCommand,
     historyPush,
     clearDraft,
     insertSkillMention,
@@ -136,7 +140,8 @@ export function useSlashMenu(deps: SlashMenuDeps) {
   function getToken(): SlashMenuToken | null {
     const val = text.value;
     const runEnd = editorRef.value?.inlineTextRunEnd?.() ?? val.length;
-    return resolveSlashMenuToken(val, currentCaret(), runEnd);
+    const runStart = editorRef.value?.inlineTextRunStart?.() ?? 0;
+    return resolveSlashMenuToken(val, currentCaret(), runEnd, runStart);
   }
 
   function syncCaret(): void {
@@ -313,8 +318,11 @@ export function useSlashMenu(deps: SlashMenuDeps) {
       return;
     }
     if (beforeExecute?.(item.name) === false) return;
-    text.value = '';
-    clearDraft?.();
+    const preserve = preserveDraftOnCommand?.(item.name) === true;
+    if (!preserve) {
+      text.value = '';
+      clearDraft?.();
+    }
     historyPush(item.name);
     emitCommand(item.name);
   }

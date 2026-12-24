@@ -8,13 +8,13 @@ import { ContentBlockSchema } from '@modelcontextprotocol/sdk/types.js';
 import { Jimp } from 'jimp';
 
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { convertMCPContentBlock, mcpResultToExecutableOutput } from '#/agent/mcp/output';
-import { createMcpTool } from '#/agent/mcp/tools/mcp';
+import { convertMCPContentBlock, mcpResultToExecutableOutput } from '#/features/mcp/agent/output';
+import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { ITelemetryService, type TelemetryProperties } from '#/app/telemetry/telemetry';
 import { StdioMcpClient } from '#/mcpCore/client-stdio';
-import { HostProcessService } from '#/os/backends/host/hostProcessService';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 import type { ToolExecution } from '#/tool/toolContract';

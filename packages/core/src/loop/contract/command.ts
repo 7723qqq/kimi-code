@@ -1,3 +1,4 @@
+import type { ContextCheckpoint } from './emitted';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { RemindMessage, TurnTrigger } from './inbox';
 import type { LoopProfile } from './profile';
@@ -8,6 +9,8 @@ export interface UnfinishedTurn {
   readonly step: number;
   readonly stepUnfinished: boolean;
   readonly appended: boolean;
+  readonly promptOnly?: true;
+  readonly message?: UserMessage;
 }
 
 export interface LoopInput {
@@ -33,5 +36,5 @@ export type LoopCommand =
   | { type: 'input.remind'; message: RemindMessage }
   | { type: 'input.abort_tool'; toolCallId: string }
   | { type: 'input.detach_tool'; toolCallId: string }
-  | { type: 'input.set_context'; messages: Message[] }
+  | { type: 'input.set_context'; messages: Message[]; checkpoint?: ContextCheckpoint }
   | { type: 'input.set_system_prompt'; systemPrompt: string };

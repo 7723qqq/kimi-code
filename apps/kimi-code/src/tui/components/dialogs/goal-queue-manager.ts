@@ -6,7 +6,6 @@ import {
   truncateToWidth,
   visibleWidth,
   type Focusable,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
@@ -105,7 +104,6 @@ interface ManagerElements {
   firstRow: number;
 }
 
-const NO_UPCOMING_GOALS = 'No upcoming goals.';
 const MOVING_STATE = '  selected';
 
 export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
@@ -131,18 +129,21 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   }
 
   /** Mark a goal for reordering — what the space bar does. */
-  private toggleMoving(goal: UpcomingGoal): void {
+  private toggleMoving(goal?: UpcomingGoal): void {
     if (this.busy) return;
-    this.movingGoalId = this.movingGoalId === goal.id ? undefined : goal.id;
+    const target = goal ?? this.selectedGoal();
+    if (target === undefined) return;
+    this.movingGoalId = this.movingGoalId === target.id ? undefined : target.id;
     this.invalidate();
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (this.elements?.root.isConnected === true) {
       if (this.focused) return undefined;
       const result = focusOnUnfocusedMouse(event);
       return result === undefined ? undefined : mouseDispatch(this, event, result);
     }
+    if (event.screenX !== event.x || event.screenY !== event.y) return undefined;
     return mouseDispatch(this, event, this.mouse.handleMouse(event));
   }
 
@@ -251,14 +252,10 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
 
   private hint(): string {
     return this.movingGoalId === undefined
-      ? '↑↓ navigate · Space select · E edit · D delete · Esc cancel'
-      : '↑↓ reorder · Space done · E edit · D delete · Esc cancel';
+      ? t('tui.dialogs.goalQueueManager.navHint')
+      : t('tui.dialogs.goalQueueManager.reorderHint');
   }
 
-  private toggleMoving(): void {
-    const selected = this.selectedGoal();
-    this.movingGoalId = this.movingGoalId === selected?.id ? undefined : selected?.id;
-  }
 
   protected createElements(): ManagerElements {
     const hint = singleLine('', { color: themeColor('textMuted') });
@@ -276,7 +273,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
     };
     this.press.watch(elements.root);
     elements.root.append(
-      indented(1, singleLine('Upcoming goals', { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(t('tui.dialogs.goalQueueManager.title'), { color: themeColor('primary'), bold: true })),
       indented(1, hint),
       blankRow(),
       elements.rows,
@@ -321,7 +318,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
       elements.shown = rows;
       elements.rows.replaceChildren(
         ...(this.goals.length === 0
-          ? [indented(2, singleLine(NO_UPCOMING_GOALS, { color: themeColor('textMuted') }))]
+          ? [indented(2, singleLine(t('tui.dialogs.goalQueueManager.empty'), { color: themeColor('textMuted') }))]
           : rows.map((row) => row.element)),
       );
     }

@@ -160,7 +160,7 @@ describe('armSideChatFocus', () => {
     const body = source.slice(start, source.indexOf('\n}\n', start));
     const disarms = body.match(/sideChatFocus\.disarm\(\)/g) ?? [];
     expect(disarms.length).toBeGreaterThanOrEqual(3);
-    expect(body).toContain('void pending.then(');
+    expect(body).toMatch(/void pending\s*\.then\(/);
     expect(body.match(/\.catch\(/g) ?? []).toHaveLength(2);
   });
 

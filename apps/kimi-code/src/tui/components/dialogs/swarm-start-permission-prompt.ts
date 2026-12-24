@@ -42,13 +42,41 @@ function swarmNoticeLines(): readonly string[] {
   ];
 }
 
+function domSwarmOptions(): readonly StartPermissionOption<SwarmStartPermissionChoice>[] {
+  return [
+    {
+      value: 'auto',
+      label: t('tui.dialogs.swarmStartPermissionPromptDom.optionAutoLabel'),
+      description: t('tui.dialogs.swarmStartPermissionPromptDom.optionAutoDesc'),
+    },
+    {
+      value: 'yolo',
+      label: t('tui.dialogs.swarmStartPermissionPromptDom.optionYoloLabel'),
+      description: t('tui.dialogs.swarmStartPermissionPromptDom.optionYoloDesc'),
+    },
+    {
+      value: 'manual',
+      label: t('tui.dialogs.swarmStartPermissionPromptDom.optionManualLabel'),
+      description: t('tui.dialogs.swarmStartPermissionPromptDom.optionManualDesc'),
+    },
+  ];
+}
+
 export class SwarmStartPermissionPromptComponent extends StartPermissionPromptComponent<SwarmStartPermissionChoice> {
   constructor(opts: SwarmStartPermissionPromptOptions) {
+    const dom = opts.layout !== undefined;
     super({
-      title: t('tui.dialogs.swarmStartPermissionPrompt.title'),
-      noticeLines: swarmNoticeLines(),
-      options: swarmOptions(),
-      initialValue: 'manual',
+      title: dom
+        ? t('tui.dialogs.swarmStartPermissionPromptDom.title')
+        : t('tui.dialogs.swarmStartPermissionPrompt.title'),
+      noticeLines: dom
+        ? [
+            t('tui.dialogs.swarmStartPermissionPromptDom.notice1'),
+            t('tui.dialogs.swarmStartPermissionPromptDom.notice2'),
+          ]
+        : swarmNoticeLines(),
+      options: dom ? domSwarmOptions() : swarmOptions(),
+      ...(dom ? {} : { initialValue: 'manual' }),
       onSelect: opts.onSelect,
       onCancel: opts.onCancel,
       layout: opts.layout,

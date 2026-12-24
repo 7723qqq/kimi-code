@@ -13,6 +13,7 @@ import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import {
   adoptTerminalInstance,
+  takePreparedTerminal,
   registerTerminalInstance,
   releaseTerminalInstance,
   type TerminalInstance,
@@ -127,47 +128,55 @@ function scheduleFit(): void {
 
 async function initTerminal(): Promise<void> {
   if (!hostRef.value || term) return;
-  const [{ Terminal: XTermCtor }, { FitAddon: FitAddonCtor }, { WebLinksAddon: WebLinksAddonCtor }, { WebglAddon: WebglAddonCtor }] =
-    await Promise.all([
-      import('@xterm/xterm'),
-      import('@xterm/addon-fit'),
-      import('@xterm/addon-web-links'),
-      import('@xterm/addon-webgl'),
-    ]);
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // fonts API unavailable — proceed with the fallback metric
-    }
-  }
-  if (unmounted || !hostRef.value || term) return;
-  const next = new XTermCtor({
-    cursorBlink: true,
-    convertEol: true,
-    fontFamily: terminalFontFamily(),
-    fontSize: terminalFontSize(),
-    lineHeight: 1.1,
-    letterSpacing: 0,
-    scrollback: 4000,
-    screenReaderMode: terminalScreenReader.value,
-    minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
-    theme: theme.value,
-  });
-  const fit = new FitAddonCtor();
-  next.loadAddon(fit);
-  next.loadAddon(
-    new WebLinksAddonCtor((_event, uri) => {
-      window.open(uri, '_blank', 'noopener');
-    }),
-  );
-  next.open(hostRef.value);
-  try {
-    const webgl = new WebglAddonCtor();
-    webgl.onContextLoss(() => webgl.dispose());
-    next.loadAddon(webgl);
-  } catch {}
   const id = tabId.value;
+  let instance = takePreparedTerminal(id);
+  if (instance) {
+    const element = instance.term.element;
+    if (element) hostRef.value.appendChild(element);
+  } else {
+    const [{ Terminal: XTermCtor }, { FitAddon: FitAddonCtor }, { WebLinksAddon: WebLinksAddonCtor }, { WebglAddon: WebglAddonCtor }] =
+      await Promise.all([
+        import('@xterm/xterm'),
+        import('@xterm/addon-fit'),
+        import('@xterm/addon-web-links'),
+        import('@xterm/addon-webgl'),
+      ]);
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      try {
+        await document.fonts.ready;
+      } catch {
+        // fonts API unavailable — proceed with the fallback metric
+      }
+    }
+    if (unmounted || !hostRef.value || term) return;
+    const nextTerm = new XTermCtor({
+      cursorBlink: true,
+      convertEol: true,
+      fontFamily: terminalFontFamily(),
+      fontSize: terminalFontSize(),
+      lineHeight: 1.1,
+      letterSpacing: 0,
+      scrollback: 4000,
+      screenReaderMode: terminalScreenReader.value,
+      minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
+      theme: theme.value,
+    });
+    const fit = new FitAddonCtor();
+    nextTerm.loadAddon(fit);
+    nextTerm.loadAddon(
+      new WebLinksAddonCtor((_event, uri) => {
+        window.open(uri, '_blank', 'noopener');
+      }),
+    );
+    nextTerm.open(hostRef.value);
+    try {
+      const webgl = new WebglAddonCtor();
+      webgl.onContextLoss(() => webgl.dispose());
+      nextTerm.loadAddon(webgl);
+    } catch {}
+    instance = { term: nextTerm, fit };
+  }
+  const next = instance.term;
   next.onData((data) => store.write(id, data));
   next.onResize(({ cols, rows }) => store.resize(id, cols, rows));
   next.attachCustomKeyEventHandler((event) => {
@@ -186,7 +195,6 @@ async function initTerminal(): Promise<void> {
     if (action !== null && terminalPassesChordToPty(event, action)) return true;
     return action === null;
   });
-  const instance: TerminalInstance = { term: next, fit };
   registerTerminalInstance(id, instance, instanceOwner);
   bindInstance(instance);
   const current =
@@ -365,7 +373,8 @@ defineExpose({ fit: fitAndResize, focus: focusTerm });
   inset: 0;
   background: var(--term-bg);
 }
-.terminal-host :deep(.xterm) {
+.terminal-host :deep(.xterm),
+:global(.terminal-startup > .xterm) {
   padding: var(--space-2);
   height: 100%;
 }

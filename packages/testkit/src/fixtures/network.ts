@@ -1,12 +1,23 @@
 import { isIPv4, Socket } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { TestkitError } from '#/errors';
 
+export interface NetworkGuard {
+  violations(): readonly string[];
+  assertNoViolations(): void;
+  uninstall(): void;
+}
+
+export interface NetworkGuardOptions {
+  readonly allowHosts?: readonly string[];
+  readonly onViolation?: (target: string) => void;
+}
+
 export const NETWORK_LOG_ENV = 'TESTKIT_NETWORK_LOG';
-
 export const FETCH_STUBS_ENV = 'TESTKIT_FETCH_STUBS';
-
-export const NETWORK_GUARD_PRELOAD = new URL('../../preload/network.ts', import.meta.url);
+export const NETWORK_GUARD_PRELOAD = pathToFileURL(join(import.meta.dirname, 'network-preload.ts'));
 
 export interface FetchStub {
   readonly method: string;
@@ -24,38 +35,20 @@ export function networkGuardEnv(log: string, stubs: readonly FetchStub[] = []): 
   return { [NETWORK_LOG_ENV]: log, ...(stubs.length === 0 ? {} : { [FETCH_STUBS_ENV]: JSON.stringify(stubs) }) };
 }
 
-export interface NetworkGuard {
-  violations(): readonly string[];
-  assertNoViolations(): void;
-  uninstall(): void;
-}
-
-export interface NetworkGuardOptions {
-  readonly allowHosts?: readonly string[];
-  readonly onViolation?: (target: string) => void;
-}
-
 type Connect = (this: Socket, ...args: unknown[]) => Socket;
-
-interface GuardScope {
-  readonly hosts: ReadonlySet<string>;
-  readonly onViolation?: (target: string) => void;
-}
 
 interface InstalledGuard {
   readonly original: Connect;
   readonly violations: string[];
-  readonly scopes: GuardScope[];
+  readonly scopes: { hosts: ReadonlySet<string>; onViolation?: (target: string) => void }[];
 }
 
 let installed: InstalledGuard | undefined;
 
 export function installNetworkGuard(options: NetworkGuardOptions = {}): NetworkGuard {
   const guard = installed ?? install();
-  const scope: GuardScope = {
-    hosts: new Set(options.allowHosts?.map((host) => host.toLowerCase())),
-    onViolation: options.onViolation,
-  };
+  const allowHosts = new Set(options.allowHosts?.map((host) => host.toLowerCase()));
+  const scope = { hosts: allowHosts, onViolation: options.onViolation };
   guard.scopes.push(scope);
   return {
     violations: () => [...guard.violations],

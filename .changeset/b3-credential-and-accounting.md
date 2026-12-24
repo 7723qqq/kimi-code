@@ -1,7 +1,7 @@
 ---
 "@moonshot-ai/agent-core-v2": patch
 "@moonshot-ai/kosong": patch
-"@moonshot-ai/kimi-code-oauth": patch
+"@moonshot-ai/kimi-code-account": patch
 "@moonshot-ai/kimi-code": patch
 ---
 

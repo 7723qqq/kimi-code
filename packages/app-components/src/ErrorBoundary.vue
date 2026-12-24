@@ -14,6 +14,7 @@ const failed = ref(false);
 
 onErrorCaptured(() => {
   failed.value = true;
+  return false;
 });
 
 function retry(): void {

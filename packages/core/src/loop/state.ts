@@ -1,5 +1,5 @@
 import { annotateBundledSkillParts, type UserPromptOrigin } from '@moonshot-ai/core/llm/origin';
-import type { AssistantMessage, ContentPart, Message, ToolCall, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { AssistantMessage, ContentPart, Message, PromptOrigin, ToolCall, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import type { ToolExecutionHandler, ToolResult } from '@moonshot-ai/core/tool/types';
 import { withAbort, type AbortScope } from '@moonshot-ai/core/utils/abort';
@@ -25,8 +25,7 @@ export interface LoopToolCall {
   readonly detached: boolean;
 }
 
-export interface LoopState {
-  readonly status: 'idle' | 'running' | 'interrupted';
+export interface LoopState {  readonly status: 'idle' | 'running' | 'interrupted';
   readonly held: boolean;
   readonly resetting: boolean;
   readonly hold: LoopHoldKind | undefined;
@@ -58,21 +57,32 @@ export type TurnPhase =
   | 'ending'
   | 'finished';
 
+export type TurnPendingItem = QueuedItem & {
+  readonly blocked?: Cause;
+  readonly failure?: HookFailure;
+};
+
 export interface LiveTurn extends LoopTurn {
   step: number;
   phase: TurnPhase;
-  pending: QueuedItem[];
+  pending: TurnPendingItem[];
   readonly scope: AbortScope;
   outcome?: TurnOutcome;
   terminalOutcome?: TerminalTurnOutcome;
   readonly promptOnly?: true;
   readonly resumed?: true;
   announced: boolean;
+  origin?: PromptOrigin;
+  promptId?: string;
+  promptIds: readonly string[];
+  startedAt: number;
+  stopReason?: string;
   cancelledBeforeStart?: boolean;
   readonly completion?: TurnCompletion;
   readonly signal?: AbortSignal;
   abortListener?: Disposable;
   abortGrace?: ReturnType<typeof setTimeout>;
+  forceClosing?: boolean;
   continueAfterAbort?: boolean;
   filtered?: boolean;
 }
@@ -142,6 +152,7 @@ export function trailingCalls(messages: readonly Message[]): { unresolved: ToolC
 
 export function isResumable(durable: LoopRecordState): boolean {
   if (durable.unfinished?.appended !== true) return false;
+  if (durable.unfinished.promptOnly === true) return false;
   const { unresolved, stopped } = trailingCalls(durable.messages);
   return !stopped && (unresolved.length > 0 || canContinue(durable.messages));
 }
@@ -167,6 +178,8 @@ export function createTurn(root: AbortScope, input: CreateTurnInput): LiveTurn {
     scope: withAbort(root.signal),
     phase: 'starting',
     announced: false,
+    promptIds: [],
+    startedAt: Date.now(),
     bypassMaxSteps: input.bypassMaxSteps === true,
     ...(input.promptOnly === true ? { promptOnly: true as const } : {}),
     ...(input.resumed === true ? { resumed: true as const } : {}),

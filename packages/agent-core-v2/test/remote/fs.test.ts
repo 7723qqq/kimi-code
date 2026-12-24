@@ -9,7 +9,7 @@ import { HostFsError } from '#/os/interface/hostFsErrors';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
 import { FsHandler, requireAbsolutePath } from '#/remote/server/fsHandler';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { RemoteFileSystem } from '#/os/backends/remote/remoteFileSystem';
 import {
   FS_READ_DIRECTORY_MAX_ENTRIES,

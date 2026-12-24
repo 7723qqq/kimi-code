@@ -36,12 +36,21 @@ export function mediaKeyboardReorderTarget(args: {
 export function mediaDropIndicatorCenter(args: {
   targetIndex: number;
   contentStart: number;
+  gap?: number;
   slots: readonly { start: number; size: number }[];
 }): number | null {
+  if (args.slots.length === 0) return null;
+  const halfGap = (args.gap ?? 0) / 2;
+  if (args.targetIndex <= 0) {
+    const first = args.slots[0]!;
+    if (args.gap !== undefined && args.gap > 0) {
+      return Math.max(args.contentStart / 2, first.start - halfGap);
+    }
+    return (args.contentStart + first.start) / 2;
+  }
   const after = args.slots[args.targetIndex];
-  if (after === undefined) return null;
-  if (args.targetIndex === 0) return (args.contentStart + after.start) / 2;
   const before = args.slots[args.targetIndex - 1];
   if (before === undefined) return null;
+  if (after === undefined) return before.start + before.size + halfGap;
   return (before.start + before.size + after.start) / 2;
 }

@@ -126,6 +126,7 @@ describe('Event public types', () => {
         case 'thinking.delta':
         case 'tool.call.delta':
         case 'tool.call.started':
+        case 'tool.updated':
         case 'tool.progress':
         case 'shell.output':
         case 'shell.started':

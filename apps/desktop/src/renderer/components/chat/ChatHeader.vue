@@ -368,15 +368,16 @@ const isDev = import.meta.env.DEV;
       <Icon name="dots-horizontal" size="sm" />
     </IconButton>
 
-    <Transition name="ui-menu-pop">
-      <Menu
-        v-if="menuOpen && !nativeMenu.available"
-        ref="menuRef"
-        class="ui-menu-floating ch-menu"
-        :style="menuStyle"
-        @click.stop
-        @keydown.esc.stop="closeMenu"
-      >
+    <Teleport to="body">
+      <Transition name="ui-menu-pop">
+        <Menu
+          v-if="menuOpen && !nativeMenu.available"
+          ref="menuRef"
+          class="ui-menu-floating ch-menu"
+          :style="menuStyle"
+          @click.stop
+          @keydown.esc.stop="closeMenu"
+        >
         <template v-if="sessionId">
           <MenuItem @click="startRename">
             <Icon name="pencil" size="sm" />
@@ -442,8 +443,9 @@ const isDev = import.meta.env.DEV;
             <Kbd v-if="debugContextShortcutKeys.length" :keys="debugContextShortcutKeys" />
           </MenuItem>
         </template>
-      </Menu>
-    </Transition>
+        </Menu>
+      </Transition>
+    </Teleport>
 
     <div class="ch-spacer" />
 
@@ -502,7 +504,17 @@ const isDev = import.meta.env.DEV;
   padding-left: var(--header-collapsed-clearance);
 }
 .ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; max-width: 46%; }
-.ch-ws { color: var(--color-text-muted); font-size: var(--text-base); font-weight: var(--weight-medium); flex: none; }
+.ch-ws {
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ch-sep { color: var(--color-text-faint); flex: none; }
 .ch-ses {
   color: var(--color-text);

@@ -202,7 +202,7 @@ describe('TUI runtime dispositions', () => {
     const controllerFiles = controllers();
     const themeFiles = themes();
     expect(controllerFiles).toHaveLength(38);
-    expect(themeFiles).toHaveLength(11);
+    expect(themeFiles).toHaveLength(12);
     const missing = [...controllerFiles, ...themeFiles].filter((file) => evidenceFor(file) === undefined);
     expect(missing).toEqual([]);
   });

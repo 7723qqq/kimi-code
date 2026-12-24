@@ -12,6 +12,7 @@ import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { t } from '#/i18n';
 import { renderPanelFrame } from '#/tui/components/chrome/panel-frame';
 import { currentTheme } from '#/tui/theme';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import type { ColorToken } from '#/tui/theme';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 import {
@@ -33,7 +34,7 @@ type Colorize = (text: string) => string;
  * the text on one row, which the panel then truncates to the available width.
  */
 export function foldToSingleLine(text: string): string {
-  return text.trim().replaceAll(/\s+/g, ' ');
+  return sanitizeShellOutput(text).trim().replaceAll(/\s+/g, ' ');
 }
 
 /** Pad `text` to `width` visible columns (CJK-safe, unlike `padEnd`). */

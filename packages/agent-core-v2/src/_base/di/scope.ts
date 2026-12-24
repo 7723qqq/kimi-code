@@ -49,6 +49,49 @@ export interface ScopedEntry {
   readonly activation: ScopeActivation;
 }
 
+export type ScopedServiceAdder = <T>(
+  id: ServiceIdentifier<T>,
+  ctorOrDescriptor: (new (...args: any[]) => T) | SyncDescriptor<T>,
+  activation?: ScopeActivation,
+  domain?: string,
+) => void;
+
+export type ScopedServices = (add: ScopedServiceAdder) => void;
+
+export function collectScopedServices(
+  scope: ScopeKind,
+  services?: ScopedServices,
+): readonly ScopedEntry[] {
+  if (services === undefined) {
+    return [];
+  }
+  const entries: ScopedEntry[] = [];
+  const indexes = new Map<ServiceIdentifier<unknown>, number>();
+  services((id, ctorOrDescriptor, activation = ScopeActivation.OnScopeCreated, domain = 'unknown') => {
+    const key = id as ServiceIdentifier<unknown>;
+    const existing = indexes.get(key);
+    if (existing !== undefined) {
+      throw new BugIndicatingError(
+        `duplicate scoped service registration for '${String(id)}' in scope '${scope}' (registered domain '${entries[existing]?.domain}', attempted domain '${domain}')`,
+      );
+    }
+    indexes.set(key, entries.length);
+    const descriptor = (
+      ctorOrDescriptor instanceof SyncDescriptor
+        ? ctorOrDescriptor
+        : new SyncDescriptor(ctorOrDescriptor)
+    ) as SyncDescriptor<unknown>;
+    entries.push({
+      scope,
+      id: key,
+      descriptor,
+      domain,
+      activation,
+    });
+  });
+  return entries;
+}
+
 const _scopedRegistry: ScopedEntry[] = [];
 
 function findScopedEntryIndex(scope: ScopeKind, id: ServiceIdentifier<unknown>): number {
@@ -114,6 +157,8 @@ export type ScopeSeed = ReadonlyArray<readonly [ServiceIdentifier<any>, unknown]
 export interface ScopeOptions {
   readonly id?: string;
   readonly seeds?: ScopeSeed;
+  readonly services?: ScopedServices;
+  readonly servicesByScope?: Readonly<Partial<Record<ScopeKind, ScopedServices>>>;
   readonly configureContainer?: (container: InstantiationService) => void;
 }
 
@@ -142,10 +187,31 @@ function provideScopeServices(
   instantiation: IInstantiationService,
   kind: ScopeKind,
   collection: ServiceCollection,
+  services?: ScopedServices,
 ): void {
   const entries: ProvideAllEntry[] = [];
+  const explicit = services ?? instantiation.scopedServicesFor?.(kind);
+  const explicitEntries = collectScopedServices(kind, explicit);
+  const explicitIds = new Set<ServiceIdentifier<unknown>>();
+  for (const entry of explicitEntries) {
+    explicitIds.add(entry.id);
+    if (collection.get(entry.id) !== undefined) {
+      continue;
+    }
+    entries.push({
+      id: entry.id,
+      descriptor: entry.descriptor,
+      options: {
+        activation: entry.activation === ScopeActivation.OnDemand ? 'ondemand' : 'eager',
+      },
+    });
+  }
   for (const entry of _scopedRegistry) {
-    if (entry.scope !== kind || collection.get(entry.id) !== undefined) {
+    if (
+      entry.scope !== kind ||
+      collection.get(entry.id) !== undefined ||
+      explicitIds.has(entry.id)
+    ) {
       continue;
     }
     entries.push({
@@ -168,12 +234,15 @@ export function createScopedChildHandle(
   const collection = buildCollection(options.seeds);
   const child = parent.createChild(collection);
   (child as InstantiationService).debugLabel = id;
+  if (options.servicesByScope !== undefined) {
+    (child as InstantiationService).setScopedServices(options.servicesByScope);
+  }
   const engine = (child as InstantiationService).cascade;
   engine.suspendActivation();
   try {
     watchScopeUnits(child as InstantiationService, kind);
+    provideScopeServices(child, kind, collection, options.services);
     options.configureContainer?.(child as InstantiationService);
-    provideScopeServices(child, kind, collection);
   } catch (error) {
     child.dispose();
     throw error;
@@ -223,11 +292,14 @@ export class Scope implements IDisposable {
     const collection = buildCollection(options.seeds);
     const instantiation = new InstantiationService(collection, true);
     instantiation.debugLabel = options.id ?? 'app';
+    if (options.servicesByScope !== undefined) {
+      instantiation.setScopedServices(options.servicesByScope);
+    }
     instantiation.cascade.suspendActivation();
     try {
       watchScopeUnits(instantiation, kind);
+      provideScopeServices(instantiation, kind, collection, options.services);
       options.configureContainer?.(instantiation);
-      provideScopeServices(instantiation, kind, collection);
     } catch (error) {
       instantiation.dispose();
       throw error;
@@ -260,12 +332,15 @@ export class Scope implements IDisposable {
     const collection = buildCollection(options.seeds);
     const childInstantiation = this.instantiation.createChild(collection);
     (childInstantiation as InstantiationService).debugLabel = id;
+    if (options.servicesByScope !== undefined) {
+      (childInstantiation as InstantiationService).setScopedServices(options.servicesByScope);
+    }
     const engine = (childInstantiation as InstantiationService).cascade;
     engine.suspendActivation();
     try {
       watchScopeUnits(childInstantiation as InstantiationService, kind);
+      provideScopeServices(childInstantiation, kind, collection, options.services);
       options.configureContainer?.(childInstantiation as InstantiationService);
-      provideScopeServices(childInstantiation, kind, collection);
     } catch (error) {
       childInstantiation.dispose();
       throw error;

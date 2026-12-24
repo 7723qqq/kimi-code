@@ -95,8 +95,8 @@ export class PlanBoxComponent implements Component {
     const title = this.buildTitle(horzLen);
     const trailingDashLen = Math.max(0, horzLen - visibleWidth(title));
     const top =
-      indent + paint('┌') + paint(title) + paint('─'.repeat(trailingDashLen)) + paint('┐');
-    const bottom = indent + paint('└' + '─'.repeat(horzLen) + '┘');
+      indent + paint('╭') + this.paintTitleWithBorder(title, paint) + paint('─'.repeat(trailingDashLen)) + paint('╮');
+    const bottom = indent + paint('╰' + '─'.repeat(horzLen) + '╯');
 
     const rawLines = this.markdown.render(contentWidth);
 
@@ -133,6 +133,14 @@ export class PlanBoxComponent implements Component {
     const title = getTitlePrefix() + linked + statusSuffix + TITLE_SUFFIX;
     if (visibleWidth(title) > budget) return fallbackTitle;
     return title;
+  }
+
+  private paintTitleWithBorder(title: string, paint: (s: string) => string): string {
+    const statusSuffix = this.buildStatusSuffix();
+    if (statusSuffix.length === 0) return paint(title);
+    const idx = title.indexOf(statusSuffix);
+    if (idx === -1) return paint(title);
+    return paint(title.slice(0, idx)) + statusSuffix + paint(title.slice(idx + statusSuffix.length));
   }
 
   private buildStatusSuffix(): string {

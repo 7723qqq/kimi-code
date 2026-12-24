@@ -21,9 +21,14 @@ import CODING_SECTION from './coding.md?raw';
 import READ_ONLY_DELIVERING_WORK_SECTION from './delivering-work-read-only.md?raw';
 import DELIVERING_WORK_SECTION from './delivering-work.md?raw';
 import PROJECT_INFORMATION_SECTION from './project-information.md?raw';
+import RAW_RUNTIME_CONTEXT_TEMPLATE from './runtime-context.md?raw';
 import RAW_SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
 
 const SYSTEM_PROMPT_TEMPLATE = RAW_SYSTEM_PROMPT_TEMPLATE.replace(
+  '${system_prompt_dynamic_boundary}',
+  SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+);
+const RUNTIME_CONTEXT_TEMPLATE = RAW_RUNTIME_CONTEXT_TEMPLATE.replace(
   '${system_prompt_dynamic_boundary}',
   SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
 );
@@ -157,6 +162,9 @@ export const DEFAULT_PRODUCT_NAME = 'Kimi Code CLI';
 export const DEFAULT_REPLY_STYLE_GUIDE =
   "Your text replies render as Markdown in the user's terminal. Keep structure light and shallow — deep nesting, large tables, and heavy headings read poorly there. Skip flattery. Do not use emoji unless the user does first or asks for it.";
 
+export const DEFAULT_REPLY_RENDERING =
+  "Your text replies render as Markdown in the user's terminal, where deep nesting, large tables, and heavy headings read poorly, so keep structure light and shallow. Skip flattery. Cite code locations as `path/to/file.ts:42` so the user can navigate to them.";
+
 export const NOTIFY_USER_GUIDANCE =
   'When `NotifyUser` is available, use it proactively to keep the end user informed while you work: for a multi-step task, send an early update describing your approach, then report meaningful findings, phase conclusions, long waits, and blockers. A progress update does not replace finishing the work.';
 
@@ -218,6 +226,8 @@ export function systemPromptVars(
     context.organizationInstructions,
   );
   const agentsMd = context.agentsMd ?? '';
+  const replyStyleGuide =
+    context.replyStyleGuide ?? context.replyRendering ?? DEFAULT_REPLY_STYLE_GUIDE;
   const todoListGuidance =
     options.readOnly === true || context.todoListActive !== true ? '' : `${TODO_LIST_GUIDANCE}\n\n`;
   const deliveringWorkSection =
@@ -230,7 +240,7 @@ export function systemPromptVars(
   return {
     role_additional: '',
     product_name: context.productName ?? DEFAULT_PRODUCT_NAME,
-    reply_style_guide: context.replyStyleGuide ?? DEFAULT_REPLY_STYLE_GUIDE,
+    reply_style_guide: replyStyleGuide,
     notify_user_guidance: context.notifyUserActive === true ? ` ${NOTIFY_USER_GUIDANCE}` : '',
     todo_list_guidance: todoListGuidance,
     coding_section: options.readOnly === true ? '' : `${CODING_SECTION.trimEnd()}\n\n`,
@@ -289,6 +299,7 @@ export function promptVariableNames(template: string): ReadonlySet<string> {
 const COMPOSED_VAR_SOURCES: Readonly<Record<string, readonly string[]>> = {
   additional_dirs_section: ['additional_dirs_info'],
   agents_section: ['agents_md', 'repo_memory'],
+  cloud_contract_section: ['behavior_contract'],
   delivering_work_section: ['todo_list_guidance'],
   skills_section: ['skills'],
   memory_code_section: ['memory_code'],
@@ -385,6 +396,9 @@ export function renderPromptTemplateResult(
       ? {}
       : { contractDelivery: baseResult.contractDelivery }),
     ...(baseResult?.valueDelivery === undefined ? {} : { valueDelivery: baseResult.valueDelivery }),
+    ...(baseResult?.builtinInstructionsApplied === true
+      ? { builtinInstructionsApplied: true }
+      : {}),
     ...(warnings.length === 0 ? {} : { warnings }),
   };
 }
@@ -392,11 +406,44 @@ export function renderPromptTemplateResult(
 export function renderSystemPromptResult(
   roleAdditional: string,
   context: AgentProfileContext,
-  options: { readonly skillActive: boolean; readonly readOnly?: boolean; readonly unrestricted?: boolean },
+  options: {
+    readonly skillActive: boolean;
+    readonly readOnly?: boolean;
+    readonly unrestricted?: boolean;
+    readonly builtinInstructions?: string;
+  },
 ): SystemPromptRenderResult {
-  const template = SYSTEM_PROMPT_TEMPLATE;
   const unrestricted = options.unrestricted ?? context.unrestricted === true;
   const projection = renderFullBehaviorContract({ unrestricted });
+  if (options.builtinInstructions !== undefined) {
+    const vars: Record<string, string> = {
+      ...systemPromptVars(context, options),
+      role_additional: roleAdditional,
+      behavior_contract: projection.text,
+      reply_rendering:
+        context.replyRendering ?? context.replyStyleGuide ?? DEFAULT_REPLY_RENDERING,
+      cloud_contract_section: `\n\n# Working contract\n\n${projection.text}`,
+    };
+    const rawText = `${options.builtinInstructions.trimEnd()}\n\n${renderPrompt(
+      RUNTIME_CONTEXT_TEMPLATE,
+      vars,
+    )}`;
+    const split =
+      context.excludeDynamicSections === true ? splitSystemPrompt(rawText) : undefined;
+    const text = split === undefined ? rawText : split.staticPart;
+    const warnings = unresolvedPromptVariables(rawText);
+    return {
+      text,
+      ...(split !== undefined && split.dynamicPart.length > 0
+        ? { dynamicContext: split.dynamicPart }
+        : {}),
+      environment: environmentForTemplate(context),
+      builtinInstructionsApplied: true,
+      contractDelivery: projection.delivered,
+      ...(warnings.length === 0 ? {} : { warnings }),
+    };
+  }
+  const template = SYSTEM_PROMPT_TEMPLATE;
   const vars: Record<string, string> = {
     ...systemPromptVars(context, options),
     role_additional: roleAdditional,

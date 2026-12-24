@@ -39,8 +39,6 @@ import {
 
 const MAX_VISIBLE_CHOICES = 5;
 const PREFERRED_SELECTED_OFFSET = 2;
-const TITLE = 'Select messages to undo';
-const HINT = ['↑↓ navigate', 'Enter select', 'Esc cancel'].join(' · ');
 
 export interface UndoChoice {
   readonly id: string;
@@ -222,7 +220,7 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
     this.press.watch(box);
     this.body = {
       box,
-      empty: indented(3, singleLine('No messages', { color: themeColor('textMuted') })),
+      empty: indented(3, singleLine(t('tui.dialogs.undoSelector.noMessages').trimStart(), { color: themeColor('textMuted') })),
       rows: [],
       mode: 'none',
       shownCount: 0,
@@ -338,8 +336,8 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
 function headElement(): Box {
   const head = ruledHead();
   head.append(
-    indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-    indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+    indented(1, singleLine(t('tui.dialogs.undoSelector.title').trimStart(), { color: themeColor('primary'), bold: true })),
+    indented(1, singleLine(t('tui.dialogs.undoSelector.navHint'), { color: themeColor('textMuted') })),
     blankRow(),
   );
   return head;

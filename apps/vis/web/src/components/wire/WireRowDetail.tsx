@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { t } from '../../i18n';
 import type { AgentRecord, WireEntry } from '../../types';
@@ -16,18 +16,25 @@ type JsonView = 'none' | 'raw' | 'projected';
 
 export function WireRowDetail({ entry }: WireRowDetailProps) {
   const [view, setView] = useState<JsonView>('none');
-  const migrated = !sameJson(entry.raw, entry.data);
+  const migrated = useMemo(() => {
+    const rawCompact = safeStringify(entry.raw);
+    const projectedCompact = safeStringify(entry.data);
+    if (rawCompact === null || projectedCompact === null) return true;
+    return rawCompact !== projectedCompact;
+  }, [entry.raw, entry.data]);
+  const rawPretty = useMemo(() => safeStringify(entry.raw, 2) ?? '', [entry.raw]);
+  const projectedPretty = useMemo(
+    () => (migrated ? (safeStringify(entry.data, 2) ?? '') : ''),
+    [entry.data, migrated],
+  );
 
   return (
-    <div className="pl-[120px] pr-2 py-1 font-mono text-[12px]">
+    <div className="pl-4 md:pl-[120px] pr-2 py-1 font-mono text-[12px]">
       {renderFriendly(entry.data)}
-      <div className="mt-2 flex items-center justify-end gap-3">
-        <CopyButton value={JSON.stringify(entry.raw, null, 2)} label={t('wireRowDetail.copyRaw')} />
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-3">
+        <CopyButton value={rawPretty} label={t('wireRowDetail.copyRaw')} />
         {migrated ? (
-          <CopyButton
-            value={JSON.stringify(entry.data, null, 2)}
-            label={t('wireRowDetail.copyProjected')}
-          />
+          <CopyButton value={projectedPretty} label={t('wireRowDetail.copyProjected')} />
         ) : null}
         <button
           onClick={() => {
@@ -75,11 +82,11 @@ export function WireRowDetail({ entry }: WireRowDetailProps) {
   );
 }
 
-function sameJson(a: unknown, b: unknown): boolean {
+function safeStringify(value: unknown, space?: number): string | null {
   try {
-    return JSON.stringify(a) === JSON.stringify(b);
+    return JSON.stringify(value, null, space) ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 

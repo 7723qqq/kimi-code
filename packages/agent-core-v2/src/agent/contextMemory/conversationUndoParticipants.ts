@@ -23,7 +23,7 @@ export const IAgentConversationUndoParticipantRegistry =
     'agentConversationUndoParticipantRegistry',
   );
 
-class AgentConversationUndoParticipantRegistry
+export class AgentConversationUndoParticipantRegistry
   extends Service
   implements IAgentConversationUndoParticipantRegistry
 {

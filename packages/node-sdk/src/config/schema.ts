@@ -17,7 +17,7 @@ import {
   type SecondaryModelConfigPatch,
   type SecondaryModelEntry,
   type SecondaryModelEntryObject,
-} from '@moonshot-ai/agent-core-v2/session/subagent/secondaryModelSchema';
+} from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelSchema';
 /**
  * Localized port of the v1 config document schema
  * (`agent-core/src/config/schema.ts`) — the `KimiConfig` TOML document shape

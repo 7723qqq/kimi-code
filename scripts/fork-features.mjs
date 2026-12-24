@@ -49,7 +49,7 @@ export const CATEGORY_META = {
   'behavioral-contracts': {
     title: '核心行为偏离与模型适配',
     guide: 'guides/behavioral-contracts.md',
-    description: '实验 Flag 系统有意偏离、DeepSeek/MiniMax 精编适配、五条核心契约与 Loop 执行语义保留。',
+    description: '实验 Flag 系统有意偏离、DeepSeek/MiniMax 精编适配、六条核心契约与 Loop 执行语义保留。',
   },
   'repo-infrastructure': {
     title: '仓库治理与自研工具链',

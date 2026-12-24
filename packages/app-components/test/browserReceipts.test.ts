@@ -48,7 +48,7 @@ describe('browser receipt loading', () => {
   it('reads each receipt once, keeps recent ones and retries after a failure', async () => {
     const reader = vi.fn<BrowserReceiptReader>(async (_session, id) => image(id));
     const first = await loadBrowserReceipt(reader, 'session-a', 'r-000000000001');
-    expect(first).toEqual({ url: 'data:image/jpeg;base64,data-r-000000000001', width: 480, height: 300 });
+    expect(first).toEqual({ url: 'data:image/jpeg;base64,data-r-000000000001', mimeType: 'image/jpeg', width: 480, height: 300 });
     await loadBrowserReceipt(reader, 'session-a', 'r-000000000001');
     expect(reader).toHaveBeenCalledTimes(1);
     await loadBrowserReceipt(reader, 'session-b', 'r-000000000001');
@@ -86,7 +86,7 @@ describe('browser receipt thumbnails', () => {
     const dot = canvas.querySelector<HTMLElement>('.brt-dot')!;
     expect([dot.style.left, dot.style.top, dot.style.transform]).toEqual(['25%', '75%', 'translate(-50%, -50%) scale(0.5)']);
     root.querySelector<HTMLButtonElement>('button')!.click();
-    expect(opened).toEqual([{ media: { kind: 'image', url: 'data:image/jpeg;base64,data-r-00000000000a', mimeType: 'image/jpeg' }, originImg: img }]);
+    expect(opened).toEqual([{ media: { kind: 'image', url: 'data:image/jpeg;base64,data-r-00000000000a', mimeType: 'image/jpeg', dimensions: '480x300', name: 'View' }, originImg: img }]);
     expect(toggled).not.toHaveBeenCalled();
   });
 

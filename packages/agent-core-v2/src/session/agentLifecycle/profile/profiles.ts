@@ -27,6 +27,7 @@ const AGENT_TOOLS = [
   'CronCreate',
   'CronList',
   'CronDelete',
+  'ReadMediaFile',
   'TodoList',
   'Skill',
   'SnapshotList',
@@ -66,6 +67,7 @@ const CODER_TOOLS = [
   'Glob',
   'Grep',
   'Read',
+  'ReadMediaFile',
   'RepoMap',
   'run_code',
   'lsp',
@@ -86,6 +88,7 @@ const EXPLORE_TOOLS = [
   'NotifyUser',
   'Bash',
   'Read',
+  'ReadMediaFile',
   'Glob',
   'Grep',
   'WebSearch',
@@ -106,7 +109,10 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan', 'draft-reviewer', 'spec-verifier', 'goal-verifier'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, {
+      skillActive: skillActiveFor(AGENT_TOOLS),
+      builtinInstructions: context.builtinInstructions,
+    }),
 });
 
 registerAgentProfile({

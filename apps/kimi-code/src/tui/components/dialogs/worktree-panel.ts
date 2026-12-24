@@ -24,7 +24,7 @@ import {
   focusOnUnfocusedMouse,
   handleSelectableListMouse,
   type MouseRowRegion,
-} from '#/tui/utils/dialog-mouse';
+} from '#/tui/utils/mouse-hit-test';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { abbreviateHome } from '#/utils/paths';
 
@@ -71,12 +71,7 @@ export interface WorktreePanelOptions {
   readonly onCancel: () => void;
 }
 
-const HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 const SEARCH_HINT = '  (type to search)';
-const MISSING_NOTICE = "This worktree's directory is missing. Press Ctrl+X to remove the git record.";
-const SOURCE_DELETE_NOTICE = "You can't delete the source checkout.";
-const CURRENT_DELETE_NOTICE = "You're in this worktree. Leave it first, or exit Kimi Code to clean it up.";
-const CURRENT_EXTERNAL_DELETE_NOTICE = "You're in this worktree. Switch to another checkout first.";
 const MIN_NAME_WIDTH = 8;
 const MAX_SUGGESTED_WORKTREE_NAME = 64;
 const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/;
@@ -326,7 +321,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     createRow.append(
       span(`  ${SELECT_POINTER} `, { color: themeColor('primary'), userSelect: 'none' }),
       createCta,
-      span('  from HEAD', { color: themeColor('textMuted') }),
+      span(`  ${t('tui.worktree.panel.fromHead')}`, { color: themeColor('textMuted') }),
     );
     this.press.bind(createRow, {
       active: () => this.focused,
@@ -444,12 +439,16 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     if (rows.length === 0) {
       showText(
         body.emptyHeading,
-        view.query.trim().length > 0 ? 'No matches' : 'No worktrees yet.',
+        view.query.trim().length > 0
+          ? t('tui.worktree.panel.noMatches')
+          : t('tui.worktree.panel.emptyHeading'),
       );
       const suggested = suggestWorktreeName(view.query);
       showText(
         body.createCta,
-        suggested === undefined ? '+ Create new worktree' : `+ Create "${suggested}"`,
+        suggested === undefined
+          ? t('tui.worktree.panel.createNew')
+          : t('tui.worktree.panel.createNamed', { name: suggested }),
       );
       if (body.mode !== 'empty') {
         body.mode = 'empty';
@@ -479,7 +478,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       if (tag !== undefined) item.tagSpan.style.color = themeColor(tag.tone);
       showText(
         item.currentSpan,
-        row.current ? (tag === undefined ? CURRENT_MARK : ` ${CURRENT_MARK}`) : '',
+        row.current ? (tag === undefined ? getCurrentMark() : ` ${getCurrentMark()}`) : '',
       );
       item.sideCell.hidden = tag === undefined && !row.current;
       item.sideCell.style.userSelect = tag === undefined ? 'none' : undefined;
@@ -522,7 +521,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     lines.push('');
     if (view.query.length > 0) {
       lines.push(
-        currentTheme.fg('primary', t('tui.worktree.panel.searchLabel')) +
+        currentTheme.fg('primary', ` ${t('tui.worktree.panel.searchLabel')}`) +
           currentTheme.fg('text', view.query),
       );
     }
@@ -555,9 +554,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       ];
     }
     this.emptyCreateRow = undefined;
-    // Measured over every filtered row so the sliding inline window does
-    // not resize the column on every step (docked, rows is already all).
-    const nameWidth = measureNameWidth(view.items, this.opts.repoName, width);
+    const nameWidth = measureNameWidth(rows, this.opts.repoName, width);
     const regions: MouseRowRegion[] = [];
     const lines: string[] = [];
     rows.forEach((row, offset) => {
@@ -680,7 +677,9 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
 }
 
 function hintText(query: string): string {
-  return query.length > 0 ? `Backspace clear · ${HINT}` : HINT;
+  return query.length > 0
+    ? `${t('tui.dialogs.modelSelector.hintBackspace')} · ${t('tui.worktree.panel.hint')}`
+    : t('tui.worktree.panel.hint');
 }
 
 function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {

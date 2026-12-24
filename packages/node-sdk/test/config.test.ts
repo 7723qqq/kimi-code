@@ -187,11 +187,11 @@ max_context_size = 1000000
     expect(config.models?.['bedrock/kimi']?.protocol).toBe('openai');
   });
 
-  it('normalizes flat [experimental] keys into profile buckets, keeping CLI-only keys out of desktop', () => {
+  it('normalizes flat [experimental] keys into profile buckets for legacy keys', () => {
     const config = parseConfigString('[experimental]\nnotify_user = true\nwait_for = true\n');
     expect(config.experimental).toEqual({
       cli: { notify_user: true, wait_for: true },
-      desktop: { wait_for: true },
+      desktop: { notify_user: true, wait_for: true },
     });
   });
 

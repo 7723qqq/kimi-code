@@ -5,11 +5,8 @@ export interface KapSession {
   readonly workspace_id: string;
   readonly cwd: string;
   readonly title: string;
-  readonly busy: boolean;
-  readonly activity?: 'idle' | 'turn' | 'background';
-  readonly main_turn_active?: boolean;
+  readonly activity: 'idle' | 'turn' | 'background';
   readonly pending_interaction: 'none' | 'approval' | 'question';
-  readonly last_turn_reason?: 'completed' | 'cancelled' | 'failed';
   readonly last_turn_outcome?: 'completed' | 'interrupted' | 'failed';
   readonly archived: boolean;
   readonly [key: string]: unknown;
@@ -18,7 +15,10 @@ export interface KapSession {
 export interface KapPromptItem {
   readonly prompt_id: string;
   readonly user_message_id: string;
-  readonly status: 'running' | 'blocked' | 'failed' | 'queued';
+  readonly status?: 'running' | 'blocked' | 'failed' | 'queued';
+  readonly accepted_as?: 'turn' | 'steer' | 'queue';
+  readonly submitted?: true;
+  readonly turn_id?: string;
   readonly [key: string]: unknown;
 }
 
@@ -60,4 +60,4 @@ export type KapInteractionResponse =
 
 export type KapContentPart = Readonly<Record<string, unknown>> & { readonly type: string };
 
-export type PermissionMode = 'manual' | 'auto' | 'yolo' | 'unrestricted';
+export type PermissionMode = 'manual' | 'auto' | 'yolo';

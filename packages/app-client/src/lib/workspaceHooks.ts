@@ -13,15 +13,27 @@ interface WorkspaceHookOptions {
   >;
 }
 
-export function configureWorkspaceHooks(options: WorkspaceHookOptions): void {
+export function configureWorkspaceHooks(
+  input: WorkspaceHookOptions | ModeHooks['persistSessionProfile'],
+): () => void {
+  const options: WorkspaceHookOptions =
+    typeof input === 'function' ? ({ persistSessionProfile: input } as Partial<WorkspaceHookOptions> & Pick<WorkspaceHookOptions, 'persistSessionProfile'> as WorkspaceHookOptions) : input;
+  const hasGoalHooks = 'confirmGoalStart' in options && 'promptPipeline' in options;
   setModeHooks({
     persistSessionProfile: options.persistSessionProfile,
     notifySwarmEnabled: notifySwarmModeEnabled,
   });
-  setGoalHooks({
-    pushOperationFailure: warningsStore().pushOperationFailure,
-    confirmGoalStart: options.confirmGoalStart,
-    ...options.promptPipeline,
-  });
   setPermissionsHooks({ persistSessionProfile: options.persistSessionProfile });
+  if (hasGoalHooks) {
+    setGoalHooks({
+      pushOperationFailure: warningsStore().pushOperationFailure,
+      confirmGoalStart: options.confirmGoalStart,
+      ...options.promptPipeline,
+    });
+  }
+  return () => {
+    setModeHooks(null);
+    setPermissionsHooks(null);
+    if (hasGoalHooks) setGoalHooks(null);
+  };
 }

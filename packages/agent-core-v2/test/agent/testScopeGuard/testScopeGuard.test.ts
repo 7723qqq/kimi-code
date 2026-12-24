@@ -11,7 +11,7 @@ import {
   runsFromWorkspaceRoot,
   wholeSuiteRunWarning,
 } from '#/agent/testScopeGuard/testScopeGuard';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 
 const ROOT = 'C:\\work\\repo';
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { call, say } from '@moonshot-ai/testkit/model';
 
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { ToolResultEvent, ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { ISessionEventBus } from '#/app/event/eventBus';
 

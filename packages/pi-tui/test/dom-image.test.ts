@@ -8,6 +8,7 @@ import {
 	type CellDimensions,
 	getCellDimensions,
 	resetCapabilitiesCache,
+	setAsyncImageDecoder,
 	setCapabilities,
 	setCellDimensions,
 	setImageTranscoder,
@@ -53,6 +54,7 @@ describe("Image", () => {
 	afterEach(() => {
 		setCellDimensions(cellDimensions);
 		setImageTranscoder(undefined);
+		setAsyncImageDecoder(undefined);
 		resetCapabilitiesCache();
 	});
 
@@ -135,5 +137,68 @@ describe("Image", () => {
 		assert.deepStrictEqual([empty.src, empty.naturalWidth], ["", 0]);
 		assert.deepStrictEqual(renderElementToAnsiLines(empty, 40), []);
 		assert.deepStrictEqual(renderElementToAnsiLines(image(`data:image/png,${png(8, 8)}`), 40), ["[image]"]);
+	});
+
+	it("renders iTerm2 inline images natively in DOM mode", () => {
+		setCellDimensions({ widthPx: 10, heightPx: 20 });
+		setCapabilities({ images: "iterm2", trueColor: true, hyperlinks: true });
+		const lines = renderElementToAnsiLines(image(`data:image/png;base64,${png(80, 60)}`), 40);
+		assert.ok(lines[0]!.includes("\x1b]1337;File="), `expected OSC 1337, got ${JSON.stringify(lines[0])}`);
+		assert.ok(lines[0]!.includes("width=8;height=3"), "expected explicit cell size in iTerm2 sequence");
+	});
+
+	it("renders Sixel images asynchronously via setAsyncImageDecoder", async () => {
+		setCellDimensions({ widthPx: 10, heightPx: 10 });
+		setCapabilities({ images: "sixel", trueColor: true, hyperlinks: true });
+		const pixels = new Uint8Array(20 * 20 * 4).fill(255);
+		setAsyncImageDecoder(async () => ({ pixels, widthPx: 20, heightPx: 20 }));
+		const element = image(`data:image/png;base64,${png(20, 20)}`);
+		assert.deepStrictEqual(renderElementToAnsiLines(element, 40), ["[image]"]);
+		await new Promise((r) => setTimeout(r, 10));
+		const lines = renderElementToAnsiLines(element, 40);
+		assert.ok(lines[0]!.includes("\x1bP0;1q"), `expected Sixel DCS, got ${JSON.stringify(lines[0])}`);
+	});
+
+	it("transcodes non-PNG images asynchronously for Kitty via setAsyncImageDecoder", async () => {
+		setCellDimensions({ widthPx: 10, heightPx: 20 });
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		const converted = png(80, 60);
+		setAsyncImageDecoder(async (_data, mimeType, needPng) => {
+			assert.strictEqual(mimeType, "image/jpeg");
+			assert.strictEqual(needPng, true);
+			return { pixels: new Uint8Array(4), widthPx: 80, heightPx: 60, pngBase64: converted };
+		});
+		const element = image("data:image/jpeg;base64,/9j/");
+		assert.deepStrictEqual(renderElementToAnsiLines(element, 40), ["[image]"]);
+		await new Promise((r) => setTimeout(r, 10));
+		const lines = renderElementToAnsiLines(element, 40);
+		assert.strictEqual(placement(lines), "8x3 at 0,0");
+		assert.ok(lines[0]!.includes(`;${converted}\x1b\\`));
+	});
+
+	it("renders trueColor Unicode half-blocks asynchronously when no graphics protocol is available", async () => {
+		setCellDimensions({ widthPx: 10, heightPx: 10 });
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const pixels = new Uint8Array(20 * 20 * 4);
+		for (let y = 0; y < 20; y++) {
+			for (let x = 0; x < 20; x++) {
+				const i = (y * 20 + x) * 4;
+				pixels[i] = y < 10 ? 255 : 0;
+				pixels[i + 1] = 0;
+				pixels[i + 2] = y < 10 ? 0 : 255;
+				pixels[i + 3] = 255;
+			}
+		}
+		setAsyncImageDecoder(async (_data, _mimeType, needPng) => {
+			assert.strictEqual(needPng, false);
+			return { pixels, widthPx: 20, heightPx: 20 };
+		});
+		const element = image(`data:image/png;base64,${png(20, 20)}`);
+		assert.deepStrictEqual(renderElementToAnsiLines(element, 40), ["[image]"]);
+		await new Promise((r) => setTimeout(r, 10));
+		const lines = renderElementToAnsiLines(element, 40);
+		assert.strictEqual(lines.length, 2);
+		assert.ok(lines[0]!.includes("▀"), `expected upper half-block glyph, got ${JSON.stringify(lines[0])}`);
+		assert.ok(lines[0]!.includes("\x1b[38;2;"), "expected truecolor ANSI sequence");
 	});
 });

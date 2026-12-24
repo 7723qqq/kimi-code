@@ -1,5 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { SubagentSpawnPlan } from '#/session/subagent/spawn';
+import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
 type SessionSwarmTaskBase<T> = {

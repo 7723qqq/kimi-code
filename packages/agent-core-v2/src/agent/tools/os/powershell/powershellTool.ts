@@ -7,8 +7,8 @@ import {
   IAgentEnvironmentService,
   pinnedGeneration,
 } from '#/agent/environmentBinding/agentEnvironment';
-import { resolveAgentTaskConfig } from '#/agent/task/configSection';
-import { IAgentTaskService } from '#/agent/task/task';
+import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IConfigService } from '#/app/config/config';

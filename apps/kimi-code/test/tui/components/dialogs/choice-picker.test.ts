@@ -261,7 +261,7 @@ describe('ChoicePickerComponent', () => {
     expect(picker.render(40).map(strip)).toEqual([
       '─'.repeat(40),
       ' Pick one',
-      ' ↑↓ navigate · ←→ page · Enter select...',
+      ' ↑↓ navigate · Enter select · Esc cancel',
       '',
       '    Alpha',
       '    First choice',

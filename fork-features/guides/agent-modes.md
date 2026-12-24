@@ -59,7 +59,7 @@
 
 - **定位**：让 `Agent` 工具可调用外部 CLI（`claude-code`、`codex`、`acp`）替代进程内子 Agent。
 - **Flag**：`subagent_backends`（`KIMI_CODE_EXPERIMENTAL_SUBAGENT_BACKENDS`）。
-- **关键路径**：`packages/agent-core-v2/src/session/subagent/backend/`。
+- **关键路径**：`packages/agent-core-v2/src/features/subagent/session/backend/`。
 - **冲突面**：上游已将 `subagent` 目录迁至 `features/subagent/`，对齐目录结构时务必完整迁入 `backend/` 子目录。
 
 ## 9. Goal 独立只读验证子 Agent 与 Judge 接线（`goal-subagent-verifier`）

@@ -6,6 +6,7 @@ import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { WORKTREE_ERROR_OUTPUT_LINES } from '#/tui/constant/worktree';
 import { currentTheme } from '#/tui/theme';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 import { abbreviateHome } from '#/utils/paths';
 
@@ -115,7 +116,7 @@ export class WorktreeProgressComponent implements Component {
             currentTheme.fg('text', t('tui.worktree.progress.moveFailed', { name: progress.name })),
             width,
           ),
-          ...wrapped(MESSAGE_INDENT, currentTheme.fg('error', progress.reason), width),
+          ...wrapped(MESSAGE_INDENT, currentTheme.fg('error', sanitizeShellOutput(progress.reason)), width),
           ...wrapped(
             MESSAGE_INDENT,
             currentTheme.fg(

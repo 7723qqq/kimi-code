@@ -299,6 +299,34 @@ export type {
   WorkspaceTarget,
 } from './managed-workspaces';
 
+export {
+  fetchManagedQuotaResetCardEligibility,
+  fetchManagedQuotaResetCards,
+  fetchManagedQuotaResetCardUse,
+  kimiCodeQuotaResetCardEligibilityUrl,
+  kimiCodeQuotaResetCardsUrl,
+  kimiCodeQuotaResetCardUseUrl,
+  parseQuotaResetCard,
+  parseQuotaResetCardEligibilityPayload,
+  parseQuotaResetCardsPayload,
+  parseQuotaResetCardUsePayload,
+  resolveQuotaResetCardsBaseUrl,
+} from './managed-quota-reset-cards';
+export type {
+  ManagedQuotaResetCardEligibilityResult,
+  ManagedQuotaResetCardsError,
+  ManagedQuotaResetCardsResult,
+  ManagedQuotaResetCardUseResult,
+  QuotaResetCard,
+  QuotaResetCardEligibility,
+  QuotaResetCardsFetchOptions,
+  QuotaResetCardsPage,
+  QuotaResetCardsQuery,
+  QuotaResetCardStatus,
+  QuotaResetCardUseOutcome,
+  QuotaResetIneligibleReason,
+} from './managed-quota-reset-cards';
+
 export { KimiOAuthToolkit, resolveKimiTokenStorageName } from './toolkit';
 export type {
   AuthManagedUsageResult,
@@ -309,6 +337,8 @@ export type {
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
   KimiOAuthLogoutResult,
+  KimiOAuthQuotaResetCardsListOptions,
+  KimiOAuthQuotaResetCardsOptions,
   KimiOAuthTokenRef,
   KimiOAuthToolkitOptions,
   KimiOAuthWorkspaceOptions,
@@ -392,3 +422,13 @@ export {
   randomDpopJti,
 } from './google-ai-plan-dpop';
 export type { DpopKey, DpopProofOptions, EcPublicJwk } from './google-ai-plan-dpop';
+
+export {
+  CLIENT_CONFIGS_PATH,
+  RESOURCE_CONFIGS_PATH,
+  ClientConfigClient,
+} from './client-configs';
+export type {
+  ClientConfigEnvironment,
+  ClientConfigFetchOptions,
+} from './client-configs';

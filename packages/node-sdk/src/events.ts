@@ -56,11 +56,12 @@ export type { HookResultEvent } from '@moonshot-ai/agent-core-v2';
 export type {
   ToolCallStartedEvent,
   ToolCallDeltaEvent,
+  ToolUpdatedEvent,
   ToolProgressEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 
 export type { ToolUpdate } from '@moonshot-ai/agent-core-v2';
-export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/agent/mcp/tools/auth';
+export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
 
 export type { ToolCallRequest, ToolCallResponse } from '#/interaction';
 

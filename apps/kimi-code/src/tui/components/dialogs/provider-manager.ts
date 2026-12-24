@@ -40,8 +40,8 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type TuiMouseDispatchResult,
   type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
@@ -311,12 +311,13 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     this.updateElements();
   }
 
-  override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (this.elements?.root.isConnected === true) {
       if (this.focused) return undefined;
       const focusResult = focusOnUnfocusedMouse(event);
       return focusResult === undefined ? undefined : mouseDispatch(this, event, focusResult);
     }
+    if (event.screenX !== event.x || event.screenY !== event.y) return undefined;
     return mouseDispatch(this, event, this.mouse.handleMouse(event));
   }
 
@@ -459,7 +460,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     const border = currentTheme.fg('primary', '─'.repeat(width));
     lines.push(border);
     lines.push(currentTheme.boldFg('primary', ` ${t('tui.dialogs.providerManager.title')}`));
-    lines.push(currentTheme.fg('textMuted', ` ${t('tui.dialogs.providerManager.headerHint')}`));
+    lines.push(currentTheme.fg('textMuted', ` ${this.headerHint()}`));
     lines.push('');
 
     const rows = this.rows;
@@ -504,6 +505,12 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     return `${this.confirm?.label ?? ''} [y/N]`;
   }
 
+  private headerHint(): string {
+    return this.opts.activeProviderId === undefined
+      ? t('tui.dialogs.providerManager.headerHint')
+      : t('tui.dialogs.providerManager.headerHintCompact');
+  }
+
   private pageNote(): string | undefined {
     const view = this.page();
     return view.pageCount > 1
@@ -526,7 +533,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     this.press.watch(elements.root);
     elements.root.append(
       indented(1, singleLine(t('tui.dialogs.providerManager.title'), { color: themeColor('primary'), bold: true })),
-      indented(1, singleLine(t('tui.dialogs.providerManager.headerHint'), { color: themeColor('textMuted') })),
+      indented(1, singleLine(this.headerHint(), { color: themeColor('textMuted') })),
       blankRow(),
       elements.rows,
       blankRow(),

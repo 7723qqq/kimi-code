@@ -21,7 +21,11 @@ import { useApprovalStore } from './approval.store';
 import type { ChatMessage, UIStep, UIStepItem, ChatState, TokenUsage } from './chat.store';
 import { useSettingsStore } from './settings.store';
 
-type EventHandler = (draft: ChatState, payload: any) => void;
+export interface ProcessEventOptions {
+  replay?: boolean;
+}
+
+type EventHandler = (draft: ChatState, payload: any, options?: ProcessEventOptions) => void;
 
 function createEmptyTokenUsage(): TokenUsage {
   return { input_other: 0, output: 0, input_cache_read: 0, input_cache_creation: 0 };
@@ -86,16 +90,18 @@ function findToolUseItem(
 function resolveSubagentTarget(
   steps: UIStep[],
   payload: SubagentEvent,
+  depth = 0,
 ): {
   steps: UIStep[];
   event: { type: string; payload: any };
   toolItem: UIStepItem & { type: 'tool_use' };
 } | null {
+  if (depth > 16) return null;
   const { parent_tool_call_id, event } = payload;
 
   // Nested SubagentEvent
   if (event.type === 'SubagentEvent') {
-    return resolveSubagentTarget(steps, event.payload as SubagentEvent);
+    return resolveSubagentTarget(steps, event.payload as SubagentEvent, depth + 1);
   }
 
   const toolItem = findToolUseItem(steps, parent_tool_call_id);
@@ -127,6 +133,7 @@ function applyEventToSteps(
   steps: UIStep[],
   event: { type: string; payload: any },
   onText?: (text: string) => void,
+  options?: ProcessEventOptions,
 ): void {
   const currentStep = steps.at(-1);
 
@@ -266,15 +273,17 @@ function applyEventToSteps(
       const result = event.payload as ToolResult;
       updateToolResult(result.tool_call_id, result.return_value);
 
-      const paths = extractDiffPaths(result.return_value.display);
-      if (paths.length > 0) {
-        void bridge.trackFiles(paths).catch((error: unknown) => {
-          toast.error(
-            t('bridgeErrors.requestFailed', {
-              detail: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        });
+      if (!options?.replay) {
+        const paths = extractDiffPaths(result.return_value.display);
+        if (paths.length > 0) {
+          void bridge.trackFiles(paths).catch((error: unknown) => {
+            toast.error(
+              t('bridgeErrors.requestFailed', {
+                detail: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          });
+        }
       }
 
       break;
@@ -296,6 +305,7 @@ function handlePreflightError(draft: ChatState, _code: string, _message: string)
   draft.activeTokenUsage = createEmptyTokenUsage();
   draft.isStreaming = false;
   draft.isCompacting = false;
+  draft.pendingQuestion = null;
   useApprovalStore.getState().clearRequests();
 
   // 删除空的 assistant 消息
@@ -325,6 +335,7 @@ function handleRuntimeError(
   draft.activeTokenUsage = createEmptyTokenUsage();
   draft.isStreaming = false;
   draft.isCompacting = false;
+  draft.pendingQuestion = null;
   useApprovalStore.getState().clearRequests();
 
   const lastAssistant = getLastAssistant(draft);
@@ -352,6 +363,7 @@ const eventHandlers: Record<string, EventHandler> = {
     draft.activeTokenUsage = createEmptyTokenUsage();
     draft.isStreaming = false;
     draft.isCompacting = false;
+    draft.pendingQuestion = null;
     draft.pendingInput = null;
     useApprovalStore.getState().clearRequests();
     const lastAssistant = getLastAssistant(draft);
@@ -429,12 +441,22 @@ const eventHandlers: Record<string, EventHandler> = {
       }
 
       finishAllTextItems(last.steps);
-      last.steps.at(-1)!.items.push({ type: 'compaction' });
+      last.steps.at(-1)!.items.push({ type: 'compaction', finished: false });
     }
   },
 
   CompactionEnd: (draft) => {
     draft.isCompacting = false;
+    const last = getLastAssistant(draft);
+    if (last?.steps) {
+      for (const step of last.steps) {
+        for (const item of step.items) {
+          if (item.type === 'compaction') {
+            item.finished = true;
+          }
+        }
+      }
+    }
   },
 
   StepBegin: (draft, payload) => {
@@ -472,7 +494,7 @@ const eventHandlers: Record<string, EventHandler> = {
     }
   },
 
-  ContentPart: (draft, payload: ContentPart) => {
+  ContentPart: (draft, payload: ContentPart, options) => {
     const last = getLastAssistant(draft);
     if (!last?.steps) {
       return;
@@ -482,7 +504,7 @@ const eventHandlers: Record<string, EventHandler> = {
       if (typeof last.content === 'string') {
         last.content += text;
       }
-    });
+    }, options);
   },
 
   ToolCall: (draft, payload: ToolCall) => {
@@ -501,7 +523,7 @@ const eventHandlers: Record<string, EventHandler> = {
     applyEventToSteps(last.steps, { type: 'ToolCallPart', payload });
   },
 
-  ToolResult: (draft, payload: ToolResult) => {
+  ToolResult: (draft, payload: ToolResult, options) => {
     const last = getLastAssistant(draft);
     if (!last?.steps) {
       return;
@@ -512,10 +534,10 @@ const eventHandlers: Record<string, EventHandler> = {
       draft.activeTokenUsage = createEmptyTokenUsage();
     }
 
-    applyEventToSteps(last.steps, { type: 'ToolResult', payload });
+    applyEventToSteps(last.steps, { type: 'ToolResult', payload }, undefined, options);
   },
 
-  SubagentEvent: (draft, payload: SubagentEvent) => {
+  SubagentEvent: (draft, payload: SubagentEvent, options) => {
     const last = getLastAssistant(draft);
     if (!last?.steps) {
       return;
@@ -554,10 +576,11 @@ const eventHandlers: Record<string, EventHandler> = {
       }
     }
 
-    applyEventToSteps(target.steps, target.event);
+    applyEventToSteps(target.steps, target.event, undefined, options);
   },
 
-  ApprovalRequest: (_, payload: ApprovalRequestPayload) => {
+  ApprovalRequest: (draft, payload: ApprovalRequestPayload, options) => {
+    if (options?.replay || draft.sessionId === undefined) return;
     useApprovalStore.getState().addRequest({
       id: payload.id,
       tool_call_id: payload.tool_call_id,
@@ -568,11 +591,12 @@ const eventHandlers: Record<string, EventHandler> = {
     });
   },
 
-  QuestionRequest: (draft, payload: QuestionRequest) => {
+  QuestionRequest: (draft, payload: QuestionRequest, options) => {
+    if (options?.replay) return;
     draft.pendingQuestion = payload;
   },
 
-  StatusUpdate: (draft, payload) => {
+  StatusUpdate: (draft, payload, options) => {
     const {
       context_usage,
       token_usage,
@@ -583,15 +607,17 @@ const eventHandlers: Record<string, EventHandler> = {
       cache_break,
     } = payload;
 
-    if (cache_break) {
+    if (!options?.replay && cache_break) {
       toast.warning(t('chatStatus.cacheBreak', { tokens: cache_break.tokens.toLocaleString() }));
     }
 
-    if (typeof model === 'string' && model.length > 0) {
-      useSettingsStore.getState().setCurrentModel(model);
-    }
-    if (typeof thinking_effort === 'string' && thinking_effort.length > 0) {
-      useSettingsStore.getState().setThinkingEffort(thinking_effort);
+    if (!options?.replay) {
+      if (typeof model === 'string' && model.length > 0) {
+        useSettingsStore.getState().setCurrentModel(model);
+      }
+      if (typeof thinking_effort === 'string' && thinking_effort.length > 0) {
+        useSettingsStore.getState().setThinkingEffort(thinking_effort);
+      }
     }
 
     if (plan_mode !== undefined && plan_mode !== null) {
@@ -610,7 +636,7 @@ const eventHandlers: Record<string, EventHandler> = {
     draft.lastStatus = {
       context_usage: context_usage ?? draft.lastStatus?.context_usage,
       token_usage,
-      retrying: retrying ?? draft.lastStatus?.retrying,
+      retrying: retrying === undefined ? null : retrying,
     };
 
     const last = getLastAssistant(draft);
@@ -643,11 +669,15 @@ const eventHandlers: Record<string, EventHandler> = {
   },
 };
 
-export function processEvent(draft: ChatState, event: UIStreamEvent): void {
+export function processEvent(
+  draft: ChatState,
+  event: UIStreamEvent,
+  options?: ProcessEventOptions,
+): void {
   const handler = eventHandlers[event.type];
 
   if (handler) {
     const payload = 'payload' in event ? event.payload : event;
-    handler(draft, payload);
+    handler(draft, payload, options);
   }
 }

@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { shallowRef } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppNotice, AppNoticeDetail, AppWarning } from '@moonshot-ai/app-core/api';
 import type { ConnectionState } from '@moonshot-ai/app-core/client/types';
@@ -141,7 +141,7 @@ export function operationFailureNotice(
 }
 
 export const useWarningsStore = defineStore('kimi.warnings', () => {
-  const warnings = ref<AppNotice[]>([]);
+  const warnings = shallowRef<AppNotice[]>([]);
   const shownSessionWarningKeys = new Map<string, Set<string>>();
   let configWarningKeys = new Set<string>();
 

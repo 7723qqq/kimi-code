@@ -328,6 +328,13 @@ const filteredWorkspaces = computed(() =>
   filterWorkspaces(workspaces.value, workspaceQuery.value, hostsStore().searchTerms),
 );
 
+watch(
+  () => turns.value.length === 0 && !sessionLoading.value,
+  (empty) => {
+    if (!empty) wsPickOpen.value = false;
+  },
+);
+
 watch(wsPickOpen, async (open) => {
   if (!open) {
     workspaceQuery.value = '';
@@ -800,8 +807,9 @@ function handleEditMessage(payload: {
 
 function handleEditQueued(index: number): void {
   const item = props.queued?.[index];
-  const text = item?.editText ?? item?.text ?? '';
-  const loaded = loadComposerForEdit(text, item?.attachments, undefined, parseComposerSnapshot(item?.snapshot) ?? undefined);
+  if (!item) return;
+  const text = item.editText ?? item.text ?? '';
+  const loaded = loadComposerForEdit(text, item.attachments, undefined, parseComposerSnapshot(item.snapshot) ?? undefined);
   if (loaded) client.unqueue(index);
 }
 
@@ -1145,8 +1153,6 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
               @login="emit('login')"
               @configure-model="emit('configureModel')"
             />
-            <!-- Backdrop must live outside the composer card (container-type
-                 captures position:fixed). -->
             <div v-if="wsPickOpen" class="ws-backdrop" @click="closeWsPick()" />
             <!-- The lower spacer hosts the recent sessions: the hero keeps its
                  fixed vertical middle whether or not the list exists. -->

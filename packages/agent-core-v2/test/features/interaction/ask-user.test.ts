@@ -4,7 +4,7 @@ import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import {
   AskUserQuestionInputSchema,
@@ -251,9 +251,9 @@ describe('AskUserQuestionTool', () => {
     expect(tool.description).toContain('task_id');
   });
 
-  it('hides and rejects background mode after a task control becomes inactive', async () => {
+  it('keeps background mode available after a task control becomes inactive', async () => {
     const activeTaskTools = new Set(TASK_TOOLS);
-    const { tool, request, registerTask } = makeTool({
+    const { tool, registerTask } = makeTool({
       activeTaskTools,
     });
 
@@ -262,25 +262,19 @@ describe('AskUserQuestionTool', () => {
 
     const params = tool.parameters as { properties: Record<string, unknown> };
 
-    expect(params.properties).not.toHaveProperty('background');
-    expect(tool.description.toLowerCase()).not.toContain('background');
-    expect(tool.description).not.toContain('task_id');
-    expect(tool.description).not.toContain('TaskOutput');
+    expect(params.properties).toHaveProperty('background');
+    expect(tool.description.toLowerCase()).toContain('background');
+    expect(tool.description).toContain('task_id');
 
     const result = await executeTool(tool, {
       turnId: 0,
-      toolCallId: 'call_bg_disabled',
+      toolCallId: 'call_bg_enabled',
       args: { ...input(), background: true },
       signal,
     });
 
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Background questions are not available for this agent because TaskList, TaskOutput, and TaskStop are not enabled.',
-    });
-    expect(registerTask).not.toHaveBeenCalled();
-    expect(request).not.toHaveBeenCalled();
+    expect(result.isError ?? false).toBe(false);
+    expect(registerTask).toHaveBeenCalledTimes(1);
   });
 
   it('preserves foreground answers when background mode is unavailable', async () => {

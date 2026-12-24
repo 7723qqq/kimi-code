@@ -40,6 +40,7 @@ const emit = defineEmits<{
 
 const { t } = useKimiI18n();
 
+const overlay = ref<HTMLElement | null>(null);
 const panel = ref<HTMLElement | null>(null);
 let previouslyFocused: Element | null = null;
 
@@ -91,7 +92,13 @@ function onKeydown(event: KeyboardEvent) {
     return;
   }
   const active = document.activeElement;
-  if (event.shiftKey && active === first) {
+  const inside = active instanceof Node && panel.value?.contains(active) === true;
+  if (!inside) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
+  if (event.shiftKey && (active === first || active === panel.value)) {
     event.preventDefault();
     last.focus();
   } else if (!event.shiftKey && active === last) {
@@ -100,8 +107,22 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+function onOverlayKeydown(event: KeyboardEvent) {
+  onKeydown(event);
+}
+
+function onWindowKeydown(event: KeyboardEvent) {
+  if (overlay.value && event.target instanceof Node && overlay.value.contains(event.target)) return;
+  onKeydown(event);
+}
+
+let overlayMouseDown = false;
+function onOverlayMouseDown(event: MouseEvent) {
+  overlayMouseDown = event.target === event.currentTarget;
+}
 function onOverlayClick(event: MouseEvent) {
-  if (props.closeOnOverlay && event.target === event.currentTarget) close();
+  if (props.closeOnOverlay && overlayMouseDown && event.target === event.currentTarget) close();
+  overlayMouseDown = false;
 }
 
 watch(
@@ -112,16 +133,18 @@ watch(
       previouslyFocused = document.activeElement;
       if (props.focusOnOpen) {
         await nextTick();
+        if (!props.open) return;
         const initial = resolveInitialFocus();
         const list = focusables();
-        (initial ?? list[0] ?? panel.value)?.focus();
+        (initial ?? list[0] ?? panel.value)?.focus({ preventScroll: true });
       }
     } else {
       removeDialog(dialogId);
       if (previouslyFocused instanceof HTMLElement) {
-        await nextTick();
-        previouslyFocused.focus();
+        const restoreTo = previouslyFocused;
         previouslyFocused = null;
+        await nextTick();
+        if (!props.open && restoreTo.isConnected) restoreTo.focus({ preventScroll: true });
       }
     }
   },
@@ -129,15 +152,17 @@ watch(
 );
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('keydown', onWindowKeydown);
 }
 onBeforeUnmount(() => {
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeydown);
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onWindowKeydown);
   if (props.open) {
     removeDialog(dialogId);
     if (previouslyFocused instanceof HTMLElement) {
       const restoreTo = previouslyFocused;
-      void nextTick(() => restoreTo.focus());
+      void nextTick(() => {
+        if (restoreTo.isConnected) restoreTo.focus({ preventScroll: true });
+      });
     }
   }
 });
@@ -145,7 +170,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="ui-dialog__overlay" :class="{ 'ui-dialog__overlay--topmost': topmost }" @mousedown="onOverlayClick">
+    <div v-if="open" ref="overlay" class="ui-dialog__overlay" :class="{ 'ui-dialog__overlay--topmost': topmost }" @keydown="onOverlayKeydown" @mousedown="onOverlayMouseDown" @click="onOverlayClick">
       <div
         ref="panel"
         class="ui-dialog"
@@ -156,7 +181,6 @@ onBeforeUnmount(() => {
         :aria-label="ariaLabel ?? title"
         :inert="!isTop"
         tabindex="-1"
-        @keydown="onKeydown"
       >
         <div v-if="title || $slots.head" class="ui-dialog__head">
           <slot name="head">
@@ -185,7 +209,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-6);
-  background: rgba(13, 17, 23, 0.28);
+  background: var(--color-scrim);
   animation: kimi-dialog-overlay-in var(--duration-base) var(--ease-out);
 }
 .ui-dialog__overlay--topmost { z-index: var(--z-max); }

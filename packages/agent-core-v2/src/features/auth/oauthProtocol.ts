@@ -9,7 +9,6 @@ export const oauthFlowStatusEnum = z.enum([
   'denied',
   'expired',
   'cancelled',
-  'failed',
 ]);
 export type OAuthFlowStatus = z.infer<typeof oauthFlowStatusEnum>;
 
@@ -154,6 +153,60 @@ export const oauthWorkspaceSwitchResponseSchema = z.discriminatedUnion('kind', [
   oauthManagedWorkspacesErrorSchema,
 ]);
 export type OAuthWorkspaceSwitchResponse = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
+
+export type OAuthQuotaResetCardStatus = 'available' | 'used' | 'expired';
+
+export interface OAuthQuotaResetCard {
+  id: string;
+  card_name: string;
+  status: OAuthQuotaResetCardStatus;
+  expired_at: string;
+  used_at?: string;
+}
+
+export type OAuthQuotaResetIneligibleReason =
+  | 'none'
+  | 'not_paid_member'
+  | 'no_quota_used'
+  | 'card_expired'
+  | 'card_used'
+  | 'processing'
+  | 'unspecified';
+
+export interface OAuthQuotaResetCardsError {
+  kind: 'error';
+  message: string;
+  status?: number;
+  error_code?: string;
+}
+
+export type OAuthQuotaResetCardsResult =
+  | {
+      kind: 'ok';
+      available_cards: OAuthQuotaResetCard[];
+      history_cards: OAuthQuotaResetCard[];
+      next_page_token?: string;
+    }
+  | OAuthQuotaResetCardsError;
+
+export type OAuthQuotaResetCardEligibilityResult =
+  | {
+      kind: 'ok';
+      usable: boolean;
+      reason: OAuthQuotaResetIneligibleReason;
+      is_legacy_plan: boolean;
+      reset_code_5h: boolean;
+      reset_code_7d: boolean;
+    }
+  | OAuthQuotaResetCardsError;
+
+export type OAuthQuotaResetCardUseResult =
+  | {
+      kind: 'ok';
+      card: OAuthQuotaResetCard;
+      quota_refreshed: boolean;
+    }
+  | OAuthQuotaResetCardsError;
 
 export {
   managedUsageResultSchema,

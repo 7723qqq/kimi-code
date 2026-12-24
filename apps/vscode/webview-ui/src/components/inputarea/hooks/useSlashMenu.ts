@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from 'react';
+import { useMemo, useState, useCallback, useEffect } from 'react';
 import type { SlashCommandInfo } from 'shared/legacy-sdk';
 
 import { useSettingsStore } from '@/stores';
@@ -76,6 +76,10 @@ export function useSlashMenu(
   const resetSlashMenu = useCallback(() => {
     setSelectedIndex(0);
   }, []);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [activeToken?.query, filteredCommands.length]);
 
   const handleSlashMenuKey = useCallback(
     (e: React.KeyboardEvent): boolean => {

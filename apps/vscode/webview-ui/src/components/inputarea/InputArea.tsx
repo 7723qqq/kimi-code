@@ -126,7 +126,7 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
   const mediaReq = useMemo(() => {
     const media = getMediaInConversation();
     return { image: media.hasImage, video: media.hasVideo };
-  }, [getMediaInConversation, draftMedia]);
+  }, [getMediaInConversation, draftMedia, messages]);
 
   const availableModels = useMemo(() => getModelsForMedia(models, mediaReq), [models, mediaReq]);
   const currentModelConfig = getModelById(models, currentModel);
@@ -365,12 +365,18 @@ export function InputArea({ onAuthAction }: InputAreaProps) {
   };
 
   function handleAddButtonClick() {
-    const newText = text + '@';
+    const start = textareaRef.current?.selectionStart ?? text.length;
+    const end = textareaRef.current?.selectionEnd ?? start;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const prefix = before.length > 0 && !/\s$/.test(before) ? ' @' : '@';
+    const newText = `${before}${prefix}${after}`;
+    const nextPos = before.length + prefix.length;
     setText(newText);
-    setCursorPos(newText.length);
+    setCursorPos(nextPos);
     setTimeout(() => {
       textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(newText.length, newText.length);
+      textareaRef.current?.setSelectionRange(nextPos, nextPos);
       adjustHeight(textareaRef.current);
     }, 0);
   }

@@ -204,7 +204,7 @@ export class Markdown extends Container implements DomComponent {
     }
     this.structure = { text: this.sourceText, mode, transient };
     const segments: MermaidSegment[] =
-      mode === 'off' || transient
+      mode === 'off' || transient || !MAY_CONTAIN_MERMAID_RE.test(this.sourceText)
         ? [{ kind: 'prose', source: this.sourceText, spacedBefore: true }]
         : splitMermaidSegments(this.sourceText);
     const previous = this.children;

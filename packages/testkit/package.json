@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/testkit",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Shared test toolkit: a protocol-level fake model, a KAP driver, and test fixtures.",
   "license": "MIT",
@@ -33,9 +33,25 @@
       "types": "./src/fixtures/index.ts",
       "default": "./src/fixtures/index.ts"
     },
+    "./vitest": {
+      "types": "./src/vitest/index.ts",
+      "default": "./src/vitest/index.ts"
+    },
+    "./vitest/preset": {
+      "types": "./src/vitest/preset.ts",
+      "default": "./src/vitest/preset.ts"
+    },
     "./vitest/global-setup": {
       "types": "./src/vitest/global-setup.ts",
       "default": "./src/vitest/global-setup.ts"
+    },
+    "./vitest/failures": {
+      "types": "./src/vitest/failures.ts",
+      "default": "./src/vitest/failures.ts"
+    },
+    "./vitest/timers": {
+      "types": "./src/vitest/timers.ts",
+      "default": "./src/vitest/timers.ts"
     }
   },
   "scripts": {

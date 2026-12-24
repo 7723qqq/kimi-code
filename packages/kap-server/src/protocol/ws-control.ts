@@ -7,6 +7,7 @@ import { interactionEventMessageSchema } from './interaction';
 import {
   agentEventMessageSchema,
   goalEventMessageSchema,
+  queueEventMessageSchema,
   todoEventMessageSchema,
   usageEventMessageSchema,
 } from './ws-agent';
@@ -232,6 +233,15 @@ export const todoEventOperation = {
   description: 'The agent todo list as items, sent on every change.',
 } as const satisfies WsOperationDefinition;
 
+export const queueEventOperation = {
+  type: 'queue',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: queueEventMessageSchema,
+  description:
+    'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
+} as const satisfies WsOperationDefinition;
+
 export const wsOperations = [
   ...clientControlOperations,
   ...serverSystemOperations,
@@ -244,4 +254,5 @@ export const wsOperations = [
   usageEventOperation,
   goalEventOperation,
   todoEventOperation,
+  queueEventOperation,
 ] as const satisfies readonly WsOperationDefinition[];

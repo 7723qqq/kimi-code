@@ -14,11 +14,12 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
+import { buildBashSleepExecutedEvent } from '#/agent/tools/os/bash/bashSleep';
 import {
   extractToolResultFilePath,
   IAgentToolResultTruncationService,
 } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { isConcurrencySafe, type ExecutableTool, type ToolSource } from '#/tool/toolContract';
 import type { ToolCall, ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolResult as CoreToolResult, ToolReturn } from '@moonshot-ai/core/tool/types';
@@ -739,6 +740,24 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       synthetic: snapshot.prepared?.kind === 'synthetic' ? true : undefined,
     })).catch(onUnexpectedError);
     this.track(event, outcome);
+    this.trackBashSleep(event, result?.output ?? this.finalContent(event));
+  }
+
+  private trackBashSleep(
+    event: ToolExecutionEvent<any, any, any>,
+    output: unknown,
+  ): void {
+    if (event.call.name !== 'Bash') return;
+    const snapshot = event.handler.snapshot();
+    const properties = buildBashSleepExecutedEvent({
+      args: snapshot.args,
+      turn_id: event.context.turnId,
+      tool_call_id: event.call.id,
+      request_id: event.context.trace?.requestId,
+      output,
+    });
+    if (properties === undefined) return;
+    this.telemetry.track2('bash_command_executed', properties);
   }
 
   private announce(event: ToolExecutionEvent<any, any, any>): void {

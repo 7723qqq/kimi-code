@@ -17,6 +17,7 @@ import { hasLayoutWidth } from '#/tui/utils/component-capabilities';
 
 export interface RendererContext {
   readonly expanded: boolean;
+  readonly onInvalidate?: () => void;
 }
 
 export type ResultRenderer = (
@@ -50,7 +51,7 @@ export function domElementForDetail(child: Component): Element {
   if (hasCloneableDomElement(child)) return child.createDomElement();
   if (DOM_ELEMENT in child) {
     const el = (child as DomComponent)[DOM_ELEMENT]();
-    if (el.parent === undefined) return el;
+    if (el.parent === null) return el;
   }
   return new AnsiComponentElement(child);
 }

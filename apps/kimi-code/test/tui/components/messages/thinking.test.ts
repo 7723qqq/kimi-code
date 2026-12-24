@@ -335,6 +335,24 @@ describe('ThinkingComponent', () => {
     expect(finalOut).not.toContain('**');
   });
 
+  it('renders Markdown and LaTeX in row details and expanded thinking', () => {
+    const component = new ThinkingComponent(
+      'Check **key step** and $\\mathbb{R}^n \\to \\mathbb{R}$ with `code`\nline2\nline3\nline4',
+      true,
+      'finalized',
+    );
+    component.finalize({ known: true, ms: 1_000 });
+
+    const detailOut = strip(component.renderRowDetail(80).join('\n'));
+    expect(detailOut).toContain('Check key step and ℝⁿ → ℝ with code');
+    expect(detailOut).not.toContain('**');
+
+    component.setExpanded(true);
+    const expandedOut = strip(component.render(80).join('\n'));
+    expect(expandedOut).toContain('Check key step and ℝⁿ → ℝ with code');
+    expect(expandedOut).not.toContain('**');
+  });
+
   it('handles 350KB streaming setText and live folded preview in constant time while preserving exact finalized and expanded output', () => {
     const multiLineChunk = '检查节点布局与平仄韵脚 CJK 👨‍👩‍👧‍👦 alpha_beta_gamma_0123456789\n';
     const baseMultiLine = multiLineChunk.repeat(Math.ceil(350_000 / multiLineChunk.length));

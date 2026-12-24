@@ -1,8 +1,22 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppMessage } from '@moonshot-ai/app-core/api';
+import type { AppMessage, AppQueuedInput, PendingCompaction } from '@moonshot-ai/app-core/api';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
 import { clientPinia } from './pinia';
+
+export function movedQueue(
+  entries: readonly AppQueuedInput[],
+  promptId: string,
+  beforePromptId: string | undefined,
+): readonly AppQueuedInput[] | undefined {
+  const moved = entries.find((entry) => entry.promptId === promptId);
+  if (moved === undefined || promptId === beforePromptId) return undefined;
+  const rest = entries.filter((entry) => entry.promptId !== promptId);
+  const index =
+    beforePromptId === undefined ? rest.length : rest.findIndex((entry) => entry.promptId === beforePromptId);
+  if (index < 0) return undefined;
+  return [...rest.slice(0, index), moved, ...rest.slice(index)];
+}
 
 const steerChainBySession = new Map<string, Promise<unknown>>();
 
@@ -18,6 +32,10 @@ export function isCurrentSteerChain(sid: string, promise: Promise<unknown>): boo
 }
 
 export const usePromptStore = defineStore('kimi.prompt', () => {
+  const queueBySession = ref<Record<string, readonly AppQueuedInput[]>>({});
+  const confirmedQueueBySession = new Map<string, readonly AppQueuedInput[]>();
+  const queueSnapshotWaiters = new Map<string, Set<string>>();
+  const pendingCompactionBySession = ref<Record<string, PendingCompaction>>({});
   const queuedBySession = ref<Record<string, QueuedPrompt[]>>({});
   const inFlightBySession = ref<Record<string, boolean>>({});
   const optimisticMessagesBySession = ref<Record<string, AppMessage[]>>({});
@@ -31,11 +49,108 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   const autoCompactedAtBySession = new Map<string, number>();
   const steerInFlightCounts = new Map<string, number>();
   const startingFirstPromptWorkspaces = reactive(new Set<string>());
+  const continueStartingSessions = reactive(new Set<string>());
+  const continueStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const compactStartingSessions = reactive(new Set<string>());
   const compactStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let queueEntryCounter = 0;
 
   const isStartingFirstPrompt = computed(() => startingFirstPromptWorkspaces.size > 0);
+
+  function showQueue(sid: string, inputs: readonly AppQueuedInput[]): void {
+    queueBySession.value = { ...queueBySession.value, [sid]: inputs };
+  }
+
+  function restoreConfirmedQueue(sid: string): void {
+    const confirmed = confirmedQueueBySession.get(sid);
+    if (confirmed !== undefined) showQueue(sid, confirmed);
+  }
+
+  function confirmQueueMove(sid: string, promptId: string, beforePromptId: string | undefined): void {
+    const moved = movedQueue(confirmedQueueBySession.get(sid) ?? [], promptId, beforePromptId);
+    if (moved !== undefined) confirmedQueueBySession.set(sid, moved);
+  }
+
+  function awaitQueueSnapshots(): void {
+    queueSnapshotWaiters.clear();
+    for (const [sid, messages] of Object.entries(optimisticMessagesBySession.value)) {
+      const accepted = messages.flatMap((message) =>
+        message.metadata?.['kimiWeb.queued'] === true
+          ? [message.metadata['kimiWeb.promptId'] as string]
+          : [],
+      );
+      if (accepted.length > 0) queueSnapshotWaiters.set(sid, new Set(accepted));
+    }
+  }
+
+  function setQueue(
+    sid: string,
+    inputs: readonly AppQueuedInput[],
+    canceledPromptIds: readonly string[] = [],
+  ): void {
+    const withdrawn = queueSnapshotWaiters.get(sid);
+    queueSnapshotWaiters.delete(sid);
+    const previous = queueBySession.value[sid] ?? [];
+    if (inputs.length === 0) clearQueue(sid);
+    else {
+      confirmedQueueBySession.set(sid, inputs);
+      showQueue(sid, inputs);
+    }
+    const current = optimisticMessagesBySession.value[sid];
+    if (current === undefined) return;
+    const listed = new Set(inputs.map((input) => input.promptId));
+    const dequeued = new Set(
+      previous.flatMap((input) => (listed.has(input.promptId) ? [] : [input.promptId])),
+    );
+    const canceled = new Set(canceledPromptIds.filter((id) => !listed.has(id)));
+    let changed = false;
+    const remaining: AppMessage[] = [];
+    for (const message of current) {
+      const promptId = message.metadata?.['kimiWeb.promptId'] as string;
+      if (!listed.has(promptId) && (canceled.has(promptId) || withdrawn?.has(promptId) === true)) {
+        changed = true;
+        continue;
+      }
+      if (
+        dequeued.has(promptId) &&
+        message.metadata?.['kimiWeb.queued'] === true &&
+        message.metadata?.['kimiWeb.dequeued'] !== true
+      ) {
+        changed = true;
+        remaining.push({ ...message, metadata: { ...message.metadata, 'kimiWeb.dequeued': true } });
+        continue;
+      }
+      remaining.push(message);
+    }
+    if (changed) setOptimisticMessages(sid, remaining);
+  }
+
+  function dropQueueEntry(sid: string, promptId: string): void {
+    const confirmed = confirmedQueueBySession.get(sid);
+    if (confirmed !== undefined) {
+      confirmedQueueBySession.set(
+        sid,
+        confirmed.filter((entry) => entry.promptId !== promptId),
+      );
+    }
+    const shown = queueBySession.value[sid];
+    if (shown !== undefined) showQueue(sid, shown.filter((entry) => entry.promptId !== promptId));
+  }
+
+  function clearQueue(sid: string): void {
+    confirmedQueueBySession.delete(sid);
+    if (queueBySession.value[sid] === undefined) return;
+    const next = { ...queueBySession.value };
+    delete next[sid];
+    queueBySession.value = next;
+  }
+
+  function setPendingCompaction(sid: string, pending: PendingCompaction | undefined): void {
+    const next = { ...pendingCompactionBySession.value };
+    if (pending === undefined) delete next[sid];
+    else next[sid] = pending;
+    pendingCompactionBySession.value = next;
+  }
 
   function nextQueueEntryId(): string {
     queueEntryCounter += 1;
@@ -252,6 +367,49 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     startingFirstPromptWorkspaces.delete(workspaceId);
   }
 
+  function clearTimedSession(
+    sessions: Set<string>,
+    timers: Map<string, ReturnType<typeof setTimeout>>,
+    sid: string,
+  ): void {
+    const existing = timers.get(sid);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      timers.delete(sid);
+    }
+    sessions.delete(sid);
+  }
+
+  function armTimedSession(
+    sessions: Set<string>,
+    timers: Map<string, ReturnType<typeof setTimeout>>,
+    sid: string,
+    ms: number,
+  ): void {
+    const existing = timers.get(sid);
+    if (existing !== undefined) clearTimeout(existing);
+    sessions.add(sid);
+    timers.set(
+      sid,
+      setTimeout(() => {
+        timers.delete(sid);
+        sessions.delete(sid);
+      }, ms),
+    );
+  }
+
+  function beginContinueTurnStart(sid: string): void {
+    armTimedSession(continueStartingSessions, continueStartingTimers, sid, 2000);
+  }
+
+  function settleContinueTurnStart(sid: string): void {
+    clearTimedSession(continueStartingSessions, continueStartingTimers, sid);
+  }
+
+  function isContinueTurnStarting(sid: string): boolean {
+    return continueStartingSessions.has(sid);
+  }
+
   function cancelCompactStartTimer(sid: string): void {
     const existing = compactStartingTimers.get(sid);
     if (existing !== undefined) {
@@ -299,6 +457,9 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     steerInFlightCounts.delete(sid);
     steerChainBySession.delete(sid);
     releaseHeldFirstPrompt(sid);
+    settleContinueTurnStart(sid);
+    clearQueue(sid);
+    setPendingCompaction(sid, undefined);
     settleCompactStart(sid);
   }
 
@@ -321,6 +482,8 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   }
 
   return {
+    queueBySession,
+    pendingCompactionBySession,
     queuedBySession,
     inFlightBySession,
     optimisticMessagesBySession,
@@ -328,6 +491,16 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     draftEntry,
     draftEntryNonce,
     isStartingFirstPrompt,
+    restoreConfirmedQueue,
+    confirmQueueMove,
+    awaitQueueSnapshots,
+    setQueue,
+    dropQueueEntry,
+    clearQueue,
+    setPendingCompaction,
+    beginContinueTurnStart,
+    settleContinueTurnStart,
+    isContinueTurnStarting,
     enqueueForSession,
     enqueueCompactForSession,
     hasQueuedCompact,

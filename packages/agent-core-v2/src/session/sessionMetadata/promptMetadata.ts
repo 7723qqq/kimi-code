@@ -2,7 +2,7 @@ import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import type { VisibilityClientKind } from '#/app/clientKind/clientKind';
 import type { IEventService } from '#/app/event/event';
 
-import type { ISessionMetadata } from './sessionMetadata';
+import type { ISessionMetadata, SessionMetaPatch } from './sessionMetadata';
 import { SessionMetaUpdated } from './sessionMetaEvents';
 
 export const DEFAULT_SESSION_TITLE = 'New Session';
@@ -53,6 +53,27 @@ export async function applyPromptMetadataUpdate(
           isCustomTitle: applied ? false : undefined,
           lastPrompt: text,
           visibility,
+        },
+      },
+    }),
+  );
+}
+
+export function publishPromptMetadata(
+  eventService: IEventService,
+  sessionId: string,
+  patch: SessionMetaPatch,
+): void {
+  eventService.publish(
+    new SessionMetaUpdated({
+      payload: {
+        agentId: 'main',
+        sessionId,
+        title: patch.title,
+        patch: {
+          title: patch.title,
+          isCustomTitle: patch.title === undefined ? undefined : false,
+          lastPrompt: patch.lastPrompt,
         },
       },
     }),

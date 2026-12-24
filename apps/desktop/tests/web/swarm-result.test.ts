@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { parseSwarmResult } from '@moonshot-ai/app-core/lib';
+import { isSwarmRejection, parseSwarmResult } from '@moonshot-ai/app-core/lib';
+
+describe('isSwarmRejection', () => {
+  it('treats only the swarm-mode-off message as a rejection', () => {
+    expect(
+      isSwarmRejection(
+        'Swarm mode is off, so AgentSwarm did not run and no subagents were started. Only the user can turn swarm mode on.',
+      ),
+    ).toBe(true);
+    expect(
+      isSwarmRejection('AgentSwarm requires at least 2 items unless resume_agent_ids is provided.'),
+    ).toBe(false);
+    expect(isSwarmRejection('')).toBe(false);
+    expect(isSwarmRejection(undefined)).toBe(false);
+    expect(isSwarmRejection(null)).toBe(false);
+  });
+});
 
 describe('parseSwarmResult', () => {
   it('returns null when the payload is not an agent_swarm_result', () => {

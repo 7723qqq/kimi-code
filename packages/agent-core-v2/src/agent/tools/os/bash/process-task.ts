@@ -11,7 +11,7 @@ import type {
   AgentTaskInfoBase,
   AgentTaskSink,
   AgentTaskSettlement,
-} from '#/agent/task/types';
+} from '#/features/task/agent/types';
 
 export interface ProcessTaskInfo extends AgentTaskInfoBase {
   readonly kind: 'process';
@@ -21,7 +21,7 @@ export interface ProcessTaskInfo extends AgentTaskInfoBase {
   readonly parentToolCallId?: string;
 }
 
-declare module '#/agent/task/types' {
+declare module '#/features/task/agent/types' {
   interface AgentTaskInfoByKind {
     readonly process: ProcessTaskInfo;
   }

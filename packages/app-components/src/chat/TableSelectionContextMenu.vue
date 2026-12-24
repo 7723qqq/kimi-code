@@ -197,6 +197,6 @@ defineExpose({ show, close: menu.close });
   overflow-y: auto;
 }
 .table-selection-copy-submenu {
-  z-index: calc(var(--z-dropdown) + 1);
+  z-index: calc(var(--z-popover, var(--z-modal)) + 1);
 }
 </style>

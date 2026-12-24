@@ -3,6 +3,7 @@ import { useTaskOutputStream } from '../client/useTaskOutputStream';
 import { traceKeyEvent } from '../lib/trace';
 import { agentStatesStore } from '../stores/agentStates';
 import { connectionStore, getEventConn, setEventConn } from '../stores/connection';
+import { goalQueueStore } from '../stores/goalQueue';
 import { goalStore } from '../stores/goal';
 import { promptStore } from '../stores/prompt';
 import { tasksStore } from '../stores/tasks';
@@ -76,14 +77,17 @@ function createKimiConnection() {
             pruneSettledOptimisticPrompts(sessionId);
             const { resumeQueueIfIdle } = usePromptPipeline();
             resumeQueueIfIdle(sessionId);
+            void goalQueueStore().promoteIfRequested(sessionId);
           }
         },
         onAgentUsage: (sessionId, agentId, usage) => {
           agentStatesStore().setUsage(sessionId, agentId, usage);
           if (agentId === MAIN_AGENT_ID) applyMainAgentUsage(sessionId, usage);
         },
-        onAgentGoal: (sessionId, agentId, goal) => {
-          if (agentId === MAIN_AGENT_ID) goalStore().applyGoalFrame(sessionId, goal);
+        onAgentGoal: (sessionId, agentId, goal, judge) => {
+          if (agentId !== MAIN_AGENT_ID) return;
+          goalStore().applyGoalFrame(sessionId, goal, judge);
+          goalQueueStore().noteGoalFrame(sessionId, goal);
         },
         onAgentTodos: (sessionId, agentId, todos) => {
           agentStatesStore().setTodos(sessionId, agentId, todos);

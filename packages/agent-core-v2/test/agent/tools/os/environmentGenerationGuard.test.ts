@@ -21,7 +21,7 @@ import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { ToolAccesses, type ExecutableToolContext, type ExecutableToolResult, type ToolExecution } from '#/tool/toolContract';
-import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/host/tools/rgLocator';
+import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/node-local/tools/rgLocator';
 import { EditTool } from '#/agent/tools/edit/editTool';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { GlobTool } from '#/agent/tools/os/glob/globTool';
@@ -34,7 +34,7 @@ import { stubToolResultTruncationService } from '../../toolResultTruncation/stub
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { IProjectContext } from '../../../session/workspaceContext/stub-workspace-context';
 
-void mock.module('#/os/backends/host/tools/rgLocator', () => ({
+void mock.module('#/os/backends/node-local/tools/rgLocator', () => ({
   ensureRgPath: mock(),
   rgUnavailableMessage,
 }));

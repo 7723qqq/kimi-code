@@ -11,7 +11,7 @@ import {
 
 import { Error2 } from '#/errors';
 
-import { installResolvedMarketplacePlugin } from '../../plugin/pluginService';
+import { installResolvedMarketplacePlugin } from '../../../features/plugin/app/pluginService';
 import { CapabilityErrors } from '../errors';
 import { downloadToFile, runCommand } from '../host';
 import type {

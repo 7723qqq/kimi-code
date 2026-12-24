@@ -58,11 +58,13 @@ function extractNoticeProviderErrorCode(detail: string | undefined): string | un
 function settleCompaction(
   sessionId: string,
   outcome: 'completed' | 'cancelled',
+  trigger: 'manual' | 'auto' | undefined,
 ): void {
   promptStore().noteCompactionSettled(sessionId);
-  if (modelSwitchConfirmStore().hasCompactionWait(sessionId)) {
-    modelSwitchConfirmStore().noteCompactionSettled(sessionId, outcome);
-  }
+  const gateOwnsResume = modelSwitchConfirmStore().hasCompactionWait(sessionId);
+  if (gateOwnsResume) modelSwitchConfirmStore().noteCompactionSettled(sessionId, outcome);
+  if (outcome === 'completed' && trigger !== 'manual') promptStore().noteAutoCompacted(sessionId);
+  if (!gateOwnsResume) usePromptPipeline().resumeAfterCompaction(sessionId);
 }
 
 function createMainTurnLifecycle() {
@@ -101,11 +103,11 @@ function createMainTurnLifecycle() {
     latestCompactionKeyByEntry.set(entry, latest?.key);
     if (initial || latest === undefined || latest.key === seen) return;
     if (latest.item.error === undefined) {
-      settleCompaction(entry.sessionId, 'completed');
+      settleCompaction(entry.sessionId, 'completed', latest.item.trigger);
       return;
     }
     failedCompactionSettled.add(entry.sessionId);
-    settleCompaction(entry.sessionId, 'cancelled');
+    settleCompaction(entry.sessionId, 'cancelled', latest.item.trigger);
   }
 
   function observeMainRating(sessionId: string): void {
@@ -135,7 +137,7 @@ function createMainTurnLifecycle() {
     settleMainCompaction(entry, initial);
     if (!initial) {
       if (promptStore().hasUnsettledCompaction(sessionId) && !mainCompacting(sessionId)) {
-        settleCompaction(sessionId, 'cancelled');
+        settleCompaction(sessionId, 'cancelled', undefined);
       }
       clearTurnFileHistorySession(sessionId);
     }
@@ -235,7 +237,7 @@ function createMainTurnLifecycle() {
         failedCompactionErrorDue.add(sessionId);
         return;
       }
-      settleCompaction(sessionId, 'cancelled');
+      settleCompaction(sessionId, 'cancelled', undefined);
     }
     warningsStore().markSessionWarningShown(sessionId, `${notice.code ?? ''} ${notice.title}`);
     if (notice.level === 'error') {

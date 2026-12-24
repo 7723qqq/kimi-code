@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { createFakeModel, say } from '@moonshot-ai/testkit/model';
+
 import { createKimiHarness, type Event, type KimiHarness } from '#/index';
 
 import { waitForAgentWireEvent } from './session-runtime-helpers';
@@ -937,6 +939,70 @@ describe('Session.prompt events', () => {
       restoreEnvs();
     }
   });
+  it('starts the history again after clearContext and keeps the cleared history across turns and a resume', async () => {
+    fetchStub?.mockRestore();
+    const model = createFakeModel();
+    fetchStub = spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+    const lane = model.route('session', () => true);
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+
+    try {
+      await harness.setConfig({
+        providers: {
+          local: {
+            type: 'openai',
+            baseUrl: 'https://model.example.test/v1',
+            apiKey: 'sk-test',
+          },
+        },
+        models: {
+          'fake-model': { provider: 'local', model: 'fake-model', maxContextSize: 262144 },
+        },
+        defaultModel: 'fake-model',
+      });
+      const session = await harness.createSession({ id: 'ses_clear_context', workDir });
+      const runPrompt = async (
+        target: { prompt(input: string): Promise<void>; onEvent(listener: (event: Event) => void): () => void },
+        input: string,
+        response: string,
+      ) => {
+        lane.script(say(response));
+        const done = waitForEvent(target, (event) => event.type === 'turn.ended');
+        await target.prompt(input);
+        await done;
+      };
+      await runPrompt(session, 'first question', 'first answer');
+      await runPrompt(session, 'second question', 'second answer');
+      await session.clearContext();
+      model.expectCacheBreak('the user cleared the context, so the history starts again', { at: 'history' });
+      await runPrompt(session, 'question after clearing', 'answer after clearing');
+      await runPrompt(session, 'next question', 'next answer');
+      await session.close();
+
+      const resumed = await harness.resumeSession({ id: session.id });
+      await runPrompt(resumed, 'question after resuming', 'answer after resuming');
+
+      const requests = model.requests('session');
+      const afterClear = requests.find((request) =>
+        request.texts('user').some((text) => text.includes('question after clearing')),
+      );
+      const afterResume = requests.find((request) =>
+        request.texts('user').some((text) => text.includes('question after resuming')),
+      );
+      expect(afterClear).toBeDefined();
+      expect(afterClear!.texts('user').some((text) => text.includes('first question'))).toBe(false);
+      expect(afterResume).toBeDefined();
+      expect(afterResume!.texts('user').some((text) => text.includes('next question'))).toBe(true);
+      expect(afterResume!.texts('user').some((text) => text.includes('second question'))).toBe(false);
+      model.verify();
+    } finally {
+      await model.close();
+      await harness.close();
+    }
+  });
+
 });
 
 async function runPrompt(

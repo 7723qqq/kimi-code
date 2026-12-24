@@ -684,6 +684,19 @@ export interface PromptSubmitResult {
   status?: 'running' | 'queued' | 'failed';
 }
 
+export interface AppQueuedInput {
+  promptId: string;
+  content: AppMessageContent[];
+  skills?: AppSkillRef[];
+  clientMetadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface PendingCompaction {
+  promptId: string;
+  instruction?: string;
+}
+
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
 
 export type InteractionOutcome = ApprovalDecision | 'answered' | 'dismissed';
@@ -824,6 +837,7 @@ export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   compactingStartedAt?: number;
+  pendingCompaction?: PendingCompaction;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto' | 'unrestricted';
@@ -1041,6 +1055,12 @@ export interface KimiEventHandlers {
     judge?: AppGoalJudge,
   ): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
+  onAgentQueue?(
+    sessionId: string,
+    agentId: string,
+    inputs: readonly AppQueuedInput[],
+    canceledPromptIds?: readonly string[],
+  ): void;
   onTaskOutput?(
     sessionId: string,
     agentId: string,
@@ -2187,6 +2207,15 @@ export interface KimiWebApi {
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
+  listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   listOpenPlatformModels(platformId: string, apiKey: string): Promise<AppOpenPlatformModel[]>;
   applyOpenPlatformLogin(input: {
@@ -2825,6 +2854,78 @@ export type ManagedWorkspaceSwitchResult =
       readonly provider: string;
       readonly target: ManagedWorkspaceTarget;
       readonly warning?: string;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardStatus = 'available' | 'used' | 'expired';
+
+export interface QuotaResetCard {
+  readonly id: string;
+  readonly cardName: string;
+  readonly status: QuotaResetCardStatus;
+  readonly expiredAt: string;
+  readonly usedAt?: string;
+}
+
+export type QuotaResetIneligibleReason =
+  | 'none'
+  | 'not_paid_member'
+  | 'no_quota_used'
+  | 'card_expired'
+  | 'card_used'
+  | 'processing'
+  | 'unspecified';
+
+export interface QuotaResetCardsQuery {
+  readonly pageSize?: number;
+  readonly pageToken?: string;
+  readonly language?: string;
+}
+
+export interface QuotaResetCardActionOptions {
+  readonly language?: string;
+}
+
+export type QuotaResetCardsResult =
+  | {
+      readonly kind: 'ok';
+      readonly availableCards: readonly QuotaResetCard[];
+      readonly historyCards: readonly QuotaResetCard[];
+      readonly nextPageToken?: string;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardEligibilityResult =
+  | {
+      readonly kind: 'ok';
+      readonly usable: boolean;
+      readonly reason: QuotaResetIneligibleReason;
+      readonly isLegacyPlan: boolean;
+      readonly resetCode5h: boolean;
+      readonly resetCode7d: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardUseResult =
+  | {
+      readonly kind: 'ok';
+      readonly card: QuotaResetCard;
+      readonly quotaRefreshed: boolean;
     }
   | {
       readonly kind: 'error';

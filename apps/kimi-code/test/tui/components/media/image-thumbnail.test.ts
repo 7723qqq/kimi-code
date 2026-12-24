@@ -205,4 +205,41 @@ describe('InlineImage', () => {
     });
     expect(mockedDecode).toHaveBeenCalledTimes(2);
   });
+
+  it('renders trueColor Unicode half-blocks when no image protocol is supported', async () => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+
+    const pixels = new Uint8Array(20 * 20 * 4);
+    for (let y = 0; y < 20; y++) {
+      for (let x = 0; x < 20; x++) {
+        const i = (y * 20 + x) * 4;
+        pixels[i] = y < 10 ? 255 : 0;
+        pixels[i + 1] = 0;
+        pixels[i + 2] = y < 10 ? 0 : 255;
+        pixels[i + 3] = 255;
+      }
+    }
+    const mockedDecode = spyOn(imagePixelsModule, 'decodeImagePixels').mockResolvedValueOnce({
+      pixels,
+      width: 20,
+      height: 20,
+    });
+
+    const component = new InlineImage({
+      base64: PNG_B64,
+      mime: 'image/png',
+      width: 20,
+      height: 20,
+      label: 'image #1',
+    });
+
+    // Initial render shows fallback marker while decoding.
+    expect(component.render(80).some((line) => line.includes('▀'))).toBe(false);
+    await waitForAssertion(() => expect(mockedDecode).toHaveBeenCalledTimes(1));
+    await waitForAssertion(() => {
+      const lines = component.render(80);
+      expect(lines.some((line) => line.includes('▀'))).toBe(true);
+      expect(lines.some((line) => line.includes('\x1b[38;2;'))).toBe(true);
+    });
+  });
 });

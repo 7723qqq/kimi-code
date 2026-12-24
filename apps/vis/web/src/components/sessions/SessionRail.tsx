@@ -13,7 +13,7 @@ export type SourceFilter = 'all' | 'local' | 'imported';
 
 function workspaceKey(s: SessionSummary): string {
   if (!s.workDir) return t('session.noWorkspace');
-  return s.workDir.split('/').slice(-2).join('/');
+  return s.workDir.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
 }
 
 function sortSessions(sessions: readonly SessionSummary[], key: SessionSortKey): SessionSummary[] {
@@ -121,7 +121,7 @@ export function SessionRail() {
   }
 
   return (
-    <aside className="flex h-full min-h-0 w-[320px] shrink-0 flex-col border-r border-border bg-surface-1">
+    <aside className="flex h-full min-h-0 w-full max-w-full md:w-[320px] shrink-0 flex-col border-r border-border bg-surface-1">
       <SessionFilter
         search={search}
         onSearchChange={setSearch}

@@ -19,15 +19,15 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
-import { PluginService } from '#/app/plugin/pluginService';
-import { type PluginReloadEvent } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { PluginService } from '#/features/plugin/app/pluginService';
+import { type PluginReloadEvent } from '#/features/plugin/app/types';
 import { IRegionService } from '#/app/region/region';
 import { LifecycleScope } from '#/app/scopes';
 import { IAppStateService } from '#/app/state/appState';
 import { AppStateService } from '#/app/state/appStateService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import {
   BuiltinSkillSource,

@@ -149,7 +149,7 @@ const codeWrap = ref(false);
     </PanelHeader>
 
     <div ref="diffBody" class="td-body" data-panel-content data-quote-display-lines>
-      <HighlightedCode v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" />
+      <HighlightedCode v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" line-numbers />
       <div v-else-if="loading" class="td-empty">
         <Spinner size="sm" />
         <p>{{ t('conversation.turnFiles.rebuilding') }}</p>

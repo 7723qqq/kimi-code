@@ -128,9 +128,10 @@ export function imageSources(text: string): ImageSource[] {
     if (tagEnd < tags.lastIndex) tagEnd = text.indexOf('>', tags.lastIndex);
     if (tagEnd === -1) break;
     const tag = text.slice(tags.lastIndex, tagEnd);
-    for (const src of tag.matchAll(/\bsrc="/gi)) {
+    for (const src of tag.matchAll(/\bsrc=(["'])/gi)) {
+      const quote = src[1]!;
       const start = tags.lastIndex + src.index + src[0].length;
-      const end = text.indexOf('"', start);
+      const end = text.indexOf(quote, start);
       if (end === -1) break;
       if (end === start) continue;
       htmlSources.push({ start, end, src: text.slice(start, end), html: true });

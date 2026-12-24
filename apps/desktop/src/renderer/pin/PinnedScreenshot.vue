@@ -11,6 +11,7 @@ const source = computed(() => params.get('src') ?? '');
 const imageDescription = computed(() => t('screenshot.pin.imageDescription'));
 const closeLabel = computed(() => t('screenshot.pin.close'));
 const bridge = window.pinBridge as PinBridge | undefined;
+const failed = ref(false);
 let drag: { pointerId: number; x: number; y: number; edge: PinResizeEdge | null } | null = null;
 const resizeEdge = ref<PinResizeEdge | null>(null);
 const cursor = computed(() => {
@@ -57,7 +58,11 @@ function onDoubleClick(event: MouseEvent): void {
 
 function onWheel(event: WheelEvent): void {
   event.preventDefault();
-  bridge?.resize(event.deltaY < 0 ? 0.1 : -0.1);
+  if (event.deltaY !== 0) bridge?.resize(event.deltaY < 0 ? 0.1 : -0.1);
+}
+function onImageError(): void {
+  failed.value = true;
+  bridge?.failed();
 }
 </script>
 
@@ -73,7 +78,10 @@ function onWheel(event: WheelEvent): void {
     @lostpointercapture="endDrag"
     @dblclick="onDoubleClick"
   >
-    <img :src="source" :alt="imageDescription" crossorigin="anonymous" draggable="false" @load="bridge?.ready()" @error="bridge?.failed()" />
+    <div v-if="failed" class="pin__error" role="img" :aria-label="imageDescription">
+      <Icon name="image-off" size="lg" />
+    </div>
+    <img v-else :src="source" :alt="imageDescription" draggable="false" @load="bridge?.ready()" @error="onImageError" />
     <div class="pin__close" @pointerdown.stop @dblclick.stop @wheel.stop>
       <IconButton :label="closeLabel" :tooltip="closeLabel" @click.stop="bridge?.close()">
         <Icon name="close" />
@@ -99,6 +107,16 @@ function onWheel(event: WheelEvent): void {
   pointer-events: none;
 }
 
+.pin__error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--color-text-muted);
+  background: var(--color-surface-raised);
+}
+
 .pin__close {
   position: absolute;
   display: flex;
@@ -112,13 +130,33 @@ function onWheel(event: WheelEvent): void {
 }
 
 .pin:hover .pin__close,
-.pin:focus-within .pin__close {
+.pin:focus-within .pin__error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--color-text-muted);
+  background: var(--color-surface-raised);
+}
+
+.pin__close {
   opacity: 1;
   pointer-events: auto;
 }
 
 @media (hover: none) {
-  .pin__close {
+  .pin__error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--color-text-muted);
+  background: var(--color-surface-raised);
+}
+
+.pin__close {
     opacity: 1;
     pointer-events: auto;
   }

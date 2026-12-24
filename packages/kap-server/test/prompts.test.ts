@@ -1773,7 +1773,7 @@ describe('server-v2 /api/v1 prompts', () => {
     name: string,
   ): Promise<{ id: string; size: number }> {
     const form = new FormData();
-    form.set('file', new Blob([bytes], { type: mediaType }), name);
+    form.set('file', new Blob([new Uint8Array(bytes)], { type: mediaType }), name);
     const uploadRes = await fetch(`${base}/api/v1/files`, {
       method: 'POST',
       headers: authHeaders(server as RunningServer),

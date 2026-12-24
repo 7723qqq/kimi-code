@@ -22,8 +22,8 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { IAgentTaskService } from '#/agent/task/task';
-import { type AgentTaskSettlement } from '#/agent/task/types';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { type AgentTaskSettlement } from '#/features/task/agent/types';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import {
@@ -31,12 +31,12 @@ import {
   RESUME_WITH_MODEL_UNAVAILABLE,
   SubagentToolInputSchema,
   type SubagentToolInput,
-} from '#/agent/tools/agent/agent';
+} from '#/features/subagent/tools/agent/agent';
 import {
   NO_PARTIAL_OUTPUT,
   PARTIAL_OUTPUT_NOTICE,
   SubagentTask,
-} from '#/agent/tools/agent/subagent-task';
+} from '#/features/subagent/tools/agent/subagent-task';
 import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTool/userTool';
 import {
   normalizeAgentProfile,
@@ -79,22 +79,22 @@ import {
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { BACKENDS_EXPERIMENTAL_UNAVAILABLE } from '#/session/subagent/backend/configSection';
-import { SUBAGENT_BACKENDS_FLAG_ID } from '#/session/subagent/backend/flag';
+import { BACKENDS_EXPERIMENTAL_UNAVAILABLE } from '#/features/subagent/session/backend/configSection';
+import { SUBAGENT_BACKENDS_FLAG_ID } from '#/features/subagent/session/backend/flag';
 import {
   ISubagentBackendService,
   type ISubagentBackend,
   type SubagentBackendResult,
   type SubagentBackendRun,
   type SubagentBackendStartRequest,
-} from '#/session/subagent/backend/subagentBackend';
+} from '#/features/subagent/session/backend/subagentBackend';
 import {
   DEFAULT_SUBAGENT_TIMEOUT_MS,
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
-} from '#/session/subagent/configSection';
-import { emitAgentRunSpawned, mirrorAgentRun } from '#/session/subagent/mirrorAgentRun';
-import { runAgentTurn } from '#/session/subagent/runAgentTurn';
+} from '#/features/subagent/session/configSection';
+import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session/mirrorAgentRun';
+import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import {
   type AgentRunCompletion,
   type AgentRunHandle,
@@ -102,8 +102,8 @@ import {
   type AgentTaskStopHookContext,
   ISessionSubagentService,
   type RunAgentOptions,
-} from '#/session/subagent/subagent';
-import { SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV } from '#/session/subagent/subagentScopeCache';
+} from '#/features/subagent/session/subagent';
+import { SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV } from '#/features/subagent/session/subagentScopeCache';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -224,7 +224,7 @@ function agentSwarmSchemaProperties<T = unknown>(): Record<string, T> {
 }
 
 const BACKGROUND_AGENT_NEXT_STEP =
-  'next_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)';
+  'next_step: The completion arrives automatically in a later turn — do NOT wait or poll it with TaskOutput right after starting; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)';
 
 const POOL_MODEL_ENTRIES = {
   'provider/fast': { provider: 'test-provider', model: 'fast-model', maxContextSize: 262_144 },
@@ -3167,8 +3167,12 @@ describe('Agent tool execution contract', () => {
     completion.resolve({ summary: 'finished later' });
   });
 
-  it('rejects background subagents when background execution is disabled', async () => {
-    const lifecycle = createAgentLifecycleStub();
+  it('allows background subagents when task tools are disabled', async () => {
+    const completion = deferred<{ readonly summary: string }>();
+    const lifecycle = createAgentLifecycleStub({
+      createAgentIds: ['agent-child'],
+      runCompletion: () => completion.promise,
+    });
     const context = await createAgentToolContext(lifecycle);
     context.get(IAgentProfileService).update({ activeToolNames: ['Agent'] });
 
@@ -3178,12 +3182,11 @@ describe('Agent tool execution contract', () => {
       run_in_background: true,
     });
 
-    expect(result).toMatchObject({
-      isError: true,
-      output:
-        'Background agent execution is not available for this agent because TaskList, TaskOutput, and TaskStop are not enabled.',
-    });
-    expect(lifecycle.create).not.toHaveBeenCalled();
+    expect(result.isError ?? false).toBe(false);
+    expect(result.output).toContain('task_id: agent-');
+    expect(result.output).toContain('status: running');
+    expect(lifecycle.create).toHaveBeenCalledTimes(1);
+    completion.resolve({ summary: 'finished later' });
   });
 
   it('does not consume a background task slot when validation fails before launch', async () => {
@@ -3437,7 +3440,7 @@ describe('Agent tool execution contract', () => {
     });
   });
 
-  it('does not recommend disabled task tools when a foreground subagent is detached', async () => {
+  it('does not recommend TaskStop when a foreground subagent is detached with task tools disabled', async () => {
     const completion = deferred<{ readonly summary: string }>();
     const lifecycle = createAgentLifecycleStub({
       createAgentIds: ['agent-child'],
@@ -3461,7 +3464,7 @@ describe('Agent tool execution contract', () => {
 
     expect(result.output).toContain(`task_id: ${task.taskId}`);
     expect(result.output).toContain('next_step: The completion arrives automatically');
-    expect(result.output).not.toContain('TaskOutput');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).not.toContain('TaskStop');
 
     completion.resolve({ summary: 'finished later' });

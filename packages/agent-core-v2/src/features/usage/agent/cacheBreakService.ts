@@ -1,7 +1,7 @@
 import { Service } from '#/_base/di/service';
 import { ILogService } from '#/_base/log/log';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
-import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
+import { CompactionCompleted } from '#/features/compaction/compactionOps';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CacheBreakDetectedEvent } from '#/app/telemetry/events';

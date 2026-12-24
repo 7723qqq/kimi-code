@@ -24,7 +24,7 @@ import { waitForAssertion } from "#test/helpers/waitFor";
 import { EMPTY_MANAGED_POLICY } from "#/app/managedPolicy/managedPolicy";
 import { InMemorySkillCatalog } from "#/features/skill/catalog/registry";
 import type { IProjectContext } from "#/project/projectContext/projectContext";
-import { HostFileSystem } from "#/os/backends/host/hostFsService";
+import { HostFileSystem } from "#/os/backends/node-local/hostFsService";
 import { WorkspaceTrustDisclosureService } from "#/project/projectTrust/trustDisclosureService";
 import { stubLog } from "../../_base/log/stubs";
 import { stubBootstrap } from "../../app/bootstrap/stubs";

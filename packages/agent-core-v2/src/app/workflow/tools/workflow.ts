@@ -8,7 +8,7 @@ import { getBuiltin, resolveUserWorkflow } from '#/app/workflow/workflowRegistry
 import { IWorkflowService } from '#/app/workflow/workflowService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolSideEffects, type AgentTool, type ToolExecution } from '#/tool/toolContract';
 

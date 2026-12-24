@@ -6,7 +6,7 @@
  */
 
 import { TODO_LIST_HEADER } from '@moonshot-ai/kimi-code-sdk/lite';
-import { truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import { truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { t } from '#/i18n';
@@ -176,7 +176,10 @@ export class TodoCardBody extends CloneableDomBox {
         children.push(
           buildExpandHintRow(
             OUTCOME_ROW_INDENT.length,
-            `${TRUNCATION_ELLIPSIS} +${String(hidden)} more${suffix} · ctrl+o to expand`,
+            `${TRUNCATION_ELLIPSIS}${t('tui.messages.todoCard.hiddenMore', {
+              count: hidden,
+              distribution: suffix,
+            })}`,
             true,
           ),
         );

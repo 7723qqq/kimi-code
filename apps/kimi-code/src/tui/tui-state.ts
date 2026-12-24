@@ -102,9 +102,12 @@ export class TuiLayoutShell {
         minSize: 0,
         maxSize: STATUS_SURFACE_MAX_ROWS,
       });
+      if (ui instanceof TuiDomScreen) {
+        dockContainer.addChild(state.notifyPanelContainer, { shrink: 1, minSize: 0 });
+      }
       dockContainer.addChild(state.queueContainer, { shrink: 1, minSize: 0, maxSize: 8 });
       dockContainer.addChild(state.btwPanelContainer, { shrink: 1, minSize: 0, maxSize: 18 });
-      dockContainer.addChild(state.surveyContainer, { shrink: 1, minSize: 0, maxSize: 5 });
+      dockContainer.addChild(state.surveyContainer, { shrink: 0, minSize: 0 });
       dockContainer.addChild(state.backgroundTasksMiniContainer, {
         shrink: 1,
         minSize: 0,
@@ -137,16 +140,7 @@ export class TuiLayoutShell {
         if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
-        let dockOverflowChanged = state.notifyPanel.consumeOverflowChange();
-        for (const child of state.btwPanelContainer.children) {
-          if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) {
-            dockOverflowChanged = true;
-          }
-        }
-        const activePanel = editorSlotComponent(state);
-        if (activePanel instanceof DockSection && activePanel.consumeOverflowChange()) {
-          dockOverflowChanged = true;
-        }
+        const dockOverflowChanged = consumeDockOverflowChange(state);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();
       });
       return;
@@ -227,7 +221,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   };
   const activityContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const backgroundTasksMiniContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-  const notifyPanelContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const notifyPanelContainer = new DockSlotContainer();
   setLegacyUserSelect(notifyPanelContainer, 'contain');
   const notifyPanel = new NotifyPanelComponent(
     () => terminal.rows,
@@ -266,7 +260,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   statusSurface.setRegion(approvalRegion);
   const statusSurfaceContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
   statusSurfaceContainer.addChild(statusSurface);
-  const queueContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+  const queueContainer = new DockSlotContainer();
   setLegacyUserSelect(queueContainer, 'contain');
   const btwPanelContainer = new DockSlotContainer();
   setLegacyUserSelect(btwPanelContainer, 'contain');
@@ -288,7 +282,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   // figure is never on screen twice.
   footer.setStatsShownProbe(() => !statsRegion.isEmpty());
 
-  const layoutShell = new TuiLayoutShell(footer, [btwPanelContainer]);
+  const layoutShell = new TuiLayoutShell(footer, [notifyPanelContainer, btwPanelContainer]);
 
   const state: TUIState = {
     ui,
@@ -402,11 +396,10 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
+    'notifyPanel' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
   >,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
-  if (state.queuePane.consumeOverflowChange()) changed = true;
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
   }

@@ -27,9 +27,9 @@ import {
 } from '#/app/agentProfileCatalog/contribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IPluginService } from '#/app/plugin/plugin';
-import { type PluginAgentRoot, type PluginReloadEvent } from '#/app/plugin/types';
-import { HostFileSystem } from '#/os/backends/host/hostFsService';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { type PluginAgentRoot, type PluginReloadEvent } from '#/features/plugin/app/types';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';

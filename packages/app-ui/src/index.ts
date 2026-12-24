@@ -38,7 +38,13 @@ export * from './components/ui/toastTypes';
 export { useToastTimer, type ToastTimer } from './components/ui/useToastTimer';
 export { default as Tooltip } from './components/ui/Tooltip.vue';
 
-export { openDialogCount, openSheetCount } from './composables/dialogStack';
+export {
+  openDialogCount,
+  openSheetCount,
+  pushDialog,
+  removeDialog,
+  topDialogId,
+} from './composables/dialogStack';
 export {
   openMenuCount,
   anyMenuOpen,
@@ -47,6 +53,13 @@ export {
 } from './composables/menuStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
 export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
+export {
+  dragOverlayScrollbarThumb,
+  overlayScrollbarThumb,
+  useOverlayScrollbar,
+  type OverlayScrollbarThumb,
+  type UseOverlayScrollbar,
+} from './composables/useOverlayScrollbar';
 export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';

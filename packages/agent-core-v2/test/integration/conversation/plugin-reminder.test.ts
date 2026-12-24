@@ -6,9 +6,9 @@ import path from 'node:path';
 import { say, type FakeModel } from '@moonshot-ai/testkit/model';
 
 import { Emitter } from '#/_base/event';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
+import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { IBootstrapOptions, resolveBootstrapOptions } from '#/app/bootstrap/bootstrap';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 

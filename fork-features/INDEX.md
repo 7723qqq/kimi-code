@@ -8,7 +8,7 @@
 | 指标 | 数值 |
 | --- | ---: |
 | 登记独有功能总数 | 67 |
-| 可执行验证探针总数 | 339 |
+| 可执行验证探针总数 | 344 |
 | 风险分级（critical / high / medium / low） | 14 / 37 / 14 / 2 |
 | 状态分布 | active: 52 · experimental: 9 · retained-deviation: 6 |
 | 权威数据源 | `fork-features/catalog.json` |
@@ -22,7 +22,7 @@
 | [`safety-and-guards`](#safety-and-guards) 安全、守卫与质量门 | 11 | [guides/safety-and-guards.md](guides/safety-and-guards.md) | 完成度守卫、工具前评审、测试范围守卫、进展跟踪、文件快照、检查点与 jj 风格操作日志。 |
 | [`tools-and-runtime`](#tools-and-runtime) 工具、沙箱与运行时 | 13 | [guides/tools-and-runtime.md](guides/tools-and-runtime.md) | 隔离代码执行、LSP、会话检索、沙箱工作流、Shell 按需供给、Prompt 优化器、Bun 工具链与 Windows 启动器。 |
 | [`ui-and-i18n`](#ui-and-i18n) 多语言、CLI/TUI/KAP 与桌面独有面 | 11 | [guides/ui-and-i18n.md](guides/ui-and-i18n.md) | 中英双语 i18n、独有 Slash/CLI/KAP 接口、内置工具可配置清单、Transcript 包与桌面端保留能力。 |
-| [`behavioral-contracts`](#behavioral-contracts) 核心行为偏离与模型适配 | 5 | [guides/behavioral-contracts.md](guides/behavioral-contracts.md) | 实验 Flag 系统有意偏离、DeepSeek/MiniMax 精编适配、五条核心契约与 Loop 执行语义保留。 |
+| [`behavioral-contracts`](#behavioral-contracts) 核心行为偏离与模型适配 | 5 | [guides/behavioral-contracts.md](guides/behavioral-contracts.md) | 实验 Flag 系统有意偏离、DeepSeek/MiniMax 精编适配、六条核心契约与 Loop 执行语义保留。 |
 | [`repo-infrastructure`](#repo-infrastructure) 仓库治理与自研工具链 | 8 | [guides/repo-infrastructure.md](guides/repo-infrastructure.md) | 上游对齐台账、Zig 结构审查器、Bun 迁移审计、零注释/反空壳门禁、CI 与专家提示词库。 |
 
 ## 实验 Flag 速查表
@@ -108,7 +108,7 @@
 | `prompt-optimizer` | Prompt Optimizer 运行时改写与离线评测工具 | P1 high | experimental | flag:`prompt_optimizer`, `flag:prompt_optimizer`, `bun run bench:prompt`, `bun run bench:prompt:prune` | 5 | 支持在输入框通过当前模型改写提示词草稿，并配套离线 scripts/prompt-optimizer（bench/prune/render-fixture/4521 对比）。 |
 | `session-query` | Session Query 历史会话检索工具 | P1 high | active | `tool:session_query` | 3 | 为模型提供 session_query 工具以按条件、谱系（lineage）与全文检索历史会话记录（部分类型源自 deepseek-harness MIT）。 |
 | `shell-provision` | Shells 按需供给层（替代内置 Bash 安装包） | P1 high | active | `cli:kimi shells status\|provision\|download` | 4 | 替代上游 #5387 将 Bash 打进 Windows 安装包的方案，改为按需检查/下载/供给（kimi shells status\|provision\|download）。 |
-| `windows-launchers` | Windows 一键启动与本地部署脚本 | P2 medium | active | `start-native.bat`, `start-desktop.bat`, `deploy-local.cmd` | 3 | 提供 start-native.bat（经 dev:cli 启动 CLI）、start-desktop.bat（构建并启动 Electron 桌面壳）与 deploy-local.cmd。 |
+| `windows-launchers` | Windows 一键启动与本地部署脚本 | P2 medium | active | `start-native.bat`, `start-desktop.bat`, `deploy-local.cmd` | 5 | 提供 start-native.bat（经 dev:cli 启动 CLI）、start-desktop.bat（构建并启动 Electron 桌面壳）与 deploy-local.cmd。 |
 | `windows-msys2-prompt` | Windows MSYS2 检测与一次性安装引导 | P2 medium | active | `cli/msys2-prompt.ts`, `tui/dialogs/msys2-prompt.ts` | 4 | 在 Windows 上检测 MSYS2 bash 可用性，维护一次性提示标记，并支持通过 winget 安装 MSYS2 与设置用户级环境变量（CLI + TUI 弹窗）。 |
 | `workflow-engine` | 沙箱化多步 Workflow 工作流引擎 | P1 high | active | `tool:Workflow`, `tui:/workflow` | 5 | 内置 9 个 JS 工作流模板（architecture-review / bug-triage / code-review / deep-research / migration-planner / pr-description / refactor-planner / security-audit / test-generator），提供 Workflow 工具与 /workflow 命令。 |
 
@@ -119,13 +119,13 @@
 | ID | 功能 | 风险 | 状态 | 入口 / Flag | 探针数 | 摘要 |
 | --- | --- | --- | --- | --- | ---: | --- |
 | `desktop-app-shared-packages` | 桌面与 Web 共享前端包层（app-* / runtime-shared） | P2 medium | active | `packages/app-client/`, `packages/app-core/`, `packages/app-components/` | 7 | 维护 apps/desktop 所需的 7 个 Vue/Web 共享包（app-client/components/composer/core/i18n/markdown/ui）与 runtime-shared（上游 main 分支未内嵌这些包）。 |
-| `desktop-bun-sidecar-backend` | 桌面端独立 Bun Sidecar KAP 后端与内置浏览器代理 | P0 critical | retained-deviation | `apps/desktop/src/backend/entry.ts`, `apps/desktop/src/backend/desktopBackend.ts` | 6 | 区别于上游在 Electron main 进程托管 browser 模块的做法，fork 将 KAP 后端与 browser-agent/host-client 运行在独立 Bun sidecar 进程 apps/desktop/src/backend/ 中。 |
+| `desktop-bun-sidecar-backend` | 桌面端独立 Bun Sidecar KAP 后端与内置浏览器代理 | P0 critical | retained-deviation | `apps/desktop/src/backend/entry.ts`, `apps/desktop/src/backend/desktopBackend.ts` | 6 | 区别于上游在 Electron main 进程启动 KAP 后端与浏览器代理的做法，fork 将 KAP 后端（desktopBackend/entry）运行在独立 Bun sidecar 进程 apps/desktop/src/backend/ 中；浏览器模块已对齐上游 main/browser 路径，由 sidecar 加载。 |
 | `desktop-default-settings-5644` | 桌面默认模型/思考强度/权限/计划模式设置保留 | P2 medium | retained-deviation | `SettingsDialog.vue:defaultThinkingAvailability`, `permissionsStore:noteDaemonDefaultWriteInitiated` | 3 | 未跟随上游 #5644 删除桌面设置里的默认模型（含思考强度控件）、默认权限模式与默认计划模式，并保留守护进程默认值写入对账机制。 |
 | `fork-cli-commands` | Fork 独有 CLI 子命令集 | P1 high | active | `cli:provider`, `cli:doctor`, `cli:shells` | 6 | 相较上游新增/拆分的 CLI 子命令：provider、doctor (guard/path/config/tui)、shells、snapshot、superagent、spec-install-check。 |
 | `fork-kap-routes` | Fork 独有 KAP REST 路由集 | P1 high | active | `packages/kap-server/src/routes/` | 22 | 维护 11 个上游主线不存在的 KAP 路由模块：cron、feishu、goalQueue、locale、mcpManagement、operations、sessionImport、sessionRuntime、superagent、toolCatalog、transcript。 |
 | `fork-slash-commands` | Fork 独有 TUI Slash 命令集（10 项） | P1 high | active | `tui:/advisor`, `tui:/clipboard`, `tui:/cron` | 12 | 相较上游多出的 10 个内置 Slash 命令：/advisor、/clipboard、/cron、/experiments（上游改名 /lab）、/hello-world、/operation、/spec、/superagent、/unrestricted、/workflow。 |
 | `i18n-bilingual` | 全端中英双语 i18n 国际化体系 | P0 critical | active | `tui:/settings (locale)`, `kap:routes/locale.ts` | 11 | 覆盖 CLI/TUI/引擎/KAP/桌面/Web/VS Code 宿主与 webview/Vis 的完整中英双语架构，配套 5 项 CI 门禁与 locale REST 接口。 |
-| `rust-desktop-port` | Rust 桌面端移植工程与对齐账本 | P3 low | active | `rust/ALIGNMENT.md`, `rust/desktop/` | 2 | 独立的 rust/desktop 桌面端移植实验工程及其对齐进度账本 rust/ALIGNMENT.md。 |
+| `rust-desktop-port` | Rust 桌面端移植工程与对齐账本 | P3 low | active | `rust/ALIGNMENT.md`, `rust/desktop/` | 3 | 独立的 rust/desktop 桌面端移植实验工程及其对齐进度账本 rust/ALIGNMENT.md。 |
 | `tool-catalog-5351` | 内置工具可配置清单（保留 #5351） | P1 high | retained-deviation | `kap:routes/toolCatalog.ts` | 3 | 未跟随上游 #5489 回退 #5351，将 27 项用户可配置内置工具集中收敛于 kap-server/src/routes/toolCatalog.ts，保留桌面/Web 工具开关体验。 |
 | `transcript-package` | Transcript 同构渲染数据层包（@moonshot-ai/transcript） | P1 high | active | `package:@moonshot-ai/transcript`, `kap:routes/transcript.ts` | 3 | 纯 TS 浏览器安全包（零注释区）：提供 L1 Agent 存储、L2 幂等操作、L3 粒度订阅、L4 框架无关视图注册与分页。 |
 | `tui-fork-dialogs-and-hud` | Fork 独有 TUI 对话框与活动 HUD 集合 | P1 high | active | `tui/dialogs/*`, `tui/controllers/*` | 15 | 支撑双语切换、工具结果 Markdown 渲染偏好、Coding Plan 配置、后台任务迷你面板、Completion Guard 设置、Prompt 优化器、SuperAgent 控制台与草稿审查活动的 TUI 界面层。 |
@@ -136,7 +136,7 @@
 
 | ID | 功能 | 风险 | 状态 | 入口 / Flag | 探针数 | 摘要 |
 | --- | --- | --- | --- | --- | ---: | --- |
-| `core-behavior-contract` | 五条核心行为契约与 Prompt 所有权门禁 | P0 critical | active | `gate:bun run check:prompt-ownership` | 4 | 在单一系统提示内通过 behaviorContract.ts 维护五条核心行为条款（所有模型家族共享），并由 check:prompt-ownership 校验文档与代码归属。 |
+| `core-behavior-contract` | 六条核心行为契约与 Prompt 所有权门禁 | P0 critical | active | `gate:bun run check:prompt-ownership` | 5 | 在单一系统提示内通过 behaviorContract.ts 维护六条核心行为条款（含 hardest_first，所有模型家族共享），并由 check:prompt-ownership 校验文档与代码归属。 |
 | `flag-system-deviations` | 实验 Flag 系统四大有意偏离 | P0 critical | retained-deviation | flag:`wait_for`, `env:KIMI_CODE_EXPERIMENTAL_FLAG`, `flag:wait_for` | 5 | 保留 4 项与上游不同的 Flag 语义：wait_for 保持 ga 默认开、ga 尊重显式 config 值、KIMI_CODE_EXPERIMENTAL_FLAG 可开非 beta stage、legacy 扁平 key 双桶迁移（已修复 58326dcd80 回归）且 exposedIds() 保留 ga。 |
 | `loop-fork-semantics` | Loop 与执行生命周期 Fork 语义保留 | P0 critical | retained-deviation | `agent/loop/loopService.ts`, `agent/fullCompaction/compactionUtils.ts` | 4 | 在采纳上游 core loop 基础上保留关键契约：同 turn 内 steer、turnScoped + bypassMaxSteps 通知、afterExecute 全 outcome 触发、结构化 historySafeToCompact、provider-visible token 测量等。 |
 | `model-adaptations-curated` | 内置模型家族精编适配（DeepSeek / MiniMax） | P0 critical | active | `module:modelAdaptations.ts` | 4 | 在同一系统提示内通过 ${model_adaptation_section} 按家族前缀注入 curated/deepseek.md 与 curated/minimax.md 指导。 |
@@ -149,7 +149,7 @@
 | ID | 功能 | 风险 | 状态 | 入口 / Flag | 探针数 | 摘要 |
 | --- | --- | --- | --- | --- | ---: | --- |
 | `anti-shell-and-no-comments` | 零注释区与反空壳代码门禁 | P1 high | active | `gate:bun run check:no-comments`, `gate:bun scripts/checks/anti-shell.mjs` | 6 | 强制 agent-core-v2 / kap-server / transcript 保持零注释，并用 anti-shell 拦截 TODO/空函数体/静默 _ 参数/抑制注释，外加 service-naming 与 status-surface-i18n。 |
-| `bun-migrate-toolkit` | Node → Bun 兼容与性能审计工具集 | P2 medium | active | `tools/bun-migrate/` | 3 | 枚举 Node 与 Bun API 差异、签名、常量与错误形态，支撑 bun-native / bun-gap 规则与基准数据。 |
+| `bun-migrate-toolkit` | Node → Bun 兼容与性能审计工具集 | P2 medium | active | `tools/bun-migrate/` | 4 | 枚举 Node 与 Bun API 差异、签名、常量与错误形态，支撑 bun-native / bun-gap 规则与基准数据。 |
 | `feature-registry-assembly` | 去中心化 Feature 注册与装配机制 | P1 high | active | `registerFeature`, `FeatureAssemblyService` | 4 | 通过 registerFeature() 与 FeatureAssemblyService 在 App 启动时自动装配全部 fork 独有 Feature 单元。 |
 | `fork-ci-workflows` | Fork 专属 CI 与原生发布工作流 | P2 medium | active | `.github/workflows/codeql.yml`, `.github/workflows/release-native.yml` | 3 | 维护上游主线不含的 codeql.yml 与 release-native.yml（六平台 Bun 单文件打包发布）。 |
 | `kap-guistore-and-product-cache-hint` | KAP GuiStore 与 Product Cache-Hint 契约 | P2 medium | active | `service:IGuiStoreService`, `packages/product/src/cache-hint` | 4 | 保留 packages/product/package.json 导出的 ./cache-hint 子路径契约，以及 kap-server 的 GuiStoreService（当前仓内无生产调用方，属未接线遗留模块）。 |

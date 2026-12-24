@@ -23,6 +23,7 @@ export class WebFeature extends Feature {
     this.contributeTool(IWebSearchTool, WebSearchTool, {
       name: 'WebSearch',
       domain: 'auth',
+      disclosure: 'inline',
       when: (accessor) =>
         accessor
           .get(IWebSearchProviderService)

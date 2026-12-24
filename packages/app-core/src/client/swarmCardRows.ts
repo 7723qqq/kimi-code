@@ -41,7 +41,7 @@ function stripAgentType(name: string, subagentType: string | undefined): string 
 function outcomeToPhase(outcome: string): AppSubagentPhase {
   if (outcome === 'completed') return 'completed';
   if (outcome === 'failed') return 'failed';
-  if (outcome === 'aborted') return 'cancelled';
+  if (outcome === 'aborted' || outcome === 'cancelled' || outcome === 'interrupted') return 'cancelled';
   return 'working';
 }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach } from 'bun:test';
+import { afterEach, beforeEach } from 'vitest';
 import pino from 'pino';
 
 import { setClock } from '#/utils/clock';

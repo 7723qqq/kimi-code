@@ -386,7 +386,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       throw new BugIndicatingError('WireService.readLoopChain() requires open() first');
     }
     const entries = this.replica.entries()
-      .filter((entry) => isHumanRecordType(entry.event.type) || isLoopProfileRecordType(entry.event.type))
+      .filter(
+        (entry) =>
+          isHumanRecordType(entry.event.type) ||
+          isLoopProfileRecordType(entry.event.type) ||
+          entry.event.type === 'context.replace',
+      )
       .map(runtimeLineOf);
     const tree = parseTree(entries, this.lines);
     return restorableChain(entries, tree);

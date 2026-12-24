@@ -122,7 +122,7 @@ function createHarness(history: readonly ContextMessage[] = []): Harness {
       turnEndedHandler?.(
         new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: 3, outcome },
+          event: { type: 'turn.ended', turnId: 3, outcome , promptIds: []},
           committed,
         }),
       );

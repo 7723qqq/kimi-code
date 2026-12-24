@@ -4,12 +4,12 @@ import { pathToFileURL } from 'node:url';
 
 import { loadOrCreateServerToken } from '@moonshot-ai/kap-server';
 
-import { DESKTOP_DISPLAY_NAME, DESKTOP_MSH_PLATFORM, DESKTOP_PRODUCT_NAME, DESKTOP_REPLY_STYLE_GUIDE } from '../shared/identity';
+import { DESKTOP_DISPLAY_NAME, DESKTOP_MSH_PLATFORM, DESKTOP_PRODUCT_NAME, DESKTOP_REPLY_RENDERING } from '../shared/identity';
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
 import { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/kimi-code-sdk/runtime';
 
 import { startDesktopBackend } from './desktopBackend';
-import { createDesktopBrowserHostClient } from './browser/host-client';
+import { createDesktopBrowserHostClient } from '../main/browser/host-client';
 
 function isWithinPluginRoot(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
@@ -73,7 +73,7 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
       version: serverVersion,
       platform: DESKTOP_MSH_PLATFORM,
       displayName: DESKTOP_DISPLAY_NAME,
-      replyStyleGuide: DESKTOP_REPLY_STYLE_GUIDE,
+      replyRendering: DESKTOP_REPLY_RENDERING,
     },
   });
 

@@ -2358,6 +2358,7 @@ interface RequestedWorkspaceRoot {
 function requestedWorkspaceRoots(body: SessionCreate): RequestedWorkspaceRoot[] {
   const metadataCwd = body.metadata?.cwd;
   return [
+    { path: 'cwd', value: body.cwd },
     { path: 'metadata.cwd', value: typeof metadataCwd === 'string' ? metadataCwd : undefined },
     { path: 'workspace_root', value: body.workspace_root },
   ].filter((root): root is RequestedWorkspaceRoot => root.value !== undefined);

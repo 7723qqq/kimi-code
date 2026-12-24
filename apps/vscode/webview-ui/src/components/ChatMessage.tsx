@@ -65,7 +65,7 @@ function StepItemRenderer({ item }: { item: UIStepItem }) {
         <ToolCallCard call={item.call} result={item.result} subagentSteps={item.subagent_steps} />
       );
     case 'compaction':
-      return <CompactionCard />;
+      return <CompactionCard finished={item.finished} />;
     case 'steer':
       return <SteerBubble content={item.content} />;
     default:
@@ -298,7 +298,7 @@ function AssistantMessage({
 
   const contentToCopy = (() => {
     if (!hasSteps) {
-      return typeof message.content === 'string' ? message.content : '';
+      return Content.getText(message.content);
     }
     const lastStep = steps[steps.length - 1];
     const textItems = lastStep.items.filter((item) => item.type === 'text');
@@ -307,7 +307,7 @@ function AssistantMessage({
         .map((item) => (item as { type: 'text'; content: string }).content)
         .join('\n');
     }
-    return typeof message.content === 'string' ? message.content : '';
+    return Content.getText(message.content);
   })();
 
   if (!isStreaming && !hasMessageContent(message) && !message.inlineError) {
@@ -370,13 +370,13 @@ function AssistantMessage({
                 <InlineError error={message.inlineError} />
               </div>
             )}
-            <div className="flex flex-row items-center space-between">
+            <div className="flex flex-row items-center justify-between">
               <div className="inline-flex flex-1">
                 {isStreaming && !isShowingInlineError && !isCompacting && <ThinkingIndicator />}
               </div>
               <div className="inline-flex flex-1" />
               {!isStreaming && contentToCopy.trim().length > 0 && (
-                <div className="flex justify-start pt-1 gap-1 opacity-0 group-hover/message:opacity-100 transition-opacity duration-100">
+                <div className="flex justify-start pt-1 gap-1 opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100 transition-opacity duration-100">
                   <CopyButton content={contentToCopy} />
                   {message.forkable !== false && turnIndex !== undefined && turnIndex >= 0 && (
                     <ForkButton turnIndex={turnIndex} />

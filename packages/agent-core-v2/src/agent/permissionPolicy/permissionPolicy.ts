@@ -1,11 +1,15 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 
-import type { PermissionPolicyResult } from './types';
+import type { PermissionMode, PermissionPolicyResult } from './types';
 
 export interface PermissionPolicyEvaluation {
   readonly policyName: string;
   readonly result: PermissionPolicyResult;
+}
+
+export interface PermissionPolicyEvaluateOptions {
+  readonly mode?: PermissionMode;
 }
 
 export interface IAgentPermissionPolicyService {
@@ -13,6 +17,7 @@ export interface IAgentPermissionPolicyService {
 
   evaluate(
     context: ResolvedToolExecutionHookContext,
+    options?: PermissionPolicyEvaluateOptions,
   ): Promise<PermissionPolicyEvaluation | undefined>;
 }
 

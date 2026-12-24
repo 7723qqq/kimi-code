@@ -17,6 +17,7 @@ export type ToolDedupeResult = ToolDedupeSuccessResult | ToolDedupeErrorResult;
 export const REPEAT_BREAKER_STOP_REASON = 'repeat_breaker';
 
 export interface IAgentToolDedupeService {
+  settleResult?(toolCallId: string, toolName: string, args: unknown, data: unknown, trace?: unknown): unknown;
   readonly _serviceBrand: undefined;
 }
 

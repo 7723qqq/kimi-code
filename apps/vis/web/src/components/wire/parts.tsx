@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 import { t } from '../../i18n';
 import { MISSING_TOOL_RESULT, idSuffix, readToolResult } from '../../lib/recordGuards';
 import type { ContentPart, ContextMessage, LoopRecordedEvent, ToolCall } from '../../types';
+import { CopyButton } from '../shared/CopyButton';
 import { ImagePreview } from '../shared/ImagePreview';
 import { JsonViewer } from '../shared/JsonViewer';
 import { SizePreview } from '../shared/SizePreview';
@@ -32,7 +33,8 @@ export function truncate(s: unknown, n: number): string {
     str = String(s);
   else {
     try {
-      str = JSON.stringify(s);
+      const serialized = JSON.stringify(s);
+      str = typeof serialized === 'string' ? serialized : '';
     } catch {
       return t('wirePart.unserializable');
     }
@@ -142,28 +144,49 @@ export function ContentPartView({ part }: { part: ContentPart }) {
         </div>
       );
     case 'image_url':
-      return <ImagePreview url={part.imageUrl.url} />;
-    case 'audio_url':
+      return typeof part.imageUrl?.url === 'string' ? (
+        <ImagePreview url={part.imageUrl.url} />
+      ) : (
+        <JsonViewer value={part} defaultOpenDepth={1} />
+      );
+    case 'audio_url': {
+      const audioUrl = typeof part.audioUrl?.url === 'string' ? part.audioUrl.url : '';
       return (
         <div className="border border-border bg-surface-0 p-2">
-          <div className="mb-1 text-fg-3">audio_url</div>
-          <Mono className="break-all">{part.audioUrl.url}</Mono>
+          <div className="mb-1 flex items-center justify-between gap-2 text-fg-3">
+            <span>audio_url · {audioUrl.length.toLocaleString()} chars</span>
+            {audioUrl ? <CopyButton value={audioUrl} /> : null}
+          </div>
+          {audioUrl.startsWith('data:audio/') || /^https?:\/\//.test(audioUrl) ? (
+            <audio src={audioUrl} controls preload="none" className="w-full" />
+          ) : (
+            <Mono className="break-all">
+              {audioUrl.length > 512 ? `${audioUrl.slice(0, 512)}…` : audioUrl || '—'}
+            </Mono>
+          )}
         </div>
       );
+    }
     case 'video_url':
+      return typeof part.videoUrl?.url === 'string' ? (
+        <ImagePreview url={part.videoUrl.url} label="video_url" />
+      ) : (
+        <JsonViewer value={part} defaultOpenDepth={1} />
+      );
+    case 'document_url': {
+      const docUrl = typeof part.documentUrl?.url === 'string' ? part.documentUrl.url : '';
       return (
         <div className="border border-border bg-surface-0 p-2">
-          <div className="mb-1 text-fg-3">video_url</div>
-          <Mono className="break-all">{part.videoUrl.url}</Mono>
+          <div className="mb-1 flex items-center justify-between gap-2 text-fg-3">
+            <span>document_url · {docUrl.length.toLocaleString()} chars</span>
+            {docUrl ? <CopyButton value={docUrl} /> : null}
+          </div>
+          <Mono className="break-all">
+            {docUrl.length > 512 ? `${docUrl.slice(0, 512)}…` : docUrl || '—'}
+          </Mono>
         </div>
       );
-    case 'document_url':
-      return (
-        <div className="border border-border bg-surface-0 p-2">
-          <div className="mb-1 text-fg-3">document_url</div>
-          <Mono className="break-all">{part.documentUrl.url}</Mono>
-        </div>
-      );
+    }
     default:
       return <JsonViewer value={part} defaultOpenDepth={1} />;
   }

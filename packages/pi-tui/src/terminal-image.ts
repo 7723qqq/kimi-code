@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { TerminalColorMode } from "./colors.ts";
 import { sanitizeTerminalPayload } from "./terminal-sanitize.ts";
 import { visibleWidth } from "./utils.ts";
 
@@ -104,6 +105,17 @@ function detectCapabilitiesFromEnvironment(tmuxForwardsHyperlink: () => boolean)
 		return { images: null, trueColor: hasTrueColorHint, hyperlinks: false };
 	}
 
+	// Zellij does not reliably pass outer terminal graphics protocols through.
+	if (process.env["ZELLIJ"] || process.env["ZELLIJ_SESSION_NAME"]) {
+		return { images: null, trueColor: hasTrueColorHint, hyperlinks: true };
+	}
+
+	// Check embedded editor terminals before outer terminal environment variables
+	// that are inherited when VS Code or Zed is launched from another terminal.
+	if (termProgram === "vscode" || termProgram === "zed") {
+		return { images: null, trueColor: true, hyperlinks: true };
+	}
+
 	// Orca supports Kitty graphics but only advertises it through ORCA_IMAGE_PROTOCOL. Require
 	// both signals so Orca releases predating that advertisement keep the text fallback instead
 	// of reserving image rows that nothing renders.
@@ -139,17 +151,12 @@ function detectCapabilitiesFromEnvironment(tmuxForwardsHyperlink: () => boolean)
 		return { images: "sixel", trueColor: true, hyperlinks: true };
 	}
 
-	if (termProgram === "vscode" || termProgram === "zed") {
-		return { images: null, trueColor: true, hyperlinks: true };
-	}
-
-	// Alacritty does not set TERM_PROGRAM. It sets TERM=alacritty when its terminfo entry is
-	// installed (otherwise xterm-256color) and ALACRITTY_WINDOW_ID on Unix and macOS.
+	// Alacritty supports truecolor and OSC 8 hyperlinks, but official upstream
+	// Alacritty does not support Sixel graphics.
 	const isAlacritty =
 		termProgram === "alacritty" || term.startsWith("alacritty") || Boolean(process.env["ALACRITTY_WINDOW_ID"]);
 	if (isAlacritty) {
-		// Alacritty 0.13+ enables the sixel graphics protocol by default.
-		return { images: "sixel", trueColor: true, hyperlinks: true };
+		return { images: null, trueColor: true, hyperlinks: true };
 	}
 
 	// Sixel-capable terminals that identify themselves through TERM.
@@ -193,7 +200,7 @@ export function detectCapabilities(tmuxForwardsHyperlink: () => boolean = probeT
 	);
 	const imageProtocol = process.env["PI_IMAGE_PROTOCOL"]?.toLowerCase();
 	const images =
-		imageProtocol === "kitty" || imageProtocol === "iterm2"
+		imageProtocol === "kitty" || imageProtocol === "iterm2" || imageProtocol === "sixel"
 			? imageProtocol
 			: imageProtocol === "none" || imageProtocol === "0"
 				? null
@@ -220,6 +227,10 @@ export function getCapabilities(): TerminalCapabilities {
 	return cachedCapabilities;
 }
 
+export function getTerminalColorMode(capabilities: TerminalCapabilities = getCapabilities()): TerminalColorMode {
+	return capabilities.trueColor ? "truecolor" : "256color";
+}
+
 export type ImageCapabilityResponse = { kind: "detected"; protocol: ImageProtocol } | { kind: "unsupported" };
 
 /**
@@ -231,19 +242,18 @@ export type ImageCapabilityResponse = { kind: "detected"; protocol: ImageProtoco
  */
 export function parseImageCapabilityResponse(data: string): ImageCapabilityResponse | null {
 	// Kitty graphics query reply: ESC _ G i=1 ; OK ESC \ (supported) or
-	// ESC _ G i=1 ; ENOENT ESC \ (unsupported).
-	const kittyMatch = /^\x1b_Gi=1;([A-Z]+)\x1b\\$/.exec(data);
+	// ESC _ G i=1 ; ENOENT ESC \ (unsupported). Match unanchored so replies
+	// batched with cell-size or other terminal responses are not dropped.
+	const kittyMatch = /\x1b_Gi=1;([A-Z]+)\x1b\\/.exec(data);
 	if (kittyMatch) {
 		return kittyMatch[1] === "OK" ? { kind: "detected", protocol: "kitty" } : { kind: "unsupported" };
 	}
-	// DA1 reply: ESC [ ? <params> c. DEC reports sixel as parameter 4 (VT510
-	// DA1); some terminals use 62. Either means sixel is available.
-	const da1Match = /^\x1b\[\?([0-9;]*)c$/.exec(data);
+	// DA1 reply: ESC [ ? <params> c. In DEC VT standards, parameter 4 reports
+	// sixel graphics (parameter 62 is VT220 conformance level, not sixel).
+	const da1Match = /\x1b\[\?([0-9;]*)c/.exec(data);
 	if (da1Match) {
 		const params = da1Match[1]!.split(";");
-		return params.includes("4") || params.includes("62")
-			? { kind: "detected", protocol: "sixel" }
-			: { kind: "unsupported" };
+		return params.includes("4") ? { kind: "detected", protocol: "sixel" } : { kind: "unsupported" };
 	}
 	return null;
 }
@@ -331,24 +341,42 @@ export function getImageLineExtent(line: string): ImageLineExtent | undefined {
 		return { firstRow: 0, lastRow: rows - 1, startCol, endCol: startCol + (columns ?? Infinity) };
 	}
 	const iterm2Start = line.indexOf(ITERM2_PREFIX);
-	if (iterm2Start === -1) return undefined;
-	const before = line.slice(0, iterm2Start);
+	if (iterm2Start !== -1) {
+		const before = line.slice(0, iterm2Start);
+		const moveUp = /\x1b\[(\d+)A$/.exec(before);
+		// Only a plain cell count is a known width; `auto`, pixel and percent widths depend on the image.
+		const columnValue = /[;=]width=(\d+)[;:]/.exec(line.slice(iterm2Start))?.[1];
+		// visibleWidth counts the cursor-up sequence as text, so measure only what precedes it.
+		const startCol = visibleWidth(moveUp ? before.slice(0, moveUp.index) : before);
+		return {
+			firstRow: moveUp ? -Number.parseInt(moveUp[1]!, 10) : 0,
+			lastRow: 0,
+			startCol,
+			endCol: startCol + (columnValue === undefined ? Infinity : Number.parseInt(columnValue, 10)),
+		};
+	}
+	const sixelMatch = SIXEL_DCS.exec(line);
+	if (sixelMatch === null) return undefined;
+	const before = line.slice(0, sixelMatch.index);
 	const moveUp = /\x1b\[(\d+)A$/.exec(before);
-	// Only a plain cell count is a known width; `auto`, pixel and percent widths depend on the image.
-	const columnValue = /[;=]width=(\d+)[;:]/.exec(line.slice(iterm2Start))?.[1];
-	// visibleWidth counts the cursor-up sequence as text, so measure only what precedes it.
+	const rasterMatch = /^"1;1;(\d+);(\d+)/.exec(line.slice(sixelMatch.index + sixelMatch[0].length));
+	const cell = getCellDimensions();
+	const columns = rasterMatch ? Math.max(1, Math.ceil(Number.parseInt(rasterMatch[1]!, 10) / cell.widthPx)) : undefined;
 	const startCol = visibleWidth(moveUp ? before.slice(0, moveUp.index) : before);
 	return {
 		firstRow: moveUp ? -Number.parseInt(moveUp[1]!, 10) : 0,
 		lastRow: 0,
 		startCol,
-		endCol: startCol + (columnValue === undefined ? Infinity : Number.parseInt(columnValue, 10)),
+		endCol: startCol + (columns ?? Infinity),
 	};
 }
 
-/** Remove Kitty and iTerm2 image sequences, including iTerm2's cursor-up prefix, keeping the text. */
+/** Remove Kitty, iTerm2, and Sixel image sequences, including cursor-up prefixes, keeping the text. */
 export function stripImageSequences(line: string): string {
-	return line.replace(/\x1b_G[^\x1b]*\x1b\\/g, "").replace(/(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g, "");
+	return line
+		.replace(/\x1b_G[^\x1b]*\x1b\\/g, "")
+		.replace(/(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g, "")
+		.replace(/(?:\x1b\[\d+A)?\x1bP[0-9;]*q[^\x1b]*\x1b\\/g, "");
 }
 
 export interface ImageCommand {
@@ -357,7 +385,8 @@ export interface ImageCommand {
 }
 
 // A Kitty image sent in chunks is one command.
-const IMAGE_COMMAND = /(?:\x1b_G[^\x1b]*\x1b\\)+|(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07/g;
+const IMAGE_COMMAND =
+	/(?:\x1b_G[^\x1b]*\x1b\\)+|(?:\x1b\[\d+A)?\x1b\]1337;File=[^\x07]*\x07|(?:\x1b\[\d+A)?\x1bP[0-9;]*q[^\x1b]*\x1b\\/g;
 
 export function splitImageLine(line: string): { readonly text: string; readonly commands: ImageCommand[] } {
 	let text = "";
@@ -837,6 +866,63 @@ export function setImageTranscoder(transcoder: ImageTranscoder | undefined): voi
 	pngCache.clear();
 }
 
+export interface DecodedImageAsset {
+	readonly pixels: Uint8Array;
+	readonly widthPx: number;
+	readonly heightPx: number;
+	readonly pngBase64?: string;
+}
+
+export type AsyncImageDecoder = (
+	base64Data: string,
+	mimeType: string,
+	needPng: boolean,
+) => Promise<DecodedImageAsset | null>;
+
+let asyncImageDecoder: AsyncImageDecoder | undefined;
+const asyncImageCache = new Map<string, Promise<DecodedImageAsset | null>>();
+
+/**
+ * Register an asynchronous decoder (e.g. backed by Jimp) so DOM images can
+ * decode RGBA pixels for Sixel and transcode non-PNG payloads for Kitty
+ * without blocking the event loop.
+ */
+export function setAsyncImageDecoder(decoder: AsyncImageDecoder | undefined): void {
+	asyncImageDecoder = decoder;
+	asyncImageCache.clear();
+}
+
+export function decodeImageAsync(
+	base64Data: string,
+	mimeType: string,
+	needPng = false,
+): Promise<DecodedImageAsset | null> | null {
+	if (!asyncImageDecoder) return null;
+	const key = `${needPng ? "p" : "r"}:${mimeType}:${base64Data.length}:${base64Data.slice(0, 32)}:${base64Data.slice(-32)}`;
+	const cached = asyncImageCache.get(key);
+	if (cached !== undefined) {
+		asyncImageCache.delete(key);
+		asyncImageCache.set(key, cached);
+		return cached;
+	}
+	const promise = asyncImageDecoder(base64Data, mimeType, needPng).then(
+		(asset) => {
+			if (asset === null) asyncImageCache.delete(key);
+			return asset;
+		},
+		() => {
+			asyncImageCache.delete(key);
+			return null;
+		},
+	);
+	asyncImageCache.set(key, promise);
+	if (asyncImageCache.size > 16) {
+		const oldest = asyncImageCache.keys().next().value;
+		if (oldest !== undefined) asyncImageCache.delete(oldest);
+	}
+	return promise;
+}
+
 export function transcodeToPng(base64Data: string, mimeType: string): string | null {
 	if (!imageTranscoder) return null;
 	const cached = pngCache.get(base64Data);
@@ -899,24 +985,25 @@ function sixelPercent(value: number): number {
 	return Math.round((value / 255) * 100);
 }
 
-/** Build the `#<i>;2;<r>;<g>;<b>` palette definition for the fixed 240 colors. */
-function buildSixelPalette(): string {
-	let out = "";
-	for (let r = 0; r < 6; r++) {
-		for (let g = 0; g < 6; g++) {
-			for (let b = 0; b < 6; b++) {
-				const idx = 36 * r + 6 * g + b;
-				// (channel * 51 / 255) * 100 == channel * 20
-				out += `#${idx};2;${r * 20};${g * 20};${b * 20}`;
-			}
-		}
+function sixelPaletteEntry(index: number): string {
+	if (index < 216) {
+		const r = Math.floor(index / 36);
+		const g = Math.floor((index % 36) / 6);
+		const b = index % 6;
+		return `#${index};2;${r * 20};${g * 20};${b * 20}`;
 	}
-	for (let i = 0; i < 24; i++) {
-		const idx = 216 + i;
-		const v = sixelPercent(SIXEL_GRAY_BASE + i * SIXEL_GRAY_STEP);
-		out += `#${idx};2;${v};${v};${v}`;
+	const v = sixelPercent(SIXEL_GRAY_BASE + (index - 216) * SIXEL_GRAY_STEP);
+	return `#${index};2;${v};${v};${v}`;
+}
+
+function appendSixelRun(parts: string[], charCode: number, count: number): void {
+	if (count <= 0) return;
+	const ch = String.fromCharCode(charCode);
+	if (count >= 4) {
+		parts.push(`!${count}${ch}`);
+	} else {
+		parts.push(ch.repeat(count));
 	}
-	return out;
 }
 
 /**
@@ -924,10 +1011,9 @@ function buildSixelPalette(): string {
  *
  * The image is downscaled (nearest-neighbor) to fit `maxWidthCells` /
  * `maxHeightCells` terminal cells using the current cell dimensions, then
- * quantized to the fixed 240-color palette. The caller is responsible for
- * decoding the image to pixels (pi-tui itself has no decoder); pass the
- * decoded buffer through `ImageOptions.pixels` when the terminal speaks
- * sixel.
+ * quantized to the fixed 240-color palette. Only colors actually used are
+ * emitted, transparent pixels (`alpha < 128`) are left unset so the terminal
+ * background shows through, and horizontal runs are RLE-compressed.
  */
 export function encodeSixel(
 	pixels: Uint8Array,
@@ -943,54 +1029,119 @@ export function encodeSixel(
 	const targetH = Math.max(6, Math.floor((size.rows * cell.heightPx) / 6) * 6);
 	const bands = targetH / 6;
 
-	// P2=1 asks for a transparent background and the raster attributes declare a
-	// 1:1 pixel aspect. Omitting both makes Windows Terminal fall back to an
-	// opaque background fill and a 2:1 aspect, which doubles the image height and
-	// paints a black block over the rest of the page.
-	const parts: string[] = ["\x1bP0;1q", '"1;1', buildSixelPalette()];
+	const usedColors = new Set<number>();
+	const bandData: Array<{ colors: Int16Array; present: Set<number> }> = [];
 	for (let band = 0; band < bands; band++) {
-		if (band > 0) parts.push("-");
-		// Sample the band: one quantized color per (column, row-in-band).
-		// Row colors are stored column-major so the emit pass below can read
-		// a full pixel column contiguously.
-		const colors: number[] = [];
-		const colorsPresent = new Set<number>();
+		const colors = new Int16Array(targetW * 6);
+		colors.fill(-1);
+		const present = new Set<number>();
 		for (let tx = 0; tx < targetW; tx++) {
 			const sx = Math.min(widthPx - 1, Math.floor((tx * widthPx) / targetW));
 			for (let bit = 0; bit < 6; bit++) {
 				const ty = band * 6 + bit;
-				if (ty >= targetH) {
-					colors.push(-1);
-					continue;
-				}
+				if (ty >= targetH) continue;
 				const sy = Math.min(heightPx - 1, Math.floor((ty * heightPx) / targetH));
 				const offset = (sy * widthPx + sx) * 4;
+				const alpha = pixels[offset + 3] ?? 255;
+				if (alpha < 128) continue;
 				const color = quantizeSixelColor(pixels[offset] ?? 0, pixels[offset + 1] ?? 0, pixels[offset + 2] ?? 0);
-				colors.push(color);
-				colorsPresent.add(color);
+				colors[tx * 6 + bit] = color;
+				present.add(color);
+				usedColors.add(color);
 			}
 		}
-		// One sixel char paints one pixel column across the band's 6 rows in
-		// the currently selected color (bit 0 = topmost row), so emit one
-		// `#<color>` run over all columns per color present in the band. The pen
-		// keeps advancing across runs, so every run after the first has to be
-		// preceded by a graphics carriage return to get back to column zero.
+		bandData.push({ colors, present });
+	}
+
+	const paletteParts: string[] = [];
+	for (const idx of Array.from(usedColors).sort((a, b) => a - b)) {
+		paletteParts.push(sixelPaletteEntry(idx));
+	}
+
+	// P2=1 asks for a transparent background and the raster attributes declare a
+	// 1:1 pixel aspect plus target pixel width and height.
+	const parts: string[] = ["\x1bP0;1q", `"1;1;${targetW};${targetH}`, paletteParts.join("")];
+	for (let band = 0; band < bands; band++) {
+		if (band > 0) parts.push("-");
+		const { colors, present } = bandData[band]!;
 		let firstColor = true;
-		for (const color of colorsPresent) {
+		for (const color of present) {
 			if (!firstColor) parts.push("$");
 			firstColor = false;
 			parts.push(`#${color}`);
+			let prevCode = -1;
+			let runLength = 0;
+			let lastNonZero = -1;
 			for (let tx = 0; tx < targetW; tx++) {
 				let bits = 0;
+				const base = tx * 6;
 				for (let bit = 0; bit < 6; bit++) {
-					if (colors[tx * 6 + bit] === color) bits |= 1 << bit;
+					if (colors[base + bit] === color) bits |= 1 << bit;
 				}
-				parts.push(String.fromCharCode(63 + bits));
+				if (bits !== 0) lastNonZero = tx;
 			}
+			for (let tx = 0; tx <= lastNonZero; tx++) {
+				let bits = 0;
+				const base = tx * 6;
+				for (let bit = 0; bit < 6; bit++) {
+					if (colors[base + bit] === color) bits |= 1 << bit;
+				}
+				const code = 63 + bits;
+				if (code === prevCode) {
+					runLength += 1;
+				} else {
+					appendSixelRun(parts, prevCode, runLength);
+					prevCode = code;
+					runLength = 1;
+				}
+			}
+			appendSixelRun(parts, prevCode, runLength);
 		}
 	}
 	parts.push("\x1b\\");
 	return parts.join("");
+}
+
+/**
+ * Encode RGBA8888 pixels as truecolor Unicode upper half-block (`▀`) lines for
+ * terminals without Kitty, iTerm2, or Sixel graphics support.
+ */
+export function encodeHalfBlocks(
+	pixels: Uint8Array,
+	widthPx: number,
+	heightPx: number,
+	options: SixelEncodeOptions = {},
+): string[] {
+	const cell = getCellDimensions();
+	const size = calculateImageCellSize({ widthPx, heightPx }, options.maxWidthCells ?? 60, options.maxHeightCells, cell);
+	const cols = Math.max(1, size.columns);
+	const rows = Math.max(1, size.rows);
+	const lines: string[] = [];
+	for (let r = 0; r < rows; r++) {
+		const topY = Math.min(heightPx - 1, Math.floor(((r * 2) * heightPx) / (rows * 2)));
+		const botY = Math.min(heightPx - 1, Math.floor(((r * 2 + 1) * heightPx) / (rows * 2)));
+		let line = "";
+		for (let c = 0; c < cols; c++) {
+			const sx = Math.min(widthPx - 1, Math.floor((c * widthPx) / cols));
+			const ti = (topY * widthPx + sx) * 4;
+			const bi = (botY * widthPx + sx) * 4;
+			const ta = pixels[ti + 3] ?? 255;
+			const ba = pixels[bi + 3] ?? 255;
+			if (ta < 128 && ba < 128) {
+				line += "\x1b[0m ";
+				continue;
+			}
+			if (ta >= 128 && ba >= 128) {
+				line += `\x1b[38;2;${pixels[ti] ?? 0};${pixels[ti + 1] ?? 0};${pixels[ti + 2] ?? 0};48;2;${pixels[bi] ?? 0};${pixels[bi + 1] ?? 0};${pixels[bi + 2] ?? 0}m▀`;
+			} else if (ta >= 128) {
+				line += `\x1b[38;2;${pixels[ti] ?? 0};${pixels[ti + 1] ?? 0};${pixels[ti + 2] ?? 0};49m▀`;
+			} else {
+				line += `\x1b[38;2;${pixels[bi] ?? 0};${pixels[bi + 1] ?? 0};${pixels[bi + 2] ?? 0};49m▄`;
+			}
+		}
+		lines.push(`${line}\x1b[0m`);
+	}
+	return lines;
 }
 
 export function renderImage(
@@ -1029,7 +1180,7 @@ export function renderImage(
 	if (caps.images === "iterm2") {
 		const sequence = encodeITerm2(base64Data, {
 			width: size.columns,
-			height: "auto",
+			height: size.rows,
 			preserveAspectRatio: options.preserveAspectRatio ?? true,
 		});
 		return { sequence, columns: size.columns, rows: size.rows };

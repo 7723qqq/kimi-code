@@ -12,7 +12,7 @@ import {
 
 import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
-import { focusOnUnfocusedMouse } from '#/tui/utils/dialog-mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 

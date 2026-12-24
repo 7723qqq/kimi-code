@@ -21,13 +21,13 @@ export async function startMcpIssuer(options: McpIssuerOptions = {}) {
     async intercept(request): Promise<FakeMcpHttpResponse> {
       counts.requests++;
       if (options.hold === 'all') await release.promise;
-      if (options.registration !== false && request.method === 'POST' && request.path === '/register') {
+      if (options.registration !== false && request.method === 'POST' && request.url === '/register') {
         const metadata = JSON.parse(request.body) as Record<string, unknown>;
         counts.register++;
         registerScopes.push(typeof metadata['scope'] === 'string' ? metadata['scope'] : undefined);
         return { status: 201, json: { ...metadata, client_id: options.clientId ?? `test-client-${counts.register}` } };
       }
-      if (options.token !== false && request.method === 'POST' && request.path === '/token') {
+      if (options.token !== false && request.method === 'POST' && request.url === '/token') {
         counts.token++;
         const grant = new URLSearchParams(request.body).get('grant_type');
         if (grant === 'authorization_code') {

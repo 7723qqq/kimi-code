@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Tooltip, pushDialog, removeDialog, topDialogId } from '@moonshot-ai/app-ui';
 import { openImagePreview, type ImagePreviewHandle } from '@moonshot-ai/app-client/lib';
 import { getKimiWebApi } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
@@ -223,7 +223,10 @@ async function openDefault(): Promise<void> {
 
 const FOCUSABLE = 'button:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])';
 
+const lightboxDialogId = Symbol('media-lightbox');
+
 function onKeydown(e: KeyboardEvent): void {
+  if (topDialogId.value !== lightboxDialogId) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     emit('close');
@@ -278,6 +281,9 @@ onMounted(() => {
       onOpen: () => {
         imageOpened.value = true;
       },
+      onError: () => {
+        warningsStore.pushWarning({ severity: 'error', title: t('filePreview.errors.loadFailed') });
+      },
       onClose: () => emit('close'),
       onSlideChange: (index) => {
         currentIndex.value = index;
@@ -287,7 +293,7 @@ onMounted(() => {
     });
     return;
   }
-  openDialogCount.value += 1;
+  pushDialog(lightboxDialogId, true);
   previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   window.addEventListener('keydown', onKeydown);
   closeRef.value?.focus();
@@ -300,9 +306,9 @@ onBeforeUnmount(() => {
     previewHandle = null;
     return;
   }
-  openDialogCount.value = Math.max(0, openDialogCount.value - 1);
+  removeDialog(lightboxDialogId);
   window.removeEventListener('keydown', onKeydown);
-  previouslyFocused?.focus();
+  if (previouslyFocused?.isConnected) previouslyFocused.focus({ preventScroll: true });
 });
 </script>
 

@@ -20,6 +20,12 @@ export function colorDistance(fromHex: string, toHex: string): number {
   return Math.hypot(from.red - to.red, from.green - to.green, from.blue - to.blue);
 }
 
+export function contrastingTextColor(backgroundHex: string): '#000000' | '#FFFFFF' {
+  return contrastRatio(backgroundHex, '#FFFFFF') >= contrastRatio(backgroundHex, '#000000')
+    ? '#FFFFFF'
+    : '#000000';
+}
+
 export function contrastRatio(firstHex: string, secondHex: string): number {
   const first = relativeLuminance(requireHexColor(firstHex));
   const second = relativeLuminance(requireHexColor(secondHex));

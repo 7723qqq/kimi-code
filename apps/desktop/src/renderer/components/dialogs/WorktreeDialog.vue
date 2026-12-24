@@ -125,6 +125,7 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
 <template>
   <Dialog
     :open="open"
+    size="lg"
     :title="t('worktree.title')"
     :description="workspace === null ? undefined : workspace.root"
     @close="emit('close')"
@@ -142,7 +143,7 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
             {{ t('worktree.currentCheckout') }}: {{ listing.currentCheckoutRoot }}
           </span>
           <span v-if="listing?.repoBranch">{{ t('worktree.branch') }}: {{ listing.repoBranch }}</span>
-          <Button size="sm" variant="secondary" :disabled="worktrees.loading.value" @click="worktrees.refresh(workspace.id)">
+          <Button size="xs" variant="secondary" :disabled="worktrees.loading.value" @click="worktrees.refresh(workspace.id)">
             {{ t('worktree.refresh') }}
           </Button>
         </div>
@@ -169,11 +170,11 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
               </span>
             </div>
             <div class="worktree-dialog__actions">
-              <Button size="sm" variant="secondary" :disabled="actionBusy" @click="openSession(worktree)">
+              <Button size="xs" variant="secondary" :disabled="actionBusy" @click="openSession(worktree)">
                 {{ t('worktree.openSession') }}
               </Button>
               <Button
-                size="sm"
+                size="xs"
                 variant="secondary"
                 :disabled="actionBusy || !canMove"
                 :title="sessionBusy ? t('worktree.sessionBusy') : undefined"
@@ -181,7 +182,7 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
               >
                 {{ t('worktree.moveSession') }}
               </Button>
-              <Button size="sm" variant="danger" :disabled="actionBusy" @click="inspectRemoval(worktree)">
+              <Button size="xs" variant="primary" danger :disabled="actionBusy" @click="inspectRemoval(worktree)">
                 {{ t('worktree.delete') }}
               </Button>
             </div>
@@ -194,7 +195,7 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
             <Input v-model="name" size="sm" :placeholder="t('worktree.namePlaceholder')" />
             <Input v-model="base" size="sm" :placeholder="t('worktree.basePlaceholder')" />
             <Input v-model="branch" size="sm" :placeholder="t('worktree.branchPlaceholder')" />
-            <Button size="sm" :disabled="worktrees.creating.value" @click="create">
+            <Button size="xs" :disabled="worktrees.creating.value" @click="create">
               {{ worktrees.creating.value ? t('worktree.creating') : t('worktree.create') }}
             </Button>
           </div>
@@ -220,10 +221,10 @@ async function moveSession(worktree: AppWorktreeManaged): Promise<void> {
             {{ t('worktree.force') }}
           </label>
           <div class="worktree-dialog__actions">
-            <Button size="sm" variant="danger" :disabled="actionBusy" @click="confirmRemoval">
+            <Button size="xs" variant="primary" danger :disabled="actionBusy" @click="confirmRemoval">
               {{ t('worktree.confirmDelete') }}
             </Button>
-            <Button size="sm" variant="secondary" @click="pendingRemoval = null">
+            <Button size="xs" variant="secondary" @click="pendingRemoval = null">
               {{ t('worktree.cancel') }}
             </Button>
           </div>

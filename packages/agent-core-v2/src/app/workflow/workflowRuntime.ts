@@ -10,7 +10,7 @@ import type { WebSearchProvider } from '#/features/web/tools/web-search/web-sear
 import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 import type { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { ISessionSubagentService } from '#/session/subagent/subagent';
+import type { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
 import { assertSubagentDepthAllowed } from '#/session/agentLifecycle/subagentMetadata';
 import { WORKFLOW_SANDBOX_WORKER_SOURCE } from './workflowSandboxWorker';

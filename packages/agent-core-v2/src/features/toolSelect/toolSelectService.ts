@@ -7,8 +7,8 @@ import {
   CompactionCancelled,
   CompactionCompleted,
   FullCompactionBegin,
-} from '#/agent/fullCompaction/compactionOps';
-import { IAgentMcpService } from '#/agent/mcp/mcp';
+} from '#/features/compaction/compactionOps';
+import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -21,12 +21,12 @@ import {
   DEFAULT_MCP_STARTUP_WAIT_MS,
   MCP_SECTION,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
+} from '#/features/mcp/app/mcpConfig/configSection';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { systemReminderContent, wrapSystemReminder } from '#/features/reminder/systemReminder';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { mcpToolRemovedMessage } from '#/agent/mcp/tools/mcp';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
+import { mcpToolRemovedMessage } from '#/features/mcp/agent/tools/mcp';
 import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
@@ -489,7 +489,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       };
     }
     const change = mergeToolChanges(state.changes.slice(lastRevision));
-    const added = change.added.filter((tool) => this.isDynamicallyLoadable(tool));
+    const added = change.added.filter(
+      (tool) =>
+        this.isDynamicallyLoadable(tool) && this.toolPolicy.isToolActive(tool.name, tool.source),
+    );
     const switchedInline = (name: string): boolean =>
       change.added.some((next) => next.name === name && !this.isDynamicallyLoadable(next));
     const removed = change.removed.filter((tool) => !switchedInline(tool.name));
