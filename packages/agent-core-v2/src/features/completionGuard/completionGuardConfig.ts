@@ -390,7 +390,7 @@ export function resolveEffectivePolicy(
     rewriteLanguage: mergedPolicy.rewriteLanguage ?? 'en',
     maxStopsWithoutProgress: config.maxStopsWithoutProgress ?? DEFAULT_MAX_STOPS_WITHOUT_PROGRESS,
     maxAttemptsPerItem: config.maxAttemptsPerItem ?? DEFAULT_MAX_ATTEMPTS_PER_ITEM,
-    cheatRollbackPolicy: config.cheatRollbackPolicy ?? CHEAT_ROLLBACK_POLICIES.TIER_GUARDED,
+    cheatRollbackPolicy: config.cheatRollbackPolicy ?? CHEAT_ROLLBACK_POLICIES.OFF,
     maxRollbacksPerItem: config.maxRollbacksPerItem ?? DEFAULT_MAX_ROLLBACKS_PER_ITEM,
     rollbackPatchLogDir: config.rollbackPatchLogDir,
     stripPrematureText: config.stripPrematureText ?? true,

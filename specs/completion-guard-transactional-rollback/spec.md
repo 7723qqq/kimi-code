@@ -1,6 +1,6 @@
 # Completion Guard Transactional Rollback — Design & Requirements Spec
 
-> Status: Draft v2 (Audited against codebase; 6 design bugs resolved; no production code modified yet).
+> Status: Beta (Phase 1 landed as opt-in beta, default `cheatRollbackPolicy: 'off'`; Phase 2 dataset/eval metrics pending).
 > Predecessor: `specs/completion-guard-harness-v2/spec.md` (shipped record; not edited in place).
 > Scope: `packages/agent-core-v2` (`agent/checkpoint`, `features/completionGuard`, `features/returnShaping`, optional Phase 3 `agent/contextProjector`).
 > Hard repo constraints: `packages/agent-core-v2` is a comment-free zone (`bun run check:no-comments`); all branch/protocol strings MUST be exported constants (`text-as-protocol`); all config fields MUST be optional and backward-compatible.
@@ -97,7 +97,7 @@ export type CheatRollbackPolicy =
   (typeof CHEAT_ROLLBACK_POLICIES)[keyof typeof CHEAT_ROLLBACK_POLICIES];
 ```
 
-- `cheatRollbackPolicy`：默认 `'tier_guarded'`（仅在 `queue_driven` / `worktree` 开启；`'always'` 用于本地原型验证与压测；`'off'` 用于 A/B 消融对照）。
+- `cheatRollbackPolicy`：默认 `'off'`（Beta opt-in）；显式设置为 `'tier_guarded'`（仅在 `queue_driven` / `worktree` 开启）或 `'always'`（用于本地原型验证与压测）时才启用自动回滚。
 - `maxRollbacksPerItem`：默认 `2`，单 item 超过上限后停止继续回滚，转交隔离或熔断。
 - `rollbackPatchLogDir`：可选路径，默认落盘到会话存储目录下的 `rollback-patches/`，保存每次回滚前的脏 diff（`patchBackupPath`）供排查与训练负样本导出。
 

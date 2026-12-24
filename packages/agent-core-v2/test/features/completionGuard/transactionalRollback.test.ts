@@ -88,7 +88,7 @@ function makeGuardService(cwd: string, cfg: CompletionGuardConfig, checkpoints?:
     undefined,
     undefined,
     undefined,
-    checkpoints === undefined ? undefined : { current: checkpoints },
+    checkpoints === undefined ? undefined : { current: checkpoints, onDidChange: () => ({ dispose: () => {} }) },
   );
 }
 
@@ -221,7 +221,7 @@ describe('deriveWorkState watermark', () => {
       createAssistantMessage([], [{ type: 'function', id: 'c2', name: 'Edit', arguments: JSON.stringify({ path: 'app.ts', new_string: 'bad' }) }]),
       createToolMessage('c2', 'ok'),
       createAssistantMessage([], [{ type: 'function', id: 'c3', name: 'Bash', arguments: JSON.stringify({ command: 'bun test' }) }]),
-      createToolMessage('c3', '1 pass', { exitCode: 0 }),
+      createToolMessage('c3', '1 pass', { exitCode: 0 } as never),
     ];
 
     const full = deriveWorkState(messages, policy.checks);
@@ -472,5 +472,26 @@ describe('CompletionGuardService transactional rollback lifecycle', () => {
     });
     expect(orphanPlan.userNudge).toContain('not imported anywhere');
     expect(orphanPlan.userNudge).not.toContain('Host ran bun test');
+  });
+
+  it('defaults cheatRollbackPolicy to off as an opt-in beta feature', () => {
+    const defaultPolicy = resolveEffectivePolicy(
+      { enabled: true, mode: 'msg_only', activationTier: 'queue_driven' },
+      'openai',
+      'gpt-test',
+    );
+    expect(defaultPolicy.cheatRollbackPolicy).toBe(CHEAT_ROLLBACK_POLICIES.OFF);
+
+    const optInPolicy = resolveEffectivePolicy(
+      {
+        enabled: true,
+        mode: 'msg_only',
+        activationTier: 'queue_driven',
+        cheatRollbackPolicy: CHEAT_ROLLBACK_POLICIES.TIER_GUARDED,
+      },
+      'openai',
+      'gpt-test',
+    );
+    expect(optInPolicy.cheatRollbackPolicy).toBe(CHEAT_ROLLBACK_POLICIES.TIER_GUARDED);
   });
 });
