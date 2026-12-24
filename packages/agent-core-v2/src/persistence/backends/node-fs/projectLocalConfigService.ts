@@ -87,12 +87,7 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
     workspace['additional_dir'] = [...fileExistingDirs, additionalDir];
     file.raw['workspace'] = workspace;
 
-    try {
-      await this.fs.mkdir(dirname(configPath), { recursive: true });
-      await this.fs.writeText(configPath, `${stringifyToml(file.raw)}\n`);
-    } catch (error: unknown) {
-      throw toStorageIoError(error, { path: configPath, op: 'write' });
-    }
+    await this.writeConfigAtomic(configPath, file.raw);
 
     return { projectRoot, configPath, additionalDirs: [...fileExistingDirs, additionalDir] };
   }
@@ -118,27 +113,34 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
       permission['rules'] = [...existing, ...rules];
       file.raw['permission'] = permission;
 
-      if (this.fs.rename === undefined) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          'Project local config filesystem does not support atomic replacement',
-        );
-      }
-      const tempPath = `${configPath}.tmp.${process.pid}.${randomUUID()}`;
-      let renamed = false;
-      try {
-        await this.fs.mkdir(dirname(configPath), { recursive: true });
-        await this.fs.writeText(tempPath, `${stringifyToml(file.raw)}\n`);
-        await this.fs.rename(tempPath, configPath);
-        renamed = true;
-      } catch (error: unknown) {
-        throw toStorageIoError(error, { path: configPath, op: 'write' });
-      } finally {
-        if (!renamed) await this.fs.remove(tempPath).catch(() => undefined);
-      }
+      await this.writeConfigAtomic(configPath, file.raw);
 
       return { projectRoot, configPath, rules: permission['rules'] as unknown[] };
     });
+  }
+
+  private async writeConfigAtomic(
+    configPath: string,
+    raw: Record<string, unknown>,
+  ): Promise<void> {
+    if (this.fs.rename === undefined) {
+      throw new Error2(
+        ErrorCodes.CONFIG_INVALID,
+        'Project local config filesystem does not support atomic replacement',
+      );
+    }
+    const tempPath = `${configPath}.tmp.${process.pid}.${randomUUID()}`;
+    let renamed = false;
+    try {
+      await this.fs.mkdir(dirname(configPath), { recursive: true });
+      await this.fs.writeText(tempPath, `${stringifyToml(raw)}\n`);
+      await this.fs.rename(tempPath, configPath);
+      renamed = true;
+    } catch (error: unknown) {
+      throw toStorageIoError(error, { path: configPath, op: 'write' });
+    } finally {
+      if (!renamed) await this.fs.remove(tempPath).catch(() => undefined);
+    }
   }
 
   private async assertNoSymlinks(projectRoot: string, configPath: string): Promise<void> {

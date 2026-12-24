@@ -186,4 +186,72 @@ describe('FileProjectLocalConfigService.resolveAdditionalDirs', () => {
       'workspace.additional_dir must not be empty',
     );
   });
+
+  it('writes appendAdditionalDir atomically via temp file and rename and preserves the last valid file on failure', async () => {
+    const configPath = '/repo/.kimi-code/local.toml';
+    const initialText = '[workspace]\nadditional_dir = ["/repo/existing"]\n';
+    let text = initialText;
+    const staged = new Map<string, string>();
+    const writes: string[] = [];
+    const removed: string[] = [];
+    let failRename = false;
+    const missing = () => new HostFsError(OsFsErrors.codes.OS_FS_NOT_FOUND, 'missing');
+    const fs = {
+      _serviceBrand: undefined,
+      readText: async (path: string) => {
+        if (path === configPath) return text;
+        const value = staged.get(path);
+        if (value === undefined) throw missing();
+        return value;
+      },
+      lstat: async (path: string) => {
+        if (['/repo', '/repo/.git', '/repo/.kimi-code', configPath].includes(path)) {
+          return { isSymbolicLink: false };
+        }
+        throw missing();
+      },
+      stat: async (path: string) => {
+        if (['/repo/extra', '/repo/fail'].includes(path)) return { isDirectory: true };
+        throw missing();
+      },
+      mkdir: async () => undefined,
+      writeText: async (path: string, value: string) => {
+        writes.push(path);
+        staged.set(path, value);
+      },
+      rename: async (from: string, to: string) => {
+        if (failRename) throw new Error('rename failed');
+        const value = staged.get(from);
+        if (value === undefined) throw missing();
+        text = value;
+        staged.delete(from);
+      },
+      remove: async (path: string) => {
+        removed.push(path);
+        staged.delete(path);
+      },
+    } as unknown as IHostFileSystem;
+    const local = new FileProjectLocalConfigService(
+      { _serviceBrand: undefined, osHomeDir: '/client/home' } as never,
+      fs,
+    );
+
+    const added = await local.appendAdditionalDir('/repo', '/repo/extra');
+    expect(added.additionalDirs).toEqual(['/repo/existing', '/repo/extra']);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).not.toBe(configPath);
+    expect(writes[0]?.startsWith(`${configPath}.tmp.`)).toBe(true);
+    expect(parseToml(text)).toMatchObject({
+      workspace: { additional_dir: ['/repo/existing', '/repo/extra'] },
+    });
+
+    const validText = text;
+    failRename = true;
+    await expect(local.appendAdditionalDir('/repo', '/repo/fail')).rejects.toMatchObject({
+      code: 'storage.io_failed',
+    });
+    expect(text).toBe(validText);
+    expect(removed).toHaveLength(1);
+    expect(staged.size).toBe(0);
+  });
 });
