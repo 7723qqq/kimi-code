@@ -12,9 +12,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    gpu::Gpu,
+    gpu::{Gpu, StreamChunk},
     npu::{Npu, NpuResult},
 };
+
+#[derive(Default)]
+struct StreamBuffer {
+    chunks: Vec<StreamChunk>,
+    done: bool,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -64,13 +70,16 @@ enum Request {
         max_tokens: Option<u32>,
         grammar: Option<String>,
         grammar_root: Option<String>,
+        stream: Option<bool>,
     },
+    StreamPoll,
 }
 
 #[napi]
 pub struct EdgeRuntime {
     npu: Arc<Mutex<Option<Npu>>>,
     gpu: Arc<Mutex<Option<Gpu>>>,
+    stream: Arc<Mutex<StreamBuffer>>,
 }
 
 #[napi]
@@ -80,6 +89,7 @@ impl EdgeRuntime {
         Self {
             npu: Arc::default(),
             gpu: Arc::default(),
+            stream: Arc::default(),
         }
     }
 
@@ -88,6 +98,7 @@ impl EdgeRuntime {
         AsyncTask::new(EdgeRequest {
             npu: self.npu.clone(),
             gpu: self.gpu.clone(),
+            stream: self.stream.clone(),
             body,
         })
     }
@@ -96,6 +107,7 @@ impl EdgeRuntime {
 pub struct EdgeRequest {
     npu: Arc<Mutex<Option<Npu>>>,
     gpu: Arc<Mutex<Option<Gpu>>>,
+    stream: Arc<Mutex<StreamBuffer>>,
     body: String,
 }
 
@@ -290,27 +302,59 @@ impl EdgeRequest {
                 max_tokens,
                 grammar,
                 grammar_root,
+                stream,
             } => {
                 let t0 = std::time::Instant::now();
+                let use_stream = stream.unwrap_or(false);
+                if use_stream {
+                    if let Ok(mut buf) = self.stream.lock() {
+                        buf.chunks.clear();
+                        buf.done = false;
+                    }
+                }
                 let mut gpu = self
                     .gpu
                     .lock()
                     .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
-                let (text, tokens) = gpu
+                let stream_ref = self.stream.clone();
+                let mut sink = |chunk: StreamChunk| {
+                    if use_stream {
+                        if let Ok(mut buf) = stream_ref.lock() {
+                            buf.chunks.push(chunk);
+                        }
+                    }
+                };
+                let res = gpu
                     .as_mut()
                     .ok_or("GPU runtime is stopped")?
-                    .generate(
+                    .generate_with_stream(
                         &prompt,
                         max_tokens.unwrap_or(160),
                         grammar.as_deref(),
                         grammar_root.as_deref(),
-                    )?;
+                        &mut sink,
+                    );
+                if use_stream {
+                    if let Ok(mut buf) = self.stream.lock() {
+                        buf.done = true;
+                    }
+                }
+                let (text, tokens) = res?;
                 json!({
                     "text": text,
                     "tokens": tokens,
                     "elapsedMs": t0.elapsed().as_secs_f64() * 1000.0,
                     "calls": gpu.as_ref().map(|runtime| runtime.calls),
                 })
+            }
+            Request::StreamPoll => {
+                let mut buf = self
+                    .stream
+                    .lock()
+                    .map_err(|_| "The Edge stream buffer lock was poisoned")?;
+                let chunks = std::mem::take(&mut buf.chunks);
+                let done = buf.done;
+                json!({ "chunks": chunks, "done": done })
             }
         };
         Ok(serde_json::to_string(&response)?)

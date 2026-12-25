@@ -405,6 +405,14 @@ impl Api {
     }
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct StreamChunk {
+    pub t_ms: f64,
+    pub tok: u32,
+    pub acc: u32,
+    pub text: String,
+}
+
 impl Gpu {
     pub fn load(
         runtime: &Path,
@@ -794,12 +802,13 @@ impl Gpu {
         Ok((tok, true))
     }
 
-    pub fn generate(
+    pub fn generate_with_stream<F: FnMut(StreamChunk)>(
         &mut self,
         prompt: &str,
         max_tokens: u32,
         grammar: Option<&str>,
         grammar_root: Option<&str>,
+        on_chunk: &mut F,
     ) -> NpuResult<(String, u32)> {
         let budget = max_tokens.max(1).min(1024);
         let chain_params = unsafe { (self.api.sampler_chain_default_params)() };
@@ -829,9 +838,9 @@ impl Gpu {
         unsafe { (self.api.sampler_chain_add)(chain, greedy) };
 
         let out = if self.draft.is_some() {
-            self.generate_with_dspark(prompt, budget, chain, grammar_smpl)
+            self.generate_with_dspark(prompt, budget, chain, grammar_smpl, on_chunk)
         } else {
-            self.generate_plain(prompt, budget, chain, grammar_smpl)
+            self.generate_plain(prompt, budget, chain, grammar_smpl, on_chunk)
         };
         unsafe { (self.api.sampler_free)(chain) };
         self.calls = self.calls.saturating_add(1);
@@ -868,13 +877,15 @@ impl Gpu {
         }
     }
 
-    fn generate_plain(
+    fn generate_plain<F: FnMut(StreamChunk)>(
         &mut self,
         prompt: &str,
         budget: u32,
         chain: *mut Sampler,
         grammar_smpl: *mut Sampler,
+        on_chunk: &mut F,
     ) -> NpuResult<(String, u32)> {
+        let t_all = Instant::now();
         let n_in = self.prefill(prompt, budget as usize + 1)?;
         let n_vocab = unsafe { (self.api.vocab_tokens)(self.vocab.as_ptr()) } as usize;
         let max_gen = budget.min(self.n_ctx.saturating_sub(n_in) as u32).max(1);
@@ -893,8 +904,15 @@ impl Gpu {
             if unsafe { (self.api.vocab_is_eog)(self.vocab.as_ptr(), tok) } {
                 break;
             }
+            let prev_len = bytes.len();
             self.append_token_bytes(tok, &mut bytes, &mut buf);
             produced += 1;
+            on_chunk(StreamChunk {
+                t_ms: t_all.elapsed().as_secs_f64() * 1000.0,
+                tok: 1,
+                acc: 0,
+                text: String::from_utf8_lossy(&bytes[prev_len..]).into_owned(),
+            });
             let mut single = [tok];
             let batch = unsafe { (self.api.batch_get_one)(single.as_mut_ptr(), 1) };
             let rc = unsafe { (self.api.decode)(self.context.as_ptr(), batch) };
@@ -905,12 +923,13 @@ impl Gpu {
         Ok((String::from_utf8_lossy(&bytes).into_owned(), produced))
     }
 
-    fn generate_with_dspark(
+    fn generate_with_dspark<F: FnMut(StreamChunk)>(
         &mut self,
         prompt: &str,
         budget: u32,
         chain: *mut Sampler,
         grammar_smpl: *mut Sampler,
+        on_chunk: &mut F,
     ) -> NpuResult<(String, u32)> {
         let api = &self.api;
         let tgt_ctx = self.context.as_ptr();
@@ -994,6 +1013,12 @@ impl Gpu {
         }
         self.append_token_bytes(first_tok, &mut bytes, &mut buf);
         produced += 1;
+        on_chunk(StreamChunk {
+            t_ms: prefill_ms,
+            tok: 1,
+            acc: 0,
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        });
         let mut anchor = first_tok;
         let mut pos_cur = n_in;
         let mut draft_toks = Vec::with_capacity(block_size);
@@ -1074,6 +1099,9 @@ impl Gpu {
             verify_ms += tv.elapsed().as_secs_f64() * 1000.0;
 
             let ts = Instant::now();
+            let step_start_bytes = bytes.len();
+            let mut step_toks = 0_u32;
+            let mut step_acc = 0_u32;
             let mut n_accepted = 1_usize;
             let mut next_anchor = anchor;
             let mut finished = false;
@@ -1089,18 +1117,28 @@ impl Gpu {
                 }
                 self.append_token_bytes(tok_t, &mut bytes, &mut buf);
                 produced += 1;
+                step_toks += 1;
                 if produced >= max_gen {
                     finished = true;
                     break;
                 }
                 if i < k && tok_t == draft_toks[i] {
                     total_accepted_draft += 1;
+                    step_acc += 1;
                     n_accepted = i + 2;
                     continue;
                 }
                 n_accepted = i + 1;
                 next_anchor = tok_t;
                 break;
+            }
+            if step_toks > 0 {
+                on_chunk(StreamChunk {
+                    t_ms: t_prefill_start.elapsed().as_secs_f64() * 1000.0,
+                    tok: step_toks,
+                    acc: step_acc,
+                    text: String::from_utf8_lossy(&bytes[step_start_bytes..]).into_owned(),
+                });
             }
             sample_ms += ts.elapsed().as_secs_f64() * 1000.0;
             if finished {
