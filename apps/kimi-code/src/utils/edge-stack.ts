@@ -173,13 +173,28 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
         return JSON.parse(raw) as number[];
       },
       ensureGpuStarted,
-      async gpuDecide(prompt: string, candidates: readonly string[], temperatureScale?: number) {
+      async gpuLoadLora(name: string, path: string) {
+        const raw = await instance.request(JSON.stringify({ op: 'gpuLoadLora', name, path }));
+        const parsed = JSON.parse(raw) as { readonly loaded?: readonly string[] };
+        return parsed.loaded ?? [];
+      },
+      async gpuSetLoras(adapters: readonly { readonly name: string; readonly scale?: number }[]) {
+        const raw = await instance.request(JSON.stringify({ op: 'gpuSetLoras', adapters }));
+        return JSON.parse(raw) as { readonly active: number; readonly switchMs: number };
+      },
+      async gpuDecide(
+        prompt: string,
+        candidates: readonly string[],
+        temperatureScale?: number,
+        loras?: readonly { readonly name: string; readonly scale?: number }[],
+      ) {
         const raw = await instance.request(
           JSON.stringify({
             op: 'gpuDecide',
             prompt,
             candidates,
             ...(temperatureScale === undefined ? {} : { temperature_scale: temperatureScale }),
+            ...(loras === undefined ? {} : { loras }),
           }),
         );
         return JSON.parse(raw) as {
@@ -197,6 +212,7 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
           readonly trueLabel?: string;
           readonly temperatureScale?: number;
           readonly debias?: boolean;
+          readonly loras?: readonly { readonly name: string; readonly scale?: number }[];
         },
       ) {
         const raw = await instance.request(
@@ -210,6 +226,7 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
               ? {}
               : { temperature_scale: options.temperatureScale }),
             ...(options?.debias === undefined ? {} : { debias: options.debias }),
+            ...(options?.loras === undefined ? {} : { loras: options.loras }),
           }),
         );
         return JSON.parse(raw) as {
@@ -224,6 +241,7 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
           readonly maxTokens?: number;
           readonly grammar?: string;
           readonly grammarRoot?: string;
+          readonly loras?: readonly { readonly name: string; readonly scale?: number }[];
         },
       ) {
         const raw = await instance.request(
@@ -233,6 +251,7 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
             ...(options?.maxTokens === undefined ? {} : { max_tokens: options.maxTokens }),
             ...(options?.grammar === undefined ? {} : { grammar: options.grammar }),
             ...(options?.grammarRoot === undefined ? {} : { grammar_root: options.grammarRoot }),
+            ...(options?.loras === undefined ? {} : { loras: options.loras }),
           }),
         );
         return JSON.parse(raw) as {

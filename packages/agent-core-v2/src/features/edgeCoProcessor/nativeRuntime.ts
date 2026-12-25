@@ -41,6 +41,11 @@ export interface NativeNoulResult {
   readonly confidence: number;
 }
 
+export interface NativeLoraSpec {
+  readonly name: string;
+  readonly scale?: number;
+}
+
 export interface NativeGenerateResult {
   readonly text: string;
   readonly tokens: number;
@@ -52,10 +57,16 @@ export interface InProcessEdgeNativeRuntime {
   embed(texts: readonly string[]): Promise<readonly (readonly number[])[]>;
   rerank(query: string, documents: readonly string[]): Promise<readonly number[]>;
   ensureGpuStarted(): Promise<void>;
+  gpuLoadLora?(name: string, path: string): Promise<readonly string[]>;
+  gpuSetLoras?(adapters: readonly NativeLoraSpec[]): Promise<{
+    readonly active: number;
+    readonly switchMs: number;
+  }>;
   gpuDecide(
     prompt: string,
     candidates: readonly string[],
     temperatureScale?: number,
+    loras?: readonly NativeLoraSpec[],
   ): Promise<NativeDecideResult>;
   gpuDecideNoul(
     state: string,
@@ -65,6 +76,7 @@ export interface InProcessEdgeNativeRuntime {
       readonly trueLabel?: string;
       readonly temperatureScale?: number;
       readonly debias?: boolean;
+      readonly loras?: readonly NativeLoraSpec[];
     },
   ): Promise<NativeNoulResult>;
   gpuGenerate(
@@ -73,6 +85,7 @@ export interface InProcessEdgeNativeRuntime {
       readonly maxTokens?: number;
       readonly grammar?: string;
       readonly grammarRoot?: string;
+      readonly loras?: readonly NativeLoraSpec[];
     },
   ): Promise<NativeGenerateResult>;
   stop(): Promise<void>;
@@ -133,17 +146,20 @@ export function jsonSchemaToGbnf(schema: Readonly<Record<string, unknown>>): str
     if (kind === 'object') {
       const props = node['properties'];
       if (typeof props !== 'object' || props === null) return 'object';
-      const propRecord = props as Record<string, Readonly<Record<string, unknown>>>;
+      const propRecord = props as Record<string, Readonly<Record<string, unknown>> | undefined>;
       const req = Array.isArray(node['required'])
         ? node['required'].filter((x): x is string => typeof x === 'string')
         : Object.keys(propRecord);
       const keys = req.filter((key) => key in propRecord);
       if (keys.length === 0) return 'object';
-      const parts = keys.map((key) => {
-        const valRule = compile(propRecord[key]!);
+      const parts: string[] = [];
+      for (const key of keys) {
+        const value = propRecord[key];
+        if (value === undefined) continue;
+        const valRule = compile(value);
         const keyLit = gbnfStringLiteral(JSON.stringify(key));
-        return `${keyLit} ws ":" ws ${valRule}`;
-      });
+        parts.push(`${keyLit} ws ":" ws ${valRule}`);
+      }
       return allocRule('obj', `"{" ws ${parts.join(' ws "," ws ')} ws "}"`);
     }
     return 'string';
