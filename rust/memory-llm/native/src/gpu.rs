@@ -152,7 +152,6 @@ struct Api {
     model_target_layer_ids_n: unsafe extern "C" fn(*const Model) -> u32,
     vocab_mask: unsafe extern "C" fn(*const Vocab) -> i32,
     set_causal_attn: unsafe extern "C" fn(*mut Context, bool),
-    set_embeddings_nextn: unsafe extern "C" fn(*mut Context, bool, bool),
     set_embeddings_layer_inp: unsafe extern "C" fn(*mut Context, u32, bool),
     set_embeddings_layer_inp_dev: unsafe extern "C" fn(*mut Context, bool),
     supports_embd_row: unsafe extern "C" fn(*const Context) -> bool,
@@ -352,10 +351,6 @@ impl Api {
                 "llama_set_causal_attn",
                 unsafe extern "C" fn(*mut Context, bool)
             ),
-            set_embeddings_nextn: symbol!(
-                "llama_set_embeddings_nextn",
-                unsafe extern "C" fn(*mut Context, bool, bool)
-            ),
             set_embeddings_layer_inp: symbol!(
                 "llama_set_embeddings_layer_inp",
                 unsafe extern "C" fn(*mut Context, u32, bool)
@@ -445,6 +440,12 @@ impl Gpu {
         let n_ubatch = context_size.min(512);
         context_params.n_batch = n_batch;
         context_params.n_ubatch = n_ubatch;
+        context_params.flash_attn_type = 1;
+        context_params.no_perf = true;
+        if draft_path.is_some() {
+            context_params.n_outputs_max = 8;
+            context_params.n_outputs_max_per_seq = 8;
+        }
         let context =
             match NonNull::new(unsafe { (api.init_context)(model.as_ptr(), context_params) }) {
                 Some(context) => context,
@@ -516,6 +517,8 @@ impl Gpu {
         cp.n_ubatch = n_ubatch;
         cp.n_outputs_max = 8;
         cp.n_outputs_max_per_seq = 8;
+        cp.flash_attn_type = 1;
+        cp.no_perf = true;
         cp.ctx_other = target_ctx;
         let d_ctx = match NonNull::new(unsafe { (api.init_context)(d_model.as_ptr(), cp) }) {
             Some(c) => c,
@@ -532,7 +535,6 @@ impl Gpu {
             return Err("DSpark draft context does not support device embd_row injection".into());
         }
         unsafe {
-            (api.set_embeddings_nextn)(d_ctx.as_ptr(), true, true);
             (api.set_causal_attn)(d_ctx.as_ptr(), false);
         };
         let dft_chain_params = unsafe { (api.sampler_chain_default_params)() };
@@ -946,6 +948,45 @@ impl Gpu {
         if tgt_mem.is_null() || dft_mem.is_null() {
             return Err("llama.cpp returned no KV memory for DSpark".into());
         }
+        let mut tgt_backend_sampler: *mut Sampler = std::ptr::null_mut();
+        if grammar_smpl.is_null() {
+            let tp = unsafe { (api.sampler_chain_default_params)() };
+            let tc = unsafe { (api.sampler_chain_init)(tp) };
+            if !tc.is_null() {
+                let g = unsafe { (api.sampler_init_greedy)() };
+                if !g.is_null() {
+                    unsafe { (api.sampler_chain_add)(tc, g) };
+                    if unsafe { (api.set_sampler)(tgt_ctx, 0, tc) } {
+                        tgt_backend_sampler = tc;
+                    } else {
+                        unsafe { (api.sampler_free)(tc) };
+                    }
+                } else {
+                    unsafe { (api.sampler_free)(tc) };
+                }
+            }
+        }
+        struct TgtSamplerGuard<'a> {
+            api: &'a Api,
+            ctx: *mut Context,
+            smpl: *mut Sampler,
+        }
+        impl Drop for TgtSamplerGuard<'_> {
+            fn drop(&mut self) {
+                if !self.smpl.is_null() {
+                    unsafe {
+                        (self.api.set_sampler)(self.ctx, 0, std::ptr::null_mut());
+                        (self.api.sampler_free)(self.smpl);
+                    }
+                }
+            }
+        }
+        let _tgt_guard = TgtSamplerGuard {
+            api,
+            ctx: tgt_ctx,
+            smpl: tgt_backend_sampler,
+        };
+        let has_tgt_sampler = !tgt_backend_sampler.is_null();
         unsafe {
             (api.memory_clear)(tgt_mem, true);
             (api.memory_clear)(dft_mem, true);
@@ -1006,8 +1047,16 @@ impl Gpu {
         }
         let prefill_ms = t_prefill_start.elapsed().as_secs_f64() * 1000.0;
         let n_vocab = unsafe { (api.vocab_tokens)(self.vocab.as_ptr()) } as usize;
-        let (first_tok, _) =
-            Self::sample_greedy_fast(api, tgt_ctx, last_idx, n_vocab, chain, grammar_smpl)?;
+        let first_tok = if has_tgt_sampler {
+            let st = unsafe { (api.get_sampled_token_ith)(tgt_ctx, last_idx) };
+            if st >= 0 {
+                st
+            } else {
+                Self::sample_greedy_fast(api, tgt_ctx, last_idx, n_vocab, chain, grammar_smpl)?.0
+            }
+        } else {
+            Self::sample_greedy_fast(api, tgt_ctx, last_idx, n_vocab, chain, grammar_smpl)?.0
+        };
         if unsafe { (api.vocab_is_eog)(self.vocab.as_ptr(), first_tok) } {
             return Ok((String::new(), 0));
         }
@@ -1106,8 +1155,16 @@ impl Gpu {
             let mut next_anchor = anchor;
             let mut finished = false;
             for i in 0..n_ver {
-                let (tok_t, used_fb) =
-                    Self::sample_greedy_fast(api, tgt_ctx, i as i32, n_vocab, chain, grammar_smpl)?;
+                let (tok_t, used_fb) = if has_tgt_sampler {
+                    let st = unsafe { (api.get_sampled_token_ith)(tgt_ctx, i as i32) };
+                    if st >= 0 {
+                        (st, false)
+                    } else {
+                        Self::sample_greedy_fast(api, tgt_ctx, i as i32, n_vocab, chain, grammar_smpl)?
+                    }
+                } else {
+                    Self::sample_greedy_fast(api, tgt_ctx, i as i32, n_vocab, chain, grammar_smpl)?
+                };
                 if used_fb {
                     grammar_fallbacks += 1;
                 }
@@ -1145,7 +1202,9 @@ impl Gpu {
                 break;
             }
             let ti = Instant::now();
-            unsafe { (api.memory_seq_rm)(tgt_mem, 0, (pos_cur + n_accepted) as i32, -1) };
+            if n_accepted < n_ver {
+                unsafe { (api.memory_seq_rm)(tgt_mem, 0, (pos_cur + n_accepted) as i32, -1) };
+            }
             unsafe { (api.batch_ext_clear)(dft_batch) };
             for r in 0..n_accepted {
                 let idx = unsafe { (api.batch_ext_add_embd_row)(dft_batch, 0, r as i32) };
