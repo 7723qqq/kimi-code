@@ -39,6 +39,7 @@ enum Request {
     GpuStart {
         runtime: String,
         model: String,
+        draft_model: Option<String>,
         context_size: Option<u32>,
     },
     GpuStop,
@@ -194,6 +195,7 @@ impl EdgeRequest {
             Request::GpuStart {
                 runtime,
                 model,
+                draft_model,
                 context_size,
             } => {
                 let mut gpu = self
@@ -201,13 +203,15 @@ impl EdgeRequest {
                     .lock()
                     .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
                 if gpu.is_none() {
+                    let dp = draft_model.as_deref().map(Path::new);
                     *gpu = Some(Gpu::load(
                         Path::new(&runtime),
                         Path::new(&model),
+                        dp,
                         context_size.unwrap_or(4096),
                     )?);
                 }
-                json!({ "pid": std::process::id(), "gpu": { "running": true, "calls": gpu.as_ref().map(|runtime| runtime.calls) } })
+                json!({ "pid": std::process::id(), "gpu": { "running": true, "dspark": gpu.as_ref().map(|runtime| runtime.has_draft()), "calls": gpu.as_ref().map(|runtime| runtime.calls) } })
             }
             Request::GpuStop => {
                 let mut gpu = self
@@ -321,6 +325,6 @@ fn status(npu: Option<&Npu>, gpu: Option<&Gpu>) -> Value {
             "rerank": { "devices": npu.rerank.devices, "calls": npu.rerank.calls },
             "risk": { "devices": npu.risk.devices, "calls": npu.risk.calls },
         })),
-        "gpu": gpu.map(|gpu| json!({ "running": true, "calls": gpu.calls, "model": gpu.model_path })),
+        "gpu": gpu.map(|gpu| json!({ "running": true, "dspark": gpu.has_draft(), "calls": gpu.calls, "model": gpu.model_path })),
     })
 }

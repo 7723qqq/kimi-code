@@ -94,6 +94,7 @@ const EDGE_NATIVE_MODELS_ENV = 'KIMI_CODE_EDGE_NATIVE_MODELS';
 const EDGE_NATIVE_CACHE_ENV = 'KIMI_CODE_EDGE_NATIVE_CACHE';
 const EDGE_NATIVE_GPU_RUNTIME_ENV = 'KIMI_CODE_EDGE_NATIVE_GPU_RUNTIME';
 const EDGE_NATIVE_GPU_MODEL_ENV = 'KIMI_CODE_EDGE_NATIVE_GPU_MODEL';
+const EDGE_NATIVE_GPU_DRAFT_ENV = 'KIMI_CODE_EDGE_NATIVE_GPU_DRAFT';
 const EDGE_NATIVE_GLOBAL = '__KIMI_CODE_EDGE_NPU_RISK_GATE__';
 const EDGE_NATIVE_RUNTIME_GLOBAL = '__KIMI_CODE_EDGE_NATIVE_RUNTIME__';
 const DEFAULT_NATIVE_GPU_CONTEXT_SIZE = 4096;
@@ -107,11 +108,13 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
   const cache = env[EDGE_NATIVE_CACHE_ENV];
   const gpuRuntime = env[EDGE_NATIVE_GPU_RUNTIME_ENV];
   const gpuModel = env[EDGE_NATIVE_GPU_MODEL_ENV];
-  if ([addonPath, runtime, models, cache].some((value) => value === undefined || value.trim().length === 0)) {
-    return;
-  }
-  if (!existsSync(addonPath!)) throw new Error(`Edge native addon is missing: ${addonPath}`);
-  const addon = createRequire(import.meta.url)(addonPath!) as NativeEdgeAddon;
+  const gpuDraft = env[EDGE_NATIVE_GPU_DRAFT_ENV];
+  if (addonPath === undefined || addonPath.trim().length === 0) return;
+  if (runtime === undefined || runtime.trim().length === 0) return;
+  if (models === undefined || models.trim().length === 0) return;
+  if (cache === undefined || cache.trim().length === 0) return;
+  if (!existsSync(addonPath)) throw new Error(`Edge native addon is missing: ${addonPath}`);
+  const addon = createRequire(import.meta.url)(addonPath) as NativeEdgeAddon;
   const instance = new addon.EdgeRuntime();
   nativeEdgeRuntime = instance;
   let gpuStartPromise: Promise<void> | undefined;
@@ -121,24 +124,25 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
     if (gpuRuntime === undefined || gpuModel === undefined || !existsSync(gpuRuntime) || !existsSync(gpuModel)) {
       throw new Error('Edge native GPU runtime or model path is not configured.');
     }
-    if (gpuStartPromise === undefined) {
-      gpuStartPromise = instance
-        .request(
+    gpuStartPromise ??= (async () => {
+      try {
+        await instance.request(
           JSON.stringify({
             op: 'gpuStart',
             runtime: gpuRuntime,
             model: gpuModel,
             context_size: DEFAULT_NATIVE_GPU_CONTEXT_SIZE,
+            ...(gpuDraft !== undefined && gpuDraft.trim().length > 0 && existsSync(gpuDraft)
+              ? { draft_model: gpuDraft }
+              : {}),
           }),
-        )
-        .then(() => {
-          gpuStarted = true;
-        })
-        .catch((error) => {
-          gpuStartPromise = undefined;
-          throw error;
-        });
-    }
+        );
+        gpuStarted = true;
+      } catch (error) {
+        gpuStartPromise = undefined;
+        throw error;
+      }
+    })();
     await gpuStartPromise;
   };
   try {
@@ -154,7 +158,7 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
           typeof result.supersedeProb !== 'number' ||
           typeof result.loopProb !== 'number' ||
           typeof result.route !== 'string'
-        ) return undefined;
+        ) return;
         return { ...result as NativeRiskResult, elapsedMs: Date.now() - startedAt };
       },
     };
@@ -267,6 +271,7 @@ export async function startBuiltInEdgeRuntime(
     readonly npuCacheDir?: string;
     readonly gpuRuntimeDir?: string;
     readonly gpuModelPath?: string;
+    readonly gpuDraftModelPath?: string;
     readonly env?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<boolean> {
@@ -283,6 +288,7 @@ export async function startBuiltInEdgeRuntime(
   const npuCache = options.npuCacheDir ?? env[EDGE_NATIVE_CACHE_ENV] ?? '';
   const gpuRuntime = options.gpuRuntimeDir ?? env[EDGE_NATIVE_GPU_RUNTIME_ENV] ?? '';
   const gpuModel = options.gpuModelPath ?? env[EDGE_NATIVE_GPU_MODEL_ENV] ?? '';
+  const gpuDraft = options.gpuDraftModelPath ?? env[EDGE_NATIVE_GPU_DRAFT_ENV] ?? '';
   if ([npuRuntime, npuModels, npuCache].some((v) => v.trim().length === 0)) return false;
   env[EDGE_NATIVE_ADDON_ENV] = addonPath;
   env[EDGE_NATIVE_RUNTIME_ENV] = npuRuntime;
@@ -290,6 +296,7 @@ export async function startBuiltInEdgeRuntime(
   env[EDGE_NATIVE_CACHE_ENV] = npuCache;
   if (gpuRuntime.trim().length > 0) env[EDGE_NATIVE_GPU_RUNTIME_ENV] = gpuRuntime;
   if (gpuModel.trim().length > 0) env[EDGE_NATIVE_GPU_MODEL_ENV] = gpuModel;
+  if (gpuDraft.trim().length > 0) env[EDGE_NATIVE_GPU_DRAFT_ENV] = gpuDraft;
   await startInProcessNpu(env);
   env['KIMI_CODE_EDGE_LLM_ENABLED'] = 'true';
   env['KIMI_CODE_EDGE_LLM_MODE'] = 'native';

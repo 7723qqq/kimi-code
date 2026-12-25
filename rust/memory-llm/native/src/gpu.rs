@@ -14,11 +14,29 @@ type Context = c_void;
 type Vocab = c_void;
 type Memory = c_void;
 type Sampler = c_void;
+type BatchExt = c_void;
+
+const LLAMA_PROCESS_TYPE_DECODE: i32 = 1;
 
 const BOS: &str = "<｜start▁of▁sentence｜>";
 const EOS: &str = "<｜end▁of▁sentence｜>";
 
 unsafe extern "C" fn silent_log(_level: i32, _text: *const c_char, _user_data: *mut c_void) {}
+
+#[repr(C)]
+struct TokenData {
+    id: i32,
+    logit: f32,
+    p: f32,
+}
+
+#[repr(C)]
+struct TokenDataArray {
+    data: *mut TokenData,
+    size: usize,
+    selected: i64,
+    sorted: bool,
+}
 
 #[repr(C)]
 struct SamplerChainParams {
@@ -124,7 +142,28 @@ struct Api {
         unsafe extern "C" fn(*const Vocab, *const c_char, *const c_char) -> *mut Sampler,
     sampler_init_greedy: unsafe extern "C" fn() -> *mut Sampler,
     sampler_sample: unsafe extern "C" fn(*mut Sampler, *mut Context, i32) -> i32,
+    sampler_apply: unsafe extern "C" fn(*mut Sampler, *mut TokenDataArray),
+    sampler_accept: unsafe extern "C" fn(*mut Sampler, i32),
     sampler_free: unsafe extern "C" fn(*mut Sampler),
+    set_sampler: unsafe extern "C" fn(*mut Context, i32, *mut Sampler) -> bool,
+    get_sampled_token_ith: unsafe extern "C" fn(*mut Context, i32) -> i32,
+    memory_seq_rm: unsafe extern "C" fn(*mut Memory, i32, i32, i32) -> bool,
+    model_target_layer_ids: unsafe extern "C" fn(*const Model) -> *const i32,
+    model_target_layer_ids_n: unsafe extern "C" fn(*const Model) -> u32,
+    vocab_mask: unsafe extern "C" fn(*const Vocab) -> i32,
+    set_causal_attn: unsafe extern "C" fn(*mut Context, bool),
+    set_embeddings_nextn: unsafe extern "C" fn(*mut Context, bool, bool),
+    set_embeddings_layer_inp: unsafe extern "C" fn(*mut Context, u32, bool),
+    set_embeddings_layer_inp_dev: unsafe extern "C" fn(*mut Context, bool),
+    supports_embd_row: unsafe extern "C" fn(*const Context) -> bool,
+    batch_ext_init: unsafe extern "C" fn(*mut Context) -> *mut BatchExt,
+    batch_ext_free: unsafe extern "C" fn(*mut BatchExt),
+    batch_ext_clear: unsafe extern "C" fn(*mut BatchExt),
+    batch_ext_add_token: unsafe extern "C" fn(*mut BatchExt, i32, i32) -> i32,
+    batch_ext_add_embd_row: unsafe extern "C" fn(*mut BatchExt, i32, i32) -> i32,
+    batch_ext_set_pos: unsafe extern "C" fn(*mut BatchExt, i32, *const i32) -> bool,
+    batch_ext_set_output_logits: unsafe extern "C" fn(*mut BatchExt, i32, bool) -> bool,
+    process: unsafe extern "C" fn(*mut Context, i32, *mut BatchExt) -> i32,
 }
 
 #[repr(C)]
@@ -138,12 +177,24 @@ struct Batch {
     logits: *mut i8,
 }
 
+struct DraftState {
+    model: NonNull<Model>,
+    context: NonNull<Context>,
+    backend_sampler: *mut Sampler,
+    tgt_batch: NonNull<BatchExt>,
+    dft_batch: NonNull<BatchExt>,
+    mask_token_id: i32,
+    block_size: usize,
+}
+
 pub struct Gpu {
     api: Api,
     model: NonNull<Model>,
     context: NonNull<Context>,
     vocab: NonNull<Vocab>,
+    draft: Option<DraftState>,
     n_batch: usize,
+    n_ubatch: usize,
     n_ctx: usize,
     pub model_path: String,
     pub calls: u64,
@@ -264,14 +315,103 @@ impl Api {
                 "llama_sampler_sample",
                 unsafe extern "C" fn(*mut Sampler, *mut Context, i32) -> i32
             ),
+            sampler_apply: symbol!(
+                "llama_sampler_apply",
+                unsafe extern "C" fn(*mut Sampler, *mut TokenDataArray)
+            ),
+            sampler_accept: symbol!(
+                "llama_sampler_accept",
+                unsafe extern "C" fn(*mut Sampler, i32)
+            ),
             sampler_free: symbol!("llama_sampler_free", unsafe extern "C" fn(*mut Sampler)),
+            set_sampler: symbol!(
+                "llama_set_sampler",
+                unsafe extern "C" fn(*mut Context, i32, *mut Sampler) -> bool
+            ),
+            get_sampled_token_ith: symbol!(
+                "llama_get_sampled_token_ith",
+                unsafe extern "C" fn(*mut Context, i32) -> i32
+            ),
+            memory_seq_rm: symbol!(
+                "llama_memory_seq_rm",
+                unsafe extern "C" fn(*mut Memory, i32, i32, i32) -> bool
+            ),
+            model_target_layer_ids: symbol!(
+                "llama_model_target_layer_ids",
+                unsafe extern "C" fn(*const Model) -> *const i32
+            ),
+            model_target_layer_ids_n: symbol!(
+                "llama_model_target_layer_ids_n",
+                unsafe extern "C" fn(*const Model) -> u32
+            ),
+            vocab_mask: symbol!(
+                "llama_vocab_mask",
+                unsafe extern "C" fn(*const Vocab) -> i32
+            ),
+            set_causal_attn: symbol!(
+                "llama_set_causal_attn",
+                unsafe extern "C" fn(*mut Context, bool)
+            ),
+            set_embeddings_nextn: symbol!(
+                "llama_set_embeddings_nextn",
+                unsafe extern "C" fn(*mut Context, bool, bool)
+            ),
+            set_embeddings_layer_inp: symbol!(
+                "llama_set_embeddings_layer_inp",
+                unsafe extern "C" fn(*mut Context, u32, bool)
+            ),
+            set_embeddings_layer_inp_dev: symbol!(
+                "llama_set_embeddings_layer_inp_dev",
+                unsafe extern "C" fn(*mut Context, bool)
+            ),
+            supports_embd_row: symbol!(
+                "llama_supports_embd_row",
+                unsafe extern "C" fn(*const Context) -> bool
+            ),
+            batch_ext_init: symbol!(
+                "llama_batch_ext_init",
+                unsafe extern "C" fn(*mut Context) -> *mut BatchExt
+            ),
+            batch_ext_free: symbol!(
+                "llama_batch_ext_free",
+                unsafe extern "C" fn(*mut BatchExt)
+            ),
+            batch_ext_clear: symbol!(
+                "llama_batch_ext_clear",
+                unsafe extern "C" fn(*mut BatchExt)
+            ),
+            batch_ext_add_token: symbol!(
+                "llama_batch_ext_add_token",
+                unsafe extern "C" fn(*mut BatchExt, i32, i32) -> i32
+            ),
+            batch_ext_add_embd_row: symbol!(
+                "llama_batch_ext_add_embd_row",
+                unsafe extern "C" fn(*mut BatchExt, i32, i32) -> i32
+            ),
+            batch_ext_set_pos: symbol!(
+                "llama_batch_ext_set_pos",
+                unsafe extern "C" fn(*mut BatchExt, i32, *const i32) -> bool
+            ),
+            batch_ext_set_output_logits: symbol!(
+                "llama_batch_ext_set_output_logits",
+                unsafe extern "C" fn(*mut BatchExt, i32, bool) -> bool
+            ),
+            process: symbol!(
+                "llama_process",
+                unsafe extern "C" fn(*mut Context, i32, *mut BatchExt) -> i32
+            ),
             _library: library,
         })
     }
 }
 
 impl Gpu {
-    pub fn load(runtime: &Path, model_path: &Path, context_size: u32) -> NpuResult<Self> {
+    pub fn load(
+        runtime: &Path,
+        model_path: &Path,
+        draft_path: Option<&Path>,
+        context_size: u32,
+    ) -> NpuResult<Self> {
         #[cfg(windows)]
         crate::npu::add_dll_search_dir(runtime)?;
         let api = unsafe { Api::load(&runtime.join("llama.dll"))? };
@@ -294,8 +434,9 @@ impl Gpu {
         let mut context_params = unsafe { (api.context_default_params)() };
         context_params.n_ctx = context_size;
         let n_batch = context_size.min(2048);
+        let n_ubatch = context_size.min(512);
         context_params.n_batch = n_batch;
-        context_params.n_ubatch = context_size.min(512);
+        context_params.n_ubatch = n_ubatch;
         let context =
             match NonNull::new(unsafe { (api.init_context)(model.as_ptr(), context_params) }) {
                 Some(context) => context,
@@ -314,16 +455,121 @@ impl Gpu {
                 return Err("llama.cpp model has no vocabulary".into());
             }
         };
+        let draft = match draft_path {
+            Some(dp) if dp.exists() => Some(Self::load_draft(&api, context.as_ptr(), dp, context_size, n_ubatch)?),
+            _ => None,
+        };
         Ok(Self {
             api,
             model,
             context,
             vocab,
+            draft,
             n_batch: n_batch as usize,
+            n_ubatch: n_ubatch as usize,
             n_ctx: context_size as usize,
             model_path: model_path.to_string_lossy().into_owned(),
             calls: 0,
             last_used: Instant::now(),
+        })
+    }
+
+    pub fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    fn load_draft(
+        api: &Api,
+        target_ctx: *mut Context,
+        draft_path: &Path,
+        context_size: u32,
+        n_ubatch: u32,
+    ) -> NpuResult<DraftState> {
+        let draft_name = CString::new(draft_path.to_string_lossy().as_bytes())?;
+        let mut mp = unsafe { (api.model_default_params)() };
+        mp.n_gpu_layers = -1;
+        let d_model = NonNull::new(unsafe { (api.model_load)(draft_name.as_ptr(), mp) })
+            .ok_or("llama.cpp failed to load DSpark draft model")?;
+        let n_layers = unsafe { (api.model_target_layer_ids_n)(d_model.as_ptr()) };
+        if n_layers == 0 {
+            unsafe { (api.model_free)(d_model.as_ptr()) };
+            return Err("DSpark draft model has no target_layer_ids".into());
+        }
+        let ids_ptr = unsafe { (api.model_target_layer_ids)(d_model.as_ptr()) };
+        let layer_ids = unsafe { std::slice::from_raw_parts(ids_ptr, n_layers as usize) };
+        for &lid in layer_ids {
+            unsafe { (api.set_embeddings_layer_inp)(target_ctx, lid as u32, true) };
+        }
+        unsafe { (api.set_embeddings_layer_inp_dev)(target_ctx, true) };
+
+        let mut cp = unsafe { (api.context_default_params)() };
+        cp.n_ctx = context_size;
+        cp.n_batch = n_ubatch;
+        cp.n_ubatch = n_ubatch;
+        cp.n_outputs_max = 8;
+        cp.n_outputs_max_per_seq = 8;
+        cp.ctx_other = target_ctx;
+        let d_ctx = match NonNull::new(unsafe { (api.init_context)(d_model.as_ptr(), cp) }) {
+            Some(c) => c,
+            None => {
+                unsafe { (api.model_free)(d_model.as_ptr()) };
+                return Err("llama.cpp failed to create DSpark draft context".into());
+            }
+        };
+        if !unsafe { (api.supports_embd_row)(d_ctx.as_ptr()) } {
+            unsafe {
+                (api.context_free)(d_ctx.as_ptr());
+                (api.model_free)(d_model.as_ptr());
+            }
+            return Err("DSpark draft context does not support device embd_row injection".into());
+        }
+        unsafe {
+            (api.set_embeddings_nextn)(d_ctx.as_ptr(), true, true);
+            (api.set_causal_attn)(d_ctx.as_ptr(), false);
+        };
+        let dft_chain_params = unsafe { (api.sampler_chain_default_params)() };
+        let dft_chain = unsafe { (api.sampler_chain_init)(dft_chain_params) };
+        let mut backend_sampler: *mut Sampler = std::ptr::null_mut();
+        if !dft_chain.is_null() {
+            let greedy = unsafe { (api.sampler_init_greedy)() };
+            if !greedy.is_null() {
+                unsafe { (api.sampler_chain_add)(dft_chain, greedy) };
+                if unsafe { (api.set_sampler)(d_ctx.as_ptr(), 0, dft_chain) } {
+                    backend_sampler = dft_chain;
+                } else {
+                    unsafe { (api.sampler_free)(dft_chain) };
+                }
+            } else {
+                unsafe { (api.sampler_free)(dft_chain) };
+            }
+        }
+        let d_vocab = unsafe { (api.model_vocab)(d_model.as_ptr()) };
+        let mask_token_id = unsafe { (api.vocab_mask)(d_vocab) };
+        let tgt_batch = NonNull::new(unsafe { (api.batch_ext_init)(target_ctx) })
+            .ok_or("failed to init target batch_ext")?;
+        let dft_batch = match NonNull::new(unsafe { (api.batch_ext_init)(d_ctx.as_ptr()) }) {
+            Some(b) => b,
+            None => {
+                unsafe {
+                    if !backend_sampler.is_null() {
+                        (api.set_sampler)(d_ctx.as_ptr(), 0, std::ptr::null_mut());
+                        (api.sampler_free)(backend_sampler);
+                    }
+                    (api.batch_ext_free)(tgt_batch.as_ptr());
+                    (api.context_free)(d_ctx.as_ptr());
+                    (api.model_free)(d_model.as_ptr());
+                }
+                return Err("failed to init draft batch_ext".into());
+            }
+        };
+        Ok(DraftState {
+            model: d_model,
+            context: d_ctx,
+            backend_sampler,
+            tgt_batch,
+            dft_batch,
+            mask_token_id,
+            block_size: 7,
         })
     }
 
@@ -499,6 +745,55 @@ impl Gpu {
         Ok((vec![p_false, p_true], sel, conf))
     }
 
+    fn argmax_slice(lgs: &[f32]) -> (i32, f32) {
+        let mut best_id = 0_usize;
+        let mut best_val = f32::NEG_INFINITY;
+        for (i, &v) in lgs.iter().enumerate() {
+            if v > best_val {
+                best_val = v;
+                best_id = i;
+            }
+        }
+        (best_id as i32, best_val)
+    }
+
+    fn sample_greedy_fast(
+        api: &Api,
+        ctx: *mut Context,
+        idx: i32,
+        n_vocab: usize,
+        chain: *mut Sampler,
+        grammar_smpl: *mut Sampler,
+    ) -> NpuResult<(i32, bool)> {
+        let ptr = unsafe { (api.get_logits)(ctx, idx) };
+        if ptr.is_null() {
+            return Err("llama.cpp returned null logits".into());
+        }
+        let lgs = unsafe { std::slice::from_raw_parts(ptr, n_vocab) };
+        let (best_id, best_val) = Self::argmax_slice(lgs);
+        if grammar_smpl.is_null() {
+            return Ok((best_id, false));
+        }
+        let mut item = TokenData {
+            id: best_id,
+            logit: best_val,
+            p: 0.0,
+        };
+        let mut arr = TokenDataArray {
+            data: &mut item as *mut TokenData,
+            size: 1,
+            selected: -1,
+            sorted: false,
+        };
+        unsafe { (api.sampler_apply)(grammar_smpl, &mut arr) };
+        if item.logit > f32::NEG_INFINITY {
+            unsafe { (api.sampler_accept)(grammar_smpl, best_id) };
+            return Ok((best_id, false));
+        }
+        let tok = unsafe { (api.sampler_sample)(chain, ctx, idx) };
+        Ok((tok, true))
+    }
+
     pub fn generate(
         &mut self,
         prompt: &str,
@@ -507,14 +802,12 @@ impl Gpu {
         grammar_root: Option<&str>,
     ) -> NpuResult<(String, u32)> {
         let budget = max_tokens.max(1).min(1024);
-        let n_in = self.prefill(prompt, budget as usize + 1)?;
-        let max_gen = budget.min(self.n_ctx.saturating_sub(n_in) as u32).max(1);
-
         let chain_params = unsafe { (self.api.sampler_chain_default_params)() };
         let chain = unsafe { (self.api.sampler_chain_init)(chain_params) };
         if chain.is_null() {
             return Err("llama.cpp failed to initialize sampler chain".into());
         }
+        let mut grammar_smpl: *mut Sampler = std::ptr::null_mut();
         if let Some(g_str) = grammar {
             let c_gram = CString::new(g_str)?;
             let c_root = CString::new(grammar_root.unwrap_or("root"))?;
@@ -525,6 +818,7 @@ impl Gpu {
                 unsafe { (self.api.sampler_free)(chain) };
                 return Err("llama.cpp failed to initialize grammar sampler".into());
             }
+            grammar_smpl = g_smpl;
             unsafe { (self.api.sampler_chain_add)(chain, g_smpl) };
         }
         let greedy = unsafe { (self.api.sampler_init_greedy)() };
@@ -534,15 +828,31 @@ impl Gpu {
         }
         unsafe { (self.api.sampler_chain_add)(chain, greedy) };
 
-        let mut bytes: Vec<u8> = Vec::with_capacity(256);
-        let mut buf = vec![0_u8; 256];
-        let mut produced = 0_u32;
-        for _ in 0..max_gen {
-            let tok = unsafe { (self.api.sampler_sample)(chain, self.context.as_ptr(), -1) };
-            if unsafe { (self.api.vocab_is_eog)(self.vocab.as_ptr(), tok) } {
-                break;
-            }
-            let mut n = unsafe {
+        let out = if self.draft.is_some() {
+            self.generate_with_dspark(prompt, budget, chain, grammar_smpl)
+        } else {
+            self.generate_plain(prompt, budget, chain, grammar_smpl)
+        };
+        unsafe { (self.api.sampler_free)(chain) };
+        self.calls = self.calls.saturating_add(1);
+        self.last_used = Instant::now();
+        out
+    }
+
+    fn append_token_bytes(&self, tok: i32, bytes: &mut Vec<u8>, buf: &mut Vec<u8>) {
+        let mut n = unsafe {
+            (self.api.token_to_piece)(
+                self.vocab.as_ptr(),
+                tok,
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as i32,
+                0,
+                false,
+            )
+        };
+        if n < 0 {
+            buf.resize((-n) as usize, 0);
+            n = unsafe {
                 (self.api.token_to_piece)(
                     self.vocab.as_ptr(),
                     tok,
@@ -552,40 +862,294 @@ impl Gpu {
                     false,
                 )
             };
-            if n < 0 {
-                buf.resize((-n) as usize, 0);
-                n = unsafe {
-                    (self.api.token_to_piece)(
-                        self.vocab.as_ptr(),
-                        tok,
-                        buf.as_mut_ptr() as *mut c_char,
-                        buf.len() as i32,
-                        0,
-                        false,
-                    )
-                };
+        }
+        if n > 0 {
+            bytes.extend_from_slice(&buf[..n as usize]);
+        }
+    }
+
+    fn generate_plain(
+        &mut self,
+        prompt: &str,
+        budget: u32,
+        chain: *mut Sampler,
+        grammar_smpl: *mut Sampler,
+    ) -> NpuResult<(String, u32)> {
+        let n_in = self.prefill(prompt, budget as usize + 1)?;
+        let n_vocab = unsafe { (self.api.vocab_tokens)(self.vocab.as_ptr()) } as usize;
+        let max_gen = budget.min(self.n_ctx.saturating_sub(n_in) as u32).max(1);
+        let mut bytes: Vec<u8> = Vec::with_capacity(256);
+        let mut buf = vec![0_u8; 256];
+        let mut produced = 0_u32;
+        for _ in 0..max_gen {
+            let (tok, _) = Self::sample_greedy_fast(
+                &self.api,
+                self.context.as_ptr(),
+                -1,
+                n_vocab,
+                chain,
+                grammar_smpl,
+            )?;
+            if unsafe { (self.api.vocab_is_eog)(self.vocab.as_ptr(), tok) } {
+                break;
             }
-            if n > 0 {
-                bytes.extend_from_slice(&buf[..n as usize]);
-            }
+            self.append_token_bytes(tok, &mut bytes, &mut buf);
             produced += 1;
             let mut single = [tok];
             let batch = unsafe { (self.api.batch_get_one)(single.as_mut_ptr(), 1) };
             let rc = unsafe { (self.api.decode)(self.context.as_ptr(), batch) };
             if rc != 0 {
-                unsafe { (self.api.sampler_free)(chain) };
                 return Err(format!("llama.cpp decode failed during generation: {rc}").into());
             }
         }
-        unsafe { (self.api.sampler_free)(chain) };
-        self.calls = self.calls.saturating_add(1);
-        self.last_used = Instant::now();
+        Ok((String::from_utf8_lossy(&bytes).into_owned(), produced))
+    }
+
+    fn generate_with_dspark(
+        &mut self,
+        prompt: &str,
+        budget: u32,
+        chain: *mut Sampler,
+        grammar_smpl: *mut Sampler,
+    ) -> NpuResult<(String, u32)> {
+        let api = &self.api;
+        let tgt_ctx = self.context.as_ptr();
+        let dft = self.draft.as_ref().ok_or("missing draft state")?;
+        let dft_ctx = dft.context.as_ptr();
+        let has_dft_sampler = !dft.backend_sampler.is_null();
+        let tgt_batch = dft.tgt_batch.as_ptr();
+        let dft_batch = dft.dft_batch.as_ptr();
+        let mask_id = dft.mask_token_id;
+        let block_size = dft.block_size;
+
+        let tgt_mem = unsafe { (api.get_memory)(tgt_ctx) };
+        let dft_mem = unsafe { (api.get_memory)(dft_ctx) };
+        if tgt_mem.is_null() || dft_mem.is_null() {
+            return Err("llama.cpp returned no KV memory for DSpark".into());
+        }
+        unsafe {
+            (api.memory_clear)(tgt_mem, true);
+            (api.memory_clear)(dft_mem, true);
+        }
+
+        let mut tokens = self.tokenize_text(prompt, false, true)?;
+        let reserve = budget as usize + block_size + 2;
+        let max_in = self.n_ctx.saturating_sub(reserve);
+        if max_in == 0 {
+            return Err("llama.cpp context too small for DSpark".into());
+        }
+        if tokens.len() > max_in {
+            tokens = tokens.split_off(tokens.len() - max_in);
+        }
+        let n_in = tokens.len();
+        let max_gen = budget.min(self.n_ctx.saturating_sub(n_in + block_size + 1) as u32).max(1);
+
+        let mut bytes: Vec<u8> = Vec::with_capacity(256);
+        let mut buf = vec![0_u8; 256];
+        let mut produced = 0_u32;
+        let t_prefill_start = Instant::now();
+        let mut pos = 0_usize;
+        let mut last_idx = 0_i32;
+        while pos < n_in {
+            let end = (pos + self.n_ubatch).min(n_in);
+            let chunk = end - pos;
+            unsafe { (api.batch_ext_clear)(tgt_batch) };
+            for i in 0..chunk {
+                let idx = unsafe { (api.batch_ext_add_token)(tgt_batch, 0, tokens[pos + i]) };
+                let p = (pos + i) as i32;
+                let pos_arr = [p, p, p, 0];
+                unsafe {
+                    (api.batch_ext_set_pos)(tgt_batch, idx, pos_arr.as_ptr());
+                    let want = end == n_in && i + 1 == chunk;
+                    (api.batch_ext_set_output_logits)(tgt_batch, idx, want);
+                }
+                last_idx = idx;
+            }
+            let rc = unsafe { (api.process)(tgt_ctx, LLAMA_PROCESS_TYPE_DECODE, tgt_batch) };
+            if rc != 0 {
+                return Err(format!("DSpark target prefill failed: {rc}").into());
+            }
+            unsafe { (api.batch_ext_clear)(dft_batch) };
+            for i in 0..chunk {
+                let idx = unsafe { (api.batch_ext_add_embd_row)(dft_batch, 0, i as i32) };
+                let p = (pos + i) as i32;
+                let pos_arr = [p, p, p, 0];
+                unsafe {
+                    (api.batch_ext_set_pos)(dft_batch, idx, pos_arr.as_ptr());
+                    (api.batch_ext_set_output_logits)(dft_batch, idx, false);
+                }
+            }
+            let rc2 = unsafe { (api.process)(dft_ctx, LLAMA_PROCESS_TYPE_DECODE, dft_batch) };
+            if rc2 != 0 {
+                return Err(format!("DSpark draft prefill inject failed: {rc2}").into());
+            }
+            pos = end;
+        }
+        let prefill_ms = t_prefill_start.elapsed().as_secs_f64() * 1000.0;
+        let n_vocab = unsafe { (api.vocab_tokens)(self.vocab.as_ptr()) } as usize;
+        let (first_tok, _) =
+            Self::sample_greedy_fast(api, tgt_ctx, last_idx, n_vocab, chain, grammar_smpl)?;
+        if unsafe { (api.vocab_is_eog)(self.vocab.as_ptr(), first_tok) } {
+            return Ok((String::new(), 0));
+        }
+        self.append_token_bytes(first_tok, &mut bytes, &mut buf);
+        produced += 1;
+        let mut anchor = first_tok;
+        let mut pos_cur = n_in;
+        let mut draft_toks = Vec::with_capacity(block_size);
+        let mut steps = 0_u64;
+        let mut total_drafted = 0_u64;
+        let mut total_accepted_draft = 0_u64;
+        let mut grammar_fallbacks = 0_u64;
+        let mut draft_ms = 0.0_f64;
+        let mut argmax_ms = 0.0_f64;
+        let mut verify_ms = 0.0_f64;
+        let mut sample_ms = 0.0_f64;
+        let mut inject_ms = 0.0_f64;
+
+        while produced < max_gen && pos_cur + block_size + 2 <= self.n_ctx {
+            steps += 1;
+            let k = block_size.min((max_gen - produced) as usize);
+            total_drafted += k as u64;
+            let td = Instant::now();
+            unsafe { (api.batch_ext_clear)(dft_batch) };
+            for i in 0..k {
+                let tid = if i == 0 { anchor } else { mask_id };
+                let idx = unsafe { (api.batch_ext_add_token)(dft_batch, 0, tid) };
+                let p = (pos_cur + i) as i32;
+                let pos_arr = [p, p, p, 0];
+                unsafe {
+                    (api.batch_ext_set_pos)(dft_batch, idx, pos_arr.as_ptr());
+                    (api.batch_ext_set_output_logits)(dft_batch, idx, true);
+                }
+            }
+            let rc_d = unsafe { (api.process)(dft_ctx, LLAMA_PROCESS_TYPE_DECODE, dft_batch) };
+            if rc_d != 0 {
+                return Err(format!("DSpark draft decode failed: {rc_d}").into());
+            }
+            draft_ms += td.elapsed().as_secs_f64() * 1000.0;
+            let ta = Instant::now();
+            draft_toks.clear();
+            for i in 0..k {
+                let best_id = if has_dft_sampler {
+                    let st = unsafe { (api.get_sampled_token_ith)(dft_ctx, i as i32) };
+                    if st >= 0 {
+                        st
+                    } else {
+                        let ptr = unsafe { (api.get_logits)(dft_ctx, i as i32) };
+                        if ptr.is_null() {
+                            return Err("DSpark draft returned null logits".into());
+                        }
+                        Self::argmax_slice(unsafe { std::slice::from_raw_parts(ptr, n_vocab) }).0
+                    }
+                } else {
+                    let ptr = unsafe { (api.get_logits)(dft_ctx, i as i32) };
+                    if ptr.is_null() {
+                        return Err("DSpark draft returned null logits".into());
+                    }
+                    Self::argmax_slice(unsafe { std::slice::from_raw_parts(ptr, n_vocab) }).0
+                };
+                draft_toks.push(best_id);
+            }
+            unsafe { (api.memory_seq_rm)(dft_mem, 0, pos_cur as i32, -1) };
+            argmax_ms += ta.elapsed().as_secs_f64() * 1000.0;
+
+            let tv = Instant::now();
+            unsafe { (api.batch_ext_clear)(tgt_batch) };
+            let n_ver = k + 1;
+            for i in 0..n_ver {
+                let tid = if i == 0 { anchor } else { draft_toks[i - 1] };
+                let idx = unsafe { (api.batch_ext_add_token)(tgt_batch, 0, tid) };
+                let p = (pos_cur + i) as i32;
+                let pos_arr = [p, p, p, 0];
+                unsafe {
+                    (api.batch_ext_set_pos)(tgt_batch, idx, pos_arr.as_ptr());
+                    (api.batch_ext_set_output_logits)(tgt_batch, idx, true);
+                }
+            }
+            let rc_v = unsafe { (api.process)(tgt_ctx, LLAMA_PROCESS_TYPE_DECODE, tgt_batch) };
+            if rc_v != 0 {
+                return Err(format!("DSpark target verify failed: {rc_v}").into());
+            }
+            verify_ms += tv.elapsed().as_secs_f64() * 1000.0;
+
+            let ts = Instant::now();
+            let mut n_accepted = 1_usize;
+            let mut next_anchor = anchor;
+            let mut finished = false;
+            for i in 0..n_ver {
+                let (tok_t, used_fb) =
+                    Self::sample_greedy_fast(api, tgt_ctx, i as i32, n_vocab, chain, grammar_smpl)?;
+                if used_fb {
+                    grammar_fallbacks += 1;
+                }
+                if unsafe { (api.vocab_is_eog)(self.vocab.as_ptr(), tok_t) } {
+                    finished = true;
+                    break;
+                }
+                self.append_token_bytes(tok_t, &mut bytes, &mut buf);
+                produced += 1;
+                if produced >= max_gen {
+                    finished = true;
+                    break;
+                }
+                if i < k && tok_t == draft_toks[i] {
+                    total_accepted_draft += 1;
+                    n_accepted = i + 2;
+                    continue;
+                }
+                n_accepted = i + 1;
+                next_anchor = tok_t;
+                break;
+            }
+            sample_ms += ts.elapsed().as_secs_f64() * 1000.0;
+            if finished {
+                break;
+            }
+            let ti = Instant::now();
+            unsafe { (api.memory_seq_rm)(tgt_mem, 0, (pos_cur + n_accepted) as i32, -1) };
+            unsafe { (api.batch_ext_clear)(dft_batch) };
+            for r in 0..n_accepted {
+                let idx = unsafe { (api.batch_ext_add_embd_row)(dft_batch, 0, r as i32) };
+                let p = (pos_cur + r) as i32;
+                let pos_arr = [p, p, p, 0];
+                unsafe {
+                    (api.batch_ext_set_pos)(dft_batch, idx, pos_arr.as_ptr());
+                    (api.batch_ext_set_output_logits)(dft_batch, idx, false);
+                }
+            }
+            let rc_i = unsafe { (api.process)(dft_ctx, LLAMA_PROCESS_TYPE_DECODE, dft_batch) };
+            if rc_i != 0 {
+                return Err(format!("DSpark accepted inject failed: {rc_i}").into());
+            }
+            inject_ms += ti.elapsed().as_secs_f64() * 1000.0;
+            pos_cur += n_accepted;
+            anchor = next_anchor;
+        }
+        if std::env::var("KIMI_EDGE_NATIVE_PROFILE").is_ok() {
+            eprintln!(
+                "[dspark] n_in={n_in} prod={produced} steps={steps} drafted={total_drafted} acc={total_accepted_draft} ({:.1}%) gfb={grammar_fallbacks} prefill={prefill_ms:.1}ms draft={draft_ms:.1}ms argmax={argmax_ms:.1}ms verify={verify_ms:.1}ms sample={sample_ms:.1}ms inject={inject_ms:.1}ms",
+                if total_drafted > 0 { 100.0 * total_accepted_draft as f64 / total_drafted as f64 } else { 0.0 }
+            );
+        }
         Ok((String::from_utf8_lossy(&bytes).into_owned(), produced))
     }
 }
 
 impl Drop for Gpu {
     fn drop(&mut self) {
+        if let Some(d) = self.draft.take() {
+            unsafe {
+                if !d.backend_sampler.is_null() {
+                    (self.api.set_sampler)(d.context.as_ptr(), 0, std::ptr::null_mut());
+                    (self.api.sampler_free)(d.backend_sampler);
+                }
+                (self.api.batch_ext_free)(d.dft_batch.as_ptr());
+                (self.api.batch_ext_free)(d.tgt_batch.as_ptr());
+                (self.api.context_free)(d.context.as_ptr());
+                (self.api.model_free)(d.model.as_ptr());
+            }
+        }
         unsafe {
             (self.api.context_free)(self.context.as_ptr());
             (self.api.model_free)(self.model.as_ptr());
