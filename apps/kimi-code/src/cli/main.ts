@@ -95,26 +95,42 @@ export async function handleMainCommand(
     process.exit(0);
   }
 
+  let builtInEdgeActive = false;
   if (process.platform === 'win32') {
-    const { attachRunningEdgeStackEnv } = await import('../utils/edge-stack');
-    await attachRunningEdgeStackEnv().catch(() => false);
+    const edgeStack = await import('../utils/edge-stack');
+    const wantsNative =
+      process.env['KIMI_CODE_EDGE_LLM_MODE']?.trim().toLowerCase() === 'native' ||
+      (process.env['KIMI_CODE_EDGE_NATIVE_RUNTIME']?.trim().length ?? 0) > 0;
+    if (wantsNative) {
+      builtInEdgeActive = await edgeStack.startBuiltInEdgeRuntime().catch(() => false);
+    }
+    if (!builtInEdgeActive) {
+      await edgeStack.attachRunningEdgeStackEnv().catch(() => false);
+    }
   }
 
-  if (validated.uiMode === 'print') {
+  try {
+    if (validated.uiMode === 'print') {
+      scheduleStaleAssetCacheCleanup();
+      const { runPrompt } = await import('./run-prompt');
+      await runPrompt(validated.options, version);
+      return { headlessCompleted: true };
+    }
+
+    startupTrace('runShell:begin');
+    const { runShell } = await import('./run-shell');
     scheduleStaleAssetCacheCleanup();
-    const { runPrompt } = await import('./run-prompt');
-    await runPrompt(validated.options, version);
-    return { headlessCompleted: true };
+    await runShell(validated.options, version, {
+      startupWarnings,
+      ...(programResumeToken === undefined ? {} : { programResumeToken }),
+    });
+    return { headlessCompleted: false };
+  } finally {
+    if (builtInEdgeActive) {
+      const { stopBuiltInEdgeRuntime } = await import('../utils/edge-stack');
+      await stopBuiltInEdgeRuntime().catch(() => undefined);
+    }
   }
-
-  startupTrace('runShell:begin');
-  const { runShell } = await import('./run-shell');
-  scheduleStaleAssetCacheCleanup();
-  await runShell(validated.options, version, {
-    startupWarnings,
-    ...(programResumeToken === undefined ? {} : { programResumeToken }),
-  });
-  return { headlessCompleted: false };
 }
 
 /** `kimi migrate`: launch the migration screen only, then exit. `--run` runs the full migration headlessly with step logs instead. */

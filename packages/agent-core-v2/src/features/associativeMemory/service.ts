@@ -55,6 +55,7 @@ import {
 } from './embeddings';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import type { IEdgeCoProcessorClient } from '#/features/edgeCoProcessor/types';
 import { proposeConceptLabelWithEdge, shouldSupersedeWithEdge } from './edgeHooks';
 import { encodeAtoms } from './encode';
@@ -1659,6 +1660,14 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
         await this.recordAudit('embeddings_blocked');
       }
       return undefined;
+    }
+    const nativeRuntime = getInProcessEdgeNativeRuntime();
+    if (nativeRuntime !== undefined) {
+      this.embeddingsClient = {
+        embed: (texts) => nativeRuntime.embed(texts),
+        rerank: (query, documents) => nativeRuntime.rerank(query, documents),
+      };
+      return this.embeddingsClient;
     }
     const options = resolveEmbeddingsOptions(this.bootstrap);
     if (options === undefined) return undefined;
