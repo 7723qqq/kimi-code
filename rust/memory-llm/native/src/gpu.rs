@@ -893,7 +893,7 @@ impl Gpu {
         grammar_root: Option<&str>,
         on_chunk: &mut F,
     ) -> NpuResult<(String, u32)> {
-        let budget = max_tokens.max(1).min(3072);
+        let budget = max_tokens.max(1).min(100_000);
         let chain_params = unsafe { (self.api.sampler_chain_default_params)() };
         let chain = unsafe { (self.api.sampler_chain_init)(chain_params) };
         if chain.is_null() {
