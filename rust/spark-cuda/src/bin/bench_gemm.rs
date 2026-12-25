@@ -119,6 +119,18 @@ fn main() -> Result<(), String> {
     let ev_s = ctx.create_event()?;
     let ev_e = ctx.create_event()?;
 
+    // 96 MiB L2 flush buffer (2x RTX 4070 Ti SUPER's 48 MiB L2)
+    let f_flush = ctx.get_fn(module, "flush_l2_u4")?;
+    let flush_u4 = (96usize * 1024 * 1024) / 16;
+    let flush_dev = ctx.alloc(flush_u4 * 16)?;
+    let flush_l2 = || -> Result<(), String> {
+        let mut n_u4 = flush_u4 as i32;
+        ctx.launch(f_flush, ((flush_u4 as u32).div_ceil(256), 1, 1), (256, 1, 1), 0, &mut [
+            (&flush_dev as *const u64) as *mut c_void,
+            (&mut n_u4 as *mut i32) as *mut c_void,
+        ])
+    };
+
     for (label, is_tgt, tname, kprefix) in cases {
         let (info, wbytes) = if is_tgt { tgt.read_tensor_bytes(tname)? } else { dft.read_tensor_bytes(tname)? };
         let k_dim = info.dims[0];
@@ -233,23 +245,49 @@ fn main() -> Result<(), String> {
             println!("  M={m}: {ms:.4} ms | {gb_s:.1} GB/s ({:.1}% of 672 GB/s)", gb_s / 672.0 * 100.0);
         }
 
-        // Test fast zero-spill M=8 kernel
-        let fast_name = match kprefix {
-            "gemm_q8_0" => "gemm_q8_0_m8_smem",
-            "gemm_q4_0" => "gemm_q4_0_m8_fast",
-            "gemm_q4_k" => "gemm_q4_k_m8_fast",
-            "gemm_q6_k" => "gemm_q6_k_m8_fast",
-            _ => "",
+        // Test M=8 candidate kernels (cold VRAM with bubble-free L2 flush + parity check!)
+        // (name, rows_per_cta, warps_per_cta)
+        let candidates: Vec<(&str, u32, u32)> = match kprefix {
+            "gemm_q8_0" => vec![
+                ("gemm_q8_0_m8_smem", 4, 4),
+                ("gemm_q8_0_m8_2t", 4, 4),
+            ],
+            "gemm_q4_0" => vec![
+                ("gemm_q4_0_m8_fast", 4, 4),
+            ],
+            "gemm_q4_k" => vec![
+                ("gemm_q4_k_m8", 4, 4),
+            ],
+            "gemm_q6_k" => vec![
+                ("gemm_q6_k_m8", 4, 4),
+                ("gemm_q6_k_m8_16t_opt", 4, 4),
+            ],
+            _ => vec![],
         };
-        if !fast_name.is_empty() {
-            let f_fast = ctx.get_fn(module, fast_name)?;
-            let warps_per_cta = 4u32;
-            let grid_g = (n_dim as u32).div_ceil(warps_per_cta);
-            let mut k_i = k_dim as i32;
-            let mut m_i = 8i32;
-            let mut n_i = n_dim as i32;
-            for _ in 0..5 {
-                ctx.launch(f_fast, (grid_g, 1, 1), (warps_per_cta * 32, 1, 1), 0, &mut [
+        if !candidates.is_empty() {
+            // Compute M=8 ref on rows 0..32 of m=0 and m=7 for strict parity check
+            let mut ref_m0 = [0f32; 32];
+            let mut ref_m7 = [0f32; 32];
+            let mut row_f32 = vec![0f32; k_dim];
+            for r in 0..32.min(n_dim) {
+                dequant_row(&wbytes[r * row_bytes..(r + 1) * row_bytes], info.ggml_type, k_dim, &mut row_f32);
+                let mut s0 = 0f32;
+                let mut s7 = 0f32;
+                for c in 0..k_dim {
+                    s0 += row_f32[c] * x_host[c];
+                    s7 += row_f32[c] * x_host[7 * k_dim + c];
+                }
+                ref_m0[r] = s0;
+                ref_m7[r] = s7;
+            }
+            for (cname, rows_per_cta, warps_per_cta) in candidates {
+                let f_c = ctx.get_fn(module, cname)?;
+                let grid_g = (n_dim as u32).div_ceil(rows_per_cta);
+                let mut k_i = k_dim as i32;
+                let mut m_i = 8i32;
+                let mut n_i = n_dim as i32;
+                ctx.zero_async(y_dev, m_max * n_dim * 4)?;
+                ctx.launch(f_c, (grid_g, 1, 1), (warps_per_cta * 32, 1, 1), 0, &mut [
                     (&w_dev as *const u64) as *mut c_void,
                     (&x_q8_dev as *const u64) as *mut c_void,
                     (&y_dev as *const u64) as *mut c_void,
@@ -257,25 +295,44 @@ fn main() -> Result<(), String> {
                     (&mut k_i as *mut i32) as *mut c_void,
                     (&mut m_i as *mut i32) as *mut c_void,
                 ])?;
+                let mut yb = vec![0u8; 8 * n_dim * 4];
+                ctx.dtoh_sync(&mut yb, y_dev)?;
+                let mut max_rel = 0f32;
+                for r in 0..32.min(n_dim) {
+                    let g0 = f32::from_le_bytes(yb[r * 4..r * 4 + 4].try_into().unwrap());
+                    let g7 = f32::from_le_bytes(yb[(7 * n_dim + r) * 4..(7 * n_dim + r) * 4 + 4].try_into().unwrap());
+                    max_rel = max_rel.max((g0 - ref_m0[r]).abs() / ref_m0[r].abs().max(1e-3));
+                    max_rel = max_rel.max((g7 - ref_m7[r]).abs() / ref_m7[r].abs().max(1e-3));
+                }
+
+                // Cold-VRAM timing: bubble-free GPU-queued L2 flush before every launch!
+                let iters = if n_dim > 20000 { 12 } else { 40 };
+                flush_l2()?;
+                ctx.sync()?;
+                let mut sum_ms = 0.0f64;
+                for _ in 0..iters {
+                    flush_l2()?;
+                    ctx.record_event(ev_s)?;
+                    ctx.launch(f_c, (grid_g, 1, 1), (warps_per_cta * 32, 1, 1), 0, &mut [
+                        (&w_dev as *const u64) as *mut c_void,
+                        (&x_q8_dev as *const u64) as *mut c_void,
+                        (&y_dev as *const u64) as *mut c_void,
+                        (&mut n_i as *mut i32) as *mut c_void,
+                        (&mut k_i as *mut i32) as *mut c_void,
+                        (&mut m_i as *mut i32) as *mut c_void,
+                    ])?;
+                    ctx.record_event(ev_e)?;
+                    ctx.sync()?;
+                    sum_ms += ctx.elapsed_ms(ev_s, ev_e)? as f64;
+                }
+                let ms = sum_ms / iters as f64;
+                let gb_s = (wbytes.len() as f64 / 1e9) / (ms / 1e3);
+                println!(
+                    "  COLD {cname:22}: {ms:.4} ms | {gb_s:5.1} GB/s ({:4.1}%) | max_rel={:.2}%",
+                    gb_s / 672.0 * 100.0,
+                    max_rel * 100.0
+                );
             }
-            ctx.sync()?;
-            let iters = if n_dim > 20000 { 20 } else { 100 };
-            ctx.record_event(ev_s)?;
-            for _ in 0..iters {
-                ctx.launch(f_fast, (grid_g, 1, 1), (warps_per_cta * 32, 1, 1), 0, &mut [
-                    (&w_dev as *const u64) as *mut c_void,
-                    (&x_q8_dev as *const u64) as *mut c_void,
-                    (&y_dev as *const u64) as *mut c_void,
-                    (&mut n_i as *mut i32) as *mut c_void,
-                    (&mut k_i as *mut i32) as *mut c_void,
-                    (&mut m_i as *mut i32) as *mut c_void,
-                ])?;
-            }
-            ctx.record_event(ev_e)?;
-            ctx.sync()?;
-            let ms = ctx.elapsed_ms(ev_s, ev_e)? as f64 / iters as f64;
-            let gb_s = (wbytes.len() as f64 / 1e9) / (ms / 1e3);
-            println!("  M=8_FAST: {ms:.4} ms | {gb_s:.1} GB/s ({:.1}% of 672 GB/s)", gb_s / 672.0 * 100.0);
         }
 
         ctx.free(w_dev);
@@ -284,6 +341,7 @@ fn main() -> Result<(), String> {
         ctx.free(y_dev);
     }
 
+    ctx.free(flush_dev);
     ctx.destroy_event(ev_s);
     ctx.destroy_event(ev_e);
     ctx.unload_module(module);

@@ -25,6 +25,7 @@ pub struct CudaApi {
     cu_init: unsafe extern "C" fn(c_uint) -> CuResult,
     cu_device_get: unsafe extern "C" fn(*mut CuDevice, c_int) -> CuResult,
     cu_ctx_create: unsafe extern "C" fn(*mut CuContext, c_uint, CuDevice) -> CuResult,
+    cu_ctx_set_current: unsafe extern "C" fn(CuContext) -> CuResult,
     cu_ctx_destroy: unsafe extern "C" fn(CuContext) -> CuResult,
     cu_ctx_synchronize: unsafe extern "C" fn() -> CuResult,
     cu_mem_alloc: unsafe extern "C" fn(*mut CuDevicePtr, usize) -> CuResult,
@@ -107,6 +108,7 @@ impl CudaApi {
                 cu_init: sym!(nvcuda, b"cuInit\0", _),
                 cu_device_get: sym!(nvcuda, b"cuDeviceGet\0", _),
                 cu_ctx_create: sym!(nvcuda, b"cuCtxCreate_v2\0", _),
+                cu_ctx_set_current: sym!(nvcuda, b"cuCtxSetCurrent\0", _),
                 cu_ctx_destroy: sym!(nvcuda, b"cuCtxDestroy_v2\0", _),
                 cu_ctx_synchronize: sym!(nvcuda, b"cuCtxSynchronize\0", _),
                 cu_mem_alloc: sym!(nvcuda, b"cuMemAlloc_v2\0", _),
@@ -190,6 +192,10 @@ impl CudaContext {
             api.check((api.cu_stream_create)(&mut stream, 0), "cuStreamCreate")?;
             Ok(Self { api, ctx, stream })
         }
+    }
+
+    pub fn set_current(&self) -> Result<(), String> {
+        unsafe { self.api.check((self.api.cu_ctx_set_current)(self.ctx), "cuCtxSetCurrent") }
     }
 
     pub fn mem_info(&self) -> Result<(usize, usize), String> {

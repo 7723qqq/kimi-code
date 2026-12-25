@@ -15,6 +15,7 @@ use crate::{
     gpu::{Gpu, StreamChunk},
     npu::{Npu, NpuResult},
 };
+use spark_cuda::engine::{GenerateOptions, SparkEngine};
 
 #[derive(Default)]
 struct StreamBuffer {
@@ -88,6 +89,23 @@ enum Request {
         stream: Option<bool>,
         loras: Option<Vec<LoraSpec>>,
     },
+    SparkStart {
+        model: String,
+        draft_model: String,
+        tokenizer: String,
+        context_size: Option<u32>,
+    },
+    SparkStop,
+    SparkGenerate {
+        prompt: String,
+        max_tokens: Option<u32>,
+        temperature: Option<f32>,
+        conf_thresh: Option<f32>,
+        loop_escape: Option<bool>,
+        escape_temp: Option<f32>,
+        escape_burst: Option<u32>,
+        repeat_penalty: Option<f32>,
+    },
     StreamPoll,
 }
 
@@ -95,6 +113,7 @@ enum Request {
 pub struct EdgeRuntime {
     npu: Arc<Mutex<Option<Npu>>>,
     gpu: Arc<Mutex<Option<Gpu>>>,
+    spark: Arc<Mutex<Option<SparkEngine>>>,
     stream: Arc<Mutex<StreamBuffer>>,
 }
 
@@ -105,6 +124,7 @@ impl EdgeRuntime {
         Self {
             npu: Arc::default(),
             gpu: Arc::default(),
+            spark: Arc::default(),
             stream: Arc::default(),
         }
     }
@@ -114,6 +134,7 @@ impl EdgeRuntime {
         AsyncTask::new(EdgeRequest {
             npu: self.npu.clone(),
             gpu: self.gpu.clone(),
+            spark: self.spark.clone(),
             stream: self.stream.clone(),
             body,
         })
@@ -123,6 +144,7 @@ impl EdgeRuntime {
 pub struct EdgeRequest {
     npu: Arc<Mutex<Option<Npu>>>,
     gpu: Arc<Mutex<Option<Gpu>>>,
+    spark: Arc<Mutex<Option<SparkEngine>>>,
     stream: Arc<Mutex<StreamBuffer>>,
     body: String,
 }
@@ -403,6 +425,84 @@ impl EdgeRequest {
                     "tokens": tokens,
                     "elapsedMs": t0.elapsed().as_secs_f64() * 1000.0,
                     "calls": gpu.as_ref().map(|runtime| runtime.calls),
+                })
+            }
+            Request::SparkStart {
+                model,
+                draft_model,
+                tokenizer,
+                context_size,
+            } => {
+                let mut spark = self
+                    .spark
+                    .lock()
+                    .map_err(|_| "The Edge spark-cuda lock was poisoned")?;
+                if spark.is_none() {
+                    let ctx_sz = context_size.unwrap_or(32768) as usize;
+                    *spark = Some(SparkEngine::load(
+                        Path::new(&model),
+                        Path::new(&draft_model),
+                        Path::new(&tokenizer),
+                        ctx_sz,
+                    )?);
+                }
+                let s = spark.as_ref().ok_or("spark-cuda failed to initialize")?;
+                json!({
+                    "pid": std::process::id(),
+                    "spark": { "running": true, "maxCtx": s.max_ctx, "calls": s.calls }
+                })
+            }
+            Request::SparkStop => {
+                let mut spark = self
+                    .spark
+                    .lock()
+                    .map_err(|_| "The Edge spark-cuda lock was poisoned")?;
+                *spark = None;
+                json!({ "pid": std::process::id(), "spark": { "running": false } })
+            }
+            Request::SparkGenerate {
+                prompt,
+                max_tokens,
+                temperature,
+                conf_thresh,
+                loop_escape,
+                escape_temp,
+                escape_burst,
+                repeat_penalty,
+            } => {
+                let mut spark = self
+                    .spark
+                    .lock()
+                    .map_err(|_| "The Edge spark-cuda lock was poisoned")?;
+                let rt = spark.as_mut().ok_or("spark-cuda runtime is stopped")?;
+                let defaults = GenerateOptions::default();
+                let opts = GenerateOptions {
+                    max_tokens: max_tokens.unwrap_or(defaults.max_tokens as u32) as usize,
+                    temperature: temperature.unwrap_or(defaults.temperature),
+                    conf_thresh: conf_thresh.unwrap_or(defaults.conf_thresh),
+                    loop_escape: loop_escape.unwrap_or(defaults.loop_escape),
+                    escape_temp: escape_temp.unwrap_or(defaults.escape_temp),
+                    escape_burst: escape_burst.unwrap_or(defaults.escape_burst as u32) as usize,
+                    repeat_penalty: repeat_penalty.unwrap_or(defaults.repeat_penalty),
+                    stop_strings: defaults.stop_strings,
+                };
+                let res = rt.generate(&prompt, &opts)?;
+                json!({
+                    "text": res.text,
+                    "tokens": res.tokens,
+                    "wallMs": res.wall_ms,
+                    "tps": res.tps,
+                    "stopReason": res.stop_reason,
+                    "steps": res.steps,
+                    "drafted": res.drafted,
+                    "accepted": res.accepted,
+                    "m4Steps": res.m4_steps,
+                    "loopEscapes": res.loop_escapes,
+                    "draftMs": res.draft_ms,
+                    "verifyMs": res.verify_ms,
+                    "injectMs": res.inject_ms,
+                    "prefillMs": res.prefill_ms,
+                    "calls": rt.calls,
                 })
             }
             Request::StreamPoll => {

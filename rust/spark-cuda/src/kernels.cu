@@ -1552,6 +1552,80 @@ extern "C" __global__ void copy_embd_next_bf16(
 }
 
 // =====================================================================
+// GPU-side stochastic sampling (Gumbel-Max trick + temp + repeat penalty!)
+// Equivalent to exact categorical sampling from softmax(logits / temp)
+// in ONE single-pass parallel reduction — zero sorting, zero 512 KB D2H copy!
+// Supports optional top_k-free Gumbel-max with repeat penalty on recent window.
+// =====================================================================
+__device__ __forceinline__ float philox_u01(uint64_t seed, uint32_t idx) {
+    uint64_t x = seed ^ ((uint64_t)idx * 0x9e3779b97f4a7c15ULL);
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    x = x ^ (x >> 31);
+    // (0, 1) strictly positive to avoid log(0)
+    return ((float)((x >> 40) + 1ULL)) * (1.0f / 16777217.0f);
+}
+
+extern "C" __global__ void repeat_penalty_f32(
+    float* __restrict__ logits,
+    const int* __restrict__ recent_toks,
+    int n_recent,
+    float penalty,
+    int V
+) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n_recent) return;
+    int t = recent_toks[i];
+    if (t < 0 || t >= V) return;
+    // Note: caller deduplicates recent_toks on host (tiny <=256 ints) so no race!
+    float v = logits[t];
+    logits[t] = (v > 0.0f) ? (v / penalty) : (v * penalty);
+}
+
+extern "C" __global__ void sample_gumbel_stage1(
+    const float* __restrict__ logits,
+    float* __restrict__ part_val,
+    int* __restrict__ part_idx,
+    int V,
+    float inv_temp,
+    uint64_t seed
+) {
+    int tid = threadIdx.x;
+    int bid = blockIdx.x;
+    float best_v = -1e30f;
+    int best_i = 0;
+    for (int i = bid * blockDim.x + tid; i < V; i += gridDim.x * blockDim.x) {
+        float u = philox_u01(seed, (uint32_t)i);
+        float g = -logf(-logf(u));
+        float v = logits[i] * inv_temp + g;
+        if (v > best_v) { best_v = v; best_i = i; }
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        float ov = __shfl_down_sync(0xffffffffu, best_v, off);
+        int   oi = __shfl_down_sync(0xffffffffu, best_i, off);
+        if (ov > best_v) { best_v = ov; best_i = oi; }
+    }
+    __shared__ float sv[8];
+    __shared__ int   si[8];
+    int wid = tid >> 5;
+    int lane = tid & 31;
+    if (lane == 0) { sv[wid] = best_v; si[wid] = best_i; }
+    __syncthreads();
+    if (wid == 0) {
+        float bv = (lane < (blockDim.x >> 5)) ? sv[lane] : -1e30f;
+        int   bi = (lane < (blockDim.x >> 5)) ? si[lane] : 0;
+        #pragma unroll
+        for (int off = 4; off > 0; off >>= 1) {
+            float ov = __shfl_down_sync(0xffffffffu, bv, off);
+            int   oi = __shfl_down_sync(0xffffffffu, bi, off);
+            if (ov > bv) { bv = ov; bi = oi; }
+        }
+        if (lane == 0) { part_val[bid] = bv; part_idx[bid] = bi; }
+    }
+}
+
+// =====================================================================
 // STRIKE A #1: Fused residual_add + RMSNorm + Q8_1 quant (kills 72 launches/step!)
 // x[m, i] += res[m, i], then y = rmsnorm(x) * w -> optional y_f32 + y_q8
 // =====================================================================
@@ -2256,4 +2330,156 @@ extern "C" __global__ void dspark_conf_score_bf16(
         v = warp_sum(v);
         if (lane == 0) *out_conf = 1.0f / (1.0f + expf(-(v + *conf_b)));
     }
+}
+
+// =====================================================================
+// WINNING EXACT-DIVISOR M=8 GEMMs (Q8_0 2t, Q6_K 16t_opt)
+// Verified cold-VRAM & end-to-end CUDA-Graph wins:
+//   - gemm_q8_0_m8_2t:      attn_out 0.0519 -> 0.0349 ms (1.49x), zero nb=80 tail
+//   - gemm_q6_k_m8_16t_opt: attn_qkv 0.0478 -> 0.0403 ms (1.19x), aligned funnelshift
+//   Combined verify step:   8.82 -> 8.10 ms/step (-0.72 ms, -8.2%)
+// =====================================================================
+
+// Q8_0 M=8 with 2 lanes/block (16 blocks/iter -> EXACT divisor of nb=80 & nb=128!)
+extern "C" __global__ __launch_bounds__(128) void gemm_q8_0_m8_2t(
+    const uint8_t* __restrict__ W,
+    const BlockQ8_1* __restrict__ X,
+    float* __restrict__ Y,
+    int N, int K, int M
+) {
+    const int nb = K >> 5;
+    const size_t row_bytes = (size_t)nb * 34;
+    const int wid = threadIdx.x >> 5;
+    const int nwarps = blockDim.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int row = blockIdx.x * nwarps + wid;
+    if (row >= N) return;
+
+    const int b_rel = lane >> 1;
+    const int h16   = lane & 1;
+    const uint8_t* wrow = W + (size_t)row * row_bytes;
+    float acc[8] = {0,0,0,0,0,0,0,0};
+
+    for (int b0 = 0; b0 < nb; b0 += 16) {
+        int b = b0 + b_rel;
+        if (b >= nb) break;
+        uint2 xq[8][2];
+        float xd[8];
+        #pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            if (m < M) {
+                const BlockQ8_1* xb = &X[(size_t)m * nb + b];
+                xd[m] = __ldg(&xb->d);
+                const uint2* qp = (const uint2*)xb->qs + h16 * 2;
+                xq[m][0] = __ldg(qp + 0); xq[m][1] = __ldg(qp + 1);
+            } else { xd[m] = 0.0f; xq[m][0]=make_uint2(0,0); xq[m][1]=make_uint2(0,0); }
+        }
+        const uint8_t* bp = wrow + (size_t)b * 34;
+        float dw = fp16_to_f32(rd_u16_unaligned(bp));
+        const uint8_t* qs = bp + 2 + h16 * 16;
+        uint32_t sh = (uint32_t)(((uint64_t)qs & 3u) * 8u);
+        const uint32_t* ap = (const uint32_t*)((uint64_t)qs & ~(uint64_t)3u);
+        uint32_t u0=__ldg(ap+0), u1=__ldg(ap+1), u2=__ldg(ap+2), u3=__ldg(ap+3);
+        uint32_t u4 = sh ? __ldg(ap + 4) : 0u;
+        int w0=(int)__funnelshift_r(u0,u1,sh), w1=(int)__funnelshift_r(u1,u2,sh);
+        int w2=(int)__funnelshift_r(u2,u3,sh), w3=(int)__funnelshift_r(u3,u4,sh);
+        #pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            int s = 0;
+            s = dp4a_s32(w0, (int)xq[m][0].x, s);
+            s = dp4a_s32(w1, (int)xq[m][0].y, s);
+            s = dp4a_s32(w2, (int)xq[m][1].x, s);
+            s = dp4a_s32(w3, (int)xq[m][1].y, s);
+            acc[m] += dw * xd[m] * (float)s;
+        }
+    }
+    #pragma unroll
+    for (int m = 0; m < 8; ++m) {
+        float v = warp_sum(acc[m]);
+        if (lane == 0 && m < M) Y[(size_t)m * N + row] = v;
+    }
+}
+
+// Q6_K M=8 with 16 thr/sb + aligned __funnelshift_r + branchless -32 + uint2 X preload
+extern "C" __global__ __launch_bounds__(128) void gemm_q6_k_m8_16t_opt(
+    const uint8_t* __restrict__ W,
+    const BlockQ8_1* __restrict__ X,
+    float* __restrict__ Y,
+    int N, int K, int M
+) {
+    const int nsb = K >> 8;
+    const int nb = K >> 5;
+    const size_t row_bytes = (size_t)nsb * 210;
+    const int wid = threadIdx.x >> 5;
+    const int nwarps = blockDim.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int row = blockIdx.x * nwarps + wid;
+    if (row >= N) return;
+
+    const int sb_off = lane >> 4;
+    const int sub    = lane & 15;
+    const int half_i = sub >> 3;
+    const int grp    = (sub >> 1) & 3;
+    const int is_off = sub & 1;
+    const int ql_base = half_i * 64 + ((grp & 1) ? 32 : 0) + is_off * 16;
+    const int qh_base = half_i * 32 + is_off * 16;
+    const int ql_shift = (grp >= 2) ? 4 : 0;
+    const int qh_shift = grp * 2;
+    const int sc_idx   = half_i * 8 + grp * 2 + is_off;
+    const int x_sub_in_sb = sub >> 1;
+    const int x_q_base2   = is_off * 2;
+    const uint8_t* wrow = W + (size_t)row * row_bytes;
+    float acc[8] = {0,0,0,0,0,0,0,0};
+
+    #define Q6O_UNP(VL, VH) \
+        (int)(((((VL) >> ql_shift) & 0x0f0f0f0fu) | ((((VH) >> qh_shift) & 0x03030303u) << 4) | 0x80808080u) - 0x20202020u) ^ (int)0x80808080u
+
+    for (int sb0 = 0; sb0 < nsb; sb0 += 2) {
+        int sb = sb0 + sb_off;
+        if (sb >= nsb) break;
+        int xb_idx = sb * 8 + x_sub_in_sb;
+        uint2 xq[8][2];
+        float xd[8];
+        #pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            if (m < M) {
+                const BlockQ8_1* xb = &X[(size_t)m * nb + xb_idx];
+                xd[m] = __ldg(&xb->d);
+                const uint2* qp = (const uint2*)xb->qs + x_q_base2;
+                xq[m][0] = __ldg(qp + 0); xq[m][1] = __ldg(qp + 1);
+            } else { xd[m] = 0.0f; xq[m][0]=make_uint2(0,0); xq[m][1]=make_uint2(0,0); }
+        }
+        const uint8_t* bp = wrow + (size_t)sb * 210;
+        uint32_t sh = (uint32_t)((((uint64_t)bp) & 3u) * 8u);
+        const uint32_t* ql_a = (const uint32_t*)(((uint64_t)(bp + ql_base)) & ~(uint64_t)3u);
+        const uint32_t* qh_a = (const uint32_t*)(((uint64_t)(bp + 128 + qh_base)) & ~(uint64_t)3u);
+        uint32_t l0=__ldg(ql_a+0),l1=__ldg(ql_a+1),l2=__ldg(ql_a+2),l3=__ldg(ql_a+3),l4=__ldg(ql_a+4);
+        uint32_t h0=__ldg(qh_a+0),h1=__ldg(qh_a+1),h2=__ldg(qh_a+2),h3=__ldg(qh_a+3),h4=__ldg(qh_a+4);
+        int wq0 = Q6O_UNP(__funnelshift_r(l0,l1,sh), __funnelshift_r(h0,h1,sh));
+        int wq1 = Q6O_UNP(__funnelshift_r(l1,l2,sh), __funnelshift_r(h1,h2,sh));
+        int wq2 = Q6O_UNP(__funnelshift_r(l2,l3,sh), __funnelshift_r(h2,h3,sh));
+        int wq3 = Q6O_UNP(__funnelshift_r(l3,l4,sh), __funnelshift_r(h3,h4,sh));
+        float ds = fp16_to_f32(rd_u16_unaligned(bp + 208)) * (float)((const int8_t*)(bp + 192))[sc_idx];
+        #pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            int s = 0;
+            s = dp4a_s32(wq0, (int)xq[m][0].x, s);
+            s = dp4a_s32(wq1, (int)xq[m][0].y, s);
+            s = dp4a_s32(wq2, (int)xq[m][1].x, s);
+            s = dp4a_s32(wq3, (int)xq[m][1].y, s);
+            acc[m] += ds * xd[m] * (float)s;
+        }
+    }
+    #undef Q6O_UNP
+    #pragma unroll
+    for (int m = 0; m < 8; ++m) {
+        float v = warp_sum(acc[m]);
+        if (lane == 0 && m < M) Y[(size_t)m * N + row] = v;
+    }
+}
+
+// L2 cache flush helper for cold-VRAM GEMM benchmarking
+extern "C" __global__ void flush_l2_u4(uint4* __restrict__ buf, int n_u4) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n_u4) buf[i] = make_uint4(i, i ^ 1, i ^ 2, i ^ 3);
 }
