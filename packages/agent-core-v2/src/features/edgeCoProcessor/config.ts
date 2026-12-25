@@ -53,22 +53,26 @@ function parseEnabled(raw: string | undefined): boolean {
 
 function parseMode(raw: string | undefined): EdgeBackendMode {
   if (raw === undefined) return 'llama-server';
-  return raw.trim().toLowerCase() === 'sidecar' ? 'sidecar' : 'llama-server';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'native') return 'native';
+  return normalized === 'sidecar' ? 'sidecar' : 'llama-server';
 }
 
 export function resolveEdgeCoProcessorOptions(
   env: EdgeEnvReader,
 ): EdgeCoProcessorOptions | undefined {
   if (!parseEnabled(env.getEnv(EDGE_LLM_ENABLED_ENV))) return undefined;
-  const baseUrl = env.getEnv(EDGE_LLM_URL_ENV);
-  if (baseUrl === undefined || baseUrl.trim().length === 0) return undefined;
-  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
+  const mode = parseMode(env.getEnv(EDGE_LLM_MODE_ENV));
+  const rawBaseUrl = env.getEnv(EDGE_LLM_URL_ENV) ?? '';
+  const normalizedBaseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
   const apiKey = env.getEnv(EDGE_LLM_API_KEY_ENV) ?? '';
-  if (apiKey.length === 0 && !isLoopbackUrl(normalizedBaseUrl)) return undefined;
+  if (mode !== 'native') {
+    if (normalizedBaseUrl.length === 0) return undefined;
+    if (apiKey.length === 0 && !isLoopbackUrl(normalizedBaseUrl)) return undefined;
+  }
   const overrideTimeout = parsePositiveInt(env.getEnv(EDGE_LLM_TIMEOUT_MS_ENV));
   const modelRaw = env.getEnv(EDGE_LLM_MODEL_ENV)?.trim();
   const model = modelRaw === undefined || modelRaw.length === 0 ? DEFAULT_EDGE_LLM_MODEL : modelRaw;
-  const mode = parseMode(env.getEnv(EDGE_LLM_MODE_ENV));
   const temperatureScale =
     parsePositiveFloat(env.getEnv(EDGE_LLM_TEMP_SCALE_ENV)) ?? DEFAULT_EDGE_TEMP_SCALE;
   return {

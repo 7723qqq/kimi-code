@@ -53,7 +53,7 @@ export interface EdgeShortEditResult<T> {
   readonly rejectedSourceRefs: readonly string[];
 }
 
-export type EdgeBackendMode = 'llama-server' | 'sidecar';
+export type EdgeBackendMode = 'llama-server' | 'sidecar' | 'native';
 
 export interface EdgeCoProcessorOptions {
   readonly enabled: boolean;

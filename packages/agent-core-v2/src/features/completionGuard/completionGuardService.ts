@@ -1039,7 +1039,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
           hasVerifyOrEdit &&
           (resolvedSource === undefined || escalated) &&
           edgeOpts !== undefined &&
-          edgeOpts.mode === 'sidecar'
+          (edgeOpts.mode === 'sidecar' || edgeOpts.mode === 'native')
         ) {
           try {
             edgeVerdict = await judgeAntiLazyStop(edgeOpts, summary, refs);
@@ -1063,7 +1063,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
         if (
           (hasRepeatSignal || hasRepeatedVerifyFailure) &&
           edgeOpts !== undefined &&
-          edgeOpts.mode === 'sidecar'
+          (edgeOpts.mode === 'sidecar' || edgeOpts.mode === 'native')
         ) {
           const traceLines = [
             state.repeatedAction === undefined

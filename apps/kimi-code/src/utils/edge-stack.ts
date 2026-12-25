@@ -92,7 +92,11 @@ const EDGE_NATIVE_ADDON_ENV = 'KIMI_CODE_EDGE_NATIVE_ADDON';
 const EDGE_NATIVE_RUNTIME_ENV = 'KIMI_CODE_EDGE_NATIVE_RUNTIME';
 const EDGE_NATIVE_MODELS_ENV = 'KIMI_CODE_EDGE_NATIVE_MODELS';
 const EDGE_NATIVE_CACHE_ENV = 'KIMI_CODE_EDGE_NATIVE_CACHE';
+const EDGE_NATIVE_GPU_RUNTIME_ENV = 'KIMI_CODE_EDGE_NATIVE_GPU_RUNTIME';
+const EDGE_NATIVE_GPU_MODEL_ENV = 'KIMI_CODE_EDGE_NATIVE_GPU_MODEL';
 const EDGE_NATIVE_GLOBAL = '__KIMI_CODE_EDGE_NPU_RISK_GATE__';
+const EDGE_NATIVE_RUNTIME_GLOBAL = '__KIMI_CODE_EDGE_NATIVE_RUNTIME__';
+const DEFAULT_NATIVE_GPU_CONTEXT_SIZE = 4096;
 let nativeEdgeRuntime: NativeEdgeRuntime | undefined;
 
 async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
@@ -101,18 +105,48 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
   const runtime = env[EDGE_NATIVE_RUNTIME_ENV];
   const models = env[EDGE_NATIVE_MODELS_ENV];
   const cache = env[EDGE_NATIVE_CACHE_ENV];
+  const gpuRuntime = env[EDGE_NATIVE_GPU_RUNTIME_ENV];
+  const gpuModel = env[EDGE_NATIVE_GPU_MODEL_ENV];
   if ([addonPath, runtime, models, cache].some((value) => value === undefined || value.trim().length === 0)) {
     return;
   }
   if (!existsSync(addonPath!)) throw new Error(`Edge native addon is missing: ${addonPath}`);
   const addon = createRequire(import.meta.url)(addonPath!) as NativeEdgeAddon;
-  nativeEdgeRuntime = new addon.EdgeRuntime();
+  const instance = new addon.EdgeRuntime();
+  nativeEdgeRuntime = instance;
+  let gpuStartPromise: Promise<void> | undefined;
+  let gpuStarted = false;
+  const ensureGpuStarted = async (): Promise<void> => {
+    if (gpuStarted) return;
+    if (gpuRuntime === undefined || gpuModel === undefined || !existsSync(gpuRuntime) || !existsSync(gpuModel)) {
+      throw new Error('Edge native GPU runtime or model path is not configured.');
+    }
+    if (gpuStartPromise === undefined) {
+      gpuStartPromise = instance
+        .request(
+          JSON.stringify({
+            op: 'gpuStart',
+            runtime: gpuRuntime,
+            model: gpuModel,
+            context_size: DEFAULT_NATIVE_GPU_CONTEXT_SIZE,
+          }),
+        )
+        .then(() => {
+          gpuStarted = true;
+        })
+        .catch((error) => {
+          gpuStartPromise = undefined;
+          throw error;
+        });
+    }
+    await gpuStartPromise;
+  };
   try {
-    await nativeEdgeRuntime.request(JSON.stringify({ op: 'start', runtime, models, cache }));
+    await instance.request(JSON.stringify({ op: 'start', runtime, models, cache }));
     const provider: InProcessNpuRiskGate = {
       async risk(text) {
         const startedAt = Date.now();
-        const raw = await nativeEdgeRuntime!.request(JSON.stringify({ op: 'risk', text }));
+        const raw = await instance.request(JSON.stringify({ op: 'risk', text }));
         const result = JSON.parse(raw) as Partial<NativeRiskResult>;
         if (
           typeof result.risky !== 'boolean' ||
@@ -124,7 +158,91 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
         return { ...result as NativeRiskResult, elapsedMs: Date.now() - startedAt };
       },
     };
+    const fullRuntime = {
+      risk: (text: string) => provider.risk(text),
+      async embed(texts: readonly string[]) {
+        const raw = await instance.request(JSON.stringify({ op: 'embed', texts }));
+        return JSON.parse(raw) as number[][];
+      },
+      async rerank(query: string, documents: readonly string[]) {
+        const raw = await instance.request(JSON.stringify({ op: 'rerank', query, documents }));
+        return JSON.parse(raw) as number[];
+      },
+      ensureGpuStarted,
+      async gpuDecide(prompt: string, candidates: readonly string[], temperatureScale?: number) {
+        const raw = await instance.request(
+          JSON.stringify({
+            op: 'gpuDecide',
+            prompt,
+            candidates,
+            ...(temperatureScale === undefined ? {} : { temperature_scale: temperatureScale }),
+          }),
+        );
+        return JSON.parse(raw) as {
+          readonly logits: readonly number[];
+          readonly probs: readonly number[];
+          readonly selected: number;
+          readonly confidence: number;
+        };
+      },
+      async gpuDecideNoul(
+        state: string,
+        prompt: string,
+        options?: {
+          readonly falseLabel?: string;
+          readonly trueLabel?: string;
+          readonly temperatureScale?: number;
+          readonly debias?: boolean;
+        },
+      ) {
+        const raw = await instance.request(
+          JSON.stringify({
+            op: 'gpuDecideNoul',
+            state,
+            prompt,
+            ...(options?.falseLabel === undefined ? {} : { false_label: options.falseLabel }),
+            ...(options?.trueLabel === undefined ? {} : { true_label: options.trueLabel }),
+            ...(options?.temperatureScale === undefined
+              ? {}
+              : { temperature_scale: options.temperatureScale }),
+            ...(options?.debias === undefined ? {} : { debias: options.debias }),
+          }),
+        );
+        return JSON.parse(raw) as {
+          readonly probs: readonly number[];
+          readonly selected: number;
+          readonly confidence: number;
+        };
+      },
+      async gpuGenerate(
+        prompt: string,
+        options?: {
+          readonly maxTokens?: number;
+          readonly grammar?: string;
+          readonly grammarRoot?: string;
+        },
+      ) {
+        const raw = await instance.request(
+          JSON.stringify({
+            op: 'gpuGenerate',
+            prompt,
+            ...(options?.maxTokens === undefined ? {} : { max_tokens: options.maxTokens }),
+            ...(options?.grammar === undefined ? {} : { grammar: options.grammar }),
+            ...(options?.grammarRoot === undefined ? {} : { grammar_root: options.grammarRoot }),
+          }),
+        );
+        return JSON.parse(raw) as {
+          readonly text: string;
+          readonly tokens: number;
+          readonly elapsedMs: number;
+        };
+      },
+      async stop() {
+        await stopInProcessNpu();
+      },
+    };
     (globalThis as typeof globalThis & Record<string, unknown>)[EDGE_NATIVE_GLOBAL] = provider;
+    (globalThis as typeof globalThis & Record<string, unknown>)[EDGE_NATIVE_RUNTIME_GLOBAL] = fullRuntime;
   } catch (error) {
     nativeEdgeRuntime = undefined;
     throw error;
@@ -137,6 +255,52 @@ async function stopInProcessNpu(): Promise<void> {
   nativeEdgeRuntime = undefined;
   await runtime.request(JSON.stringify({ op: 'stop' }));
   delete (globalThis as typeof globalThis & Record<string, unknown>)[EDGE_NATIVE_GLOBAL];
+  delete (globalThis as typeof globalThis & Record<string, unknown>)[EDGE_NATIVE_RUNTIME_GLOBAL];
+}
+
+export async function startBuiltInEdgeRuntime(
+  options: {
+    readonly guardMode?: EdgeGuardMode;
+    readonly addonPath?: string;
+    readonly npuRuntimeDir?: string;
+    readonly npuModelsDir?: string;
+    readonly npuCacheDir?: string;
+    readonly gpuRuntimeDir?: string;
+    readonly gpuModelPath?: string;
+    readonly env?: NodeJS.ProcessEnv;
+  } = {},
+): Promise<boolean> {
+  const env = options.env ?? process.env;
+  const addonCandidates = [
+    options.addonPath,
+    env[EDGE_NATIVE_ADDON_ENV],
+    resolve(import.meta.dirname, '..', '..', '..', '..', 'rust', 'memory-llm', 'native', 'target', 'release', 'kimi_edge_native.node'),
+  ].filter((x): x is string => x !== undefined && x.trim().length > 0);
+  const addonPath = addonCandidates.find((p) => existsSync(p));
+  if (addonPath === undefined) return false;
+  const npuRuntime = options.npuRuntimeDir ?? env[EDGE_NATIVE_RUNTIME_ENV] ?? '';
+  const npuModels = options.npuModelsDir ?? env[EDGE_NATIVE_MODELS_ENV] ?? '';
+  const npuCache = options.npuCacheDir ?? env[EDGE_NATIVE_CACHE_ENV] ?? '';
+  const gpuRuntime = options.gpuRuntimeDir ?? env[EDGE_NATIVE_GPU_RUNTIME_ENV] ?? '';
+  const gpuModel = options.gpuModelPath ?? env[EDGE_NATIVE_GPU_MODEL_ENV] ?? '';
+  if ([npuRuntime, npuModels, npuCache].some((v) => v.trim().length === 0)) return false;
+  env[EDGE_NATIVE_ADDON_ENV] = addonPath;
+  env[EDGE_NATIVE_RUNTIME_ENV] = npuRuntime;
+  env[EDGE_NATIVE_MODELS_ENV] = npuModels;
+  env[EDGE_NATIVE_CACHE_ENV] = npuCache;
+  if (gpuRuntime.trim().length > 0) env[EDGE_NATIVE_GPU_RUNTIME_ENV] = gpuRuntime;
+  if (gpuModel.trim().length > 0) env[EDGE_NATIVE_GPU_MODEL_ENV] = gpuModel;
+  await startInProcessNpu(env);
+  env['KIMI_CODE_EDGE_LLM_ENABLED'] = 'true';
+  env['KIMI_CODE_EDGE_LLM_MODE'] = 'native';
+  env['KIMI_CODE_EDGE_LLM_MODEL'] = 'spark-x2.6-4b';
+  env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE'] = options.guardMode ?? DEFAULT_EDGE_GUARD_MODE;
+  return true;
+}
+
+export async function stopBuiltInEdgeRuntime(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  await stopInProcessNpu();
+  clearEdgeStackEnv(env);
 }
 
 export function parseEdgeGuardMode(raw: string | undefined): EdgeGuardMode | undefined {

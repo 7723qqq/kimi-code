@@ -12,7 +12,29 @@ use tokenizers::Tokenizer;
 #[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn SetDllDirectoryW(path: *const u16) -> i32;
+    fn SetDefaultDllDirectories(directory_flags: u32) -> i32;
+    fn AddDllDirectory(new_directory: *const u16) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+pub fn add_dll_search_dir(dir: &Path) -> NpuResult<()> {
+    use std::os::windows::ffi::OsStrExt;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+    const LOAD_LIBRARY_SEARCH_USER_DIRS: u32 = 0x0000_0400;
+    let wide = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    unsafe {
+        let _ = SetDefaultDllDirectories(
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS,
+        );
+        if AddDllDirectory(wide.as_ptr()).is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
 }
 
 pub type NpuResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -153,17 +175,7 @@ pub struct Risk {
 impl Npu {
     pub fn load(runtime: &Path, models: &Path, cache: &Path) -> NpuResult<Self> {
         #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            let runtime_dir = runtime
-                .as_os_str()
-                .encode_wide()
-                .chain(Some(0))
-                .collect::<Vec<_>>();
-            if unsafe { SetDllDirectoryW(runtime_dir.as_ptr()) } == 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
-        }
+        add_dll_search_dir(runtime)?;
         openvino_sys::library::load_from(runtime.join("openvino_c.dll"))?;
         let mut core = Core::new()?;
         std::fs::create_dir_all(cache)?;
@@ -172,6 +184,12 @@ impl Npu {
             &RwPropertyKey::CacheDir,
             path_string(cache)?,
         )?;
+        let risk_v5 = models.join("mode-a-4head-v5/model_fp32.onnx");
+        let risk_path = if risk_v5.exists() {
+            risk_v5
+        } else {
+            models.join("mode-a-4head-v3/model_fp32.onnx")
+        };
         Ok(Self {
             embed: Model::load(&mut core, &models.join("bge-small-zh/model_fp16.onnx"), 128)?,
             rerank: Model::load(
@@ -179,11 +197,7 @@ impl Npu {
                 &models.join("bge-reranker-base/model_fp16.onnx"),
                 128,
             )?,
-            risk: Model::load(
-                &mut core,
-                &models.join("mode-a-4head-v3/model_fp32.onnx"),
-                256,
-            )?,
+            risk: Model::load(&mut core, &risk_path, 256)?,
             _core: core,
         })
     }

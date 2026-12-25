@@ -45,6 +45,25 @@ enum Request {
     GpuLogits {
         prompt: String,
     },
+    GpuDecide {
+        prompt: String,
+        candidates: Vec<String>,
+        temperature_scale: Option<f64>,
+    },
+    GpuDecideNoul {
+        state: String,
+        prompt: String,
+        false_label: Option<String>,
+        true_label: Option<String>,
+        temperature_scale: Option<f64>,
+        debias: Option<bool>,
+    },
+    GpuGenerate {
+        prompt: String,
+        max_tokens: Option<u32>,
+        grammar: Option<String>,
+        grammar_root: Option<String>,
+    },
 }
 
 #[napi]
@@ -96,16 +115,16 @@ impl Task for EdgeRequest {
 impl EdgeRequest {
     fn execute(&self) -> NpuResult<String> {
         let request = serde_json::from_str::<Request>(&self.body)?;
-        let mut npu = self
-            .npu
-            .lock()
-            .map_err(|_| "The Edge runtime lock was poisoned")?;
         let response = match request {
             Request::Start {
                 runtime,
                 models,
                 cache,
             } => {
+                let mut npu = self
+                    .npu
+                    .lock()
+                    .map_err(|_| "The Edge runtime lock was poisoned")?;
                 if npu.is_none() {
                     *npu = Some(Npu::load(
                         Path::new(&runtime),
@@ -113,15 +132,17 @@ impl EdgeRequest {
                         Path::new(&cache),
                     )?);
                 }
-                status(
-                    npu.as_ref(),
-                    self.gpu
-                        .lock()
-                        .map_err(|_| "The Edge GPU runtime lock was poisoned")?
-                        .as_ref(),
-                )
+                let gpu = self
+                    .gpu
+                    .lock()
+                    .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                status(npu.as_ref(), gpu.as_ref())
             }
             Request::Stop => {
+                let mut npu = self
+                    .npu
+                    .lock()
+                    .map_err(|_| "The Edge runtime lock was poisoned")?;
                 *npu = None;
                 let mut gpu = self
                     .gpu
@@ -131,23 +152,43 @@ impl EdgeRequest {
                 status(None, None)
             }
             Request::Status => {
+                let npu = self
+                    .npu
+                    .lock()
+                    .map_err(|_| "The Edge runtime lock was poisoned")?;
                 let gpu = self
                     .gpu
                     .lock()
                     .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
                 status(npu.as_ref(), gpu.as_ref())
             }
-            Request::Embed { texts } => json!(
-                npu.as_mut()
-                    .ok_or("NPU runtime is stopped")?
-                    .embeddings(&texts)?
-            ),
-            Request::Rerank { query, documents } => json!(
-                npu.as_mut()
-                    .ok_or("NPU runtime is stopped")?
-                    .rerank(&query, &documents)?
-            ),
+            Request::Embed { texts } => {
+                let mut npu = self
+                    .npu
+                    .lock()
+                    .map_err(|_| "The Edge runtime lock was poisoned")?;
+                json!(
+                    npu.as_mut()
+                        .ok_or("NPU runtime is stopped")?
+                        .embeddings(&texts)?
+                )
+            }
+            Request::Rerank { query, documents } => {
+                let mut npu = self
+                    .npu
+                    .lock()
+                    .map_err(|_| "The Edge runtime lock was poisoned")?;
+                json!(
+                    npu.as_mut()
+                        .ok_or("NPU runtime is stopped")?
+                        .rerank(&query, &documents)?
+                )
+            }
             Request::Risk { text } => {
+                let mut npu = self
+                    .npu
+                    .lock()
+                    .map_err(|_| "The Edge runtime lock was poisoned")?;
                 json!(npu.as_mut().ok_or("NPU runtime is stopped")?.risk(&text)?)
             }
             Request::GpuStart {
@@ -187,6 +228,86 @@ impl EdgeRequest {
                     .logits(&prompt)?;
                 json!({ "logits": logits, "calls": gpu.as_ref().map(|runtime| runtime.calls) })
             }
+            Request::GpuDecide {
+                prompt,
+                candidates,
+                temperature_scale,
+            } => {
+                let mut gpu = self
+                    .gpu
+                    .lock()
+                    .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let (logits, probs, selected, confidence) = gpu
+                    .as_mut()
+                    .ok_or("GPU runtime is stopped")?
+                    .decide_candidates(&prompt, &candidates, temperature_scale.unwrap_or(1.0))?;
+                json!({
+                    "logits": logits,
+                    "probs": probs,
+                    "selected": selected,
+                    "confidence": confidence,
+                    "calls": gpu.as_ref().map(|runtime| runtime.calls),
+                })
+            }
+            Request::GpuDecideNoul {
+                state,
+                prompt,
+                false_label,
+                true_label,
+                temperature_scale,
+                debias,
+            } => {
+                let mut gpu = self
+                    .gpu
+                    .lock()
+                    .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let fl = false_label.as_deref().unwrap_or("No");
+                let tl = true_label.as_deref().unwrap_or("Yes");
+                let (probs, selected, confidence) = gpu
+                    .as_mut()
+                    .ok_or("GPU runtime is stopped")?
+                    .decide_noul(
+                        &state,
+                        &prompt,
+                        fl,
+                        tl,
+                        temperature_scale.unwrap_or(1.0),
+                        debias.unwrap_or(true),
+                    )?;
+                json!({
+                    "probs": probs,
+                    "selected": selected,
+                    "confidence": confidence,
+                    "calls": gpu.as_ref().map(|runtime| runtime.calls),
+                })
+            }
+            Request::GpuGenerate {
+                prompt,
+                max_tokens,
+                grammar,
+                grammar_root,
+            } => {
+                let t0 = std::time::Instant::now();
+                let mut gpu = self
+                    .gpu
+                    .lock()
+                    .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let (text, tokens) = gpu
+                    .as_mut()
+                    .ok_or("GPU runtime is stopped")?
+                    .generate(
+                        &prompt,
+                        max_tokens.unwrap_or(160),
+                        grammar.as_deref(),
+                        grammar_root.as_deref(),
+                    )?;
+                json!({
+                    "text": text,
+                    "tokens": tokens,
+                    "elapsedMs": t0.elapsed().as_secs_f64() * 1000.0,
+                    "calls": gpu.as_ref().map(|runtime| runtime.calls),
+                })
+            }
         };
         Ok(serde_json::to_string(&response)?)
     }
@@ -200,6 +321,6 @@ fn status(npu: Option<&Npu>, gpu: Option<&Gpu>) -> Value {
             "rerank": { "devices": npu.rerank.devices, "calls": npu.rerank.calls },
             "risk": { "devices": npu.risk.devices, "calls": npu.risk.calls },
         })),
-        "gpu": gpu.map(|gpu| json!({ "running": true, "calls": gpu.calls })),
+        "gpu": gpu.map(|gpu| json!({ "running": true, "calls": gpu.calls, "model": gpu.model_path })),
     })
 }

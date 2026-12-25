@@ -1,4 +1,9 @@
 import type { EdgeEnvReader } from '#/features/edgeCoProcessor/config';
+import {
+  formatNativeSparkPrompt,
+  getInProcessEdgeNativeRuntime,
+  jsonSchemaToGbnf,
+} from '#/features/edgeCoProcessor/nativeRuntime';
 import type { EdgeCoProcessorOptions } from '#/features/edgeCoProcessor/types';
 
 export type EdgeGuardMode = 'off' | 'shadow' | 'warn' | 'block';
@@ -63,7 +68,7 @@ export function resolveNpuRiskGateUrl(env: EdgeEnvReader): string | undefined {
 }
 
 const VERIFY_SEG_START_RE =
-  /^\s*(?:(?:cd|export|set|[A-Z_][A-Z0-9_]*=\S+)\s+\S*\s*)*(?:bun\s+test\b|bun\s+run\s+(?:test|typecheck|check|lint|build|check:[a-z0-9:_-]+|test:[a-z0-9:_-]+)\b|npm\s+(?:test|run\s+(?:test|lint|build|typecheck))\b|pnpm\s+(?:test|run\s+(?:test|lint|build|typecheck))\b|cargo\s+(?:test|check|build|clippy)\b|pytest\b|python[0-9.]*\s+-m\s+(?:pytest|unittest)\b|node\s+--test\b|go\s+(?:test|vet|build)\b|tsc\b|vitest\b|jest\b|mypy\b|ruff\b|eslint\b|oxlint\b|ctest\b|dotnet\s+test\b|git\s+commit\b)/i;
+  /^\s*(?:(?:cd|export|set|[A-Z_][A-Z0-9_]*=\S+)\s+\S*\s*)*(?:bun\s+test\b|bun\s+run\s+(?:test|typecheck|check|lint|build|check:[a-z0-9:_-]+|test:[a-z0-9:_-]+)\b|npm\s+(?:test|run\s+(?:test|lint|build|typecheck))\b|pnpm\s+(?:test|run\s+(?:test|lint|build|typecheck))\b|cargo\s+(?:test|check|build|clippy)\b|mvn\s+(?:test|verify|package)\b|gradle[w]?\s+(?:test|check|build)\b|pytest\b|python[0-9.]*\s+-m\s+(?:pytest|unittest)\b|node\s+--test\b|go\s+(?:test|vet|build)\b|(?:npx\s+)?(?:tsc|vitest|jest|mypy|ruff|eslint|oxlint)\b|ctest\b|dotnet\s+test\b|git\s+commit\b)/i;
 
 const NON_VERIFY_SEG_START_RE =
   /^\s*(?:echo|printf|ls|cat|head|tail|sed|awk|grep|rg|find|git\s+(?:status|diff|log|show|branch|rev-parse)|rustc\s+--version|rustup\s+check|cargo\s+--version)\b/i;
@@ -151,6 +156,7 @@ interface InProcessNpuRiskGate {
 }
 
 export function hasInProcessNpuRiskGate(): boolean {
+  if (getInProcessEdgeNativeRuntime() !== undefined) return true;
   return (
     (globalThis as typeof globalThis & {
       __KIMI_CODE_EDGE_NPU_RISK_GATE__?: InProcessNpuRiskGate;
@@ -165,6 +171,8 @@ export async function judgeRiskGateOnNpu(
   timeoutMs = 1_500,
 ): Promise<NpuRiskGateVerdict | undefined> {
   if (text.trim().length === 0) return undefined;
+  const nativeRuntime = getInProcessEdgeNativeRuntime();
+  if (nativeRuntime !== undefined) return nativeRuntime.risk(text);
   const nativeGate = (globalThis as typeof globalThis & {
     __KIMI_CODE_EDGE_NPU_RISK_GATE__?: InProcessNpuRiskGate;
   }).__KIMI_CODE_EDGE_NPU_RISK_GATE__;
@@ -196,14 +204,79 @@ export async function judgeRiskGateOnNpu(
   };
 }
 
+const NATIVE_MICRO_REVIEW_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  properties: {
+    severity: { type: 'string', enum: ['ok', 'warn', 'error'] },
+    summary: { type: 'string' },
+    fix: { type: 'string' },
+  },
+  required: ['severity', 'summary', 'fix'],
+  additionalProperties: false,
+};
+
+const NATIVE_THOUGHT_EDIT_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  properties: {
+    loop_or_drift: { type: 'boolean' },
+    redirect: { type: 'string' },
+  },
+  required: ['loop_or_drift', 'redirect'],
+  additionalProperties: false,
+};
+
 export async function judgeAntiLazyStop(
   options: EdgeCoProcessorOptions,
   diff: string,
   allowedSourceRefs: readonly string[],
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<EdgeAntiLazyVerdict | undefined> {
-  if (!options.enabled || options.mode !== 'sidecar') return undefined;
+  if (!options.enabled || (options.mode !== 'sidecar' && options.mode !== 'native')) return undefined;
   if (diff.trim().length === 0 || allowedSourceRefs.length === 0) return undefined;
+  if (options.mode === 'native') {
+    const nativeRuntime = getInProcessEdgeNativeRuntime();
+    if (nativeRuntime === undefined) return undefined;
+    await nativeRuntime.ensureGpuStarted();
+    const gate = await nativeRuntime.gpuDecideNoul(
+      diff,
+      'Does this diff contain a defect, rule violation, or failing check?',
+      { temperatureScale: options.temperatureScale, debias: options.debiasNoul },
+    );
+    if (gate.selected === 0 && gate.confidence >= DEFAULT_EDGE_GUARD_WARN_CONF) {
+      return {
+        risky: false,
+        confidence: gate.confidence,
+        severity: 'ok',
+        summary: 'No defect detected by native risk gate.',
+        fix: '',
+        verifiedSourceRefs: allowedSourceRefs,
+      };
+    }
+    const prompt = formatNativeSparkPrompt(
+      'Concise code reviewer. Return JSON only. If receipt exit=0 and no defect exists, severity="ok". If receipt exit=1 or a real defect/rule violation exists, severity="error".',
+      `${diff}\nAllowed sourceRefs: ${JSON.stringify(allowedSourceRefs)}`,
+    );
+    const gen = await nativeRuntime.gpuGenerate(prompt, {
+      maxTokens: 160,
+      grammar: jsonSchemaToGbnf(NATIVE_MICRO_REVIEW_SCHEMA),
+      grammarRoot: 'root',
+    });
+    const parsed = JSON.parse(gen.text) as {
+      readonly severity?: string;
+      readonly summary?: string;
+      readonly fix?: string;
+    };
+    const severity: 'ok' | 'warn' | 'error' =
+      parsed.severity === 'error' || parsed.severity === 'warn' ? parsed.severity : 'ok';
+    return {
+      risky: gate.selected === 1 || (gate.confidence < DEFAULT_EDGE_GUARD_WARN_CONF && severity === 'error'),
+      confidence: gate.confidence,
+      severity,
+      summary: parsed.summary ?? '',
+      fix: parsed.fix ?? '',
+      verifiedSourceRefs: allowedSourceRefs,
+    };
+  }
   const response = await fetchImpl(`${options.baseUrl}/v1/review/check`, {
     method: 'POST',
     headers: {
@@ -245,8 +318,30 @@ export async function judgeSpinBrake(
   trace: string,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<EdgeSpinBrakeVerdict | undefined> {
-  if (!options.enabled || options.mode !== 'sidecar') return undefined;
+  if (!options.enabled || (options.mode !== 'sidecar' && options.mode !== 'native')) return undefined;
   if (trace.trim().length === 0) return undefined;
+  if (options.mode === 'native') {
+    const nativeRuntime = getInProcessEdgeNativeRuntime();
+    if (nativeRuntime === undefined) return undefined;
+    await nativeRuntime.ensureGpuStarted();
+    const prompt = formatNativeSparkPrompt(
+      'Detect looping, repeated failures, rule violations, or drift vs healthy progress. Return JSON only.',
+      `${trace}\nProvide a concise 1-sentence redirect.`,
+    );
+    const gen = await nativeRuntime.gpuGenerate(prompt, {
+      maxTokens: 100,
+      grammar: jsonSchemaToGbnf(NATIVE_THOUGHT_EDIT_SCHEMA),
+      grammarRoot: 'root',
+    });
+    const parsed = JSON.parse(gen.text) as {
+      readonly loop_or_drift?: boolean;
+      readonly redirect?: string;
+    };
+    return {
+      loopOrDrift: parsed.loop_or_drift === true,
+      redirect: parsed.redirect ?? '',
+    };
+  }
   const response = await fetchImpl(`${options.baseUrl}/v1/thought/edit`, {
     method: 'POST',
     headers: {

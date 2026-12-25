@@ -1,4 +1,8 @@
 import { sanitizeBoundaryTags, verifySourceRefs } from './grounding';
+import {
+  createNativeEdgeCoProcessorClient,
+  getInProcessEdgeNativeRuntime,
+} from './nativeRuntime';
 import type {
   EdgeChoiceQuestion,
   EdgeCoProcessorOptions,
@@ -132,6 +136,12 @@ export function createHttpEdgeCoProcessorClient(
   options: EdgeCoProcessorOptions,
   deps: EdgeClientDeps = {},
 ): IEdgeCoProcessorClient {
+  if (options.mode === 'native') {
+    const nativeRuntime = getInProcessEdgeNativeRuntime();
+    if (nativeRuntime !== undefined) {
+      return createNativeEdgeCoProcessorClient(nativeRuntime, options);
+    }
+  }
   const fetchFn = deps.fetchImpl ?? globalThis.fetch;
   const now = deps.now ?? (() => Date.now());
   const headers = buildHeaders(options.apiKey);
