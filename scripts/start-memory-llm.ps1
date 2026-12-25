@@ -1,6 +1,6 @@
 param(
   [string]$LlamaExe = "D:\kimi\spark-bench\llama-b13689\llama-server.exe",
-  [string]$ModelPath = "D:\kimi\spark-bench\models\Spark-X2.6-4B-distill-v4-Q4_K_M.gguf",
+  [string]$ModelPath = "D:\kimi\spark-bench\models\Spark-X2.6-4B-cal-v5-Q4_K_M.gguf",
   [string]$DraftPath = "D:\kimi\spark-bench\models\Spark-X2.6-4B-DSpark.gguf",
   [string]$LoraPath = "",
   [double]$LoraScale = 0.5,
