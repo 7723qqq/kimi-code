@@ -1,3 +1,4 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { createDeadlineAbortSignal } from '#/_base/utils/abort';
@@ -9,6 +10,8 @@ import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
+import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
@@ -20,11 +23,15 @@ import {
   PROMPT_OPTIMIZER_DRAFT_CLOSE,
   PROMPT_OPTIMIZER_DRAFT_OPEN,
   PROMPT_OPTIMIZER_FLAG_ID,
+  PROMPT_OPTIMIZER_GROUNDING_INSTRUCTION,
+  PROMPT_OPTIMIZER_GROUNDING_THRESHOLD,
   PROMPT_OPTIMIZER_MAX_CONTEXT_LENGTH,
   PROMPT_OPTIMIZER_MAX_CONTEXT_TURNS,
   PROMPT_OPTIMIZER_MAX_CONTEXT_TURN_CHARS,
   PROMPT_OPTIMIZER_MAX_INPUT_LENGTH,
   PROMPT_OPTIMIZER_MAX_OUTPUT_LENGTH,
+  PROMPT_OPTIMIZER_MEMORY_CANDIDATE_LIMIT,
+  PROMPT_OPTIMIZER_MEMORY_HINT_LIMIT,
   PROMPT_OPTIMIZER_PROFILE_NAME,
   PROMPT_OPTIMIZER_TIMEOUT_MS,
   PROMPT_OPTIMIZER_TOOLS,
@@ -46,6 +53,8 @@ export class SessionPromptOptimizerService implements ISessionPromptOptimizerSer
     @IFlagService private readonly flags: IFlagService,
     @IConfigService private readonly config: IConfigService,
     @ILogService private readonly log: ILogService,
+    @ref(IAssociativeMemoryService)
+    private readonly associativeMemory?: LiveRef<IAssociativeMemoryService>,
   ) {}
 
   async optimize(
@@ -139,7 +148,8 @@ export class SessionPromptOptimizerService implements ISessionPromptOptimizerSer
         return completion.summary.trim();
       };
 
-      const prompt = buildOptimizerInput(draft, context, explicitTurns);
+      const memoryHints = await this.rankMemoryHints(draft);
+      const prompt = buildOptimizerInput(draft, context, explicitTurns, memoryHints);
       let rewritten = await runOnce(prompt);
       if (rewritten.length === 0) {
         throw new Error2(ErrorCodes.PROMPT_OPTIMIZER_NO_OUTPUT, 'The optimizer returned no text.');
@@ -158,6 +168,18 @@ export class SessionPromptOptimizerService implements ISessionPromptOptimizerSer
             `The rewrite is ${String(rewritten.length)} characters, over the ${String(PROMPT_OPTIMIZER_MAX_OUTPUT_LENGTH)} limit, after one retry. Shorten the draft.`,
             { details: { length: rewritten.length, limit: PROMPT_OPTIMIZER_MAX_OUTPUT_LENGTH } },
           );
+        }
+      }
+      const ungrounded = await this.checkUngroundedRewrite(
+        draft,
+        explicitTurns,
+        memoryHints,
+        rewritten,
+      );
+      if (ungrounded) {
+        const retried = await runOnce(`${prompt}\n\n${PROMPT_OPTIMIZER_GROUNDING_INSTRUCTION}`);
+        if (retried.length > 0 && retried.length <= PROMPT_OPTIMIZER_MAX_OUTPUT_LENGTH) {
+          rewritten = retried;
         }
       }
       return rewritten;
@@ -187,6 +209,60 @@ export class SessionPromptOptimizerService implements ISessionPromptOptimizerSer
       }
     }
   }
+
+  private async rankMemoryHints(draft: string): Promise<readonly string[]> {
+    const runtime = getInProcessEdgeNativeRuntime();
+    const memory = this.associativeMemory?.current;
+    if (runtime === undefined || memory === undefined) return [];
+    try {
+      const listed = await memory.list({
+        kind: 'atom',
+        limit: PROMPT_OPTIMIZER_MEMORY_CANDIDATE_LIMIT,
+      });
+      const texts = [...new Set(listed.atoms.map((atom) => atom.text.trim()).filter((t) => t.length > 0))];
+      if (texts.length === 0) return [];
+      const scores = await runtime.rerank(draft, texts);
+      return texts
+        .map((text, index) => ({ text: clamp(text, 240), score: scores[index] ?? 0 }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, PROMPT_OPTIMIZER_MEMORY_HINT_LIMIT)
+        .map((entry) => entry.text);
+    } catch (error) {
+      this.log.warn('promptOptimizer: NPU memory anchor failed open', { error });
+      return [];
+    }
+  }
+
+  private async checkUngroundedRewrite(
+    draft: string,
+    turns: readonly string[] | undefined,
+    memoryHints: readonly string[],
+    rewrite: string,
+  ): Promise<boolean> {
+    const runtime = getInProcessEdgeNativeRuntime();
+    if (runtime === undefined) return false;
+    try {
+      await runtime.ensureGpuStarted();
+      const ctxParts: string[] = [];
+      if (turns !== undefined && turns.length > 0) {
+        ctxParts.push(turns.map((turn) => `- ${turn}`).join('\n'));
+      }
+      if (memoryHints.length > 0) {
+        ctxParts.push(memoryHints.map((hint) => `- ${hint}`).join('\n'));
+      }
+      const contextText = ctxParts.length > 0 ? ctxParts.join('\n') : 'No extra context.';
+      const result = await runtime.gpuDecideNoul(
+        `Document:\nUser draft: ${draft}\n\nKnown context:\n${contextText}\n\nClaim:\nRewritten prompt: ${rewrite}`,
+        'Does this summary contain a hallucination not supported by the document?',
+        { debias: true },
+      );
+      const hallucinationProb = result.probs[1] ?? 0;
+      return hallucinationProb >= PROMPT_OPTIMIZER_GROUNDING_THRESHOLD;
+    } catch (error) {
+      this.log.warn('promptOptimizer: native grounding check failed open', { error });
+      return false;
+    }
+  }
 }
 
 function inheritedTurnLimit(context: PromptOptimizerContext): number {
@@ -209,6 +285,7 @@ function buildOptimizerInput(
   draft: string,
   context: PromptOptimizerContext,
   turns: readonly string[] | undefined,
+  memoryHints: readonly string[] = [],
 ): string {
   const sections = [`Working directory: ${context.cwd}`];
   if (turns !== undefined) {
@@ -216,6 +293,10 @@ function buildOptimizerInput(
     sections.push(
       `Recent user turns, oldest first:\n${clamp(block, PROMPT_OPTIMIZER_MAX_CONTEXT_LENGTH)}`,
     );
+  }
+  if (memoryHints.length > 0) {
+    const hints = memoryHints.map((hint) => `- ${hint}`).join('\n');
+    sections.push(`Relevant workspace notes (verify before naming):\n${hints}`);
   }
   sections.push(
     `${PROMPT_OPTIMIZER_DRAFT_OPEN}\n${fenceSafe(draft)}\n${PROMPT_OPTIMIZER_DRAFT_CLOSE}`,

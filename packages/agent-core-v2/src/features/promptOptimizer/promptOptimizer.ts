@@ -51,6 +51,15 @@ Rules:
 
 export const PROMPT_OPTIMIZER_COMPRESS_INSTRUCTION = `Your previous answer exceeded the ${String(PROMPT_OPTIMIZER_MAX_OUTPUT_LENGTH)}-character limit. Rewrite it again, keeping every requirement and every concrete detail, but in fewer words. Same rules: the draft's language, plain text only, no commentary.`;
 
+export const PROMPT_OPTIMIZER_GROUNDING_INSTRUCTION =
+  'Your previous rewrite appears to add requirements or background that are not supported by the draft or conversation context. Rewrite it again keeping only details grounded in the draft, conversation, or verified workspace files. Same rules: the draft\'s language, plain text only, no commentary.';
+
+export const PROMPT_OPTIMIZER_MEMORY_HINT_LIMIT = 3;
+
+export const PROMPT_OPTIMIZER_MEMORY_CANDIDATE_LIMIT = 24;
+
+export const PROMPT_OPTIMIZER_GROUNDING_THRESHOLD = 0.6;
+
 export const PROMPT_OPTIMIZER_DRAFT_OPEN = '<draft>';
 
 export const PROMPT_OPTIMIZER_DRAFT_CLOSE = '</draft>';

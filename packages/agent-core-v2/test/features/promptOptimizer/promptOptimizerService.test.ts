@@ -9,9 +9,12 @@ import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
+import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 import {
   ISessionPromptOptimizerService,
   PROMPT_OPTIMIZER_FLAG_ID,
+  PROMPT_OPTIMIZER_GROUNDING_INSTRUCTION,
   PROMPT_OPTIMIZER_SYSTEM_PROMPT,
   PROMPT_OPTIMIZER_TIMEOUT_MS,
 } from '#/features/promptOptimizer/promptOptimizer';
@@ -556,5 +559,116 @@ ${PROMPT_OPTIMIZER_DRAFT_CLOSE}`);
     release?.();
     await expect(Promise.all([first, second])).resolves.toHaveLength(2);
     expect(calls).toBe(2);
+  });
+
+  it('injects top-3 NPU-reranked workspace notes using relative ranking', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
+    g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: async () => undefined,
+      embed: async () => [],
+      rerank: async () => [0.001, 0.054, 0.002, 0.012],
+      ensureGpuStarted: async () => {},
+      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: async () => ({ probs: [0.95, 0.05], selected: 0, confidence: 0.95 }),
+      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: async () => {},
+    };
+    ix.stub(IAssociativeMemoryService, {
+      _serviceBrand: undefined,
+      list: async () => ({
+        atoms: [
+          { text: 'lowest-note' },
+          { text: 'top-price-bug-note' },
+          { text: 'third-note' },
+          { text: 'second-note' },
+        ],
+        concepts: [],
+        procedures: [],
+      }),
+    } as unknown as IAssociativeMemoryService);
+    try {
+      const svc = ix.get(ISessionPromptOptimizerService);
+      await svc.optimize('那个价格 bug', CONTEXT);
+      const prompt = (run.mock.calls[0]?.[1] as { prompt: string }).prompt;
+      expect(prompt).toContain('Relevant workspace notes');
+      expect(prompt).toContain('top-price-bug-note');
+      expect(prompt).toContain('second-note');
+      expect(prompt).toContain('third-note');
+      expect(prompt).not.toContain('lowest-note');
+    } finally {
+      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+    }
+  });
+
+  it('retries once with grounding instruction when native check flags invented requirements', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
+    g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: async () => undefined,
+      embed: async () => [],
+      rerank: async () => [],
+      ensureGpuStarted: async () => {},
+      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: async () => ({ probs: [0.08, 0.92], selected: 1, confidence: 0.92 }),
+      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: async () => {},
+    };
+    let call = 0;
+    run = mock(() => {
+      call += 1;
+      const summary = call === 1 ? 'Over-scoped rewrite with Redis.' : 'Grounded rewrite.';
+      return Promise.resolve({
+        agentId: 'agent-opt-1',
+        turn: {},
+        completion: Promise.resolve({ summary }),
+      });
+    });
+    try {
+      const svc = ix.get(ISessionPromptOptimizerService);
+      await expect(svc.optimize('fix typo', CONTEXT)).resolves.toBe('Grounded rewrite.');
+      expect(call).toBe(2);
+      const retryPrompt = (run.mock.calls[1]?.[1] as { prompt: string }).prompt;
+      expect(retryPrompt).toContain(PROMPT_OPTIMIZER_GROUNDING_INSTRUCTION);
+    } finally {
+      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+    }
+  });
+
+  it('fails open when the native runtime throws during memory anchoring or grounding', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
+    g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: async () => undefined,
+      embed: async () => [],
+      rerank: async () => {
+        throw new Error('npu unavailable');
+      },
+      ensureGpuStarted: async () => {
+        throw new Error('gpu unavailable');
+      },
+      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: async () => ({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: async () => {},
+    };
+    ix.stub(IAssociativeMemoryService, {
+      _serviceBrand: undefined,
+      list: async () => ({
+        atoms: [{ text: 'some note' }],
+        concepts: [],
+        procedures: [],
+      }),
+    } as unknown as IAssociativeMemoryService);
+    try {
+      const svc = ix.get(ISessionPromptOptimizerService);
+      await expect(svc.optimize('fix typo', CONTEXT)).resolves.toBe('Rewritten prompt.');
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+    }
   });
 });
