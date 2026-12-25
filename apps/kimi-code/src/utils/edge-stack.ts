@@ -61,8 +61,59 @@ export interface EdgeStackDeps {
   }>;
 }
 
-interface NativeEdgeRuntime {
+export interface NativeEdgeRuntime {
   request(body: string): Promise<string>;
+}
+
+export interface NativeSparkStartOptions {
+  readonly model: string;
+  readonly draftModel: string;
+  readonly tokenizer: string;
+  readonly contextSize?: number;
+}
+
+export interface NativeSparkStartResult {
+  readonly pid: number;
+  readonly spark: {
+    readonly running: true;
+    readonly maxCtx: number;
+    readonly calls: number;
+  };
+}
+
+export interface NativeSparkStopResult {
+  readonly pid: number;
+  readonly spark: {
+    readonly running: false;
+  };
+}
+
+export interface NativeSparkGenerateOptions {
+  readonly maxTokens?: number;
+  readonly temperature?: number;
+  readonly confThresh?: number;
+  readonly loopEscape?: boolean;
+  readonly escapeTemp?: number;
+  readonly escapeBurst?: number;
+  readonly repeatPenalty?: number;
+}
+
+export interface NativeSparkGenerateResult {
+  readonly text: string;
+  readonly tokens: number;
+  readonly wallMs: number;
+  readonly tps: number;
+  readonly stopReason: string;
+  readonly steps: number;
+  readonly drafted: number;
+  readonly accepted: number;
+  readonly m4Steps: number;
+  readonly loopEscapes: number;
+  readonly draftMs: number;
+  readonly verifyMs: number;
+  readonly injectMs: number;
+  readonly prefillMs: number;
+  readonly calls: number;
 }
 
 interface NativeEdgeAddon {
@@ -260,6 +311,10 @@ async function startInProcessNpu(env: NodeJS.ProcessEnv): Promise<void> {
           readonly elapsedMs: number;
         };
       },
+      sparkStart: (options: NativeSparkStartOptions) => startNativeSpark(options, instance),
+      sparkStop: () => stopNativeSpark(instance),
+      sparkGenerate: (prompt: string, options?: NativeSparkGenerateOptions) =>
+        generateNativeSpark(prompt, options, instance),
       async stop() {
         await stopInProcessNpu();
       },
@@ -279,6 +334,145 @@ async function stopInProcessNpu(): Promise<void> {
   await runtime.request(JSON.stringify({ op: 'stop' }));
   delete (globalThis as typeof globalThis & Record<string, unknown>)[EDGE_NATIVE_GLOBAL];
   delete (globalThis as typeof globalThis & Record<string, unknown>)[EDGE_NATIVE_RUNTIME_GLOBAL];
+}
+
+function requireNativeEdgeRuntime(runtime?: NativeEdgeRuntime): NativeEdgeRuntime {
+  const active = runtime ?? nativeEdgeRuntime;
+  if (active === undefined) {
+    throw new Error('Edge native runtime is stopped.');
+  }
+  return active;
+}
+
+function parseNativeResponse(op: string, raw: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Invalid JSON response from native op ${op}: ${detail}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Invalid response payload from native op ${op}: expected JSON object.`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function expectNativeNumber(record: Record<string, unknown>, key: string, op: string): number {
+  const value = record[key];
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Invalid response payload from native op ${op}: expected finite number for ${key}.`);
+  }
+  return value;
+}
+
+function expectNativeString(record: Record<string, unknown>, key: string, op: string): string {
+  const value = record[key];
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid response payload from native op ${op}: expected string for ${key}.`);
+  }
+  return value;
+}
+
+function expectNativeRecord(
+  record: Record<string, unknown>,
+  key: string,
+  op: string,
+): Record<string, unknown> {
+  const value = record[key];
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`Invalid response payload from native op ${op}: expected object for ${key}.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+export async function startNativeSpark(
+  options: NativeSparkStartOptions,
+  runtime?: NativeEdgeRuntime,
+): Promise<NativeSparkStartResult> {
+  const op = 'sparkStart';
+  const active = requireNativeEdgeRuntime(runtime);
+  const raw = await active.request(
+    JSON.stringify({
+      op,
+      model: options.model,
+      draft_model: options.draftModel,
+      tokenizer: options.tokenizer,
+      context_size: options.contextSize,
+    }),
+  );
+  const payload = parseNativeResponse(op, raw);
+  const spark = expectNativeRecord(payload, 'spark', op);
+  if (spark['running'] !== true) {
+    throw new Error(`Invalid response payload from native op ${op}: expected spark.running to be true.`);
+  }
+  return {
+    pid: expectNativeNumber(payload, 'pid', op),
+    spark: {
+      running: true,
+      maxCtx: expectNativeNumber(spark, 'maxCtx', op),
+      calls: expectNativeNumber(spark, 'calls', op),
+    },
+  };
+}
+
+export async function stopNativeSpark(
+  runtime?: NativeEdgeRuntime,
+): Promise<NativeSparkStopResult> {
+  const op = 'sparkStop';
+  const active = requireNativeEdgeRuntime(runtime);
+  const raw = await active.request(JSON.stringify({ op }));
+  const payload = parseNativeResponse(op, raw);
+  const spark = expectNativeRecord(payload, 'spark', op);
+  if (spark['running'] !== false) {
+    throw new Error(`Invalid response payload from native op ${op}: expected spark.running to be false.`);
+  }
+  return {
+    pid: expectNativeNumber(payload, 'pid', op),
+    spark: {
+      running: false,
+    },
+  };
+}
+
+export async function generateNativeSpark(
+  prompt: string,
+  options: NativeSparkGenerateOptions = {},
+  runtime?: NativeEdgeRuntime,
+): Promise<NativeSparkGenerateResult> {
+  const op = 'sparkGenerate';
+  const active = requireNativeEdgeRuntime(runtime);
+  const raw = await active.request(
+    JSON.stringify({
+      op,
+      prompt,
+      max_tokens: options.maxTokens,
+      temperature: options.temperature,
+      conf_thresh: options.confThresh,
+      loop_escape: options.loopEscape,
+      escape_temp: options.escapeTemp,
+      escape_burst: options.escapeBurst,
+      repeat_penalty: options.repeatPenalty,
+    }),
+  );
+  const payload = parseNativeResponse(op, raw);
+  return {
+    text: expectNativeString(payload, 'text', op),
+    tokens: expectNativeNumber(payload, 'tokens', op),
+    wallMs: expectNativeNumber(payload, 'wallMs', op),
+    tps: expectNativeNumber(payload, 'tps', op),
+    stopReason: expectNativeString(payload, 'stopReason', op),
+    steps: expectNativeNumber(payload, 'steps', op),
+    drafted: expectNativeNumber(payload, 'drafted', op),
+    accepted: expectNativeNumber(payload, 'accepted', op),
+    m4Steps: expectNativeNumber(payload, 'm4Steps', op),
+    loopEscapes: expectNativeNumber(payload, 'loopEscapes', op),
+    draftMs: expectNativeNumber(payload, 'draftMs', op),
+    verifyMs: expectNativeNumber(payload, 'verifyMs', op),
+    injectMs: expectNativeNumber(payload, 'injectMs', op),
+    prefillMs: expectNativeNumber(payload, 'prefillMs', op),
+    calls: expectNativeNumber(payload, 'calls', op),
+  };
 }
 
 export async function startBuiltInEdgeRuntime(

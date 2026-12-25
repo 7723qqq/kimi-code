@@ -11,11 +11,15 @@ import {
   buildStopEdgeScriptArgs,
   clearEdgeStackEnv,
   formatEdgeStackStatus,
+  generateNativeSpark,
   parseEdgeGuardMode,
   probeEdgeStackStatus,
   setEdgeGuardModeEnv,
   startEdgeStack,
+  startNativeSpark,
   stopEdgeStack,
+  stopNativeSpark,
+  type NativeEdgeRuntime,
 } from '#/utils/edge-stack';
 
 describe('edge-stack manager', () => {
@@ -203,5 +207,180 @@ describe('edge-stack manager', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('native spark wrappers', () => {
+  it('serializes sparkStart with and without optional contextSize and parses response', async () => {
+    const requests: Record<string, unknown>[] = [];
+    const runtime: NativeEdgeRuntime = {
+      request(body) {
+        requests.push(JSON.parse(body) as Record<string, unknown>);
+        return Promise.resolve(
+          JSON.stringify({
+            pid: 4242,
+            spark: { running: true, maxCtx: 32768, calls: 0 },
+          }),
+        );
+      },
+    };
+
+    const minimal = await startNativeSpark(
+      {
+        model: 'models/target.gguf',
+        draftModel: 'models/draft.gguf',
+        tokenizer: 'models/tokenizer.json',
+      },
+      runtime,
+    );
+    expect(requests[0]).toEqual({
+      op: 'sparkStart',
+      model: 'models/target.gguf',
+      draft_model: 'models/draft.gguf',
+      tokenizer: 'models/tokenizer.json',
+    });
+    expect('context_size' in requests[0]!).toBe(false);
+    expect(minimal).toEqual({
+      pid: 4242,
+      spark: { running: true, maxCtx: 32768, calls: 0 },
+    });
+
+    await startNativeSpark(
+      {
+        model: 'models/target.gguf',
+        draftModel: 'models/draft.gguf',
+        tokenizer: 'models/tokenizer.json',
+        contextSize: 8192,
+      },
+      runtime,
+    );
+    expect(requests[1]).toEqual({
+      op: 'sparkStart',
+      model: 'models/target.gguf',
+      draft_model: 'models/draft.gguf',
+      tokenizer: 'models/tokenizer.json',
+      context_size: 8192,
+    });
+  });
+
+  it('serializes sparkGenerate with snake_case optional fields and parses full telemetry', async () => {
+    const requests: Record<string, unknown>[] = [];
+    const responseBody = {
+      text: 'hello spark',
+      tokens: 12,
+      wallMs: 120.5,
+      tps: 99.6,
+      stopReason: 'eos',
+      steps: 4,
+      drafted: 16,
+      accepted: 10,
+      m4Steps: 1,
+      loopEscapes: 0,
+      draftMs: 25.1,
+      verifyMs: 70.2,
+      injectMs: 5.2,
+      prefillMs: 20.0,
+      calls: 3,
+    };
+    const runtime: NativeEdgeRuntime = {
+      request(body) {
+        requests.push(JSON.parse(body) as Record<string, unknown>);
+        return Promise.resolve(JSON.stringify(responseBody));
+      },
+    };
+
+    const minimal = await generateNativeSpark('hi', undefined, runtime);
+    expect(requests[0]).toEqual({ op: 'sparkGenerate', prompt: 'hi' });
+    expect(minimal).toEqual(responseBody);
+
+    const full = await generateNativeSpark(
+      'summarize',
+      {
+        maxTokens: 128,
+        temperature: 0.2,
+        confThresh: 0.65,
+        loopEscape: false,
+        escapeTemp: 0.9,
+        escapeBurst: 6,
+        repeatPenalty: 1.08,
+      },
+      runtime,
+    );
+    expect(requests[1]).toEqual({
+      op: 'sparkGenerate',
+      prompt: 'summarize',
+      max_tokens: 128,
+      temperature: 0.2,
+      conf_thresh: 0.65,
+      loop_escape: false,
+      escape_temp: 0.9,
+      escape_burst: 6,
+      repeat_penalty: 1.08,
+    });
+    expect(full).toEqual(responseBody);
+  });
+
+  it('serializes sparkStop and parses response', async () => {
+    const requests: Record<string, unknown>[] = [];
+    const runtime: NativeEdgeRuntime = {
+      request(body) {
+        requests.push(JSON.parse(body) as Record<string, unknown>);
+        return Promise.resolve(JSON.stringify({ pid: 4242, spark: { running: false } }));
+      },
+    };
+
+    const result = await stopNativeSpark(runtime);
+    expect(requests[0]).toEqual({ op: 'sparkStop' });
+    expect(result).toEqual({ pid: 4242, spark: { running: false } });
+  });
+
+  it('throws when native runtime is stopped', async () => {
+    await expect(
+      startNativeSpark({ model: 'm', draftModel: 'd', tokenizer: 't' }),
+    ).rejects.toThrow('Edge native runtime is stopped.');
+    await expect(generateNativeSpark('hi')).rejects.toThrow('Edge native runtime is stopped.');
+    await expect(stopNativeSpark()).rejects.toThrow('Edge native runtime is stopped.');
+  });
+
+  it('throws on invalid JSON and malformed payloads', async () => {
+    const badJson: NativeEdgeRuntime = {
+      request: () => Promise.resolve('{not-json'),
+    };
+    await expect(stopNativeSpark(badJson)).rejects.toThrow(
+      'Invalid JSON response from native op sparkStop',
+    );
+    await expect(
+      startNativeSpark({ model: 'm', draftModel: 'd', tokenizer: 't' }, badJson),
+    ).rejects.toThrow('Invalid JSON response from native op sparkStart');
+    await expect(generateNativeSpark('hi', {}, badJson)).rejects.toThrow(
+      'Invalid JSON response from native op sparkGenerate',
+    );
+
+    const wrongState: NativeEdgeRuntime = {
+      request: () => Promise.resolve(JSON.stringify({ pid: 1, spark: { running: true } })),
+    };
+    await expect(stopNativeSpark(wrongState)).rejects.toThrow(
+      'expected spark.running to be false',
+    );
+
+    const missingFields: NativeEdgeRuntime = {
+      request: () => Promise.resolve(JSON.stringify({ text: 'ok' })),
+    };
+    await expect(generateNativeSpark('hi', {}, missingFields)).rejects.toThrow(
+      'expected finite number for tokens',
+    );
+
+    const nonObject: NativeEdgeRuntime = {
+      request: () => Promise.resolve('[]'),
+    };
+    await expect(stopNativeSpark(nonObject)).rejects.toThrow('expected JSON object');
+
+    const startWrongState: NativeEdgeRuntime = {
+      request: () =>
+        Promise.resolve(JSON.stringify({ pid: 1, spark: { running: false, maxCtx: 1, calls: 0 } })),
+    };
+    await expect(
+      startNativeSpark({ model: 'm', draftModel: 'd', tokenizer: 't' }, startWrongState),
+    ).rejects.toThrow('expected spark.running to be true');
   });
 });
