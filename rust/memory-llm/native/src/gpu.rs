@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     ffi::{CString, c_char, c_void},
     path::Path,
     ptr::NonNull,
@@ -15,6 +16,7 @@ type Vocab = c_void;
 type Memory = c_void;
 type Sampler = c_void;
 type BatchExt = c_void;
+type AdapterLora = c_void;
 
 const LLAMA_PROCESS_TYPE_DECODE: i32 = 1;
 
@@ -163,6 +165,10 @@ struct Api {
     batch_ext_set_pos: unsafe extern "C" fn(*mut BatchExt, i32, *const i32) -> bool,
     batch_ext_set_output_logits: unsafe extern "C" fn(*mut BatchExt, i32, bool) -> bool,
     process: unsafe extern "C" fn(*mut Context, i32, *mut BatchExt) -> i32,
+    adapter_lora_init: unsafe extern "C" fn(*mut Model, *const c_char) -> *mut AdapterLora,
+    adapter_lora_free: unsafe extern "C" fn(*mut AdapterLora),
+    set_adapters_lora:
+        unsafe extern "C" fn(*mut Context, *mut *mut AdapterLora, usize, *mut f32) -> i32,
 }
 
 #[repr(C)]
@@ -192,6 +198,7 @@ pub struct Gpu {
     context: NonNull<Context>,
     vocab: NonNull<Vocab>,
     draft: Option<DraftState>,
+    loras: BTreeMap<String, NonNull<AdapterLora>>,
     n_batch: usize,
     n_ubatch: usize,
     n_ctx: usize,
@@ -395,6 +402,18 @@ impl Api {
                 "llama_process",
                 unsafe extern "C" fn(*mut Context, i32, *mut BatchExt) -> i32
             ),
+            adapter_lora_init: symbol!(
+                "llama_adapter_lora_init",
+                unsafe extern "C" fn(*mut Model, *const c_char) -> *mut AdapterLora
+            ),
+            adapter_lora_free: symbol!(
+                "llama_adapter_lora_free",
+                unsafe extern "C" fn(*mut AdapterLora)
+            ),
+            set_adapters_lora: symbol!(
+                "llama_set_adapters_lora",
+                unsafe extern "C" fn(*mut Context, *mut *mut AdapterLora, usize, *mut f32) -> i32
+            ),
             _library: library,
         })
     }
@@ -474,6 +493,7 @@ impl Gpu {
             context,
             vocab,
             draft,
+            loras: BTreeMap::new(),
             n_batch: n_batch as usize,
             n_ubatch: n_ubatch as usize,
             n_ctx: context_size as usize,
@@ -485,6 +505,67 @@ impl Gpu {
 
     pub fn has_draft(&self) -> bool {
         self.draft.is_some()
+    }
+
+    pub fn loaded_loras(&self) -> Vec<String> {
+        self.loras.keys().cloned().collect()
+    }
+
+    pub fn load_lora(&mut self, name: &str, path: &Path) -> NpuResult<()> {
+        if !path.exists() {
+            return Err(format!("LoRA adapter not found: {}", path.display()).into());
+        }
+        let c_path = CString::new(path.to_string_lossy().as_bytes())?;
+        let ptr = unsafe { (self.api.adapter_lora_init)(self.model.as_ptr(), c_path.as_ptr()) };
+        let adapter = NonNull::new(ptr)
+            .ok_or_else(|| format!("llama_adapter_lora_init failed for {}", path.display()))?;
+        if let Some(old) = self.loras.insert(name.to_string(), adapter) {
+            let mut empty: [*mut AdapterLora; 0] = [];
+            let mut empty_scales: [f32; 0] = [];
+            unsafe {
+                let _ = (self.api.set_adapters_lora)(
+                    self.context.as_ptr(),
+                    empty.as_mut_ptr(),
+                    0,
+                    empty_scales.as_mut_ptr(),
+                );
+                (self.api.adapter_lora_free)(old.as_ptr());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_loras(&mut self, active: &[(String, f32)]) -> NpuResult<()> {
+        let mut ptrs: Vec<*mut AdapterLora> = Vec::with_capacity(active.len());
+        let mut scales: Vec<f32> = Vec::with_capacity(active.len());
+        for (name, scale) in active {
+            let adapter = self
+                .loras
+                .get(name)
+                .ok_or_else(|| format!("LoRA adapter not loaded: {name}"))?;
+            ptrs.push(adapter.as_ptr());
+            scales.push(*scale);
+        }
+        let rc = unsafe {
+            (self.api.set_adapters_lora)(
+                self.context.as_ptr(),
+                if ptrs.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    ptrs.as_mut_ptr()
+                },
+                ptrs.len(),
+                if scales.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    scales.as_mut_ptr()
+                },
+            )
+        };
+        if rc != 0 {
+            return Err(format!("llama_set_adapters_lora failed: {rc}").into());
+        }
+        Ok(())
     }
 
     fn load_draft(
@@ -1246,6 +1327,19 @@ impl Drop for Gpu {
                 (self.api.context_free)(d.context.as_ptr());
                 (self.api.model_free)(d.model.as_ptr());
             }
+        }
+        let mut empty: [*mut AdapterLora; 0] = [];
+        let mut empty_scales: [f32; 0] = [];
+        unsafe {
+            let _ = (self.api.set_adapters_lora)(
+                self.context.as_ptr(),
+                empty.as_mut_ptr(),
+                0,
+                empty_scales.as_mut_ptr(),
+            );
+        }
+        for (_, adapter) in std::mem::take(&mut self.loras) {
+            unsafe { (self.api.adapter_lora_free)(adapter.as_ptr()) };
         }
         unsafe {
             (self.api.context_free)(self.context.as_ptr());

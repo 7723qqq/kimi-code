@@ -23,6 +23,12 @@ struct StreamBuffer {
 }
 
 #[derive(Deserialize)]
+struct LoraSpec {
+    name: String,
+    scale: Option<f32>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Request {
     Start {
@@ -49,6 +55,13 @@ enum Request {
         context_size: Option<u32>,
     },
     GpuStop,
+    GpuLoadLora {
+        name: String,
+        path: String,
+    },
+    GpuSetLoras {
+        adapters: Vec<LoraSpec>,
+    },
     GpuLogits {
         prompt: String,
     },
@@ -56,6 +69,7 @@ enum Request {
         prompt: String,
         candidates: Vec<String>,
         temperature_scale: Option<f64>,
+        loras: Option<Vec<LoraSpec>>,
     },
     GpuDecideNoul {
         state: String,
@@ -64,6 +78,7 @@ enum Request {
         true_label: Option<String>,
         temperature_scale: Option<f64>,
         debias: Option<bool>,
+        loras: Option<Vec<LoraSpec>>,
     },
     GpuGenerate {
         prompt: String,
@@ -71,6 +86,7 @@ enum Request {
         grammar: Option<String>,
         grammar_root: Option<String>,
         stream: Option<bool>,
+        loras: Option<Vec<LoraSpec>>,
     },
     StreamPoll,
 }
@@ -233,6 +249,29 @@ impl EdgeRequest {
                 *gpu = None;
                 json!({ "pid": std::process::id(), "gpu": { "running": false } })
             }
+            Request::GpuLoadLora { name, path } => {
+                let mut gpu = self
+                    .gpu
+                    .lock()
+                    .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let rt = gpu.as_mut().ok_or("GPU runtime is stopped")?;
+                rt.load_lora(&name, Path::new(&path))?;
+                json!({ "loaded": rt.loaded_loras() })
+            }
+            Request::GpuSetLoras { adapters } => {
+                let mut gpu = self
+                    .gpu
+                    .lock()
+                    .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let rt = gpu.as_mut().ok_or("GPU runtime is stopped")?;
+                let pairs: Vec<(String, f32)> = adapters
+                    .into_iter()
+                    .map(|a| (a.name, a.scale.unwrap_or(1.0)))
+                    .collect();
+                let t0 = std::time::Instant::now();
+                rt.set_loras(&pairs)?;
+                json!({ "active": pairs.len(), "switchMs": t0.elapsed().as_secs_f64() * 1000.0 })
+            }
             Request::GpuLogits { prompt } => {
                 let mut gpu = self
                     .gpu
@@ -248,15 +287,22 @@ impl EdgeRequest {
                 prompt,
                 candidates,
                 temperature_scale,
+                loras,
             } => {
                 let mut gpu = self
                     .gpu
                     .lock()
                     .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
-                let (logits, probs, selected, confidence) = gpu
-                    .as_mut()
-                    .ok_or("GPU runtime is stopped")?
-                    .decide_candidates(&prompt, &candidates, temperature_scale.unwrap_or(1.0))?;
+                let rt = gpu.as_mut().ok_or("GPU runtime is stopped")?;
+                if let Some(specs) = loras {
+                    let pairs: Vec<(String, f32)> = specs
+                        .into_iter()
+                        .map(|a| (a.name, a.scale.unwrap_or(1.0)))
+                        .collect();
+                    rt.set_loras(&pairs)?;
+                }
+                let (logits, probs, selected, confidence) =
+                    rt.decide_candidates(&prompt, &candidates, temperature_scale.unwrap_or(1.0))?;
                 json!({
                     "logits": logits,
                     "probs": probs,
@@ -272,17 +318,23 @@ impl EdgeRequest {
                 true_label,
                 temperature_scale,
                 debias,
+                loras,
             } => {
                 let mut gpu = self
                     .gpu
                     .lock()
                     .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let rt = gpu.as_mut().ok_or("GPU runtime is stopped")?;
+                if let Some(specs) = loras {
+                    let pairs: Vec<(String, f32)> = specs
+                        .into_iter()
+                        .map(|a| (a.name, a.scale.unwrap_or(1.0)))
+                        .collect();
+                    rt.set_loras(&pairs)?;
+                }
                 let fl = false_label.as_deref().unwrap_or("No");
                 let tl = true_label.as_deref().unwrap_or("Yes");
-                let (probs, selected, confidence) = gpu
-                    .as_mut()
-                    .ok_or("GPU runtime is stopped")?
-                    .decide_noul(
+                let (probs, selected, confidence) = rt.decide_noul(
                         &state,
                         &prompt,
                         fl,
@@ -303,6 +355,7 @@ impl EdgeRequest {
                 grammar,
                 grammar_root,
                 stream,
+                loras,
             } => {
                 let t0 = std::time::Instant::now();
                 let use_stream = stream.unwrap_or(false);
@@ -316,6 +369,14 @@ impl EdgeRequest {
                     .gpu
                     .lock()
                     .map_err(|_| "The Edge GPU runtime lock was poisoned")?;
+                let rt = gpu.as_mut().ok_or("GPU runtime is stopped")?;
+                if let Some(specs) = loras {
+                    let pairs: Vec<(String, f32)> = specs
+                        .into_iter()
+                        .map(|a| (a.name, a.scale.unwrap_or(1.0)))
+                        .collect();
+                    rt.set_loras(&pairs)?;
+                }
                 let stream_ref = self.stream.clone();
                 let mut sink = |chunk: StreamChunk| {
                     if use_stream {
@@ -324,10 +385,7 @@ impl EdgeRequest {
                         }
                     }
                 };
-                let res = gpu
-                    .as_mut()
-                    .ok_or("GPU runtime is stopped")?
-                    .generate_with_stream(
+                let res = rt.generate_with_stream(
                         &prompt,
                         max_tokens.unwrap_or(160),
                         grammar.as_deref(),
