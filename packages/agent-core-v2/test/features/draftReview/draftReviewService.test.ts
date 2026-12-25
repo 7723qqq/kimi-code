@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { userCancellationReason } from '#/_base/utils/abort';
 import { DraftReviewService } from '#/features/draftReview/draftReviewService';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 
 interface RecordedEvent {
   readonly type: string;
@@ -221,5 +222,61 @@ describe('DraftReviewService', () => {
     expect(prompts[0]).toContain('later spec request');
     expect(prompts[0]).not.toContain('before spec request');
     expect(prompts[0]).not.toContain('injected reminder');
+  });
+
+  it('prepends an advisory grounding note when native precheck flags potential scope creep', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
+    g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: async () => undefined,
+      embed: async () => [],
+      rerank: async () => [],
+      ensureGpuStarted: async () => {},
+      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: async () => ({ probs: [0.1, 0.9], selected: 1, confidence: 0.9 }),
+      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: async () => {},
+    };
+    try {
+      const { service, prompts } = harness({
+        completions: [VALID_VERDICT],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'fix typo' }] }],
+      });
+      const verdict = await service.review(request());
+      expect(verdict.ok).toBe(true);
+      expect(prompts[0]).toContain('[Local grounding pre-check (p=0.90)]');
+    } finally {
+      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+    }
+  });
+
+  it('fails open without advisory note when native precheck throws', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
+    g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: async () => undefined,
+      embed: async () => [],
+      rerank: async () => [],
+      ensureGpuStarted: async () => {
+        throw new Error('gpu offline');
+      },
+      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: async () => ({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: async () => {},
+    };
+    try {
+      const { service, prompts } = harness({
+        completions: [VALID_VERDICT],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'fix typo' }] }],
+      });
+      const verdict = await service.review(request());
+      expect(verdict.ok).toBe(true);
+      expect(prompts[0]).not.toContain('[Local grounding pre-check');
+    } finally {
+      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+    }
   });
 });

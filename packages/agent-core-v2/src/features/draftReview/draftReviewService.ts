@@ -28,9 +28,11 @@ import {
   type DraftReviewVerdict,
 } from './draftReview';
 import { buildDraftReviewPrompt } from './draftReviewPrompt';
+import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
 const MAX_USER_REQUEST_CHARS = 24000;
+const DRAFT_REVIEW_PRECHECK_THRESHOLD = 0.65;
 
 const SEVERITIES = new Set<DraftReviewSeverity>(['blocking', 'suggestion']);
 const AREAS = new Set<DraftReviewArea>([
@@ -65,12 +67,18 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
       callerAgentId,
       profileName: 'draft-reviewer',
     });
-    const prompt = buildDraftReviewPrompt({
+    const userRequest = request.userRequest ?? this.userRequestSinceSpecStart();
+    const edgeFlagProb = await this.precheckDraftGrounding(userRequest, request.draft);
+    const basePrompt = buildDraftReviewPrompt({
       kind: request.kind,
       draft: request.draft,
       draftSha256: request.draftSha256,
-      userRequest: request.userRequest ?? this.userRequestSinceSpecStart(),
+      userRequest,
     });
+    const prompt =
+      edgeFlagProb === undefined
+        ? basePrompt
+        : `[Local grounding pre-check (p=${edgeFlagProb.toFixed(2)})] Potential unrequested scope or unsupported claims detected. Verify every requirement and repository claim carefully against the user request and codebase.\n\n${basePrompt}`;
     const spawned = await this.subagents.spawn({
       callerAgentId,
       plan,
@@ -197,6 +205,29 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
       } catch (error) {
         this.log.warn('draftReview.cleanupFailed', { agentId: spawned.agentId, error });
       }
+    }
+  }
+
+  private async precheckDraftGrounding(
+    userRequest: string,
+    draft: string,
+  ): Promise<number | undefined> {
+    const runtime = getInProcessEdgeNativeRuntime();
+    if (runtime === undefined || userRequest.trim().length === 0 || draft.trim().length === 0) {
+      return undefined;
+    }
+    try {
+      await runtime.ensureGpuStarted();
+      const result = await runtime.gpuDecideNoul(
+        `Document:\nUser request: ${userRequest}\n\nClaim:\nDraft spec/plan:\n${draft}`,
+        'Does this summary contain a hallucination not supported by the document?',
+        { debias: true },
+      );
+      const prob = result.probs[1] ?? 0;
+      this.log.debug('draft.review.edge_precheck', { prob });
+      return prob >= DRAFT_REVIEW_PRECHECK_THRESHOLD ? prob : undefined;
+    } catch {
+      return undefined;
     }
   }
 
