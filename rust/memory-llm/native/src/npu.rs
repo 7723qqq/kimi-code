@@ -184,8 +184,11 @@ impl Npu {
             &RwPropertyKey::CacheDir,
             path_string(cache)?,
         )?;
+        let risk_v6 = models.join("mode-a-4head-v6/model_fp32.onnx");
         let risk_v5 = models.join("mode-a-4head-v5/model_fp32.onnx");
-        let risk_path = if risk_v5.exists() {
+        let risk_path = if risk_v6.exists() {
+            risk_v6
+        } else if risk_v5.exists() {
             risk_v5
         } else {
             models.join("mode-a-4head-v3/model_fp32.onnx")
