@@ -89,38 +89,63 @@ impl DSparkDraftEngine {
 
         let mut gguf = GgufFile::open(gguf_path)?;
         let mut total_w = 0usize;
-        let mut upload = |name: &str| -> Result<(CuDevicePtr, GgmlType, usize, usize), String> {
+        let repack_q40_fn = tgt.k.repack_q40_mma;
+        let mut upload_qt = |name: &str, do_repack: bool| -> Result<QuantTensor, String> {
             let (info, bytes) = gguf.read_tensor_bytes(name)?;
             let ptr = ctx.alloc(bytes.len())?;
-            ctx.htod_sync(ptr, &bytes)?;
+            ctx.htod_async(ptr, &bytes)?;
+            ctx.sync()?;
             total_w += bytes.len();
             let k_in = info.dims[0];
             let n_out = if info.dims.len() >= 2 { info.dims[1] } else { 1 };
-            Ok((ptr, info.ggml_type, n_out, k_in))
+            let (mut mma_qs, mut mma_hdr) = (0u64, 0u64);
+            if do_repack && info.ggml_type == GgmlType::Q4_0 && n_out >= 1024 && n_out % 16 == 0 && k_in % 32 == 0 {
+                let nb = k_in / 32;
+                let n_tiles = n_out / 16;
+                mma_qs = ctx.alloc(n_tiles * nb * 32 * 8)?;
+                mma_hdr = ctx.alloc(n_tiles * nb * 16 * 2)?;
+                let total = (n_tiles * nb * 32) as u32;
+                let mut n_i = n_out as i32;
+                let mut k_i = k_in as i32;
+                ctx.launch(
+                    repack_q40_fn,
+                    (total.div_ceil(256), 1, 1),
+                    (256, 1, 1),
+                    0,
+                    &mut [
+                        (&ptr as *const u64) as *mut c_void,
+                        (&mma_qs as *const u64) as *mut c_void,
+                        (&mma_hdr as *const u64) as *mut c_void,
+                        (&mut n_i as *mut i32) as *mut c_void,
+                        (&mut k_i as *mut i32) as *mut c_void,
+                    ],
+                )?;
+                total_w += n_tiles * nb * (32 * 8 + 16 * 2);
+            }
+            Ok(QuantTensor { ptr, mma_qs, mma_hdr, ggml_type: info.ggml_type, n_out, k_in })
         };
 
-        let (fc_norm, _, _, _) = upload("fc_norm.weight")?;
-        let (fc_p, fc_t, fc_n, fc_k) = upload("fc.weight")?;
-        let fc = QuantTensor { ptr: fc_p, ggml_type: fc_t, n_out: fc_n, k_in: fc_k };
-        let (enc_output_norm, _, _, _) = upload("enc.output_norm.weight")?;
-        let (output_norm, _, _, _) = upload("output_norm.weight")?;
-        let (markov_w1, _, _, _) = upload("markov_w1.weight")?;
-        let (markov_w2, _, _, _) = upload("markov_w2.weight")?;
-        let (conf_w, _, _, _) = upload("conf_proj.weight")?;
-        let (conf_b, _, _, _) = upload("conf_proj.bias")?;
+        let fc_norm = upload_qt("fc_norm.weight", false)?.ptr;
+        let fc = upload_qt("fc.weight", true)?;
+        let enc_output_norm = upload_qt("enc.output_norm.weight", false)?.ptr;
+        let output_norm = upload_qt("output_norm.weight", false)?.ptr;
+        let markov_w1 = upload_qt("markov_w1.weight", false)?.ptr;
+        let markov_w2 = upload_qt("markov_w2.weight", false)?.ptr;
+        let conf_w = upload_qt("conf_proj.weight", false)?.ptr;
+        let conf_b = upload_qt("conf_proj.bias", false)?.ptr;
 
         let mut layers = Vec::with_capacity(D_LAYERS);
         for l in 0..D_LAYERS {
-            let (attn_norm, _, _, _) = upload(&format!("blk.{l}.attn_norm.weight"))?;
-            let (qp, qt, qn, qk) = upload(&format!("blk.{l}.attn_q.weight"))?;
-            let (kp, kt, kn, kk) = upload(&format!("blk.{l}.attn_k.weight"))?;
-            let (vp, vt, vn, vk) = upload(&format!("blk.{l}.attn_v.weight"))?;
-            let (gp, gt, gn, gk) = upload(&format!("blk.{l}.attn_gate.weight"))?;
-            let (op, ot, on, ok) = upload(&format!("blk.{l}.attn_output.weight"))?;
-            let (ffn_norm, _, _, _) = upload(&format!("blk.{l}.ffn_norm.weight"))?;
-            let (fgp, fgt, fgn, fgk) = upload(&format!("blk.{l}.ffn_gate.weight"))?;
-            let (fup, fut, fun, fuk) = upload(&format!("blk.{l}.ffn_up.weight"))?;
-            let (fdp, fdt, fdn, fdk) = upload(&format!("blk.{l}.ffn_down.weight"))?;
+            let attn_norm = upload_qt(&format!("blk.{l}.attn_norm.weight"), false)?.ptr;
+            let attn_q = upload_qt(&format!("blk.{l}.attn_q.weight"), true)?;
+            let attn_k = upload_qt(&format!("blk.{l}.attn_k.weight"), true)?;
+            let attn_v = upload_qt(&format!("blk.{l}.attn_v.weight"), true)?;
+            let attn_gate = upload_qt(&format!("blk.{l}.attn_gate.weight"), false)?;
+            let attn_out = upload_qt(&format!("blk.{l}.attn_output.weight"), true)?;
+            let ffn_norm = upload_qt(&format!("blk.{l}.ffn_norm.weight"), false)?.ptr;
+            let ffn_gate = upload_qt(&format!("blk.{l}.ffn_gate.weight"), true)?;
+            let ffn_up = upload_qt(&format!("blk.{l}.ffn_up.weight"), true)?;
+            let ffn_down = upload_qt(&format!("blk.{l}.ffn_down.weight"), true)?;
             let kv_bytes = 1024 * KV_DIM * 2;
             let k_cache = ctx.alloc(kv_bytes)?;
             let v_cache = ctx.alloc(kv_bytes)?;
@@ -128,15 +153,15 @@ impl DSparkDraftEngine {
             ctx.zero_async(v_cache, kv_bytes)?;
             layers.push(DraftLayer {
                 attn_norm,
-                attn_q: QuantTensor { ptr: qp, ggml_type: qt, n_out: qn, k_in: qk },
-                attn_k: QuantTensor { ptr: kp, ggml_type: kt, n_out: kn, k_in: kk },
-                attn_v: QuantTensor { ptr: vp, ggml_type: vt, n_out: vn, k_in: vk },
-                attn_gate: QuantTensor { ptr: gp, ggml_type: gt, n_out: gn, k_in: gk },
-                attn_out: QuantTensor { ptr: op, ggml_type: ot, n_out: on, k_in: ok },
+                attn_q,
+                attn_k,
+                attn_v,
+                attn_gate,
+                attn_out,
                 ffn_norm,
-                ffn_gate: QuantTensor { ptr: fgp, ggml_type: fgt, n_out: fgn, k_in: fgk },
-                ffn_up: QuantTensor { ptr: fup, ggml_type: fut, n_out: fun, k_in: fuk },
-                ffn_down: QuantTensor { ptr: fdp, ggml_type: fdt, n_out: fdn, k_in: fdk },
+                ffn_gate,
+                ffn_up,
+                ffn_down,
                 k_cache,
                 v_cache,
             });
@@ -183,6 +208,21 @@ impl DSparkDraftEngine {
     }
 
     fn q40(&self, tgt: &SparkTargetEngine, w: &QuantTensor, x_q8: CuDevicePtr, y: CuDevicePtr, m: usize) -> Result<(), String> {
+        if m >= 3 && w.mma_qs != 0 {
+            let n_tiles = (w.n_out / 16) as u32;
+            let mut n_i = w.n_out as i32;
+            let mut k_i = w.k_in as i32;
+            let mut m_i = m as i32;
+            return tgt.ctx.launch(tgt.k.q40_mma_sk8, (n_tiles, 1, 1), (256, 1, 1), 0, &mut [
+                (&w.mma_qs as *const u64) as *mut c_void,
+                (&w.mma_hdr as *const u64) as *mut c_void,
+                (&x_q8 as *const u64) as *mut c_void,
+                (&y as *const u64) as *mut c_void,
+                (&mut n_i as *mut i32) as *mut c_void,
+                (&mut k_i as *mut i32) as *mut c_void,
+                (&mut m_i as *mut i32) as *mut c_void,
+            ]);
+        }
         let (f, rpw) = match m {
             1 => (tgt.k.q40_m1, 2u32),
             2 => (tgt.k.q40_m2, 2u32),
@@ -480,7 +520,7 @@ impl DSparkDraftEngine {
         if let Some(g) = self.graph_draft.take() { tgt.ctx.destroy_graph(g); }
         let c = &tgt.ctx;
         for p in [
-            self.fc_norm, self.fc.ptr, self.enc_output_norm, self.output_norm,
+            self.fc_norm, self.fc.ptr, self.fc.mma_qs, self.fc.mma_hdr, self.enc_output_norm, self.output_norm,
             self.markov_w1, self.markov_w2, self.conf_w, self.conf_b,
             self.d_fc_q8, self.d_ctx_x, self.d_ctx_q8, self.d_x, self.d_xq8,
             self.d_q, self.d_q_rot, self.d_k, self.d_v, self.d_gate, self.d_ao_q8, self.d_ao,
@@ -492,8 +532,16 @@ impl DSparkDraftEngine {
         }
         for lw in &self.layers {
             for p in [
-                lw.attn_norm, lw.attn_q.ptr, lw.attn_k.ptr, lw.attn_v.ptr, lw.attn_gate.ptr,
-                lw.attn_out.ptr, lw.ffn_norm, lw.ffn_gate.ptr, lw.ffn_up.ptr, lw.ffn_down.ptr,
+                lw.attn_norm,
+                lw.attn_q.ptr, lw.attn_q.mma_qs, lw.attn_q.mma_hdr,
+                lw.attn_k.ptr, lw.attn_k.mma_qs, lw.attn_k.mma_hdr,
+                lw.attn_v.ptr, lw.attn_v.mma_qs, lw.attn_v.mma_hdr,
+                lw.attn_gate.ptr,
+                lw.attn_out.ptr, lw.attn_out.mma_qs, lw.attn_out.mma_hdr,
+                lw.ffn_norm,
+                lw.ffn_gate.ptr, lw.ffn_gate.mma_qs, lw.ffn_gate.mma_hdr,
+                lw.ffn_up.ptr, lw.ffn_up.mma_qs, lw.ffn_up.mma_hdr,
+                lw.ffn_down.ptr, lw.ffn_down.mma_qs, lw.ffn_down.mma_hdr,
                 lw.k_cache, lw.v_cache,
             ] {
                 c.free(p);

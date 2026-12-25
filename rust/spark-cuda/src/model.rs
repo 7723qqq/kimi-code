@@ -21,6 +21,8 @@ pub const TARGET_DSPARK_LAYERS: [usize; 5] = [3, 11, 19, 26, 34];
 
 pub struct QuantTensor {
     pub ptr: CuDevicePtr,
+    pub mma_qs: CuDevicePtr,
+    pub mma_hdr: CuDevicePtr,
     pub ggml_type: GgmlType,
     pub n_out: usize,
     pub k_in: usize,
@@ -66,6 +68,10 @@ pub struct Kernels {
     pub q4k_m2: CuFunction,
     pub q4k_m4: CuFunction,
     pub q4k_m8: CuFunction,
+    pub q4k_mma_2t2w: CuFunction,
+    pub q4k_mma_sk4: CuFunction,
+    pub q4k_mma_sk8: CuFunction,
+    pub repack_q4k_mma: CuFunction,
     pub q6k_m1: CuFunction,
     pub q6k_m2: CuFunction,
     pub q6k_m4: CuFunction,
@@ -74,10 +80,14 @@ pub struct Kernels {
     pub q80_m2: CuFunction,
     pub q80_m4: CuFunction,
     pub q80_m8: CuFunction,
+    pub q80_mma_sk8: CuFunction,
+    pub repack_q80_mma: CuFunction,
     pub q40_m1: CuFunction,
     pub q40_m2: CuFunction,
     pub q40_m4: CuFunction,
     pub q40_m8: CuFunction,
+    pub q40_mma_sk8: CuFunction,
+    pub repack_q40_mma: CuFunction,
 }
 
 pub struct SparkTargetEngine {
@@ -112,6 +122,7 @@ pub struct SparkTargetEngine {
     pub d_attn_pm: CuDevicePtr,   // [max_m, 16, 8]
     pub d_attn_pl: CuDevicePtr,   // [max_m, 16, 8]
     pub graph_m1: Option<CuGraphExec>,
+    pub graph_m1_cap: Option<CuGraphExec>,
     pub graph_m2: Option<CuGraphExec>,
     pub graph_m4: Option<CuGraphExec>,
     pub graph_m8: Option<CuGraphExec>,
@@ -146,6 +157,10 @@ impl SparkTargetEngine {
             q4k_m2: ctx.get_fn(module, "gemm_q4_k_m2")?,
             q4k_m4: ctx.get_fn(module, "gemm_q4_k_m4")?,
             q4k_m8: ctx.get_fn(module, "gemm_q4_k_m8")?,
+            q4k_mma_2t2w: ctx.get_fn(module, "gemm_q4_k_m8_mma_2t2w")?,
+            q4k_mma_sk4: ctx.get_fn(module, "gemm_q4_k_m8_mma_sk4")?,
+            q4k_mma_sk8: ctx.get_fn(module, "gemm_q4_k_m8_mma_sk8")?,
+            repack_q4k_mma: ctx.get_fn(module, "repack_q4_k_to_mma")?,
             q6k_m1: ctx.get_fn(module, "gemm_q6_k_m1")?,
             q6k_m2: ctx.get_fn(module, "gemm_q6_k_m2")?,
             q6k_m4: ctx.get_fn(module, "gemm_q6_k_m4")?,
@@ -154,40 +169,92 @@ impl SparkTargetEngine {
             q80_m2: ctx.get_fn(module, "gemm_q8_0_m2")?,
             q80_m4: ctx.get_fn(module, "gemm_q8_0_m4")?,
             q80_m8: ctx.get_fn(module, "gemm_q8_0_m8_2t")?,
+            q80_mma_sk8: ctx.get_fn(module, "gemm_q8_0_m8_mma_sk8")?,
+            repack_q80_mma: ctx.get_fn(module, "repack_q8_0_to_mma")?,
             q40_m1: ctx.get_fn(module, "gemm_q4_0_m1")?,
             q40_m2: ctx.get_fn(module, "gemm_q4_0_m2")?,
             q40_m4: ctx.get_fn(module, "gemm_q4_0_m4")?,
             q40_m8: ctx.get_fn(module, "gemm_q4_0_m8_fast")?,
+            q40_mma_sk8: ctx.get_fn(module, "gemm_q4_0_m8_mma_sk8")?,
+            repack_q40_mma: ctx.get_fn(module, "repack_q4_0_to_mma")?,
         };
 
         let mut gguf = GgufFile::open(gguf_path)?;
         let mut total_w = 0usize;
-        let mut upload = |name: &str| -> Result<(CuDevicePtr, GgmlType, usize, usize), String> {
+        let repack_q4k_fn = k.repack_q4k_mma;
+        let repack_q80_fn = k.repack_q80_mma;
+        let mut upload_qt = |name: &str, do_repack: bool| -> Result<QuantTensor, String> {
             let (info, bytes) = gguf.read_tensor_bytes(name)?;
             let ptr = ctx.alloc(bytes.len())?;
-            ctx.htod_sync(ptr, &bytes)?;
+            ctx.htod_async(ptr, &bytes)?;
+            ctx.sync()?;
             total_w += bytes.len();
             let k_in = info.dims[0];
             let n_out = if info.dims.len() >= 2 { info.dims[1] } else { 1 };
-            Ok((ptr, info.ggml_type, n_out, k_in))
+            let (mut mma_qs, mut mma_hdr) = (0u64, 0u64);
+            if do_repack && info.ggml_type == GgmlType::Q4K && n_out % 16 == 0 && k_in % 256 == 0 {
+                let nsb = k_in / 256;
+                let n_tiles = n_out / 16;
+                mma_qs = ctx.alloc(n_tiles * nsb * 128 * 16)?;
+                mma_hdr = ctx.alloc(n_tiles * nsb * 16 * 16)?;
+                let total_u4 = (n_tiles * nsb * 128) as u32;
+                let mut n_i = n_out as i32;
+                let mut k_i = k_in as i32;
+                ctx.launch(
+                    repack_q4k_fn,
+                    (total_u4.div_ceil(256), 1, 1),
+                    (256, 1, 1),
+                    0,
+                    &mut [
+                        (&ptr as *const u64) as *mut c_void,
+                        (&mma_qs as *const u64) as *mut c_void,
+                        (&mma_hdr as *const u64) as *mut c_void,
+                        (&mut n_i as *mut i32) as *mut c_void,
+                        (&mut k_i as *mut i32) as *mut c_void,
+                    ],
+                )?;
+                total_w += n_tiles * nsb * (128 + 16) * 16;
+            } else if do_repack && info.ggml_type == GgmlType::Q8_0 && n_out < 50000 && n_out % 16 == 0 && k_in % 32 == 0 {
+                let nb = k_in / 32;
+                let n_tiles = n_out / 16;
+                mma_qs = ctx.alloc(n_tiles * nb * 32 * 16)?;
+                mma_hdr = ctx.alloc(n_tiles * nb * 16 * 2)?;
+                let total = (n_tiles * nb * 32) as u32;
+                let mut n_i = n_out as i32;
+                let mut k_i = k_in as i32;
+                ctx.launch(
+                    repack_q80_fn,
+                    (total.div_ceil(256), 1, 1),
+                    (256, 1, 1),
+                    0,
+                    &mut [
+                        (&ptr as *const u64) as *mut c_void,
+                        (&mma_qs as *const u64) as *mut c_void,
+                        (&mma_hdr as *const u64) as *mut c_void,
+                        (&mut n_i as *mut i32) as *mut c_void,
+                        (&mut k_i as *mut i32) as *mut c_void,
+                    ],
+                )?;
+                total_w += n_tiles * nb * (32 * 16 + 16 * 2);
+            }
+            Ok(QuantTensor { ptr, mma_qs, mma_hdr, ggml_type: info.ggml_type, n_out, k_in })
         };
 
-        let (token_embd, _, _, _) = upload("token_embd.weight")?;
-        let (output_norm, _, _, _) = upload("output_norm.weight")?;
-        let (out_p, out_t, out_n, out_k) = upload("output.weight")?;
-        let output_weight = QuantTensor { ptr: out_p, ggml_type: out_t, n_out: out_n, k_in: out_k };
+        let token_embd = upload_qt("token_embd.weight", false)?.ptr;
+        let output_norm = upload_qt("output_norm.weight", false)?.ptr;
+        let output_weight = upload_qt("output.weight", true)?;
 
         let mut layers = Vec::with_capacity(N_LAYERS);
         let mut total_kv = 0usize;
         for l in 0..N_LAYERS {
-            let (attn_norm, _, _, _) = upload(&format!("blk.{l}.attn_norm.weight"))?;
-            let (qkv_p, qkv_t, qkv_n, qkv_k) = upload(&format!("blk.{l}.attn_qkv.weight"))?;
-            let (attn_gate, _, _, _) = upload(&format!("blk.{l}.attn_gate.weight"))?;
-            let (ao_p, ao_t, ao_n, ao_k) = upload(&format!("blk.{l}.attn_output.weight"))?;
-            let (ffn_norm, _, _, _) = upload(&format!("blk.{l}.ffn_norm.weight"))?;
-            let (fg_p, fg_t, fg_n, fg_k) = upload(&format!("blk.{l}.ffn_gate.weight"))?;
-            let (fu_p, fu_t, fu_n, fu_k) = upload(&format!("blk.{l}.ffn_up.weight"))?;
-            let (fd_p, fd_t, fd_n, fd_k) = upload(&format!("blk.{l}.ffn_down.weight"))?;
+            let attn_norm = upload_qt(&format!("blk.{l}.attn_norm.weight"), false)?.ptr;
+            let attn_qkv = upload_qt(&format!("blk.{l}.attn_qkv.weight"), true)?;
+            let attn_gate = upload_qt(&format!("blk.{l}.attn_gate.weight"), false)?.ptr;
+            let attn_out = upload_qt(&format!("blk.{l}.attn_output.weight"), true)?;
+            let ffn_norm = upload_qt(&format!("blk.{l}.ffn_norm.weight"), false)?.ptr;
+            let ffn_gate = upload_qt(&format!("blk.{l}.ffn_gate.weight"), true)?;
+            let ffn_up = upload_qt(&format!("blk.{l}.ffn_up.weight"), true)?;
+            let ffn_down = upload_qt(&format!("blk.{l}.ffn_down.weight"), true)?;
 
             let is_sliding = (l % 4) != 3;
             let cache_cap = if is_sliding { 1024 } else { max_ctx };
@@ -200,13 +267,13 @@ impl SparkTargetEngine {
 
             layers.push(LayerWeights {
                 attn_norm,
-                attn_qkv: QuantTensor { ptr: qkv_p, ggml_type: qkv_t, n_out: qkv_n, k_in: qkv_k },
+                attn_qkv,
                 attn_gate,
-                attn_out: QuantTensor { ptr: ao_p, ggml_type: ao_t, n_out: ao_n, k_in: ao_k },
+                attn_out,
                 ffn_norm,
-                ffn_gate: QuantTensor { ptr: fg_p, ggml_type: fg_t, n_out: fg_n, k_in: fg_k },
-                ffn_up: QuantTensor { ptr: fu_p, ggml_type: fu_t, n_out: fu_n, k_in: fu_k },
-                ffn_down: QuantTensor { ptr: fd_p, ggml_type: fd_t, n_out: fd_n, k_in: fd_k },
+                ffn_gate,
+                ffn_up,
+                ffn_down,
                 is_sliding,
                 rope_dim: if is_sliding { 256 } else { 64 },
                 rope_theta: if is_sliding { 10_000.0 } else { 5_000_000.0 },
@@ -269,6 +336,7 @@ impl SparkTargetEngine {
             d_attn_pm,
             d_attn_pl,
             graph_m1: None,
+            graph_m1_cap: None,
             graph_m2: None,
             graph_m4: None,
             graph_m8: None,
@@ -278,6 +346,43 @@ impl SparkTargetEngine {
     }
 
     fn launch_gemm(&self, w: &QuantTensor, x_q8: CuDevicePtr, y: CuDevicePtr, m: usize) -> Result<(), String> {
+        if w.ggml_type == GgmlType::Q4K && m >= 3 && w.mma_qs != 0 {
+            let n_tiles = (w.n_out / 16) as u32;
+            let (func, grid, block) = if w.n_out >= 10240 {
+                (self.k.q4k_mma_2t2w, (n_tiles.div_ceil(2), 1, 1), (128, 1, 1))
+            } else if w.k_in >= 10240 {
+                (self.k.q4k_mma_sk8, (n_tiles, 1, 1), (256, 1, 1))
+            } else {
+                (self.k.q4k_mma_sk4, (n_tiles, 1, 1), (128, 1, 1))
+            };
+            let mut n_i = w.n_out as i32;
+            let mut k_i = w.k_in as i32;
+            let mut m_i = m as i32;
+            return self.ctx.launch(func, grid, block, 0, &mut [
+                (&w.mma_qs as *const u64) as *mut c_void,
+                (&w.mma_hdr as *const u64) as *mut c_void,
+                (&x_q8 as *const u64) as *mut c_void,
+                (&y as *const u64) as *mut c_void,
+                (&mut n_i as *mut i32) as *mut c_void,
+                (&mut k_i as *mut i32) as *mut c_void,
+                (&mut m_i as *mut i32) as *mut c_void,
+            ]);
+        }
+        if w.ggml_type == GgmlType::Q8_0 && m >= 3 && w.mma_qs != 0 {
+            let n_tiles = (w.n_out / 16) as u32;
+            let mut n_i = w.n_out as i32;
+            let mut k_i = w.k_in as i32;
+            let mut m_i = m as i32;
+            return self.ctx.launch(self.k.q80_mma_sk8, (n_tiles, 1, 1), (256, 1, 1), 0, &mut [
+                (&w.mma_qs as *const u64) as *mut c_void,
+                (&w.mma_hdr as *const u64) as *mut c_void,
+                (&x_q8 as *const u64) as *mut c_void,
+                (&y as *const u64) as *mut c_void,
+                (&mut n_i as *mut i32) as *mut c_void,
+                (&mut k_i as *mut i32) as *mut c_void,
+                (&mut m_i as *mut i32) as *mut c_void,
+            ]);
+        }
         let (func, rpw) = match (w.ggml_type, m) {
             (GgmlType::Q4K, 1) => (self.k.q4k_m1, 2u32),
             (GgmlType::Q4K, 2) => (self.k.q4k_m2, 2u32),
@@ -615,6 +720,14 @@ impl SparkTargetEngine {
         Ok(())
     }
 
+    pub fn capture_m1_cap_graph(&mut self) -> Result<(), String> {
+        let exec = self.ctx.capture_graph(|| {
+            self.forward_graph_body(1, true, true)
+        })?;
+        self.graph_m1_cap = Some(exec);
+        Ok(())
+    }
+
     pub fn capture_m2_verify_graph(&mut self) -> Result<(), String> {
         let exec = self.ctx.capture_graph(|| {
             self.forward_graph_body(2, true, true)
@@ -643,21 +756,34 @@ impl SparkTargetEngine {
 impl Drop for SparkTargetEngine {
     fn drop(&mut self) {
         if let Some(g) = self.graph_m1.take() { self.ctx.destroy_graph(g); }
+        if let Some(g) = self.graph_m1_cap.take() { self.ctx.destroy_graph(g); }
         if let Some(g) = self.graph_m2.take() { self.ctx.destroy_graph(g); }
         if let Some(g) = self.graph_m4.take() { self.ctx.destroy_graph(g); }
         if let Some(g) = self.graph_m8.take() { self.ctx.destroy_graph(g); }
         self.ctx.free(self.token_embd);
         self.ctx.free(self.output_norm);
         self.ctx.free(self.output_weight.ptr);
+        self.ctx.free(self.output_weight.mma_qs);
+        self.ctx.free(self.output_weight.mma_hdr);
         for lw in &self.layers {
             self.ctx.free(lw.attn_norm);
             self.ctx.free(lw.attn_qkv.ptr);
+            self.ctx.free(lw.attn_qkv.mma_qs);
+            self.ctx.free(lw.attn_qkv.mma_hdr);
             self.ctx.free(lw.attn_gate);
             self.ctx.free(lw.attn_out.ptr);
+            self.ctx.free(lw.attn_out.mma_qs);
+            self.ctx.free(lw.attn_out.mma_hdr);
             self.ctx.free(lw.ffn_norm);
             self.ctx.free(lw.ffn_gate.ptr);
+            self.ctx.free(lw.ffn_gate.mma_qs);
+            self.ctx.free(lw.ffn_gate.mma_hdr);
             self.ctx.free(lw.ffn_up.ptr);
+            self.ctx.free(lw.ffn_up.mma_qs);
+            self.ctx.free(lw.ffn_up.mma_hdr);
             self.ctx.free(lw.ffn_down.ptr);
+            self.ctx.free(lw.ffn_down.mma_qs);
+            self.ctx.free(lw.ffn_down.mma_hdr);
             self.ctx.free(lw.k_cache);
             self.ctx.free(lw.v_cache);
         }

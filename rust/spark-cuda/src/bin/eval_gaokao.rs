@@ -141,7 +141,7 @@ fn main() -> Result<(), String> {
         conf_thresh: 0.40,
         loop_escape,
         escape_temp: 0.85,
-        escape_burst: 96,
+        escape_burst: 64,
         repeat_penalty: 1.08,
         stop_strings: vec!["<｜end▁of▁sentence｜>".to_string()],
     };

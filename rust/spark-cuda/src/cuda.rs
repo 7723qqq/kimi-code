@@ -63,6 +63,7 @@ pub struct CudaApi {
     cu_get_error_string: unsafe extern "C" fn(CuResult, *mut *const c_char) -> CuResult,
     cu_mem_get_info: unsafe extern "C" fn(*mut usize, *mut usize) -> CuResult,
     cu_func_set_attribute: unsafe extern "C" fn(CuFunction, c_int, c_int) -> CuResult,
+    cu_func_get_attribute: unsafe extern "C" fn(*mut c_int, c_int, CuFunction) -> CuResult,
     nvrtc_create_program: unsafe extern "C" fn(
         *mut NvrtcProgram,
         *const c_char,
@@ -138,6 +139,7 @@ impl CudaApi {
                 cu_get_error_string: sym!(nvcuda, b"cuGetErrorString\0", _),
                 cu_mem_get_info: sym!(nvcuda, b"cuMemGetInfo_v2\0", _),
                 cu_func_set_attribute: sym!(nvcuda, b"cuFuncSetAttribute\0", _),
+                cu_func_get_attribute: sym!(nvcuda, b"cuFuncGetAttribute\0", _),
                 nvrtc_create_program: sym!(nvrtc, b"nvrtcCreateProgram\0", _),
                 nvrtc_destroy_program: sym!(nvrtc, b"nvrtcDestroyProgram\0", _),
                 nvrtc_compile_program: sym!(nvrtc, b"nvrtcCompileProgram\0", _),
@@ -357,6 +359,22 @@ impl CudaContext {
                 "cuFuncSetAttribute(MAX_DYNAMIC_SHARED_SIZE_BYTES)",
             )
         }
+    }
+
+    pub fn func_attr(&self, func: CuFunction, attr: c_int) -> Result<i32, String> {
+        let mut val: c_int = 0;
+        unsafe {
+            self.api.check((self.api.cu_func_get_attribute)(&mut val, attr, func), "cuFuncGetAttribute")?;
+        }
+        Ok(val)
+    }
+
+    pub fn func_stats(&self, func: CuFunction) -> Result<(i32, i32, i32), String> {
+        // (num_regs, local_bytes_per_thread, static_smem_bytes)
+        let regs = self.func_attr(func, 4)?;
+        let local = self.func_attr(func, 2)?;
+        let smem = self.func_attr(func, 1)?;
+        Ok((regs, local, smem))
     }
 
     #[allow(clippy::too_many_arguments)]

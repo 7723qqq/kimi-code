@@ -31,7 +31,7 @@ impl Default for GenerateOptions {
             conf_thresh: 0.40,
             loop_escape: true,
             escape_temp: 0.85,
-            escape_burst: 96,
+            escape_burst: 64,
             repeat_penalty: 1.08,
             stop_strings: vec!["<｜end▁of▁sentence｜>".to_string()],
         }
@@ -140,6 +140,7 @@ impl SparkEngine {
         dft.clear_kv(&tgt)?;
         tgt.embed_tokens(&[0])?;
         tgt.capture_m1_self_loop_graph()?;
+        tgt.capture_m1_cap_graph()?;
         tgt.embed_tokens(&[0, 1, 2, 3])?;
         tgt.capture_m4_verify_graph()?;
         tgt.embed_tokens(&[0, 1, 2, 3, 4, 5, 6, 7])?;
@@ -281,6 +282,7 @@ impl SparkEngine {
         }
         let prefill_ms = t_prefill.elapsed().as_secs_f64() * 1000.0;
 
+        let g1_cap = self.tgt.graph_m1_cap.ok_or("missing m1_cap graph")?;
         let g4 = self.tgt.graph_m4.ok_or("missing m4 graph")?;
         let g8 = self.tgt.graph_m8.ok_or("missing m8 graph")?;
         let gd = self.dft.graph_draft.ok_or("missing draft graph")?;
@@ -316,7 +318,7 @@ impl SparkEngine {
                 let pen = if escape_remaining > 0 { opts.repeat_penalty } else { 1.0 };
                 self.tgt.set_pos(pos)?;
                 self.tgt.embed_tokens(&[anchor])?;
-                self.tgt.forward_graph_body(1, true, true)?;
+                self.tgt.ctx.launch_graph(g1_cap)?;
                 let tt = self.sample_stochastic_m1(&out_ids, temp, pen)?;
                 verify_ms += tv.elapsed().as_secs_f64() * 1000.0;
                 steps += 1;
@@ -404,9 +406,12 @@ impl SparkEngine {
             pos += n_acc as i32;
             anchor = next_anchor;
 
-            // Automatic loop escape: detect repeating n-grams and break out with stochastic M=1!
+            // Automatic loop escape with exponential cooldown + per-request cap!
+            let cooldown = 64usize << loop_escapes.min(4);
+            let max_escapes = 12usize;
             if opts.loop_escape
-                && out_ids.len() >= last_escape_len + 64
+                && loop_escapes < max_escapes
+                && out_ids.len() >= last_escape_len + cooldown
                 && detect_loop(&out_ids)
             {
                 loop_escapes += 1;
