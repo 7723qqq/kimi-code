@@ -96,12 +96,20 @@ fn main() -> Result<(), String> {
     let mut max_tokens = 16384usize;
     let mut ctx_size = 24576usize;
     let mut loop_escape = true;
+    let mut temperature = 0.0f32;
+    let mut top_p = 0.95f32;
+    let mut conf_thresh = 0.40f32;
+    let mut only_ids: Vec<String> = Vec::new();
     let mut out_path = String::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--max-tokens" if i + 1 < args.len() => { max_tokens = args[i + 1].parse().unwrap(); i += 2; }
             "--ctx" if i + 1 < args.len() => { ctx_size = args[i + 1].parse().unwrap(); i += 2; }
+            "--temp" if i + 1 < args.len() => { temperature = args[i + 1].parse().unwrap(); i += 2; }
+            "--top-p" if i + 1 < args.len() => { top_p = args[i + 1].parse().unwrap(); i += 2; }
+            "--conf" if i + 1 < args.len() => { conf_thresh = args[i + 1].parse().unwrap(); i += 2; }
+            "--only" if i + 1 < args.len() => { only_ids = args[i + 1].split(',').map(|s| s.to_string()).collect(); i += 2; }
             "--no-escape" => { loop_escape = false; i += 1; }
             "--out" if i + 1 < args.len() => { out_path = args[i + 1].clone(); i += 2; }
             _ => { i += 1; }
@@ -131,14 +139,17 @@ fn main() -> Result<(), String> {
         if l.trim().is_empty() { continue; }
         let r: GaokaoRow = serde_json::from_str(&l).map_err(|e| e.to_string())?;
         if r.question_type == "单选题" || r.question_type == "多选题" {
-            rows.push(r);
+            if only_ids.is_empty() || only_ids.iter().any(|k| r.id.ends_with(k) || r.id == *k) {
+                rows.push(r);
+            }
         }
     }
 
     let opts = GenerateOptions {
         max_tokens,
-        temperature: 0.0,
-        conf_thresh: 0.40,
+        temperature,
+        top_p,
+        conf_thresh,
         loop_escape,
         escape_temp: 0.85,
         escape_burst: 64,
@@ -182,8 +193,9 @@ fn main() -> Result<(), String> {
         total_ms += res.wall_ms;
         total_esc += res.loop_escapes;
         let status = if ok { "PASS" } else if closed { "WRONG" } else { "TRUNC" };
+        let acc_pct = if res.drafted > 0 { 100.0 * res.accepted as f64 / res.drafted as f64 } else { 0.0 };
         println!(
-            "  [{}] {status:5} pred={} gold={gold} ({}pt) tok={} {:.0}t/s {:.1}s esc={} m4={}/{}",
+            "  [{}] {status:5} pred={} gold={gold} ({}pt) tok={} {:.0}t/s {:.1}s acc={acc_pct:.1}% esc={} m4={}/{}",
             r.id,
             pred.as_deref().unwrap_or("null"),
             r.max_score,

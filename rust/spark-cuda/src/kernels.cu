@@ -2333,6 +2333,312 @@ extern "C" __global__ void dspark_conf_score_bf16(
 }
 
 // =====================================================================
+// Exact Speculative Rejection Sampling Kernels (temp > 0 + exact top_p)
+// =====================================================================
+struct __align__(8) DraftSampleParams {
+    float inv_temp;
+    uint32_t _pad;
+    uint64_t seed;
+};
+
+// 4 rows/warp Markov bias + online LSE + Gumbel-Max sample (dynamic params!)
+extern "C" __global__ __launch_bounds__(256) void dspark_markov_bias_sample_s1_q4_0(
+    const uint8_t* __restrict__ w2,
+    const BlockQ8_1* __restrict__ w1_q8,
+    const float* __restrict__ base_logits,
+    const DraftSampleParams* __restrict__ params,
+    int slot,
+    float* __restrict__ part_gv,
+    int* __restrict__ part_gi,
+    float* __restrict__ part_lv,
+    float* __restrict__ part_m,
+    float* __restrict__ part_l,
+    int V, int R
+) {
+    __shared__ BlockQ8_1 sw1[8];
+    if (threadIdx.x < 8) sw1[threadIdx.x] = w1_q8[threadIdx.x];
+    __syncthreads();
+
+    const float inv_temp = params->inv_temp;
+    const uint64_t seed = params->seed ^ ((uint64_t)slot * 0xd6e8feb86659fd93ULL);
+
+    const int nb = 8;
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int sub_row = lane >> 3;
+    const int blk     = lane & 7;
+    const int row_base = (blockIdx.x * (blockDim.x >> 5) + (tid >> 5)) * 4;
+    const int stride = gridDim.x * (blockDim.x >> 5) * 4;
+
+    float best_gv = -1e30f;
+    float best_lv = -1e30f;
+    int   best_gi = 0;
+    float m_run = -1e30f;
+    float l_run = 0.0f;
+    const BlockQ8_1 xb = sw1[blk];
+
+    for (int r0 = row_base; r0 < V; r0 += stride) {
+        int row = r0 + sub_row;
+        float acc = 0.0f;
+        if (row < V) {
+            const uint8_t* bp = w2 + (size_t)row * (nb * 18) + (size_t)blk * 18;
+            float dw = fp16_to_f32(rd_u16_unaligned(bp));
+            const uint8_t* qs = bp + 2;
+            int s = 0;
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                uint32_t v = rd_u32_unaligned(qs + i * 4);
+                s = dp4a_s32((int)(v & 0x0f0f0f0fu), xb.qs[i], s);
+                s = dp4a_s32((int)((v >> 4) & 0x0f0f0f0fu), xb.qs[i + 4], s);
+            }
+            acc = dw * (xb.d * (float)s - 8.0f * xb.s);
+        }
+        acc += __shfl_down_sync(0xffffffffu, acc, 4);
+        acc += __shfl_down_sync(0xffffffffu, acc, 2);
+        acc += __shfl_down_sync(0xffffffffu, acc, 1);
+        if (blk == 0 && row < V) {
+            float lv = __ldg(&base_logits[row]) + acc;
+            float sv = lv * inv_temp;
+            float m_new = fmaxf(m_run, sv);
+            l_run = l_run * expf(m_run - m_new) + expf(sv - m_new);
+            m_run = m_new;
+            float u = philox_u01(seed, (uint32_t)row);
+            float gv = sv - logf(-logf(u));
+            if (gv > best_gv) { best_gv = gv; best_gi = row; best_lv = lv; }
+        }
+    }
+
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        float og = __shfl_down_sync(0xffffffffu, best_gv, off);
+        float ol = __shfl_down_sync(0xffffffffu, best_lv, off);
+        int   oi = __shfl_down_sync(0xffffffffu, best_gi, off);
+        if (og > best_gv) { best_gv = og; best_lv = ol; best_gi = oi; }
+        float om = __shfl_down_sync(0xffffffffu, m_run, off);
+        float os = __shfl_down_sync(0xffffffffu, l_run, off);
+        float mn = fmaxf(m_run, om);
+        l_run = l_run * expf(m_run - mn) + os * expf(om - mn);
+        m_run = mn;
+    }
+    __shared__ float sgv[8], slv[8], sm[8], sl[8];
+    __shared__ int   sgi[8];
+    int wid = tid >> 5;
+    if (lane == 0) {
+        sgv[wid] = best_gv; slv[wid] = best_lv; sgi[wid] = best_gi;
+        sm[wid] = m_run; sl[wid] = l_run;
+    }
+    __syncthreads();
+    if (wid == 0) {
+        float bg = (lane < 8) ? sgv[lane] : -1e30f;
+        float bl = (lane < 8) ? slv[lane] : -1e30f;
+        int   bi = (lane < 8) ? sgi[lane] : 0;
+        float bm = (lane < 8) ? sm[lane] : -1e30f;
+        float bs = (lane < 8) ? sl[lane] : 0.0f;
+        #pragma unroll
+        for (int off = 4; off > 0; off >>= 1) {
+            float og = __shfl_down_sync(0xffffffffu, bg, off);
+            float ol = __shfl_down_sync(0xffffffffu, bl, off);
+            int   oi = __shfl_down_sync(0xffffffffu, bi, off);
+            if (og > bg) { bg = og; bl = ol; bi = oi; }
+            float om = __shfl_down_sync(0xffffffffu, bm, off);
+            float os = __shfl_down_sync(0xffffffffu, bs, off);
+            float mn = fmaxf(bm, om);
+            bs = bs * expf(bm - mn) + os * expf(om - mn);
+            bm = mn;
+        }
+        if (lane == 0) {
+            part_gv[blockIdx.x] = bg;
+            part_gi[blockIdx.x] = bi;
+            part_lv[blockIdx.x] = bl;
+            part_m[blockIdx.x]  = bm;
+            part_l[blockIdx.x]  = bs;
+        }
+    }
+}
+
+extern "C" __global__ void dspark_sample_s2(
+    const float* __restrict__ part_gv,
+    const int* __restrict__ part_gi,
+    const float* __restrict__ part_lv,
+    const float* __restrict__ part_m,
+    const float* __restrict__ part_l,
+    int* __restrict__ out_tok,
+    float* __restrict__ out_lse,
+    float* __restrict__ out_logit_x,
+    int n_parts
+) {
+    int tid = threadIdx.x;
+    float bg = -1e30f, bl = -1e30f;
+    int   bi = 0;
+    float bm = -1e30f, bs = 0.0f;
+    for (int i = tid; i < n_parts; i += blockDim.x) {
+        float g = part_gv[i], l = part_lv[i];
+        int id = part_gi[i];
+        if (g > bg) { bg = g; bl = l; bi = id; }
+        float m = part_m[i], s = part_l[i];
+        float mn = fmaxf(bm, m);
+        bs = bs * expf(bm - mn) + s * expf(m - mn);
+        bm = mn;
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        float og = __shfl_down_sync(0xffffffffu, bg, off);
+        float ol = __shfl_down_sync(0xffffffffu, bl, off);
+        int   oi = __shfl_down_sync(0xffffffffu, bi, off);
+        if (og > bg) { bg = og; bl = ol; bi = oi; }
+        float om = __shfl_down_sync(0xffffffffu, bm, off);
+        float os = __shfl_down_sync(0xffffffffu, bs, off);
+        float mn = fmaxf(bm, om);
+        bs = bs * expf(bm - mn) + os * expf(om - mn);
+        bm = mn;
+    }
+    if (tid == 0) {
+        *out_tok = bi;
+        *out_lse = bm + logf(fmaxf(bs, 1e-30f));
+        *out_logit_x = bl;
+    }
+}
+
+// Evaluate exact Markov-biased draft logits at specific candidate token IDs (only on reject!)
+extern "C" __global__ void dspark_eval_markov_at_ids_q4_0(
+    const uint8_t* __restrict__ w2,
+    const BlockQ8_1* __restrict__ w1_q8,
+    const float* __restrict__ base_logits,
+    const int* __restrict__ cand_ids,
+    float* __restrict__ out_logits,
+    int n_cands, int R
+) {
+    int idx = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+    int lane = threadIdx.x & 31;
+    if (idx >= n_cands) return;
+    int row = cand_ids[idx];
+    int nb = R >> 5;
+    float acc = 0.0f;
+    if (lane < nb) {
+        const uint8_t* bp = w2 + (size_t)row * nb * 18 + (size_t)lane * 18;
+        float dw = fp16_to_f32(rd_u16_unaligned(bp));
+        const uint8_t* qs = bp + 2;
+        const BlockQ8_1* xb = &w1_q8[lane];
+        int s = 0;
+        #pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            uint32_t v = rd_u32_unaligned(qs + i * 4);
+            s = dp4a_s32((int)(v & 0x0f0f0f0fu), xb->qs[i], s);
+            s = dp4a_s32((int)((v >> 4) & 0x0f0f0f0fu), xb->qs[i + 4], s);
+        }
+        acc = dw * (xb->d * (float)s - 8.0f * xb->s);
+    }
+    acc = warp_sum(acc);
+    if (lane == 0) out_logits[idx] = __ldg(&base_logits[row]) + acc;
+}
+
+// Compute exact row LSE over target logits [M, V] and compact tokens with p >= min_p
+extern "C" __global__ void logits_lse_s1(
+    const float* __restrict__ logits,
+    float* __restrict__ part_m,
+    float* __restrict__ part_l,
+    int V, int M, float inv_temp
+) {
+    int m = blockIdx.y;
+    if (m >= M) return;
+    int tid = threadIdx.x;
+    int bid = blockIdx.x;
+    const float* row = logits + (size_t)m * V;
+    float m_run = -1e30f;
+    float l_run = 0.0f;
+    for (int i = bid * blockDim.x + tid; i < V; i += gridDim.x * blockDim.x) {
+        float sv = row[i] * inv_temp;
+        float mn = fmaxf(m_run, sv);
+        l_run = l_run * expf(m_run - mn) + expf(sv - mn);
+        m_run = mn;
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        float om = __shfl_down_sync(0xffffffffu, m_run, off);
+        float os = __shfl_down_sync(0xffffffffu, l_run, off);
+        float mn = fmaxf(m_run, om);
+        l_run = l_run * expf(m_run - mn) + os * expf(om - mn);
+        m_run = mn;
+    }
+    __shared__ float sm[8], sl[8];
+    int wid = tid >> 5, lane = tid & 31;
+    if (lane == 0) { sm[wid] = m_run; sl[wid] = l_run; }
+    __syncthreads();
+    if (wid == 0) {
+        float bm = (lane < (blockDim.x >> 5)) ? sm[lane] : -1e30f;
+        float bs = (lane < (blockDim.x >> 5)) ? sl[lane] : 0.0f;
+        #pragma unroll
+        for (int off = 4; off > 0; off >>= 1) {
+            float om = __shfl_down_sync(0xffffffffu, bm, off);
+            float os = __shfl_down_sync(0xffffffffu, bs, off);
+            float mn = fmaxf(bm, om);
+            bs = bs * expf(bm - mn) + os * expf(om - mn);
+            bm = mn;
+        }
+        if (lane == 0) {
+            part_m[(size_t)m * gridDim.x + bid] = bm;
+            part_l[(size_t)m * gridDim.x + bid] = bs;
+        }
+    }
+}
+
+extern "C" __global__ void logits_lse_s2(
+    const float* __restrict__ part_m,
+    const float* __restrict__ part_l,
+    float* __restrict__ out_lse,
+    int n_parts, int M
+) {
+    int m = blockIdx.x;
+    if (m >= M) return;
+    int tid = threadIdx.x;
+    float bm = -1e30f, bs = 0.0f;
+    for (int i = tid; i < n_parts; i += blockDim.x) {
+        float om = part_m[(size_t)m * n_parts + i];
+        float os = part_l[(size_t)m * n_parts + i];
+        float mn = fmaxf(bm, om);
+        bs = bs * expf(bm - mn) + os * expf(om - mn);
+        bm = mn;
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        float om = __shfl_down_sync(0xffffffffu, bm, off);
+        float os = __shfl_down_sync(0xffffffffu, bs, off);
+        float mn = fmaxf(bm, om);
+        bs = bs * expf(bm - mn) + os * expf(om - mn);
+        bm = mn;
+    }
+    if (tid == 0) out_lse[m] = bm + logf(fmaxf(bs, 1e-30f));
+}
+
+extern "C" __global__ void logits_compact_prob_gt(
+    const float* __restrict__ logits,
+    const float* __restrict__ row_lse,
+    int* __restrict__ comp_ids,
+    float* __restrict__ comp_probs,
+    int* __restrict__ comp_cnt,
+    int V, int M, int max_comp, float inv_temp, float min_logit_offset
+) {
+    int m = blockIdx.y;
+    if (m >= M) return;
+    const float* row = logits + (size_t)m * V;
+    float lse = row_lse[m];
+    float thr = lse + min_logit_offset; // log(min_p)
+    int* ids_out = comp_ids + (size_t)m * max_comp;
+    float* p_out = comp_probs + (size_t)m * max_comp;
+    int* cnt_ptr = comp_cnt + m;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < V; i += gridDim.x * blockDim.x) {
+        float sv = row[i] * inv_temp;
+        if (sv >= thr) {
+            int pos = atomicAdd(cnt_ptr, 1);
+            if (pos < max_comp) {
+                ids_out[pos] = i;
+                p_out[pos] = expf(sv - lse);
+            }
+        }
+    }
+}
+
+// =====================================================================
 // WINNING EXACT-DIVISOR M=8 GEMMs (Q8_0 2t, Q6_K 16t_opt)
 // Verified cold-VRAM & end-to-end CUDA-Graph wins:
 //   - gemm_q8_0_m8_2t:      attn_out 0.0519 -> 0.0349 ms (1.49x), zero nb=80 tail

@@ -43,6 +43,9 @@ pub struct DSparkDraftEngine {
     f_gate_q40: CuFunction,
     f_markov_lookup: CuFunction,
     f_markov_fused_s1: CuFunction,
+    f_markov_sample_s1: CuFunction,
+    f_sample_s2: CuFunction,
+    f_eval_markov_ids: CuFunction,
     f_conf_score: CuFunction,
     // scratch buffers
     pub d_fc_q8: CuDevicePtr,
@@ -66,13 +69,23 @@ pub struct DSparkDraftEngine {
     pub d_m_logits: CuDevicePtr, // [VOCAB]
     pub d_w1_f32: CuDevicePtr,
     pub d_w1_q8: CuDevicePtr,
+    pub d_w1_q8_all: CuDevicePtr,    // [BLOCK_SIZE, MARKOV_RANK/32] BlockQ8_1
+    pub d_sample_params: CuDevicePtr, // DraftSampleParams (16B)
     pub d_part_val: CuDevicePtr,
     pub d_part_idx: CuDevicePtr,
-    pub d_draft_toks: CuDevicePtr, // [BLOCK_SIZE]
-    pub d_confs: CuDevicePtr,      // [BLOCK_SIZE]
-    pub d_ids: CuDevicePtr,        // [BLOCK_SIZE]
+    pub d_part_lv: CuDevicePtr,
+    pub d_part_m: CuDevicePtr,
+    pub d_part_l: CuDevicePtr,
+    pub d_draft_toks: CuDevicePtr,    // [BLOCK_SIZE]
+    pub d_draft_lse: CuDevicePtr,     // [BLOCK_SIZE]
+    pub d_draft_logit_x: CuDevicePtr, // [BLOCK_SIZE]
+    pub d_confs: CuDevicePtr,         // [BLOCK_SIZE]
+    pub d_ids: CuDevicePtr,           // [BLOCK_SIZE]
     pub d_pos: CuDevicePtr,
+    pub d_cand_ids: CuDevicePtr,      // [4096]
+    pub d_cand_logits: CuDevicePtr,   // [4096]
     pub graph_draft: Option<CuGraphExec>,
+    pub graph_draft_sample: Option<CuGraphExec>,
     pub total_weight_bytes: usize,
 }
 
@@ -85,6 +98,9 @@ impl DSparkDraftEngine {
         let f_gate_q40 = ctx.get_fn(m, "gate_proj_sigmoid_q4_0")?;
         let f_markov_lookup = ctx.get_fn(m, "dspark_markov_lookup_q4_0")?;
         let f_markov_fused_s1 = ctx.get_fn(m, "dspark_markov_bias_argmax_s1_q4_0")?;
+        let f_markov_sample_s1 = ctx.get_fn(m, "dspark_markov_bias_sample_s1_q4_0")?;
+        let f_sample_s2 = ctx.get_fn(m, "dspark_sample_s2")?;
+        let f_eval_markov_ids = ctx.get_fn(m, "dspark_eval_markov_at_ids_q4_0")?;
         let f_conf_score = ctx.get_fn(m, "dspark_conf_score_bf16")?;
 
         let mut gguf = GgufFile::open(gguf_path)?;
@@ -189,21 +205,33 @@ impl DSparkDraftEngine {
         let d_m_logits = ctx.alloc(VOCAB * 4)?;
         let d_w1_f32 = ctx.alloc(MARKOV_RANK * 4)?;
         let d_w1_q8 = ctx.alloc((MARKOV_RANK / 32) * 40)?;
+        let d_w1_q8_all = ctx.alloc(BLOCK_SIZE * (MARKOV_RANK / 32) * 40)?;
+        let d_sample_params = ctx.alloc(16)?;
         let d_part_val = ctx.alloc(256 * 4)?;
         let d_part_idx = ctx.alloc(256 * 4)?;
+        let d_part_lv = ctx.alloc(256 * 4)?;
+        let d_part_m = ctx.alloc(256 * 4)?;
+        let d_part_l = ctx.alloc(256 * 4)?;
         let d_draft_toks = ctx.alloc(BLOCK_SIZE * 4)?;
+        let d_draft_lse = ctx.alloc(BLOCK_SIZE * 4)?;
+        let d_draft_logit_x = ctx.alloc(BLOCK_SIZE * 4)?;
         let d_confs = ctx.alloc(BLOCK_SIZE * 4)?;
         let d_ids = ctx.alloc(BLOCK_SIZE * 4)?;
         let d_pos = ctx.alloc(4)?;
+        let d_cand_ids = ctx.alloc(4096 * 4)?;
+        let d_cand_logits = ctx.alloc(4096 * 4)?;
         ctx.sync()?;
 
         Ok(Self {
             fc_norm, fc, enc_output_norm, output_norm, markov_w1, markov_w2, conf_w, conf_b, layers,
-            f_fc_norm_q8, f_rope_pack_kv, f_gate_q40, f_markov_lookup, f_markov_fused_s1, f_conf_score,
+            f_fc_norm_q8, f_rope_pack_kv, f_gate_q40, f_markov_lookup, f_markov_fused_s1,
+            f_markov_sample_s1, f_sample_s2, f_eval_markov_ids, f_conf_score,
             d_fc_q8, d_ctx_x, d_ctx_q8, d_x, d_xq8, d_q, d_q_rot, d_k, d_v, d_gate, d_ao_q8, d_ao,
-            d_fg, d_fu, d_fq8, d_fd, d_hidden, d_logits, d_m_logits, d_w1_f32, d_w1_q8,
-            d_part_val, d_part_idx, d_draft_toks, d_confs, d_ids, d_pos,
-            graph_draft: None, total_weight_bytes: total_w,
+            d_fg, d_fu, d_fq8, d_fd, d_hidden, d_logits, d_m_logits, d_w1_f32, d_w1_q8, d_w1_q8_all,
+            d_sample_params, d_part_val, d_part_idx, d_part_lv, d_part_m, d_part_l,
+            d_draft_toks, d_draft_lse, d_draft_logit_x, d_confs, d_ids, d_pos,
+            d_cand_ids, d_cand_logits,
+            graph_draft: None, graph_draft_sample: None, total_weight_bytes: total_w,
         })
     }
 
@@ -293,6 +321,10 @@ impl DSparkDraftEngine {
     }
 
     pub fn draft_block_graph_body(&self, tgt: &SparkTargetEngine) -> Result<(), String> {
+        self.draft_block_graph_body_mode(tgt, false)
+    }
+
+    pub fn draft_block_graph_body_mode(&self, tgt: &SparkTargetEngine, sample_mode: bool) -> Result<(), String> {
         let m = BLOCK_SIZE;
         let mut h_i = H as i32;
         let mut ffn_i = FFN as i32;
@@ -431,9 +463,61 @@ impl DSparkDraftEngine {
         for i in 0..BLOCK_SIZE {
             let prev_ptr: u64 = if i == 0 { self.d_ids } else { self.d_draft_toks + ((i - 1) * 4) as u64 };
             let out_tok_ptr: u64 = self.d_draft_toks + (i * 4) as u64;
+            let out_lse_ptr: u64 = self.d_draft_lse + (i * 4) as u64;
+            let out_lx_ptr: u64 = self.d_draft_logit_x + (i * 4) as u64;
             let base_l: u64 = self.d_logits + (i * VOCAB * 4) as u64;
             let hid_i: u64 = self.d_hidden + (i * H * 4) as u64;
             let conf_i: u64 = self.d_confs + (i * 4) as u64;
+            let w1_q8_slot: u64 = if sample_mode {
+                self.d_w1_q8_all + (i * (MARKOV_RANK / 32) * 40) as u64
+            } else {
+                self.d_w1_q8
+            };
+            if sample_mode {
+                let mut slot_i = i as i32;
+                tgt.ctx.launch(self.f_markov_lookup, (1, 1, 1), (256, 1, 1), 0, &mut [
+                    (&self.markov_w1 as *const u64) as *mut c_void,
+                    (&prev_ptr as *const u64) as *mut c_void,
+                    (&self.d_w1_f32 as *const u64) as *mut c_void,
+                    (&w1_q8_slot as *const u64) as *mut c_void,
+                    (&mut r_i as *mut i32) as *mut c_void,
+                ])?;
+                tgt.ctx.launch(self.f_markov_sample_s1, (256, 1, 1), (256, 1, 1), 0, &mut [
+                    (&self.markov_w2 as *const u64) as *mut c_void,
+                    (&w1_q8_slot as *const u64) as *mut c_void,
+                    (&base_l as *const u64) as *mut c_void,
+                    (&self.d_sample_params as *const u64) as *mut c_void,
+                    (&mut slot_i as *mut i32) as *mut c_void,
+                    (&self.d_part_val as *const u64) as *mut c_void,
+                    (&self.d_part_idx as *const u64) as *mut c_void,
+                    (&self.d_part_lv as *const u64) as *mut c_void,
+                    (&self.d_part_m as *const u64) as *mut c_void,
+                    (&self.d_part_l as *const u64) as *mut c_void,
+                    (&mut v_i as *mut i32) as *mut c_void,
+                    (&mut r_i as *mut i32) as *mut c_void,
+                ])?;
+                tgt.ctx.launch(self.f_conf_score, (1, 1, 1), (256, 1, 1), 0, &mut [
+                    (&self.conf_w as *const u64) as *mut c_void,
+                    (&self.conf_b as *const u64) as *mut c_void,
+                    (&hid_i as *const u64) as *mut c_void,
+                    (&self.d_w1_f32 as *const u64) as *mut c_void,
+                    (&conf_i as *const u64) as *mut c_void,
+                    (&mut h_i as *mut i32) as *mut c_void,
+                    (&mut r_i as *mut i32) as *mut c_void,
+                ])?;
+                tgt.ctx.launch(self.f_sample_s2, (1, 1, 1), (32, 1, 1), 0, &mut [
+                    (&self.d_part_val as *const u64) as *mut c_void,
+                    (&self.d_part_idx as *const u64) as *mut c_void,
+                    (&self.d_part_lv as *const u64) as *mut c_void,
+                    (&self.d_part_m as *const u64) as *mut c_void,
+                    (&self.d_part_l as *const u64) as *mut c_void,
+                    (&out_tok_ptr as *const u64) as *mut c_void,
+                    (&out_lse_ptr as *const u64) as *mut c_void,
+                    (&out_lx_ptr as *const u64) as *mut c_void,
+                    (&mut np_i as *mut i32) as *mut c_void,
+                ])?;
+                continue;
+            }
             if use_markov {
                 tgt.ctx.launch(self.f_markov_lookup, (1, 1, 1), (256, 1, 1), 0, &mut [
                     (&self.markov_w1 as *const u64) as *mut c_void,
@@ -481,9 +565,77 @@ impl DSparkDraftEngine {
     }
 
     pub fn capture_draft_graph(&mut self, tgt: &SparkTargetEngine) -> Result<(), String> {
-        let exec = tgt.ctx.capture_graph(|| self.draft_block_graph_body(tgt))?;
+        let exec = tgt.ctx.capture_graph(|| self.draft_block_graph_body_mode(tgt, false))?;
         self.graph_draft = Some(exec);
         Ok(())
+    }
+
+    pub fn capture_draft_sample_graph(&mut self, tgt: &SparkTargetEngine) -> Result<(), String> {
+        self.set_sample_params(tgt, 1.0, 0x123456789abcdefu64)?;
+        let exec = tgt.ctx.capture_graph(|| self.draft_block_graph_body_mode(tgt, true))?;
+        self.graph_draft_sample = Some(exec);
+        Ok(())
+    }
+
+    pub fn set_sample_params(&self, tgt: &SparkTargetEngine, inv_temp: f32, seed: u64) -> Result<(), String> {
+        let mut buf = [0u8; 16];
+        buf[0..4].copy_from_slice(&inv_temp.to_le_bytes());
+        buf[8..16].copy_from_slice(&seed.to_le_bytes());
+        tgt.ctx.htod_async(self.d_sample_params, &buf)
+    }
+
+    pub fn read_draft_sample_outputs(
+        &self,
+        tgt: &SparkTargetEngine,
+    ) -> Result<([i32; BLOCK_SIZE], [f32; BLOCK_SIZE], [f32; BLOCK_SIZE], [f32; BLOCK_SIZE]), String> {
+        let mut tb = [0u8; BLOCK_SIZE * 4];
+        let mut cb = [0u8; BLOCK_SIZE * 4];
+        let mut lb = [0u8; BLOCK_SIZE * 4];
+        let mut xb = [0u8; BLOCK_SIZE * 4];
+        tgt.ctx.dtoh_sync(&mut tb, self.d_draft_toks)?;
+        tgt.ctx.dtoh_sync(&mut cb, self.d_confs)?;
+        tgt.ctx.dtoh_sync(&mut lb, self.d_draft_lse)?;
+        tgt.ctx.dtoh_sync(&mut xb, self.d_draft_logit_x)?;
+        let mut toks = [0i32; BLOCK_SIZE];
+        let mut confs = [0f32; BLOCK_SIZE];
+        let mut lses = [0f32; BLOCK_SIZE];
+        let mut lx = [0f32; BLOCK_SIZE];
+        for i in 0..BLOCK_SIZE {
+            toks[i] = i32::from_le_bytes(tb[i * 4..i * 4 + 4].try_into().unwrap());
+            confs[i] = f32::from_le_bytes(cb[i * 4..i * 4 + 4].try_into().unwrap());
+            lses[i] = f32::from_le_bytes(lb[i * 4..i * 4 + 4].try_into().unwrap());
+            lx[i] = f32::from_le_bytes(xb[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        Ok((toks, confs, lses, lx))
+    }
+
+    pub fn eval_markov_at_ids(&self, tgt: &SparkTargetEngine, slot: usize, cand_ids: &[i32]) -> Result<Vec<f32>, String> {
+        let n = cand_ids.len().min(4096);
+        if n == 0 { return Ok(Vec::new()); }
+        let bytes: Vec<u8> = cand_ids[..n].iter().flat_map(|x| x.to_le_bytes()).collect();
+        tgt.ctx.htod_async(self.d_cand_ids, &bytes)?;
+        let w1_q8_slot = self.d_w1_q8_all + (slot * (MARKOV_RANK / 32) * 40) as u64;
+        let base_l = self.d_logits + (slot * VOCAB * 4) as u64;
+        let mut n_i = n as i32;
+        let mut r_i = MARKOV_RANK as i32;
+        tgt.ctx.launch(
+            self.f_eval_markov_ids,
+            ((n as u32).div_ceil(4), 1, 1),
+            (128, 1, 1),
+            0,
+            &mut [
+                (&self.markov_w2 as *const u64) as *mut c_void,
+                (&w1_q8_slot as *const u64) as *mut c_void,
+                (&base_l as *const u64) as *mut c_void,
+                (&self.d_cand_ids as *const u64) as *mut c_void,
+                (&self.d_cand_logits as *const u64) as *mut c_void,
+                (&mut n_i as *mut i32) as *mut c_void,
+                (&mut r_i as *mut i32) as *mut c_void,
+            ],
+        )?;
+        let mut out_b = vec![0u8; n * 4];
+        tgt.ctx.dtoh_sync(&mut out_b, self.d_cand_logits)?;
+        Ok(out_b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
     }
 
     pub fn clear_kv(&self, tgt: &SparkTargetEngine) -> Result<(), String> {
@@ -518,6 +670,7 @@ impl DSparkDraftEngine {
 
     pub fn destroy(&mut self, tgt: &SparkTargetEngine) {
         if let Some(g) = self.graph_draft.take() { tgt.ctx.destroy_graph(g); }
+        if let Some(g) = self.graph_draft_sample.take() { tgt.ctx.destroy_graph(g); }
         let c = &tgt.ctx;
         for p in [
             self.fc_norm, self.fc.ptr, self.fc.mma_qs, self.fc.mma_hdr, self.enc_output_norm, self.output_norm,
@@ -525,8 +678,10 @@ impl DSparkDraftEngine {
             self.d_fc_q8, self.d_ctx_x, self.d_ctx_q8, self.d_x, self.d_xq8,
             self.d_q, self.d_q_rot, self.d_k, self.d_v, self.d_gate, self.d_ao_q8, self.d_ao,
             self.d_fg, self.d_fu, self.d_fq8, self.d_fd, self.d_hidden, self.d_logits, self.d_m_logits,
-            self.d_w1_f32, self.d_w1_q8, self.d_part_val, self.d_part_idx,
-            self.d_draft_toks, self.d_confs, self.d_ids, self.d_pos,
+            self.d_w1_f32, self.d_w1_q8, self.d_w1_q8_all, self.d_sample_params,
+            self.d_part_val, self.d_part_idx, self.d_part_lv, self.d_part_m, self.d_part_l,
+            self.d_draft_toks, self.d_draft_lse, self.d_draft_logit_x, self.d_confs, self.d_ids, self.d_pos,
+            self.d_cand_ids, self.d_cand_logits,
         ] {
             c.free(p);
         }

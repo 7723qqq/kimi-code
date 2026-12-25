@@ -100,6 +100,7 @@ enum Request {
         prompt: String,
         max_tokens: Option<u32>,
         temperature: Option<f32>,
+        top_p: Option<f32>,
         conf_thresh: Option<f32>,
         loop_escape: Option<bool>,
         escape_temp: Option<f32>,
@@ -464,6 +465,7 @@ impl EdgeRequest {
                 prompt,
                 max_tokens,
                 temperature,
+                top_p,
                 conf_thresh,
                 loop_escape,
                 escape_temp,
@@ -479,6 +481,7 @@ impl EdgeRequest {
                 let opts = GenerateOptions {
                     max_tokens: max_tokens.unwrap_or(defaults.max_tokens as u32) as usize,
                     temperature: temperature.unwrap_or(defaults.temperature),
+                    top_p: top_p.unwrap_or(defaults.top_p),
                     conf_thresh: conf_thresh.unwrap_or(defaults.conf_thresh),
                     loop_escape: loop_escape.unwrap_or(defaults.loop_escape),
                     escape_temp: escape_temp.unwrap_or(defaults.escape_temp),

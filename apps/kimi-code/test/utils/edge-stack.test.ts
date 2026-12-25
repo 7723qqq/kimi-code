@@ -298,6 +298,7 @@ describe('native spark wrappers', () => {
       {
         maxTokens: 128,
         temperature: 0.2,
+        topP: 0.95,
         confThresh: 0.65,
         loopEscape: false,
         escapeTemp: 0.9,
@@ -311,6 +312,7 @@ describe('native spark wrappers', () => {
       prompt: 'summarize',
       max_tokens: 128,
       temperature: 0.2,
+      top_p: 0.95,
       conf_thresh: 0.65,
       loop_escape: false,
       escape_temp: 0.9,

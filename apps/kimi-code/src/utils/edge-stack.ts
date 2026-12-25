@@ -91,6 +91,7 @@ export interface NativeSparkStopResult {
 export interface NativeSparkGenerateOptions {
   readonly maxTokens?: number;
   readonly temperature?: number;
+  readonly topP?: number;
   readonly confThresh?: number;
   readonly loopEscape?: boolean;
   readonly escapeTemp?: number;
@@ -448,6 +449,7 @@ export async function generateNativeSpark(
       prompt,
       max_tokens: options.maxTokens,
       temperature: options.temperature,
+      top_p: options.topP,
       conf_thresh: options.confThresh,
       loop_escape: options.loopEscape,
       escape_temp: options.escapeTemp,
