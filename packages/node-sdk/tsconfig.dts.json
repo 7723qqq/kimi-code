@@ -17,7 +17,7 @@
     "../i18n/src/**/*.ts",
     "../i18n-shared/src/**/*.ts",
     "../klient/src/**/*.ts",
-    "../oauth/src/**/*.ts",
+    "../account/src/**/*.ts",
     "../protocol/src/**/*.ts",
     "../runtime-shared/src/**/*.ts"
   ],

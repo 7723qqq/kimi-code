@@ -28,10 +28,10 @@ export default defineConfig({
   alias: {
     ...esmEntryAlias,
     '@moonshot-ai/kimi-code-account/provider-credential': fileURLToPath(
-      new URL('../oauth/src/provider-credential.ts', import.meta.url),
+      new URL('../account/src/provider-credential.ts', import.meta.url),
     ),
     '@moonshot-ai/kimi-code-account': fileURLToPath(
-      new URL('../oauth/src/index.ts', import.meta.url),
+      new URL('../account/src/index.ts', import.meta.url),
     ),
     '@moonshot-ai/core': fileURLToPath(new URL('../core/src/index.ts', import.meta.url)),
   },
