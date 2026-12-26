@@ -968,7 +968,7 @@ export class MessageDispatchController {
   private canSteerQueueIntoRunningTurn(): boolean {
     const phase = this.host.state.appState.streamingPhase;
     return (
-      (this.host.state.appState.towerMode || this.host.streamingUI.isWaitForRunning()) &&
+      (this.host.state.appState.towerMode || this.host.streamingUI.isTaskOutputWaitRunning()) &&
       phase !== 'idle' &&
       phase !== 'shell' &&
       !this.host.deferUserMessages &&

@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 
 import { SpecRequestInstallTool } from '#/features/spec/tools/spec-request-install/specRequestInstallTool';
@@ -7,7 +8,7 @@ describe('spec install pending', () => {
   it('blocks the run with install_pending', async () => {
     const block = mock<(kind: string, reason: string) => Promise<void>>(() => Promise.resolve());
     const tool = new SpecRequestInstallTool({ block } as never);
-    const execution = tool.resolveExecution({ reason: 'install the build' }) as {
+    const execution = resolveExecutionForTest(tool, { reason: 'install the build' }) as {
       execute: (context: never) => Promise<{ output: string }>;
     };
     const result = await execution.execute({} as never);

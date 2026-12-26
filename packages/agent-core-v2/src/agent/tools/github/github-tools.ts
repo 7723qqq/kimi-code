@@ -1,7 +1,15 @@
 import { z } from 'zod';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { createDecorator } from '#/_base/di/instantiation';
 import type { FetchLike } from '#/_base/utils/fetchLike';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  syntheticToolFailure,
+  type AgentToolPrepared,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IConfigService } from '#/app/config/config';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -11,10 +19,7 @@ import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
   type RepoMutation,
-  type ToolExecution,
   type ToolSideEffect,
 } from '#/tool/toolContract';
 
@@ -84,23 +89,38 @@ export abstract class GitHubToolBase implements IGitHubTool {
     this.repoMutation = mutating ? RepoMutations.possible : RepoMutations.none;
   }
 
-  resolveExecution(rawArgs: unknown): ToolExecution {
-    const parsed = this.spec.schema.safeParse(rawArgs);
-    if (!parsed.success) {
-      return {
-        isError: true,
-        output: `Invalid arguments for ${this.spec.name}: ${parsed.error.message}`,
-      };
-    }
-    const args = parsed.data;
-    const subject = this.spec.subject(args);
-    return {
+  prepare({ args }: ToolPrepareContext): ToolPreparation<AgentToolPrepared> {
+    const parsed = this.spec.schema.safeParse(args);
+    const base: AgentToolPrepared = {
       accesses: ToolAccesses.none(),
       description: this.spec.name,
-      approvalRule: literalRulePattern(this.spec.name, subject),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, subject),
-      execute: (ctx) => this.execute(this.spec, args, ctx),
+      approvalRule: this.spec.name,
     };
+    if (!parsed.success) {
+      return syntheticToolFailure(
+        `Invalid arguments for ${this.spec.name}: ${parsed.error.message}`,
+        base,
+      );
+    }
+    const subject = this.spec.subject(parsed.data);
+    return {
+      type: 'execute',
+      prepared: {
+        ...base,
+        approvalRule: literalRulePattern(this.spec.name, subject),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, subject),
+      },
+    };
+  }
+
+  execute(
+    ctx: ToolExecuteContext<unknown, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): ToolReturn | Promise<ToolReturn> {
+    const parsed = this.spec.schema.safeParse(ctx.args);
+    if (!parsed.success) {
+      return failedToolReturn(`Invalid arguments for ${this.spec.name}: ${parsed.error.message}`);
+    }
+    return this.run(this.spec, parsed.data, ctx);
   }
 
   private routedCache: { key: string; impl: ReturnType<typeof createGitHubFetch> } | undefined;
@@ -123,12 +143,12 @@ export abstract class GitHubToolBase implements IGitHubTool {
     return impl;
   }
 
-  private async execute(
+  private async run(
     spec: GitHubToolSpec,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     args: any,
-    ctx: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+    ctx: { readonly signal: AbortSignal; set(fields: Partial<AgentToolResultFields>): void },
+  ): Promise<ToolReturn> {
     const query = spec.query?.(args);
     const body = spec.body !== undefined ? spec.body(args) : undefined;
     const token = resolveGitHubToken(this.deps.config);
@@ -151,16 +171,13 @@ export abstract class GitHubToolBase implements IGitHubTool {
       const detail = res.body ? `\n${res.body.slice(0, detailLimit)}` : '';
       const status = res.status > 0 ? ` (status ${String(res.status)})` : '';
       const resetNote = res.rateReset !== undefined ? ` (rate limit resets at ${res.rateReset})` : '';
-      return {
-        isError: true,
-        output: `${res.error ?? 'GitHub request failed'}${status}${resetNote}${detail}`,
-      };
+      return failedToolReturn(`${res.error ?? 'GitHub request failed'}${status}${resetNote}${detail}`);
     }
     const builder = new ToolOutputAccumulator();
     const shaped = spec.shape?.({ body: res.body, nextPage: res.nextPage }, args) ?? res.body;
     const rate = rateNotice(res.rateRemaining);
     builder.write((shaped || '(empty response)') + rate);
-    return builder.ok();
+    return builder.toToolReturn(ctx);
   }
 }
 

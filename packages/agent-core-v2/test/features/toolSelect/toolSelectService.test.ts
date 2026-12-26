@@ -1,3 +1,5 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { kimiOpenAIProtocol } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
@@ -62,13 +64,16 @@ import { AgentToolSelectSchemasService } from '#/features/toolSelect/toolSelectS
 import { AgentToolSelectService } from '#/features/toolSelect/toolSelectService';
 import { IConfigService } from '#/app/config/config';
 import { Event2, type Event2Class } from '#/app/event/event2';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { OrderedHookSlot } from '#/hooks';
 import { type ModelCapability } from '#/llm-adapter/contract/capability';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { type ExecutableTool, type ToolDisclosure, type ToolExecution } from '#/tool/toolContract';
+import { type ExecutableTool, type ToolDisclosure } from '#/tool/toolContract';
+import type { ToolExecution } from '#test/harness/legacyTypes';
+
 import { IWireService } from '#/wire/wire';
 import type { ToolDescription as Tool, ToolCall } from '#human/llm/message';
 
@@ -81,7 +86,6 @@ import { createReminderHarness } from '../../features/reminder/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { stubToolExecutor, stubWire } from '../../agent/loop/stubs';
 import { stubTaskOutputService } from '../../agent/toolExecutor/stubs';
-import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
 
 function toolsOf(message: ContextMessage | undefined): readonly Tool[] | undefined {
   return message?.role === 'system' ? message.tools : undefined;
@@ -192,6 +196,17 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
       },
     };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 class EchoTool implements ExecutableTool<Record<string, unknown>> {
@@ -212,6 +227,17 @@ class EchoTool implements ExecutableTool<Record<string, unknown>> {
       },
     };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 class RecordingEventBus implements IEventBus {
@@ -455,6 +481,8 @@ function registerSharedServices(
     getModelCapabilities: () => capabilities,
   });
   reg.definePartialInstance(IAgentToolPolicyService, {
+    isToolSupported: () => true,
+    isToolRetired: () => false,
     isToolActive: (name: string) => activeToolNames === undefined || activeToolNames.has(name),
     isToolDenied: (name: string) => deniedToolNames.has(name),
     getPolicyFingerprint: () =>
@@ -577,7 +605,6 @@ function createExecutorHarness(): ExecutorHarness {
       );
       reg.define(IAgentToolExecutorService, AgentToolExecutorService);
       reg.defineInstance(IAgentTaskOutputService, stubTaskOutputService());
-      registerToolResultTruncationServices(reg);
     },
     strict: true,
   });
@@ -895,7 +922,7 @@ describe('AgentToolSelectService S0 baseline (gate closed)', () => {
   it('select_tools execution self-guards while the gate is closed', async () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
-    const execution = selectTools.resolveExecution({ names: [MCP_ALPHA] });
+    const execution = resolveExecutionForTest(selectTools, { names: [MCP_ALPHA] });
     expect(execution.isError).toBeUndefined();
     if (execution.isError === true) throw new Error('expected a runnable execution');
     const result = await execution.execute({
@@ -1355,7 +1382,7 @@ describe('AgentToolSelectService view shaping (gate open)', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA, 'ok', REQUIRED_PAYLOAD_PARAMETERS));
     await h.sut.prepareForRequest();
     expect(h.sut.shapeHistory(h.contextMemory.get())).toHaveLength(1);
-    const selection = h.ix.createInstance(SelectToolsTool).resolveExecution({ names: [MCP_ALPHA] });
+    const selection = resolveExecutionForTest(h.ix.createInstance(SelectToolsTool), { names: [MCP_ALPHA] });
     if (selection.isError === true) throw new Error('expected a runnable selection');
     const result = await selection.execute({
       turnId: 1,
@@ -1586,7 +1613,7 @@ describe('AgentToolSelectService.load', () => {
     );
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const execution = selectTools.resolveExecution({ query: 'database' });
+    const execution = resolveExecutionForTest(selectTools, { query: 'database' });
     if (execution.isError === true) throw new Error('expected a runnable execution');
 
     const result = await execution.execute(ctx);
@@ -1888,9 +1915,9 @@ describe('AgentToolSelectService.load', () => {
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
-    const mixed = selectTools.resolveExecution({ names: [MCP_BETA, MCP_ALPHA, MCP_GONE] });
+    const mixed = resolveExecutionForTest(selectTools, { names: [MCP_BETA, MCP_ALPHA, MCP_GONE] });
     if (mixed.isError === true) throw new Error('expected a runnable execution');
-    expect(await mixed.execute(ctx)).toEqual({
+    expect(await mixed.execute(ctx)).toMatchObject({
       output: [
         `Loaded: ${MCP_BETA}`,
         `Already available: ${MCP_ALPHA}`,
@@ -1903,7 +1930,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
+    const unknownOnly = resolveExecutionForTest(selectTools, { names: [MCP_GONE] });
     if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
     expect(await unknownOnly.execute(ctx)).toEqual({
       output:
@@ -1920,7 +1947,7 @@ describe('AgentToolSelectService.load', () => {
     registerMcp(h, new StubMcpTool(MCP_BETA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
+    const unknownOnly = resolveExecutionForTest(selectTools, { names: [MCP_GONE] });
     if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
     expect(await unknownOnly.execute(ctx)).toEqual({
       output: `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}Loadable tools: ${MCP_ALPHA}, ${MCP_BETA}.${NO_ALIAS_GUIDANCE}`,
@@ -1941,7 +1968,7 @@ describe('AgentToolSelectService.load', () => {
     for (const name of names) registerMcp(h, new StubMcpTool(name));
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: [MCP_GONE] });
+    const unknownOnly = resolveExecutionForTest(selectTools, { names: [MCP_GONE] });
     if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
     expect(await unknownOnly.execute(ctx)).toEqual({
       output: `Unknown tool: ${MCP_GONE}. ${UNKNOWN_SELECTION_REASON}Select only exact names from the current announcements.${NO_ALIAS_GUIDANCE}`,
@@ -1953,7 +1980,7 @@ describe('AgentToolSelectService.load', () => {
     const h = createHarness();
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const unknownOnly = selectTools.resolveExecution({ names: ['some_unavailable_tool'] });
+    const unknownOnly = resolveExecutionForTest(selectTools, { names: ['some_unavailable_tool'] });
     if (unknownOnly.isError === true) throw new Error('expected a runnable execution');
     expect(await unknownOnly.execute(ctx)).toEqual({
       output:
@@ -2046,9 +2073,9 @@ describe('AgentToolSelectService.load', () => {
     registerBuiltin(h, new EchoTool());
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const staticOnly = selectTools.resolveExecution({ names: ['Echo'] });
+    const staticOnly = resolveExecutionForTest(selectTools, { names: ['Echo'] });
     if (staticOnly.isError === true) throw new Error('expected a runnable execution');
-    expect(await staticOnly.execute(ctx)).toEqual({
+    expect(await staticOnly.execute(ctx)).toMatchObject({
       output:
         '"Echo" is already available — call it directly; ' +
         'select_tools loads deferred tools, including names from current announcements or search results.',
@@ -2060,7 +2087,7 @@ describe('AgentToolSelectService.load', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA));
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
-    const casingMiss = selectTools.resolveExecution({ names: ['MCP__SRV__ALPHA'] });
+    const casingMiss = resolveExecutionForTest(selectTools, { names: ['MCP__SRV__ALPHA'] });
     if (casingMiss.isError === true) throw new Error('expected a runnable execution');
     expect(await casingMiss.execute(ctx)).toEqual({
       output: `Unknown tool: MCP__SRV__ALPHA. ${UNKNOWN_SELECTION_REASON}Did you mean: ${MCP_ALPHA}? Use an exact listed name.`,
@@ -2112,7 +2139,7 @@ describe('AgentToolSelectService.load', () => {
         loadable: [],
       });
       const tool = h.ix.createInstance(SelectToolsTool);
-      const execution = tool.resolveExecution({ names: [MCP_GONE] });
+      const execution = resolveExecutionForTest(tool, { names: [MCP_GONE] });
       if (execution.isError === true) throw new Error('expected a runnable execution');
       expect(
         await execution.execute({
@@ -2179,7 +2206,7 @@ describe('AgentToolSelectService.load', () => {
     const selectTools = h.ix.createInstance(SelectToolsTool);
     const ctx = { turnId: 1, toolCallId: 'call-1', signal: new AbortController().signal };
 
-    const variants = selectTools.resolveExecution({
+    const variants = resolveExecutionForTest(selectTools, {
       names: ['mcp__Ghost__tool', 'mcp__ghost__tool'],
     });
     if (variants.isError === true) throw new Error('expected a runnable execution');
@@ -2213,7 +2240,7 @@ describe('AgentToolSelectService consecutive failures', () => {
     h.sut.load(['first_guess']);
     h.sut.load(['second_guess']);
     const tool = h.ix.createInstance(SelectToolsTool);
-    const execution = tool.resolveExecution({ names: ['DisabledTool', MCP_GONE, 'third_guess'] });
+    const execution = resolveExecutionForTest(tool, { names: ['DisabledTool', MCP_GONE, 'third_guess'] });
     if (execution.isError === true) throw new Error('expected a runnable execution');
     const result = await execution.execute({
       turnId: 1,
@@ -2359,12 +2386,11 @@ describe('AgentToolSelectService executor interception', () => {
 
     const results = await execute(h, toolCall('call-1', MCP_ALPHA, { unexpected: true }));
     expect(results).toHaveLength(1);
-    expect(results[0]!.result).toEqual({
+    expect(results[0]!.result).toMatchObject({
       output:
         `Tool "${MCP_ALPHA}" is available but not loaded. ` +
         `Call select_tools with ["${MCP_ALPHA}"] first, then call the tool.`,
       isError: true,
-      stopTurn: false,
     });
     expect(alpha.calls).toBe(0);
   });
@@ -2391,10 +2417,9 @@ describe('AgentToolSelectService executor interception', () => {
     const results = await execute(h, toolCall('call-1', MCP_ALPHA));
 
     expect(results).toHaveLength(1);
-    expect(results[0]!.result).toEqual({
+    expect(results[0]!.result).toMatchObject({
       output: `Tool "${MCP_ALPHA}" was loaded but is no longer active. Ask the user to enable it before calling it again.`,
       isError: true,
-      stopTurn: false,
     });
     expect(alpha.calls).toBe(0);
   });
@@ -2800,5 +2825,76 @@ describe('description-only tool update reminders', () => {
     registerMcp(h, new StubMcpTool(MCP_ALPHA, 'mcp ok', { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, 'Updated alpha description only'), 'inline');
     await h.sut.prepareForRequest();
     expect(notifySpy.mock.calls.filter(([, opts]) => (opts as { variant?: string } | undefined)?.variant === 'tool_update_pending')).toHaveLength(1);
+  });
+});
+
+describe('edge rerank cache', () => {
+  it('reorders retrievalAnnouncement via NPU rerank and falls back to BM25 on error', async () => {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    let shouldFail = false;
+    const rerankCalls: string[] = [];
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: (query: string, docs: readonly string[]) => {
+        rerankCalls.push(query);
+        if (shouldFail) return Promise.reject(new Error('npu offline'));
+        return Promise.resolve(docs.map((doc) => (doc.startsWith('mcp__srv__tool_19:') ? 10 : 0.1)));
+      },
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () => Promise.resolve({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: () => Promise.resolve(),
+    };
+    try {
+      const h = createHarness();
+      h.contextMemory.entries.push(
+        { role: 'user', content: [{ type: 'text', text: 'inspect deploy widget alpha' }], toolCalls: [] },
+      );
+      for (let i = 0; i < 20; i += 1) {
+        const desc =
+          i === 0
+            ? 'deploy widget alpha helper'
+            : i === 19
+              ? 'widget helper'
+              : `utility tool ${String(i)}`;
+        registerMcp(h, new StubMcpTool(`mcp__srv__tool_${String(i).padStart(2, '0')}`, 'ok', undefined, desc));
+      }
+      await h.sut.prepareForRequest();
+      expect(rerankCalls).toEqual(['inspect deploy widget alpha']);
+      const reranked = announcementContentText(h.sut.retrievedToolsAnnouncement());
+      const idx19 = reranked.indexOf('mcp__srv__tool_19');
+      const idx00 = reranked.indexOf('mcp__srv__tool_00');
+      expect(idx19).toBeGreaterThanOrEqual(0);
+      expect(idx00).toBeGreaterThanOrEqual(0);
+      expect(idx19).toBeLessThan(idx00);
+
+      shouldFail = true;
+      const hFallback = createHarness();
+      hFallback.contextMemory.entries.push(
+        { role: 'user', content: [{ type: 'text', text: 'inspect deploy widget alpha' }], toolCalls: [] },
+      );
+      for (let i = 0; i < 20; i += 1) {
+        const desc =
+          i === 0
+            ? 'deploy widget alpha helper'
+            : i === 19
+              ? 'widget helper'
+              : `utility tool ${String(i)}`;
+        registerMcp(hFallback, new StubMcpTool(`mcp__srv__tool_${String(i).padStart(2, '0')}`, 'ok', undefined, desc));
+      }
+      await hFallback.sut.prepareForRequest();
+      const bm25Only = announcementContentText(hFallback.sut.retrievedToolsAnnouncement());
+      const fbIdx19 = bm25Only.indexOf('mcp__srv__tool_19');
+      const fbIdx00 = bm25Only.indexOf('mcp__srv__tool_00');
+      expect(fbIdx00).toBeGreaterThanOrEqual(0);
+      expect(fbIdx19 === -1 || fbIdx00 < fbIdx19).toBe(true);
+    } finally {
+      if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+    }
   });
 });

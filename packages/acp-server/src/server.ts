@@ -29,6 +29,7 @@ import {
   type ClientCapabilities,
   type CloseSessionRequest,
   type CloseSessionResponse,
+  type ContentBlock,
   type DeleteSessionRequest,
   type DeleteSessionResponse,
   type ForkSessionRequest,
@@ -80,7 +81,7 @@ import { buildTerminalAuthMethod } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
-import { AcpSession } from './session';
+import { AcpSession, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 /**
@@ -257,6 +258,7 @@ export class AcpServer {
           : buildTerminalAuthMethod(),
       ],
       ...(this.agentInfo ? { agentInfo: this.agentInfo } : {}),
+      _meta: { steering: { supported: true } },
     };
   }
 
@@ -484,6 +486,15 @@ export class AcpServer {
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  async steer(params: SessionSteeringParams): Promise<SteeringResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    if (!acpSession) {
+      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+    }
+    const response = await acpSession.steer(params.prompt);
+    return response;
   }
 
   async cancel(params: CancelNotification): Promise<void> {
@@ -772,6 +783,23 @@ export class AcpServer {
 
 /** The custom ACP method name for per-session model selection. */
 const SET_SESSION_MODEL_METHOD = 'session/set_model';
+const SESSION_STEERING_METHOD = '_session/steering';
+
+export interface SessionSteeringParams {
+  readonly sessionId: string;
+  readonly prompt: readonly ContentBlock[];
+}
+
+function parseSessionSteeringParams(params: unknown): SessionSteeringParams {
+  const { sessionId, prompt } = (params ?? {}) as Record<string, unknown>;
+  if (typeof sessionId !== 'string' || !Array.isArray(prompt)) {
+    throw RequestError.invalidParams(
+      params,
+      '_session/steering expects { sessionId: string, prompt: ContentBlock[] }',
+    );
+  }
+  return { sessionId, prompt: prompt as readonly ContentBlock[] };
+}
 
 /** Parsed params of the custom `session/set_model` request. */
 export interface SetSessionModelParams {
@@ -848,6 +876,9 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     )
     .onRequest(SET_SESSION_MODEL_METHOD, parseSetSessionModelParams, async (ctx) =>
       (await getServer()).setSessionModel(ctx.params),
+    )
+    .onRequest(SESSION_STEERING_METHOD, parseSessionSteeringParams, async (ctx) =>
+      (await getServer()).steer(ctx.params),
     );
 }
 

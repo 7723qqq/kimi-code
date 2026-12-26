@@ -1,8 +1,8 @@
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import type { ToolResult } from '#/tool/toolContract';
-import { isToolDetachAck, legacyToolDurationMs } from '#/tool/executor';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolResult } from '#test/harness/legacyTypes';
 
 export interface LegacyExecutionResult {
   readonly toolCallId: string;
@@ -42,28 +42,28 @@ export async function executeLegacyTool(
       }
       const final = await handler.wait();
       const snapshot = handler.snapshot();
-      const prepared = snapshot.prepared;
-      const legacy = prepared?.kind === 'execute' || prepared?.kind === 'synthetic'
-        ? prepared.result
-        : undefined;
-      const content = (value: typeof final.content) => value.every((part) => part.type === 'text')
-        ? value.map((part) => part.type === 'text' ? part.text : '').join('')
-        : value;
+      const output = final.content.every((part) => part.type === 'text')
+        ? final.content.map((part) => part.type === 'text' ? part.text : '').join('')
+        : final.content;
+      const prepared = snapshot.prepared as {
+        readonly description?: string;
+        readonly display?: unknown;
+        readonly approvalRule?: string;
+      } | undefined;
       const result: ToolResult = {
-        ...legacy,
-        output: final.outcome.type !== 'success'
-          ? content(final.content)
-          : (legacy?.output ?? content(final.content)),
-        isError: final.outcome.type === 'success' ? legacy?.isError : true,
-        description: prepared?.kind === 'execute' ? prepared.description : undefined,
-        display: prepared?.kind === 'execute' ? prepared.display : undefined,
-        approvalRule: prepared?.kind === 'execute' ? prepared.approvalRule : undefined,
+        output,
+        ...(final.outcome.type === 'success' ? {} : { isError: true }),
+        ...(final.stopTurn === true ? { stopTurn: true } : {}),
+        ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),
+        ...(prepared?.description === undefined ? {} : { description: prepared.description }),
+        ...(prepared?.display === undefined ? {} : { display: prepared.display as ToolResult['display'] }),
+        ...(prepared?.approvalRule === undefined ? {} : { approvalRule: prepared.approvalRule }),
       };
       return {
         toolCallId: call.id,
         toolName: call.name,
         result,
-        durationMs: legacyToolDurationMs(snapshot),
+        durationMs: snapshot.timing.total.elapsedMs ?? 0,
       };
     } finally {
       options.signal?.removeEventListener('abort', onAbort);

@@ -32,6 +32,14 @@ import type { ScopedCaller } from './session.js';
 export type PromptLaunchResult =
   | import('@moonshot-ai/agent-core-v2').PromptLaunchResult
   | undefined;
+export type AgentSteerEntry = {
+  readonly role: 'user';
+  readonly content: readonly ContentPart[];
+  readonly attributes: {
+    readonly origin: { readonly kind: 'user' };
+    readonly promptId?: string;
+  };
+};
 export type SteerResult = import('@moonshot-ai/agent-core-v2').SteerResult;
 export type PromptWithSkillsInput = Parameters<IAgentSkillService['promptWithSkills']>[0];
 export type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;
@@ -121,8 +129,17 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       call(scope, 'agentSkillService', 'promptWithSkills', [
         input,
       ]) as Promise<PromptWithSkillsResult>,
-    steer: (input) =>
-      call(scope, 'agentPromptService', 'submitSteer', [input]) as Promise<SteerResult>,
+    steer: (input) => {
+      const entry: AgentSteerEntry = {
+        role: 'user',
+        content: input.input,
+        attributes: {
+          origin: { kind: 'user' },
+          ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
+        },
+      };
+      return call(scope, 'agentLoopService', 'notifyClient', [entry]) as Promise<SteerResult>;
+    },
     activateSkill: (input) =>
       call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptLaunchResult>,
     cancel: (input) =>

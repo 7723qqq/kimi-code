@@ -4,7 +4,7 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { LifecycleScope } from '#/app/scopes';
 import {
   toolDefinitionVersionSignature,
-  type ExecutableTool,
+  type AnyNativeExecutableTool,
   type ToolDisclosure,
   type ToolInfo,
   type ToolSource,
@@ -20,7 +20,7 @@ import {
 import './builtinToolAssemblyService';
 
 interface ToolEntry {
-  readonly tool: ExecutableTool;
+  readonly tool: AnyNativeExecutableTool;
   readonly source: ToolSource;
   readonly disclosure?: ToolDisclosure;
   readonly info: ToolInfo;
@@ -36,7 +36,7 @@ function normalizeToolParameters(parameters: Record<string, unknown>): Record<st
 }
 
 function createEntry(
-  tool: ExecutableTool,
+  tool: AnyNativeExecutableTool,
   source: ToolSource,
   disclosure?: ToolDisclosure,
 ): ToolEntry {
@@ -81,7 +81,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
     return this.registryRevision;
   }
 
-  register(tool: ExecutableTool, options: ToolRegistrationOptions = {}): ToolRegistration {
+  register(tool: AnyNativeExecutableTool, options: ToolRegistrationOptions = {}): ToolRegistration {
     const source = options.source ?? 'builtin';
     const candidate = createEntry(tool, source, options.disclosure);
     const current = this.tools.get(tool.name);
@@ -127,7 +127,7 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
       .toSorted((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
-  resolve(name: string): ExecutableTool | undefined {
+  resolve(name: string): AnyNativeExecutableTool | undefined {
     return this.tools.get(name)?.tool;
   }
 

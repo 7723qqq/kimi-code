@@ -9,7 +9,7 @@ import {
   ContextClear,
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorOrigin } from '#/agent/contextMemory/conversationTime';
+import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
@@ -223,7 +223,7 @@ export const turnKey = defineState('turn', (): TurnModelState => ({
   .on(TurnPrompt, (s, e) => {
     const assigned = e.turnId ?? s.nextTurnId;
     const next = advanceTurnClock(s, assigned + 1);
-    if (!isUndoAnchorOrigin(e.origin)) return next;
+    if (!isUndoAnchorTurnPrompt(e)) return next;
     return { ...next, anchorTurnIds: [...s.anchorTurnIds, assigned] };
   })
   .on(TurnSteer, () => {})

@@ -1,17 +1,14 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { ILogService } from '#/_base/log/log';
-import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IEventService } from '#/app/event/event';
 import { LifecycleScope } from '#/app/scopes';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import {
@@ -40,20 +37,16 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     @ISessionMetadata private readonly metadata: ISessionMetadata,
     @IEventService private readonly eventService: IEventService,
     @ISessionContext private readonly sessionContext: ISessionContext,
-    @ITelemetryService private readonly telemetry: ITelemetryService,
-    @ILogService private readonly log: ILogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
     await this.loop.ready();
-    const text = promptMetadataTextFromContentParts(payload.input);
     const rejectIfBusy = payload.rejectIfBusy === true;
     const admission = this.loop.beginPromptAdmission(payload.promptId);
     let id: string;
     let wouldQueue: boolean;
     try {
-      if (!rejectIfBusy) await this.updateMetadata(text);
       const status = this.loop.snapshot();
       wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
       if (rejectIfBusy && wouldQueue) {
@@ -69,18 +62,12 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     if (admission.cancellation !== undefined) {
       this.loop.cancel({ promptId: id }, admission.cancellation);
     }
-    if (rejectIfBusy) {
-      await this.updateMetadata(text).catch((error: unknown) => {
-        this.log.warn('failed to update metadata for an accepted prompt', { error });
-      });
-    }
+    this.recordPromptVisibility();
     if (wouldQueue) return undefined;
     return launchResult(this.loop, id);
   }
 
   async submitSteer(payload: SteerPayload): Promise<SteerResult> {
-    this.telemetry.track2('input_steer', { parts: payload.input.length });
-    await this.updateMetadata(promptMetadataTextFromContentParts(payload.input));
     const status = this.loop.snapshot();
     const steerable = status.activeTurnId !== undefined;
     const { id } = this.loop.submit(
@@ -94,7 +81,11 @@ export class AgentPromptChannel implements IAgentPromptChannel {
       }),
       { steerIfActive: true },
     );
-    const initial = this.loop.promptSnapshot(id)!;
+    this.recordPromptVisibility();
+    const initial = this.loop.promptSnapshot(id);
+    if (initial === undefined) {
+      throw new Error2(ErrorCodes.INTERNAL, 'Steer prompt snapshot not found');
+    }
     if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
       return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
     }
@@ -103,10 +94,12 @@ export class AgentPromptChannel implements IAgentPromptChannel {
       if (snapshot.state === 'blocked') {
         return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };
       }
+      if (snapshot.state === 'cancelled') {
+        return { prompt_id: id, created_at: snapshot.createdAt, state: 'queued', steered: false };
+      }
       throw new Error2(ErrorCodes.INTERNAL, 'Steer failed to launch a turn');
     }
-    await turn.ready.catch(() => undefined);
-    await turn.started.catch(() => undefined);
+    await Promise.allSettled([turn.ready, turn.started]);
     return {
       turn_id: turn.id,
       prompt_id: id,
@@ -116,17 +109,14 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     };
   }
 
-  private async updateMetadata(text: string | undefined): Promise<void> {
+  private recordPromptVisibility(): void {
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
-    await applyPromptMetadataUpdate(
-      {
-        metadata: this.metadata,
-        eventService: this.eventService,
-        sessionId: this.sessionContext.sessionId,
-        clientKind: visibilityClientKind(this.bootstrap.clientKind),
-      },
-      text,
-    );
+    void recordPromptVisibility({
+      metadata: this.metadata,
+      eventService: this.eventService,
+      sessionId: this.sessionContext.sessionId,
+      clientKind: visibilityClientKind(this.bootstrap.clientKind),
+    });
   }
 }
 

@@ -4,7 +4,10 @@ import type { LspHover, LspHoverContents, LspLocation } from '#/features/lsp/pro
 import { uriToPath } from '#/features/lsp/translate';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { RepoMutations, ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { RepoMutations, ToolSideEffects } from '#/tool/toolContract';
 
 import type { ILspTool } from './lsp';
 import { LspInputSchema, type LspInput } from './lsp';
@@ -26,37 +29,44 @@ export class LspTool implements ILspTool {
     @ISessionContext private readonly sessionCtx: ISessionContext,
   ) {}
 
-  resolveExecution(args: LspInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<LspInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Running LSP ${args.operation} at ${args.file_path}:${args.line}:${args.character}`,
-      approvalRule: this.name,
-      execute: async (ctx) => {
-        try {
-          const workspaceRoot = this.sessionCtx.cwd;
-          if (workspaceRoot === '') {
-            throw new Error2(
-              ErrorCodes.LSP_WORKSPACE_REQUIRED,
-              'the session has no workspace root; the lsp tool needs a workspace to start a language server',
-            );
-          }
-          const result = await this.lsp.query(
-            {
-              operation: args.operation,
-              filePath: args.file_path,
-              position: { line: args.line - 1, character: args.character - 1 },
-              workspaceRoot,
-            },
-            ctx.signal,
-          );
-          return { isError: false, output: renderResult(result) };
-        } catch (error) {
-          if (error instanceof Error2) {
-            return { isError: true, output: error.message };
-          }
-          throw error;
-        }
+      type: 'execute',
+      prepared: {
+        description: `Running LSP ${args.operation} at ${args.file_path}:${args.line}:${args.character}`,
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+    signal,
+  }: ToolExecuteContext<LspInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    try {
+      const workspaceRoot = this.sessionCtx.cwd;
+      if (workspaceRoot === '') {
+        throw new Error2(
+          ErrorCodes.LSP_WORKSPACE_REQUIRED,
+          'the session has no workspace root; the lsp tool needs a workspace to start a language server',
+        );
+      }
+      const result = await this.lsp.query(
+        {
+          operation: args.operation,
+          filePath: args.file_path,
+          position: { line: args.line - 1, character: args.character - 1 },
+          workspaceRoot,
+        },
+        signal,
+      );
+      return toolResultToReturn({ output: renderResult(result) }, this.name);
+    } catch (error) {
+      if (error instanceof Error2) {
+        return toolResultToReturn({ isError: true, output: error.message }, this.name);
+      }
+      throw error;
+    }
   }
 }
 

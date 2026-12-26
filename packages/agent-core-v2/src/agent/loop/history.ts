@@ -70,7 +70,7 @@ function historyEntryFromContextWithOptions(
         isError: entry.isError === true ? true : undefined,
       });
       let content = entry.content;
-      if (preserveToolNotes && entry.note !== undefined && entry.note.length > 0) {
+      if (preserveToolNotes && entry.note !== undefined) {
         content = [...content, { type: 'text', text: entry.note }];
       }
       return {
@@ -120,7 +120,7 @@ export function contextFromHistoryEntry(
   let content = entry.content;
   if (entry.role === 'tool' && note !== undefined) {
     const last = content.at(-1);
-    if (last?.type === 'text' && last.text === note && (note.length > 0 || content.length > 1)) {
+    if (last?.type === 'text' && last.text === note) {
       content = content.slice(0, -1);
     } else if (note.length > 0 && last?.type === 'text' && last.text.endsWith(`\n${note}`)) {
       const text = last.text.slice(0, -(note.length + 1));

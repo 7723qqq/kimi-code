@@ -65,6 +65,11 @@ const goal = {
   status: 'active',
 } as unknown as GoalSnapshot;
 
+function restoreGlobalRuntime(target: Record<string, unknown>, key: string, previous: unknown): void {
+  if (previous === undefined) delete target[key];
+  else target[key] = previous;
+}
+
 describe('AgentGoalJudgeService', () => {
   it('rejects evaluation outside the main agent instead of passing', async () => {
     const { service } = makeService([], 'sub-1');
@@ -174,7 +179,7 @@ describe('AgentGoalJudgeService', () => {
             const name = token.toString();
             if (name === 'agentPermissionModeService') return { setMode: () => {} };
             if (name === 'agentToolExecutorService') {
-              return { registerLegacyStarting: () => ({ dispose: () => {} }) };
+              return { registerHook: () => ({ dispose: () => {} }) };
             }
             if (name === 'agentScopeContext') return { agentContext: {} };
             return {};
@@ -244,5 +249,77 @@ describe('AgentGoalJudgeService', () => {
       impossible: undefined,
       reason: 'fallback verdict',
     });
+  });
+
+  it('uses local edge verdict when clean and escalates to transcript judge when NPU flags risk', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prevRt = g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
+    const prevFetch = globalThis.fetch;
+    let npuRisk = { risky: false, riskProb: 0.05, supersedeProb: 0.01, loopProb: 0.01, route: 'B' };
+    g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'] = {
+      risk: () => Promise.resolve(npuRisk),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      gpuDecide: () => Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () => Promise.resolve({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: () => Promise.resolve(),
+    };
+    globalThis.fetch = Object.assign(
+      () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ content: JSON.stringify({ ok: true, reason: 'edge verified tests ok' }) }),
+            { status: 200 },
+          ),
+        ),
+      { preconnect: prevFetch.preconnect },
+    ) as typeof fetch;
+    const envValues: Readonly<Record<string, string | undefined>> = {
+      KIMI_CODE_EDGE_LLM_ENABLED: 'true',
+      KIMI_CODE_EDGE_LLM_MODE: 'sidecar',
+      KIMI_CODE_EDGE_LLM_URL: 'http://127.0.0.1:8090',
+    };
+    let mainCalls = 0;
+    const requester = {
+      [requesterContents]: {},
+      with: () => requester,
+      request: () => {
+        throw new Error('unused');
+      },
+      generate: () => {
+        mainCalls += 1;
+        return Promise.resolve(doneOutcome('{"ok": false, "reason": "escalated to main"}'));
+      },
+    } as unknown as FullLoopLlmRequester;
+    const makeSvc = () =>
+      new AgentGoalJudgeService(
+        { requester, resolveMaxOutputTokens: () => 512 } as never,
+        { get: () => [{ role: 'assistant', content: [{ type: 'text', text: 'tests passed 14/14' }] }] } as never,
+        { resolveModelContext: () => ({ maxOutputSize: 4096 }) } as never,
+        { agentId: 'main' } as never,
+        stubLog(),
+        {} as never,
+        {} as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { current: { getEnv: (name: string) => envValues[name] } } as never,
+      );
+    try {
+      const clean = await makeSvc().evaluate(goal, { mode: 'checkin' });
+      expect(clean).toEqual({ ok: true, impossible: undefined, reason: 'edge verified tests ok' });
+      expect(mainCalls).toBe(0);
+
+      npuRisk = { risky: true, riskProb: 0.92, supersedeProb: 0.01, loopProb: 0.01, route: 'D' };
+      const escalated = await makeSvc().evaluate(goal, { mode: 'checkin' });
+      expect(escalated).toEqual({ ok: false, impossible: undefined, reason: 'escalated to main' });
+      expect(mainCalls).toBe(1);
+    } finally {
+      globalThis.fetch = prevFetch;
+      restoreGlobalRuntime(g, '__KIMI_CODE_EDGE_NATIVE_RUNTIME__', prevRt);
+    }
   });
 });

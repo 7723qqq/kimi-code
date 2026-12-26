@@ -64,6 +64,13 @@ export interface SuperAgentRuntimeOptions {
   readonly sourceStaleMs?: number;
   readonly workerInactiveMs?: number;
   readonly attentionTtlMs?: number;
+  readonly preAssess?: (input: {
+    readonly evaluationId: string;
+    readonly source: string;
+    readonly strength: 'explicit' | 'inferred';
+    readonly policy: Policy;
+    readonly triggers: readonly import('../core/model').Trigger[];
+  }) => Promise<{ readonly kind: 'ignore'; readonly reason: string } | undefined>;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 30_000;
@@ -204,6 +211,7 @@ export class SuperAgentRuntime {
         ? {}
         : { workerInactiveMs: options.workerInactiveMs }),
       ...(options.attentionTtlMs === undefined ? {} : { attentionTtlMs: options.attentionTtlMs }),
+      ...(options.preAssess === undefined ? {} : { preAssess: options.preAssess }),
       sourceStaleMs: options.sourceStaleMs ?? this.pollIntervalMs * 3,
     });
   }

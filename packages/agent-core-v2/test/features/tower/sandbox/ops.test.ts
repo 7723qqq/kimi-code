@@ -50,6 +50,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ExecutableTool } from '#/tool/toolContract';
 
+
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
 

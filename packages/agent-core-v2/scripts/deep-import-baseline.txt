@@ -60,14 +60,14 @@
 
 apps/kimi-code/src/cli/commands.ts features/codeRuntime/codeShimSource
 apps/kimi-code/src/cli/main.ts features/codeRuntime/codeShimSource
-apps/kimi-code/src/cli/v2/run-v2-print.ts app/mcpConfig/configLoader
+apps/kimi-code/src/cli/v2/run-v2-print.ts features/mcp/app/mcpConfig/configLoader
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/allSections
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/deprecations
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/configService
 apps/kimi-code/src/cli/v2/validate-config.ts app/config/toml
 apps/kimi-code/src/utils/process/fd-detect.ts os/backends/host/tools/fdLocator
 apps/kimi-code/test/cli/doctor.test.ts features/featureRegistry
-apps/kimi-code/test/cli/v2-run-print.test.ts app/mcpConfig/configLoader
+apps/kimi-code/test/cli/v2-run-print.test.ts features/mcp/app/mcpConfig/configLoader
 apps/vis/server/src/lib/agent-record-types.ts wire/migration/migration
 apps/vis/server/src/lib/context-projector.ts agent/contextMemory/compactionHandoff
 apps/vis/server/src/lib/context-projector.ts agent/contextMemory/contextOps
@@ -144,7 +144,7 @@ packages/kap-server/src/routes/worktrees.ts _base/utils/workdir-slug
 packages/kap-server/src/routes/worktrees.ts app/git/workTree
 packages/kap-server/src/routes/worktrees.ts features/worktree/app/worktreeCheckout
 packages/kap-server/src/search/wireExtract.ts agent/media/mediaRef
-packages/kap-server/src/services/conversation/conversationFeed.ts agent/mcp/mcpEvents
+packages/kap-server/src/services/conversation/conversationFeed.ts features/mcp/agent/mcpEvents
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/profileOps
 packages/kap-server/src/services/conversation/conversationFold.ts agent/contextMemory/hookParts
 packages/kap-server/src/services/conversation/conversationFold.ts human/agent/errors
@@ -154,7 +154,7 @@ packages/kap-server/src/services/transcript/coreEventMap.ts agent/contextMemory/
 packages/kap-server/src/services/transcript/coreEventMap.ts human/agent/origin
 packages/kap-server/src/services/transcript/transcriptService.ts features/tower/protocol/index
 packages/kap-server/src/start.ts remote
-packages/kap-server/src/transport/ws/v1/taskState.ts agent/task/types
+packages/kap-server/src/transport/ws/v1/taskState.ts features/task/agent/types
 packages/kap-server/test/auth.test.ts features/auth/authLegacy
 packages/kap-server/test/environment.test.ts package
 packages/kap-server/test/fs.test.ts environment/fakeEnvironment
@@ -179,7 +179,7 @@ packages/kap-server/test/sessions.test.ts agent/contextMemory/toolResultRender
 packages/kap-server/test/sessions.test.ts agent/environmentBinding/environmentBindingOps
 packages/kap-server/test/sessions.test.ts agent/loop/turnEvents
 packages/kap-server/test/sessions.test.ts agent/loop/turnOps
-packages/kap-server/test/sessions.test.ts agent/mcp/output
+packages/kap-server/test/sessions.test.ts features/mcp/agent/output
 packages/kap-server/test/sessions.test.ts agent/media/sessionMediaStore
 packages/kap-server/test/sessions.test.ts agent/tools/os/read/read
 packages/kap-server/test/sessions.test.ts app/sessionLegacy/sessionProtocol
@@ -219,11 +219,11 @@ packages/node-sdk/src/config/schema.ts agent/permissionRules/permissionRuleSchem
 packages/node-sdk/src/config/schema.ts features/externalHooks/hookConfig
 packages/node-sdk/src/config/schema.ts features/providerCatalog/catalog/protocol/protocol
 packages/node-sdk/src/config/schema.ts features/providerCatalog/config/providerRegistryConfig
-packages/node-sdk/src/config/schema.ts session/subagent/secondaryModelSchema
+packages/node-sdk/src/config/schema.ts features/subagent/session/secondaryModelSchema
 packages/node-sdk/src/config/toml.ts agent/loop/loopControlConfig
 packages/node-sdk/src/config/toml.ts agent/permissionRules/permissionConfig
 packages/node-sdk/src/config/toml.ts features/externalHooks/hookConfig
-packages/node-sdk/src/config/toml.ts session/subagent/secondaryModelSchema
+packages/node-sdk/src/config/toml.ts features/subagent/session/secondaryModelSchema
 packages/node-sdk/src/v2/event-mapper.ts human/message
 packages/klient/src/core/facade/agent.ts human/llm/message
 packages/klient/src/core/facade/agent.ts llm-adapter/contract/message
@@ -243,15 +243,15 @@ packages/klient/src/transports/memory/dispatcher.ts session/agentLifecycle/mainA
 packages/klient/src/transports/memory/dispatcher.ts workspace/workspaceInstance/workspaceInstanceManager
 packages/klient/src/transports/memory/serviceRegistry.ts agent/command/agentCommand
 packages/klient/src/transports/memory/serviceRegistry.ts agent/contextMemory/contextMemory
-packages/klient/src/transports/memory/serviceRegistry.ts agent/fullCompaction/fullCompaction
+packages/klient/src/transports/memory/serviceRegistry.ts features/compaction/fullCompaction
 packages/klient/src/transports/memory/serviceRegistry.ts agent/loop/loop
 packages/klient/src/transports/memory/serviceRegistry.ts agent/loop/promptChannel
-packages/klient/src/transports/memory/serviceRegistry.ts agent/mcp/mcp
+packages/klient/src/transports/memory/serviceRegistry.ts features/mcp/agent/mcp
 packages/klient/src/transports/memory/serviceRegistry.ts agent/permissionMode/permissionMode
 packages/klient/src/transports/memory/serviceRegistry.ts agent/profile/profile
 packages/klient/src/transports/memory/serviceRegistry.ts agent/runtimeBinding/runtimeBinding
 packages/klient/src/transports/memory/serviceRegistry.ts agent/shellCommand/shellCommand
-packages/klient/src/transports/memory/serviceRegistry.ts agent/task/task
+packages/klient/src/transports/memory/serviceRegistry.ts features/task/agent/task
 packages/klient/src/transports/memory/serviceRegistry.ts features/auth/auth
 packages/klient/src/transports/memory/serviceRegistry.ts app/bootstrap/bootstrap
 packages/klient/src/transports/memory/serviceRegistry.ts app/capability/capability
@@ -262,8 +262,8 @@ packages/klient/src/transports/memory/serviceRegistry.ts app/flag/flag
 packages/klient/src/transports/memory/serviceRegistry.ts app/hostFolderBrowser/hostFolderBrowser
 packages/klient/src/transports/memory/serviceRegistry.ts features/providerCatalog/config/discovery
 packages/klient/src/transports/memory/serviceRegistry.ts features/providerCatalog/config/modelsDevImport
-packages/klient/src/transports/memory/serviceRegistry.ts app/mcpManagement/mcpManagement
-packages/klient/src/transports/memory/serviceRegistry.ts app/plugin/plugin
+packages/klient/src/transports/memory/serviceRegistry.ts features/mcp/app/mcpManagement/mcpManagement
+packages/klient/src/transports/memory/serviceRegistry.ts features/plugin/app/plugin
 packages/klient/src/transports/memory/serviceRegistry.ts app/sessionIndex/sessionIndex
 packages/klient/src/transports/memory/serviceRegistry.ts app/sessionManager/sessionManager
 packages/klient/src/transports/memory/serviceRegistry.ts app/workspace/workspace
@@ -293,13 +293,13 @@ packages/migration-legacy/src/sessions/subagents.ts features/todo/todoItem
 packages/migration-legacy/src/sessions/workdir-bucket.ts _base/utils/workdir-slug
 packages/migration-legacy/src/steps/config.ts agent/loop/configSection
 packages/migration-legacy/src/steps/config.ts agent/permissionMode/configSection
-packages/migration-legacy/src/steps/config.ts agent/task/configSection
+packages/migration-legacy/src/steps/config.ts features/task/agent/configSection
 packages/migration-legacy/src/steps/config.ts features/web/config/configSection
 packages/migration-legacy/src/steps/config.ts app/config/configSectionContributions
 packages/migration-legacy/src/steps/config.ts app/config/toml
 packages/migration-legacy/src/steps/config.ts app/flag/flag
 packages/migration-legacy/src/steps/config.ts features/providerCatalog/config/configSection
-packages/migration-legacy/src/steps/config.ts app/mcpConfig/configSection
+packages/migration-legacy/src/steps/config.ts features/mcp/app/mcpConfig/configSection
 packages/migration-legacy/src/steps/config.ts features/externalHooks/configSection
 packages/migration-legacy/src/steps/config.ts features/skill/catalog/configSection
 packages/migration-legacy/src/steps/config.ts persistence/configSection
@@ -310,6 +310,7 @@ packages/migration-legacy/src/steps/config.ts agent/toolPolicy/configSection
 packages/migration-legacy/src/steps/config.ts agent/tools/os/read/configSection
 packages/migration-legacy/src/steps/config.ts agent/llmRequester/configSection
 packages/migration-legacy/src/steps/config.ts agent/tools/github/configSection
+packages/migration-legacy/src/steps/config.ts features/autoReview/configSection
 packages/migration-legacy/src/steps/config.ts app/agentIdentity/configSection
 packages/migration-legacy/src/steps/config.ts app/hostsConfig/configSection
 packages/migration-legacy/src/steps/config.ts app/update/configSection
@@ -328,8 +329,8 @@ packages/migration-legacy/src/steps/config.ts features/swarm/configSection
 packages/migration-legacy/src/steps/config.ts project/projectAgentProfileLoader/configSection
 packages/migration-legacy/src/steps/config.ts project/projectTrust/configSection
 packages/migration-legacy/src/steps/config.ts remote/declaration/configSection
-packages/migration-legacy/src/steps/config.ts session/subagent/configSection
-packages/migration-legacy/src/steps/config.ts session/subagent/backend/configSection
+packages/migration-legacy/src/steps/config.ts features/subagent/session/configSection
+packages/migration-legacy/src/steps/config.ts features/subagent/session/backend/configSection
 packages/migration-legacy/src/steps/config.ts workspace/sandbox/sandboxPolicyService
 packages/migration-legacy/src/steps/mcp.ts mcpCore/config-schema
 packages/migration-legacy/test/resume-contract.test.ts _base/utils/workdir-slug
@@ -362,16 +363,16 @@ packages/node-sdk/src/image.ts agent/media/image-compress
 packages/node-sdk/src/index.ts agent/contextMemory/hookParts
 packages/node-sdk/src/index.ts agent/media/mediaRef
 packages/node-sdk/src/index.ts human/agent/origin
-packages/node-sdk/src/index.ts session/subagent/configSection
+packages/node-sdk/src/index.ts features/subagent/session/configSection
 packages/node-sdk/src/lite.ts app/bootstrap/home
 packages/node-sdk/src/proxy.ts _base/utils/proxy
 packages/node-sdk/src/runtime.ts _base/utils/proxyEnv
 packages/remote-control/src/remote-control.ts _base/utils/proxy
 packages/remote-control/src/remote-control.ts _base/utils/proxyEnv
 packages/node-sdk/src/runtime.ts app/bootstrap/home
-packages/node-sdk/src/runtime.ts app/plugin/nodeFallback
+packages/node-sdk/src/runtime.ts features/plugin/app/nodeFallback
 packages/node-sdk/src/sdk-rpc-client-v2.ts _base/utils/workdir-slug
-packages/node-sdk/src/sdk-rpc-client-v2.ts app/mcpConfig/configLoader
+packages/node-sdk/src/sdk-rpc-client-v2.ts features/mcp/app/mcpConfig/configLoader
 packages/node-sdk/src/sdk-rpc-client-v2.ts features/tower/sandbox/ops/statusReader
 packages/node-sdk/src/sdk-rpc-client-v2.ts mcpCore/connection-manager
 packages/node-sdk/src/sdk-rpc-client-v2.ts persistence/interface/appendLogStore
@@ -404,7 +405,7 @@ packages/migration-legacy/test/resume.integration.test.ts _base/utils/workdir-sl
 apps/desktop/tests/backend/browser/browser-agent-tool.test.ts agent/loop/history
 
 packages/kap-server/src/routes/config.ts app/config/toml
-packages/kap-server/src/routes/config.ts session/subagent/secondaryModelTelemetry
+packages/kap-server/src/routes/config.ts features/subagent/session/secondaryModelTelemetry
 packages/kap-server/src/routes/fs.ts app/project/implicitProject
 packages/remote-control/src/lock.ts _base/utils/processLiveness
 apps/kimi-code/src/cli/update/install-lock.ts _base/utils/processLiveness
@@ -437,7 +438,7 @@ packages/kap-server/test/feedback.e2e.test.ts _base/utils/proxy
 packages/kap-server/src/lib/environmentError.ts remote
 packages/kap-server/src/protocol/worktree.ts _base/utils/isoDateTime
 packages/kap-server/src/services/worktrees/command.ts environment/programPath
-packages/kap-server/src/services/conversation/conversationFeed.ts agent/mcp/mcpEvents
+packages/kap-server/src/services/conversation/conversationFeed.ts features/mcp/agent/mcpEvents
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/profileOps
 
 # The SDK's published lite entry (node-sdk/src/lite.ts) is the same entry-light
@@ -454,9 +455,9 @@ packages/node-sdk/src/lite.ts agent/media/image-format-policy
 packages/node-sdk/src/lite.ts agent/media/image-originals
 packages/node-sdk/src/lite.ts agent/media/mediaRef
 packages/node-sdk/src/lite.ts agent/tools/os/powershell/powershell
-packages/node-sdk/src/lite.ts app/plugin/availability
-packages/node-sdk/src/lite.ts app/plugin/marketplace
-packages/node-sdk/src/lite.ts app/plugin/nodeFallback
+packages/node-sdk/src/lite.ts features/plugin/app/availability
+packages/node-sdk/src/lite.ts features/plugin/app/marketplace
+packages/node-sdk/src/lite.ts features/plugin/app/nodeFallback
 packages/node-sdk/src/lite.ts human/agent/origin
 packages/node-sdk/src/lite.ts human/llm/thinking-tags
 packages/node-sdk/src/lite.ts project/projectAgentProfileLoader/internal/agentFile
@@ -465,3 +466,13 @@ packages/node-sdk/test/lite-main-entry.test.ts _base/di/scope
 packages/node-sdk/test/lite-main-entry.test.ts app/config/configSectionContributions
 packages/node-sdk/test/lite-main-entry.test.ts app/event/event2
 packages/node-sdk/test/lite-main-entry.test.ts features/providerCatalog/catalog/provider/provider-definition
+
+# Deliberate narrow imports kept for entry-light clients, build-time assets,
+# narrow config-section registration and test fixtures; root entry does not
+# re-export these modules or would pull in the full engine graph.
+packages/kap-server/test/meta.test.ts app/composition/defaultFeatures
+packages/migration-legacy/src/steps/config.ts app/modelSystemPrompt/configSection
+packages/node-sdk/src/lite.ts features/plugin/app/source
+packages/node-sdk/test/session-write-ownership.test.ts _base/errors/unexpectedError
+apps/desktop/tests/main/browser/browser-agent-tool.test.ts agent/loop/history
+apps/kimi-code/src/built-in-catalog.ts features/providerCatalog/config/builtInModelsDev

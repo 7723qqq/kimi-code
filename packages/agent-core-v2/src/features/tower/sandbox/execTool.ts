@@ -1,28 +1,38 @@
 import type { z } from 'zod';
 
+import type {
+  ToolExecuteContext,
+  ToolPrepareContext,
+  ToolPreparation,
+  ToolReturn,
+} from '@moonshot-ai/core/tool/types';
 import { IInstantiationService } from '#/_base/di/instantiation';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { agentTaskInfo } from '#/features/task/agent/handler';
-import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
-import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
+import { AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 import {
-  extractToolResultFilePath,
-  IAgentToolResultTruncationService,
-} from '#/agent/toolResultTruncation/toolResultTruncation';
+  type AgentToolContext,
+  type AgentToolExecutionHandler,
+  type AgentToolFields,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  okTextToolReturn,
+  syntheticToolFailure,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { isToolDetachAck, LegacyExecutableToolAdapter } from '#/tool/executor';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
+  type AnyNativeExecutableTool,
   ToolAccesses,
-  type ExecutableTool,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import {
@@ -65,9 +75,12 @@ import {
 import DESCRIPTION from './exec.md?raw';
 import WORKER_DESCRIPTION from './worker-exec.md?raw';
 import { TOWER_EXEC_TOOL_NAME } from '../tower';
-import type { ITowerExecTool } from './exec';
-import { TowerExecToolInputSchema, type TowerExecToolInput } from './exec';
-import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import type {
+  ITowerExecTool} from './exec';
+import {
+  TowerExecToolInputSchema,
+  type TowerExecToolInput,
+} from './exec';
 
 const MAX_TOWER_EXEC_OPS = 64;
 const MAIN_READ_METHODS = [
@@ -102,7 +115,7 @@ interface ActionDefinition {
   readonly method: string;
   readonly toolName: string;
   readonly schema: z.ZodType;
-  readonly create: (instantiation: IInstantiationService) => ExecutableTool;
+  readonly create: (instantiation: IInstantiationService) => AnyNativeExecutableTool;
 }
 
 interface ActionBinding {
@@ -163,6 +176,7 @@ export class TowerExecTool implements ITowerExecTool {
   private readonly readMethods: readonly string[];
   private readonly methods: readonly string[];
   private readonly actions = new Map<string, ActionBinding>();
+  private readonly taskLifecycle: AgentTaskLifecycleBridge;
 
   constructor(
     @IAgentTowerService private readonly tower: IAgentTowerService,
@@ -171,54 +185,56 @@ export class TowerExecTool implements ITowerExecTool {
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @ITowerRateLimitService private readonly rateLimit: ITowerRateLimitService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
-    @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IEventDispatcher dispatcher: IEventDispatcher,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
+    this.taskLifecycle = new AgentTaskLifecycleBridge(dispatcher, scopeContext, toolExecutor);
     const worker = this.isWorker;
     this.description = worker ? WORKER_DESCRIPTION : DESCRIPTION;
     this.readMethods = worker ? WORKER_READ_METHODS : MAIN_READ_METHODS;
     const actionDefs = worker ? WORKER_ACTIONS : MAIN_ACTIONS;
     for (const { method, toolName, schema, create } of actionDefs) {
       this.actions.set(method, { toolName, schema });
-      const adapter = new LegacyExecutableToolAdapter(create(instantiation), (input) =>
-        this.truncation.truncateForModel({
-          toolName: input.toolName,
-          toolCallId: input.toolCallId,
-          result: input.result,
-          filePath: extractToolResultFilePath(input.args),
-        }),
-      );
-      this.toolExecutor.executor.addExecute(adapter);
+      this.toolExecutor.executor.addExecute(create(instantiation));
     }
     this.methods = [...this.readMethods, ...this.actions.keys()];
   }
 
-  resolveExecution(args: TowerExecToolInput): ToolExecution {
+  prepare(context: ToolPrepareContext<TowerExecToolInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
     if (this.isWorker && this.loop.data().profileName !== TOWER_WORKER_PROFILE) {
-      return {
-        output: 'TowerExec is only available to the tower main agent and tower workers.',
-        isError: true,
-      };
+      return syntheticToolFailure(
+        'TowerExec is only available to the tower main agent and tower workers.',
+        { approvalRule: this.name },
+      );
     }
     return {
-      description: 'Running tower orchestration script',
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: (ctx) => runTowerTool(() => this.run(args, ctx)),
+      type: 'execute',
+      prepared: {
+        description: 'Running tower orchestration script',
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
+      },
     };
   }
 
+  execute(
+    ctx: ToolExecuteContext<TowerExecToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    return runTowerTool(() => this.run(ctx));
+  }
+
   private async run(
-    args: TowerExecToolInput,
-    ctx: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+    ctx: ToolExecuteContext<TowerExecToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, signal } = ctx;
+    const toolCallId = call.id;
     if (!this.isWorker && !this.tower.isActive) {
-      return { output: TOWER_MODE_USER_ENABLED_ONLY, isError: true };
+      return failedToolReturn(TOWER_MODE_USER_ENABLED_ONLY);
     }
     const inflight = new Set<AgentToolExecutionHandler>();
-    const callerStep = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const callerStep = ctx.context.step;
     const step = callerStep === undefined ? -1 : -(callerStep + 1);
     let ops = 0;
     let sequence = 0;
@@ -246,7 +262,7 @@ export class TowerExecTool implements ITowerExecTool {
         inflight,
         () => {
           sequence += 1;
-          return `${ctx.toolCallId}:${String(sequence)}`;
+          return `${toolCallId}:${String(sequence)}`;
         },
       );
       if (
@@ -269,7 +285,7 @@ export class TowerExecTool implements ITowerExecTool {
       methods: this.methods,
       dispatch,
       isReadOnly: (method) => PASSIVE_READ_METHODS.has(method),
-      signal: ctx.signal,
+      signal,
       budget: {
         timeoutMs: args.timeout_ms ?? TOWER_EXEC_DEFAULT_TIMEOUT_MS,
         syncTimeoutMs: TOWER_EXEC_SYNC_TIMEOUT_MS,
@@ -288,11 +304,9 @@ export class TowerExecTool implements ITowerExecTool {
     if (result.returnValue !== undefined) sections.push(`return: ${result.returnValue}`);
     if (result.errorMessage !== undefined) sections.push(`Error: ${result.errorMessage}`);
     if (sections.length === 0) sections.push('(no output)');
-    return {
-      output: sections.join('\n\n'),
-      isError: result.isError,
-      truncated: result.truncated || undefined,
-    };
+    const output = sections.join('\n\n');
+    if (result.truncated) ctx.set({ truncated: true });
+    return result.isError ? failedToolReturn(output) : okTextToolReturn(ctx, output);
   }
 
   private async read(method: ReadMethod, input: unknown): Promise<unknown> {
@@ -357,26 +371,26 @@ export class TowerExecTool implements ITowerExecTool {
   private async callActionTool(
     toolName: string,
     payload: unknown,
-    ctx: ExecutableToolContext,
+    ctx: ToolExecuteContext<TowerExecToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
     step: number | undefined,
     inflight: Set<AgentToolExecutionHandler>,
     nextCallId: () => string,
   ): Promise<TowerActionOutcome> {
+    const call: ToolCall = {
+      type: 'function',
+      id: nextCallId(),
+      name: toolName,
+      arguments: JSON.stringify(payload),
+    };
     const handler: AgentToolExecutionHandler = this.toolExecutor.executor.execute(
-      {
-        type: 'function',
-        id: nextCallId(),
-        name: toolName,
-        arguments: JSON.stringify(payload),
-      },
+      call,
       {
         origin: 'loop',
-        turnId: ctx.turnId,
+        turnId: ctx.context.turnId,
         ...(step === undefined ? {} : { step }),
-        taskId: ctx.taskId,
-        trace: ctx.trace,
-        steerSignal: ctx.steerSignal,
-        remind: ctx.remind,
+        trace: ctx.context.trace,
+        steerSignal: ctx.context.steerSignal,
+        remind: ctx.context.remind,
         metadata: TOWER_SANDBOX_OP_METADATA,
       },
     );
@@ -393,31 +407,7 @@ export class TowerExecTool implements ITowerExecTool {
         .map((part) => (part.type === 'text' ? part.text : ''))
         .join('');
       if (isToolDetachAck(response)) {
-        if (handler.snapshot().fields.task !== undefined) {
-          void this.dispatcher.dispatch(
-            new TaskStarted({
-              agentId: this.scopeContext.agentId,
-              info: {
-                ...agentTaskInfo(handler),
-                status: 'running',
-                endedAt: null,
-                terminalNotificationSuppressed: true,
-              },
-            }),
-          ).catch(onUnexpectedError);
-          void handler
-            .wait()
-            .catch(() => {})
-            .finally(() => {
-              if (handler.snapshot().fields.task === undefined) return;
-              void this.dispatcher.dispatch(
-                new TaskTerminated({
-                  agentId: this.scopeContext.agentId,
-                  info: { ...agentTaskInfo(handler), terminalNotificationSuppressed: true },
-                }),
-              ).catch(onUnexpectedError);
-            });
-        }
+        this.taskLifecycle.trackDetachedTool(call, handler, { notify: false, terminalNotificationSuppressed: true });
         return { ok: true, detached: true, output, fields: handler.snapshot().fields };
       }
       return {

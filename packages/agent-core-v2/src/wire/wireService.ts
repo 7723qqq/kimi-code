@@ -6,7 +6,7 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentBlobService, type PendingBlob } from '#/agent/blob/agentBlobService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
 import type { Entry } from '@moonshot-ai/core/store/projection';
 import { createReplica, type MutableReplica } from '@moonshot-ai/core/store/replica';
 import {
@@ -15,10 +15,30 @@ import {
 } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService, StorageError, StorageErrors } from '#/persistence/interface/storage';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import {
+  fromCoreMessage,
+  fromCorePart,
+  historyRecordFromPersistent,
+  historyRecordToPersistent,
+  toCoreMessage,
+  toCorePart,
+  type ContentPart as LegacyContentPart,
+} from '#human/message';
+import {
+  fromLlmMessage,
+  toLlmMessage,
+  type Message as LegacyContractMessage,
+} from '#/wire/message';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
+
 import { WireError, WireErrors } from './errors';
-import { isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
+import {
+  HUMAN_AGENT_DOMAIN,
+  humanEventType,
+  isHumanRecordType,
+  normalizeLegacyTurnSteerRecords,
+} from './human';
 import {
   type AgentJournalRef,
   type IAgentJournal,
@@ -58,7 +78,7 @@ import {
   type WireLine,
   type WireTree,
 } from './tree';
-import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
+import { type IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
 
 interface PreparedAppend {
   readonly persistent: WireRecord;
@@ -597,7 +617,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
           needsRewrite = true;
           migrations = [migrateV1_4ToV1_5];
           const envelope = createWireMetadataRecord();
-          push(envelope, envelope, rawLine);
+          push(envelope, fromPersistentWireRecord(envelope), rawLine);
         } else if (!isWireMetadataRecord(sourceRecord)) {
           throw new StorageError(
             StorageErrors.codes.STORAGE_CORRUPTED,
@@ -646,7 +666,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         needsRewrite && normalized.type === 'metadata'
           ? { ...normalized, min_protocol_version: WIRE_MIN_READER_VERSION }
           : normalized;
-      push(outputRecord, outputRecord, rawLine);
+      push(outputRecord, fromPersistentWireRecord(outputRecord), rawLine);
       if (outputRecord.type !== 'metadata') {
         recordIndex++;
       }
@@ -655,12 +675,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     if (!hasRecords) {
       needsRewrite = true;
       const envelope = createWireMetadataRecord();
-      push(envelope, envelope, 1);
+      push(envelope, fromPersistentWireRecord(envelope), 1);
     }
     if (needsRewrite && !newerWireVersion && scanned[0]?.persistent.type === 'metadata') {
       const first = scanned[0];
       const stamped = { ...first.persistent, min_protocol_version: WIRE_MIN_READER_VERSION };
-      scanned[0] = { persistent: stamped, runtime: stamped, rawLine: first.rawLine };
+      scanned[0] = { persistent: stamped, runtime: fromPersistentWireRecord(stamped), rawLine: first.rawLine };
     }
 
     const compacted = needsRewrite || truncation !== undefined;
@@ -844,10 +864,150 @@ function isLoopProfileRecordType(type: string): boolean {
 }
 
 
+type UnknownRecord = Record<string, unknown>;
+
+const CONTEXT_MESSAGE_FIELDS = [
+  'id',
+  'providerMessageId',
+  'name',
+  'origin',
+  'isError',
+  'partial',
+  'toolCallDisplays',
+  'note',
+  'usage',
+  'llmTiming',
+  'durationMs',
+] as const;
+
+function isUnknownRecord(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function fromPersistentPart(part: unknown): ContentPart {
+  return toCorePart(part as LegacyContentPart);
+}
+
+function toPersistentContextMessage(message: Message): UnknownRecord {
+  const source = message as unknown as UnknownRecord;
+  const legacy = fromLlmMessage(fromCoreMessage(message));
+  const output: UnknownRecord = { ...legacy };
+  if (source['toolCalls'] === undefined) delete output['toolCalls'];
+  else output['toolCalls'] = source['toolCalls'];
+  for (const key of CONTEXT_MESSAGE_FIELDS) {
+    if (source[key] !== undefined) output[key] = source[key];
+  }
+  return output;
+}
+
+function fromPersistentContextMessage(message: unknown): UnknownRecord {
+  const source = message as LegacyContractMessage & UnknownRecord;
+  const output: UnknownRecord = { ...toCoreMessage(toLlmMessage(source)) };
+  if (Array.isArray(source.toolCalls)) output['toolCalls'] = source.toolCalls;
+  else delete output['toolCalls'];
+  for (const key of CONTEXT_MESSAGE_FIELDS) {
+    if (source[key] !== undefined) output[key] = source[key];
+  }
+  return output;
+}
+
+function toPersistentLoopEvent(event: unknown): unknown {
+  if (!isUnknownRecord(event)) return event;
+  if (event['type'] === 'content.part') {
+    return { ...event, part: fromCorePart(event['part'] as ContentPart) };
+  }
+  if (event['type'] === 'tool.result' && isUnknownRecord(event['result'])) {
+    const result = event['result'];
+    const output = result['output'];
+    if (Array.isArray(output)) {
+      return {
+        ...event,
+        result: { ...result, output: output.map((part) => fromCorePart(part as ContentPart)) },
+      };
+    }
+  }
+  return event;
+}
+
+function fromPersistentLoopEvent(event: unknown): unknown {
+  if (!isUnknownRecord(event)) return event;
+  if (event['type'] === 'content.part') {
+    return { ...event, part: fromPersistentPart(event['part']) };
+  }
+  if (event['type'] === 'tool.result' && isUnknownRecord(event['result'])) {
+    const result = event['result'];
+    const output = result['output'];
+    if (Array.isArray(output)) {
+      return { ...event, result: { ...result, output: output.map(fromPersistentPart) } };
+    }
+  }
+  return event;
+}
+
+function toPersistentHistoryMessage(message: Message): UnknownRecord {
+  const output = toPersistentContextMessage(message);
+  if (!Array.isArray(output['content'])) return output;
+  output['content'] = message.content.map((part, index) => {
+    const converted = (output['content'] as unknown[])[index];
+    return part.type === 'text' && part.contentType !== undefined && isUnknownRecord(converted)
+      ? { ...converted, contentType: part.contentType }
+      : converted;
+  });
+  return output;
+}
+
+function fromPersistentHistoryMessage(message: unknown): UnknownRecord {
+  const output = fromPersistentContextMessage(message);
+  if (!isUnknownRecord(message) || !Array.isArray(message['content']) || !Array.isArray(output['content'])) {
+    return output;
+  }
+  output['content'] = (output['content'] as unknown[]).map((part, index) =>
+    withPersistentContentType(part, (message['content'] as unknown[])[index]),
+  );
+  return output;
+}
+
+function withPersistentContentType(part: unknown, source: unknown): unknown {
+  return isUnknownRecord(source) &&
+    typeof source['contentType'] === 'string' &&
+    isUnknownRecord(part)
+    ? { ...part, contentType: source['contentType'] }
+    : part;
+}
+
 export function toPersistentWireRecord(record: WireRecord): WireRecord {
-  return structuredClone(record);
+  const humanType = humanEventType(record.type, HUMAN_AGENT_DOMAIN);
+  if (humanType !== undefined) {
+    return historyRecordToPersistent(humanType, record) as WireRecord;
+  }
+  if (record.type === 'context.append_message') {
+    return {
+      ...record,
+      message: toPersistentHistoryMessage(record['message'] as Message),
+    };
+  }
+  if (record.type === 'context.append_loop_event') {
+    return { ...record, event: toPersistentLoopEvent(record['event']) };
+  }
+  if (record.type === 'context.apply_compaction' && isUnknownRecord(record['summary'])) {
+    return { ...record, summary: toPersistentContextMessage(record['summary'] as unknown as Message) };
+  }
+  return record;
 }
 
 export function fromPersistentWireRecord(record: WireRecord): WireRecord {
-  return structuredClone(record);
+  const humanType = humanEventType(record.type, HUMAN_AGENT_DOMAIN);
+  if (humanType !== undefined) {
+    return historyRecordFromPersistent(humanType, record) as WireRecord;
+  }
+  if (record.type === 'context.append_message') {
+    return { ...record, message: fromPersistentHistoryMessage(record['message']) };
+  }
+  if (record.type === 'context.append_loop_event') {
+    return { ...record, event: fromPersistentLoopEvent(record['event']) };
+  }
+  if (record.type === 'context.apply_compaction' && isUnknownRecord(record['summary'])) {
+    return { ...record, summary: fromPersistentContextMessage(record['summary']) };
+  }
+  return record;
 }

@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,14 +19,11 @@ import { STATE_FILE, TowerProtocolError, TowerStore } from '#/features/tower/pro
 import type { TowerState } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
-import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import {
-  LegacyExecutableToolAdapter,
-  ToolExecutor as HandlerToolExecutor,
-  isToolDetachAck,
-  type LegacyToolAgentContext,
-  type ToolExecutionResponse,
-} from '#/tool/executor';
+import { TOWER_WORKER_PROFILE_DEF } from '#/features/tower/workerProfile';
+import type { ProfileUpdateData } from '#/agent/profile/profile';
+import { IAgentToolExecutorService, type AgentToolContext, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
+import { ToolExecutor as HandlerToolExecutor, isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionResponse } from '@moonshot-ai/core/tool/types';
 import type { TowerSpawnInput } from '#/features/tower/sandbox/schemas';
 import { TowerSpawnOp } from '#/features/tower/sandbox/ops/spawn';
 import { TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/support';
@@ -47,7 +45,8 @@ import {
   ISessionSubagentService,
   type AgentRunHandle,
 } from '#/features/subagent/session/subagent';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableToolResult } from '#test/harness/legacyTypes';
+
 
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
 
@@ -112,7 +111,7 @@ describe('TowerSpawnOp', () => {
   let createAgent: Mock<IAgentLifecycleService['create']>;
   let removeAgent: Mock<IAgentLifecycleService['remove']>;
   let runAgent: Mock<ISessionSubagentService['run']>;
-  let executor: HandlerToolExecutor<LegacyToolAgentContext>;
+  let executor: HandlerToolExecutor<AgentToolContext>;
   let lastHandler: AgentToolExecutionHandler | undefined;
   let completion: Deferred<{ readonly summary: string }>;
   let callerModelAlias: string | undefined;
@@ -121,6 +120,9 @@ describe('TowerSpawnOp', () => {
   let thinkingEnabled: boolean | undefined;
   let modelMeta: Record<string, Partial<Model>>;
   let createdSetMode: Mock<(mode: PermissionMode) => void>;
+  let createdLoopUpdate: Mock<(changed: ProfileUpdateData) => void>;
+  let callerActiveToolNames: readonly string[] | undefined;
+  let callerDisallowedTools: readonly string[];
   let createdThinkingEffort: string;
   let createdLoopStub: unknown;
   let liveRunningAgentIds: string[];
@@ -154,9 +156,21 @@ describe('TowerSpawnOp', () => {
     thinkingEnabled = undefined;
     modelMeta = {};
     createdSetMode = mock();
+    createdLoopUpdate = mock();
+    callerActiveToolNames = undefined;
+    callerDisallowedTools = [];
     createdThinkingEffort = 'off';
     liveRunningAgentIds = [];
     createdLoopStub = {
+      data: () => ({
+        profileName: 'tower-worker',
+        modelAlias: callerModelAlias,
+        thinkingLevel: 'off',
+        activeToolNames: TOWER_WORKER_PROFILE_DEF.tools,
+        disallowedTools: [],
+      }),
+      update: createdLoopUpdate,
+      settledTools: () => undefined,
       getEffectiveThinkingLevel: () => createdThinkingEffort,
       snapshot: () => ({ state: 'idle', queue: [] }),
       cancel: () => false,
@@ -257,7 +271,13 @@ describe('TowerSpawnOp', () => {
         })),
     } as unknown as IAgentToolExecutorService);
     ix.stub(IAgentLoopService, {
-      data: () => ({ profileName: 'agent', modelAlias: callerModelAlias, thinkingLevel: 'off' }),
+      data: () => ({
+        profileName: 'agent',
+        modelAlias: callerModelAlias,
+        thinkingLevel: 'off',
+        activeToolNames: callerActiveToolNames,
+        disallowedTools: callerDisallowedTools,
+      }),
     } as unknown as IAgentLoopService);
     ix.stub(IConfigService, {
       get: ((domain: string) =>
@@ -292,8 +312,8 @@ describe('TowerSpawnOp', () => {
         } as unknown as ProviderModel;
       },
     } as unknown as IProviderCatalogService);
-    executor = new HandlerToolExecutor<LegacyToolAgentContext>([]);
-    executor.addExecute(new LegacyExecutableToolAdapter(ix.createInstance(TowerSpawnOp)));
+    executor = new HandlerToolExecutor<AgentToolContext>([]);
+    executor.addExecute(ix.createInstance(TowerSpawnOp));
   });
 
   afterEach(async () => {
@@ -442,7 +462,7 @@ describe('TowerSpawnOp', () => {
   it('rejects non-main callers with the main-agent-only error before any work', async () => {
     ix.stub(IAgentScopeContext, { agentId: 'agent-w1', scope: (subKey?: string) => subKey ?? '' });
 
-    const result = ix.createInstance(TowerSpawnOp).resolveExecution(WORKER_ARGS);
+    const result = resolveExecutionForTest(ix.createInstance(TowerSpawnOp), WORKER_ARGS);
 
     expect(result).toEqual({
       output: 'Tower orchestration tools are only supported by the main agent.',
@@ -830,6 +850,44 @@ describe('TowerSpawnOp', () => {
     expect(createdSetMode).toHaveBeenCalledWith('auto');
   });
 
+  it('leaves worker tools untouched when the caller has no profile tool restrictions', async () => {
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBeUndefined();
+    expect(createdLoopUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([WORKER_ARGS, argsFor('reviewer')])(
+    'applies caller disallowedTools to spawned workers and reviewers',
+    async (args) => {
+      callerDisallowedTools = ['Bash', 'Write', 'Edit'];
+
+      const result = await execute(args);
+      expect(result.isError).toBeUndefined();
+      expect(createdLoopUpdate).toHaveBeenCalledTimes(1);
+      expect(createdLoopUpdate).toHaveBeenCalledWith({
+        disallowedTools: ['Bash', 'Write', 'Edit'],
+      });
+    },
+  );
+
+  it('intersects caller tools allowlist with worker tools while keeping tower protocol tools', async () => {
+    callerActiveToolNames = ['Read', 'Grep', 'TowerExec', 'mcp__github__*'];
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBeUndefined();
+    expect(createdLoopUpdate).toHaveBeenCalledTimes(1);
+    const update = createdLoopUpdate.mock.calls[0]![0];
+    expect(update.disallowedTools).toBeUndefined();
+    for (const name of ['Read', 'Grep', 'TowerExec', 'TowerComplete', 'TowerSend', 'mcp__github__*']) {
+      expect(update.activeToolNames, name).toContain(name);
+    }
+    for (const name of ['Bash', 'Write', 'Edit', 'mcp__*']) {
+      expect(update.activeToolNames, name).not.toContain(name);
+    }
+  });
+
   it('carries the bound model and the spawned agent thinking effort into the registered task info', async () => {
     createdThinkingEffort = 'high';
 
@@ -1116,6 +1174,7 @@ describe('TowerSpawnOp', () => {
   it('formats object death reasons and cancels untracked queued turns when a spawned worker dies', async () => {
     const cancellations: unknown[] = [];
     createdLoopStub = {
+      ...(createdLoopStub as Record<string, unknown>),
       getEffectiveThinkingLevel: () => createdThinkingEffort,
       snapshot: () => ({
         state: 'running',

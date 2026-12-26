@@ -7,12 +7,12 @@ import {
   IConfigService,
   IOAuthService,
   IOAuthToolkit,
+  ISessionIndex,
+  IProjectService,
   ITelemetryService,
   type Scope,
   type TelemetryProperties,
 } from '@moonshot-ai/agent-core-v2';
-import { ISessionIndex } from '@moonshot-ai/agent-core-v2/app/sessionIndex/sessionIndex';
-import { IProjectService } from '@moonshot-ai/agent-core-v2/app/project/project';
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
 
 import { DESKTOP_PRODUCT_NAME, DESKTOP_UI_MODE } from '../../shared/identity';

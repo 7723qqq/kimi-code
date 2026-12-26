@@ -85,9 +85,12 @@ const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
   'profile.skill_listing_frozen',
   'media.budget_dropped',
   'media.hidden_read_calls',
+  'context.replace',
 ]);
 
 const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
+  'auto_review.ancestry_recorded',
+  'auto_review.decision',
   'permission.rules.add',
   'interruptionReminder.requested',
   'tower_mode.enter',

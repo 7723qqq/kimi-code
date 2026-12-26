@@ -3,9 +3,7 @@ import { ToolTimeoutError, type ToolExecuteContext, type ToolReturn } from '@moo
 import { abortError, isAbortError, linkAbortSignal } from '#/_base/utils/abort';
 import {
   type AgentToolContext,
-  type AgentToolExecutionHandler,
   type AgentToolFields,
-  type IAgentToolExecutorService,
 } from '#/agent/toolExecutor/toolExecutor';
 import {
   applyToolUpdate,
@@ -14,8 +12,7 @@ import {
   type AgentToolPrepared,
   type AgentToolUpdate,
 } from '#/agent/toolExecutor/toolPrepared';
-import { agentTaskInfo } from '#/features/task/agent/handler';
-import type { AgentTaskInfo } from '#/features/task/agent/task';
+import type { AgentTaskInfo, IAgentTaskService } from '#/features/task/agent/task';
 import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { formatPlainObject } from '#/features/task/agent/tools/format';
 
@@ -93,18 +90,8 @@ export function startWaitProgress(
   };
 }
 
-export function runningTaskHandlers(
-  toolExecutor: IAgentToolExecutorService,
-): AgentToolExecutionHandler[] {
-  return toolExecutor.handlers().filter((handler) => {
-    if (handler.snapshot().fields.task === undefined) return false;
-    const status = handler.snapshot().status;
-    return status === 'running' || status === 'stopping';
-  });
-}
-
-export function listRunningTasks(toolExecutor: IAgentToolExecutorService): AgentTaskInfo[] {
-  return runningTaskHandlers(toolExecutor).map((handler) => agentTaskInfo(handler));
+export function listRunningTasks(tasks: IAgentTaskService): AgentTaskInfo[] {
+  return [...tasks.list(true)];
 }
 
 export function countTurnWaitCall(
@@ -129,16 +116,14 @@ export function appendRepeatWaitWarning(
 }
 
 export async function waitForTask(
-  toolExecutor: IAgentToolExecutorService,
+  tasks: IAgentTaskService,
   getTask: TaskLookup,
   taskId: string,
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<AgentTaskInfo | undefined> {
-  const handler = toolExecutor.handler(taskId);
-  if (handler === undefined) return getTask(taskId);
   try {
-    await handler.wait(timeoutMs, signal);
+    await tasks.wait(taskId, timeoutMs, signal);
   } catch (error) {
     if (!(error instanceof ToolTimeoutError)) throw error;
   }
@@ -146,17 +131,17 @@ export async function waitForTask(
 }
 
 export async function waitForAnyTask(
-  toolExecutor: IAgentToolExecutorService,
+  tasks: IAgentTaskService,
   getTask: TaskLookup,
-  running: readonly AgentToolExecutionHandler[],
+  running: readonly AgentTaskInfo[],
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<AgentTaskInfo | undefined> {
   const controller = new AbortController();
   const unlink = linkAbortSignal(signal, controller);
   try {
-    const outcomes = running.map((handler) =>
-      waitForTask(toolExecutor, getTask, handler.taskId, timeoutMs, controller.signal).then(
+    const outcomes = running.map((task) =>
+      waitForTask(tasks, getTask, task.taskId, timeoutMs, controller.signal).then(
         (info) => ({ info, error: undefined }),
         (error: unknown) => ({
           info: undefined,
@@ -175,13 +160,13 @@ export async function waitForAnyTask(
 
 export function collectExtrasFinished(
   getTask: TaskLookup,
-  runningAtStart: readonly AgentToolExecutionHandler[],
+  runningAtStart: readonly AgentTaskInfo[],
   finishedTaskId: string,
 ): AgentTaskInfo[] {
   const extras: AgentTaskInfo[] = [];
-  for (const handler of runningAtStart) {
-    if (handler.taskId === finishedTaskId) continue;
-    const current = getTask(handler.taskId);
+  for (const task of runningAtStart) {
+    if (task.taskId === finishedTaskId) continue;
+    const current = getTask(task.taskId);
     if (current !== undefined && TERMINAL_STATUSES.has(current.status)) extras.push(current);
   }
   return extras;
@@ -216,7 +201,7 @@ export interface TaskWaitExecution<Input> {
 }
 
 export async function executeTaskWait<Input>(
-  toolExecutor: IAgentToolExecutorService,
+  tasks: IAgentTaskService,
   getTask: TaskLookup,
   tally: TurnWaitTally,
   execution: TaskWaitExecution<Input>,
@@ -224,7 +209,7 @@ export async function executeTaskWait<Input>(
   const { ctx, taskId, timeoutS, startedAt, noTasksText, onOutcome, wrapOutput } = execution;
   const { steerSignal } = ctx.context;
   const timeoutMs = timeoutS * 1000;
-  const runningAtStart = runningTaskHandlers(toolExecutor);
+  const runningAtStart = tasks.list(true);
 
   if (taskId === undefined && runningAtStart.length === 0) {
     onOutcome('completed', 0);
@@ -241,15 +226,15 @@ export async function executeTaskWait<Input>(
     : AbortSignal.any([ctx.signal, steerSignal]);
   const progress = startWaitProgress(
     timeoutS,
-    { list: () => listRunningTasks(toolExecutor) },
-    (update) => applyToolUpdate(ctx, update),
+    { list: () => listRunningTasks(tasks) },
+    (update) =>{  applyToolUpdate(ctx, update); },
     startedAt,
   );
   try {
     waited =
       taskId === undefined
-        ? await waitForAnyTask(toolExecutor, getTask, runningAtStart, timeoutMs, signal)
-        : await waitForTask(toolExecutor, getTask, taskId, timeoutMs, signal);
+        ? await waitForAnyTask(tasks, getTask, runningAtStart, timeoutMs, signal)
+        : await waitForTask(tasks, getTask, taskId, timeoutMs, signal);
   } catch (error) {
     if (
       !ctx.signal.aborted && steerSignal?.aborted &&

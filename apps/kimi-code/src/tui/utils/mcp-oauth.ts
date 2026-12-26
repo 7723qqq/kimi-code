@@ -1,7 +1,10 @@
 import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE, type Event } from '@moonshot-ai/kimi-code-sdk/lite';
 
 type ToolProgressEvent = Extract<Event, { type: 'tool.progress' }>;
-type ToolUpdate = ToolProgressEvent['update'];
+type ToolUpdate = ToolProgressEvent['update'] & {
+  readonly customKind?: string;
+  readonly customData?: unknown;
+};
 
 interface McpOAuthAuthorizationUrlUpdateData {
   readonly serverName: string;

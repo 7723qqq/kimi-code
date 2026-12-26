@@ -1,9 +1,9 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import { denyToolExecution, IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { ErrorCodes, Error2 } from '#/errors';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -33,11 +33,17 @@ export class SessionBtwService extends Disposable implements ISessionBtwService 
           handle.accessor
             .get(IAgentToolApprovalService)
             ?.formatDenyMessage(TOOL_CALL_DISABLED_MESSAGE) ?? TOOL_CALL_DISABLED_MESSAGE;
-        handle.accessor.get(IAgentToolExecutorService)?.onBeforeExecuteTool((event) => {
-          if (!BTW_READONLY_TOOLS.has(event.toolCall.name)) {
-            event.veto(denyToolExecution(reason));
-          }
-        });
+        const executor = handle.accessor.get(IAgentToolExecutorService);
+        if (executor !== undefined) {
+          this._register(
+            executor.registerHook({
+              starting: (context) =>
+                BTW_READONLY_TOOLS.has(context.call.name)
+                  ? undefined
+                  : rejectToolCall(context, denyToolExecution(reason)),
+            }),
+          );
+        }
       }),
     );
   }

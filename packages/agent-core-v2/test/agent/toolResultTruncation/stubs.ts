@@ -7,7 +7,7 @@ import {
 export function stubToolResultTruncationService(): ToolResultTruncationServiceStub {
   return {
     _serviceBrand: undefined,
-    truncateForModel: async ({ result }) => result,
+    truncateForModel: ({ result }) => Promise.resolve(result),
     isSpillFilePath: () => false,
     isWireJournalPath: () => false,
   };

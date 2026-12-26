@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import type { Ticket } from '#/features/superAgent/core/model';
@@ -7,7 +8,9 @@ import type { ISuperAgentService } from '#/features/superAgent/execution/superAg
 import { SuperAgentReadTool } from '#/features/superAgent/tools/read/readTool';
 import { renderTicket } from '#/features/superAgent/tools/shared';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult } from '#test/harness/legacyTypes';
+import type { ExecutableTool } from '#/tool/toolContract';
+
 
 const EMPTY_CONTEXT = {
   turnId: 0,
@@ -16,10 +19,10 @@ const EMPTY_CONTEXT = {
 } as ExecutableToolContext;
 
 function run<T>(
-  tool: { resolveExecution(input: T): ToolExecution },
+  tool: ExecutableTool<T>,
   input: T,
 ): Promise<ExecutableToolResult> {
-  const execution = tool.resolveExecution(input);
+  const execution = resolveExecutionForTest(tool, input);
   if (!('execute' in execution) || execution.execute === undefined) {
     throw new Error('expected a runnable execution');
   }

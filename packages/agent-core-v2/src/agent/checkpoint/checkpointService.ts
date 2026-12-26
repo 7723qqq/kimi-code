@@ -17,8 +17,9 @@ import {
   type CapturedFileResult,
 } from '#/agent/fileCapture/fileCapture';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { didExecuteContextOf, type ToolDidExecuteContext } from '#/agent/toolExecutor/toolResult';
 import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -137,16 +138,20 @@ export class AgentCheckpointService extends Disposable implements IAgentCheckpoi
     this.storageScope = agent.scope('checkpoints');
     if (this.flags.enabled(OPERATION_LOG_FLAG_ID)) return;
     this._register(
-      toolExecutor.onWillExecuteTool((event) => {
-        const writePaths = collectWritePaths(event.execution.accesses);
-        if (writePaths.length === 0) return;
-        event.waitUntil(this.capturePaths(event.turnId, event.toolCall?.id, writePaths));
+      toolExecutor.registerHook({
+        beforeExecute: async (context: AgentToolDecisionContext) => {
+          const execution = toolExecutionMetadata(context.prepared, context.call.name);
+          const writePaths = collectWritePaths(execution?.accesses);
+          if (writePaths.length === 0) return;
+          await this.capturePaths(context.context.turnId, context.call.id, writePaths);
+        },
       }),
     );
     this._register(
-      toolExecutor.hooks.onDidExecuteTool.register('checkpoint-after', async (ctx, next) => {
-        await this.recordAfterWrite(ctx);
-        await next(ctx);
+      toolExecutor.registerHook({
+        afterExecute: async (context) => {
+          await this.recordAfterWrite(didExecuteContextOf(context));
+        },
       }),
     );
     this._register(

@@ -15,6 +15,7 @@ import {
   ISessionManager,
 } from '@moonshot-ai/agent-core-v2';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { fakeEnvironment } from '../../agent-core-v2/test/environment/stubs';
 
@@ -97,15 +98,20 @@ describe('acp-server session/close', () => {
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!;
     const tool = agent.accessor.get(IAgentToolRegistryService).resolve('Bash');
     expect(tool, 'Tool "Bash" not found').toBeDefined();
-    const execution = await tool!.resolveExecution({ command: 'printf local_shell_ok' });
-    if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-    const result = await execution.execute({
-      turnId: 1,
-      toolCallId: 'local-after-acp-preview',
-      signal: new AbortController().signal,
-    });
-    expect(result.isError).not.toBe(true);
-    expect(JSON.stringify(result.output)).toContain('local_shell_ok');
+    const toolExecutor = new ToolExecutor([tool!]);
+    const handler = toolExecutor.execute(
+      {
+        type: 'function',
+        id: 'local-after-acp-preview',
+        name: tool!.name,
+        arguments: JSON.stringify({ command: 'printf local_shell_ok' }),
+      },
+      { origin: 'loop', turnId: 1 },
+    );
+    const result = await handler.wait();
+    if (result.outcome.type !== 'success') throw new Error(JSON.stringify(result.outcome));
+    expect(result.outcome.type).toBe('success');
+    expect(JSON.stringify(result.content)).toContain('local_shell_ok');
   }, 30_000);
 
   it('repairs a persisted ACP binding and reactivates tools when loading', async () => {

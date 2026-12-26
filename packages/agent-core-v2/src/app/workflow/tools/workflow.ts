@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { createDecorator } from '#/_base/di/instantiation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
@@ -9,8 +12,9 @@ import { IWorkflowService } from '#/app/workflow/workflowService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { BTW_AGENT_LABEL } from '#/features/btw/btw';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { ToolSideEffects, type AgentTool, type ToolExecution } from '#/tool/toolContract';
+import { ToolSideEffects, type AgentTool } from '#/tool/toolContract';
 
 import DESCRIPTION from './workflow.md?raw';
 
@@ -63,28 +67,37 @@ export class WorkflowTool implements IWorkflowTool {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
   ) {}
 
-  resolveExecution(args: WorkflowToolInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<WorkflowToolInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Workflow: ${args.operation}`,
-      approvalRule: this.name,
-      execute: async () => {
-        switch (args.operation) {
-          case 'run':
-            return this.handleRun(args);
-          case 'status':
-            return this.handleStatus(args);
-          case 'wait':
-            return this.handleWait(args);
-          case 'cancel':
-            return this.handleCancel(args);
-          default:
-            return {
-              output: `Unknown workflow operation: ${String(args.operation)}`,
-              isError: true,
-            };
-        }
+      type: 'execute',
+      prepared: {
+        description: `Workflow: ${args.operation}`,
+        approvalRule: this.name
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<WorkflowToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async () => {
+      switch (args.operation) {
+        case 'run':
+          return this.handleRun(args);
+        case 'status':
+          return this.handleStatus(args);
+        case 'wait':
+          return this.handleWait(args);
+        case 'cancel':
+          return this.handleCancel(args);
+        default:
+          return {
+            output: `Unknown workflow operation: ${String(args.operation)}`,
+            isError: true,
+          };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 
   private async handleRun(args: WorkflowToolInput) {
@@ -194,5 +207,8 @@ function formatStatus(result: {
 registerAgentToolService(IWorkflowTool, WorkflowTool, {
   name: 'Workflow',
   domain: 'workflow',
-  when: (accessor) => accessor.get(IAgentScopeContext).agentId === 'main',
+  when: (accessor) => {
+    const scope = accessor.get(IAgentScopeContext);
+    return scope.agentId === 'main' || scope.meta?.labels?.[BTW_AGENT_LABEL] === 'true';
+  },
 });

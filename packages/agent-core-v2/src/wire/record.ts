@@ -1,3 +1,5 @@
+import { basename, normalize } from 'pathe';
+
 import {
   assertWireReaderVersion,
   WIRE_MIN_READER_VERSION,
@@ -5,6 +7,11 @@ import {
 } from './migration/migration';
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
+
+export function isWireJournalPath(path: string, sessionsDir: string): boolean {
+  const normalized = normalize(path);
+  return normalized.startsWith(`${normalize(sessionsDir)}/`) && basename(normalized) === AGENT_WIRE_RECORD_KEY;
+}
 
 export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 

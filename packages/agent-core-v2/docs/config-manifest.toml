@@ -45,12 +45,12 @@
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
 #   sandbox                  src/workspace/sandbox/sandbox.ts
-#   secondaryModel           src/session/subagent/configSection.ts
+#   secondaryModel           src/features/subagent/session/configSection.ts
 #   services                 src/features/web/config/configSection.ts
 #   skills                   src/features/skill/catalog/configSection.ts
 #   spec.run                 src/features/spec/configSection.ts
-#   subagent                 src/session/subagent/configSection.ts
-#   subagentBackend          src/session/subagent/backend/configSection.ts
+#   subagent                 src/features/subagent/session/configSection.ts
+#   subagentBackend          src/features/subagent/session/backend/configSection.ts
 #   superagent               src/features/superAgent/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/features/task/agent/configSection.ts
@@ -87,6 +87,7 @@
 # model: string
 # effort: string
 # timeout_ms: integer
+# reviewer: "llm" | "edge_necessary"
 
 # ##########################################################################
 # background
@@ -412,6 +413,7 @@ extra_skill_dirs = []
 #     startup_wait_ms <- KIMI_MCP_STARTUP_WAIT_MS (custom parse)
 #     tool_timeout_ms <- KIMI_MCP_TOOL_TIMEOUT_MS (custom parse)
 #     max_stdio_message_bytes <- KIMI_MCP_MAX_STDIO_MESSAGE_BYTES (custom parse)
+#     auto_defer_tool_threshold <- KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD (custom parse)
 #     reconnect_initial_delay_ms <- KIMI_MCP_RECONNECT_INITIAL_DELAY_MS (custom parse)
 #     reconnect_max_delay_ms <- KIMI_MCP_RECONNECT_MAX_DELAY_MS (custom parse)
 # ##########################################################################
@@ -422,6 +424,8 @@ extra_skill_dirs = []
 # tool_timeout_ms: integer
 # max_stdio_message_bytes: integer
 # default_deferred: boolean
+# auto_defer_tool_threshold: integer
+# compact_tool_schemas: boolean
 # reconnect_initial_delay_ms: integer
 # reconnect_max_delay_ms: integer
 
@@ -618,7 +622,7 @@ mode = "off"
 
 # ##########################################################################
 # secondaryModel (config.toml: secondary_model)
-#   owner: src/session/subagent/configSection.ts
+#   owner: src/features/subagent/session/configSection.ts
 #   scope: core
 #   hooks: custom merge · custom fromToml · custom toToml
 # ##########################################################################
@@ -689,7 +693,7 @@ max_consecutive_verifier_errors = 3
 
 # ##########################################################################
 # subagent
-#   owner: src/session/subagent/configSection.ts
+#   owner: src/features/subagent/session/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -701,7 +705,7 @@ timeout_ms = 7200000
 
 # ##########################################################################
 # subagentBackend (config.toml: subagent_backend)
-#   owner: src/session/subagent/backend/configSection.ts
+#   owner: src/features/subagent/session/backend/configSection.ts
 #   scope: core
 # ##########################################################################
 

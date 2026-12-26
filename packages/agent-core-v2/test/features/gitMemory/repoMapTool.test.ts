@@ -1,8 +1,10 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import type { IGitMemoryService } from '#/features/gitMemory/gitMemoryService';
 import { REPO_MAP_EMPTY_OUTPUT, RepoMapTool } from '#/features/gitMemory/tools/repoMapTool';
-import type { ExecutableToolContext } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#test/harness/legacyTypes';
+
 
 const CONTEXT: ExecutableToolContext = {
   turnId: 1,
@@ -29,7 +31,7 @@ function service(output: string, recorded: Recorded[]): IGitMemoryService {
 }
 
 async function run(tool: RepoMapTool, args: { path?: string; depth?: number }): Promise<string> {
-  const execution = tool.resolveExecution(args);
+  const execution = resolveExecutionForTest(tool, args);
   if (!('execute' in execution)) throw new Error('expected a runnable execution');
   const result = await execution.execute(CONTEXT);
   return typeof result.output === 'string' ? result.output : '';

@@ -17,6 +17,8 @@ export const McpSectionSchema = z.object({
   toolTimeoutMs: McpTimeoutMsSchema.optional(),
   maxStdioMessageBytes: McpStdioMessageBytesSchema.optional(),
   defaultDeferred: z.boolean().optional(),
+  autoDeferToolThreshold: z.number().int().min(0).max(1_000_000).optional(),
+  compactToolSchemas: z.boolean().optional(),
   reconnectInitialDelayMs: McpTimeoutMsSchema.optional(),
   reconnectMaxDelayMs: McpTimeoutMsSchema.optional(),
 });
@@ -29,6 +31,8 @@ export interface McpTunables {
   readonly toolTimeoutMs?: number;
   readonly maxStdioMessageBytes?: number;
   readonly defaultDeferred?: boolean;
+  readonly autoDeferToolThreshold?: number;
+  readonly compactToolSchemas?: boolean;
   readonly reconnectInitialDelayMs?: number;
   readonly reconnectMaxDelayMs?: number;
 }
@@ -40,6 +44,8 @@ export function mcpTunablesFromSection(section: McpSection | undefined): McpTuna
     toolTimeoutMs: section?.toolTimeoutMs,
     maxStdioMessageBytes: section?.maxStdioMessageBytes,
     defaultDeferred: section?.defaultDeferred,
+    autoDeferToolThreshold: section?.autoDeferToolThreshold,
+    compactToolSchemas: section?.compactToolSchemas,
     reconnectInitialDelayMs: section?.reconnectInitialDelayMs,
     reconnectMaxDelayMs: section?.reconnectMaxDelayMs,
   };
@@ -49,6 +55,7 @@ export const MCP_STARTUP_TIMEOUT_ENV = 'KIMI_MCP_STARTUP_TIMEOUT_MS';
 export const MCP_STARTUP_WAIT_ENV = 'KIMI_MCP_STARTUP_WAIT_MS';
 export const MCP_TOOL_TIMEOUT_ENV = 'KIMI_MCP_TOOL_TIMEOUT_MS';
 export const MCP_MAX_STDIO_MESSAGE_BYTES_ENV = 'KIMI_MCP_MAX_STDIO_MESSAGE_BYTES';
+export const MCP_AUTO_DEFER_TOOL_THRESHOLD_ENV = 'KIMI_MCP_AUTO_DEFER_TOOL_THRESHOLD';
 export const MCP_RECONNECT_INITIAL_DELAY_ENV = 'KIMI_MCP_RECONNECT_INITIAL_DELAY_MS';
 export const MCP_RECONNECT_MAX_DELAY_ENV = 'KIMI_MCP_RECONNECT_MAX_DELAY_MS';
 
@@ -73,11 +80,20 @@ function parseWaitMsEnv(raw: string): number | undefined {
     : undefined;
 }
 
+function parseAutoDeferToolThresholdEnv(raw: string): number | undefined {
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 1_000_000 ? parsed : undefined;
+}
+
 export const mcpEnvBindings: EnvBindings<McpSection> = envBindings(McpSectionSchema, {
   startupTimeoutMs: { env: MCP_STARTUP_TIMEOUT_ENV, parse: parseTimeoutMsEnv },
   startupWaitMs: { env: MCP_STARTUP_WAIT_ENV, parse: parseWaitMsEnv },
   toolTimeoutMs: { env: MCP_TOOL_TIMEOUT_ENV, parse: parseTimeoutMsEnv },
   maxStdioMessageBytes: { env: MCP_MAX_STDIO_MESSAGE_BYTES_ENV, parse: parseStdioMessageBytesEnv },
+  autoDeferToolThreshold: {
+    env: MCP_AUTO_DEFER_TOOL_THRESHOLD_ENV,
+    parse: parseAutoDeferToolThresholdEnv,
+  },
   reconnectInitialDelayMs: { env: MCP_RECONNECT_INITIAL_DELAY_ENV, parse: parseTimeoutMsEnv },
   reconnectMaxDelayMs: { env: MCP_RECONNECT_MAX_DELAY_ENV, parse: parseTimeoutMsEnv },
 });

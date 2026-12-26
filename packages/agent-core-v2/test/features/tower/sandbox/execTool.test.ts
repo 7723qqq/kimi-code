@@ -19,7 +19,7 @@ import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { ToolCallStarted, ToolResultEvent } from '#/agent/toolExecutor/toolExecutorEvents';
@@ -36,8 +36,9 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionSubagentService, type AgentRunHandle } from '#/features/subagent/session/subagent';
 import { IWireService } from '#/wire/wire';
-import { ToolExecutor, isToolDetachAck, type LegacyToolAgentContext } from '#/tool/executor';
-import type { ExecutableToolContext, ExecutableToolResult } from '#/tool/toolContract';
+import { ToolExecutor, isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
+import type { ExecutableToolContext, ExecutableToolResult } from '#test/harness/legacyTypes';
+
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
@@ -597,7 +598,13 @@ describe('TowerExecTool', () => {
               get: (token: unknown) => {
                 if (token === IAgentPermissionModeService) return { setMode: () => {} };
                 if (token === IAgentLoopService) {
-                  return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+                  return {
+                    data: () => ({ activeToolNames: undefined, disallowedTools: [] }),
+                    update: () => {},
+                    settledTools: () => undefined,
+                    getEffectiveThinkingLevel: () => 'off',
+                    republishStatus: () => {},
+                  };
                 }
                 if (token === IAgentScopeContext) {
                   return { agentId, agentContext: stubAgentContext(agentId, 1) };
@@ -689,7 +696,8 @@ describe('TowerExecTool', () => {
 
   it('still routes internal mutations through the permission gate in manual mode', async () => {
     const requestToolApproval = mock(async () => ({
-      veto: { output: 'denied in test', isError: true as const },
+      kind: 'deny' as const,
+      result: { output: 'denied in test', isError: true as const },
     }));
     const approval = {
       _serviceBrand: undefined,
@@ -724,19 +732,19 @@ describe('TowerExecTool', () => {
       const [mission] = await store.plan([{ title: 'M1 worker flow', scope: ['src/**'], kind: 'survey' }]);
       await store.addWorktree(mission!.worktree, mission!.branch, 'main');
       const parentExecutor = agent.get(IAgentToolExecutorService);
-      const inner = new ToolExecutor<LegacyToolAgentContext>([]);
+      const inner = new ToolExecutor<AgentToolContext>([]);
       const workerExecutor: IAgentToolExecutorService = {
         _serviceBrand: undefined,
         executor: inner,
         execute: (calls, options) => parentExecutor.execute(calls, options),
-        onBeforeExecuteTool: parentExecutor.onBeforeExecuteTool,
-        onWillExecuteTool: parentExecutor.onWillExecuteTool,
-        hooks: parentExecutor.hooks,
         registerToolCallGuard: () => toDisposable(() => {}),
         registerUnavailableToolDescriber: () => toDisposable(() => {}),
         registerMissingToolDescriber: () => toDisposable(() => {}),
         registerHook: () => toDisposable(() => {}),
-        registerLegacyStarting: () => toDisposable(() => {}),
+        registerResultSettler: () => toDisposable(() => {}),
+        registerArgumentRewriter: () => toDisposable(() => {}),
+        registerPermitting: () => toDisposable(() => {}),
+        registerRetiredTool: () => toDisposable(() => {}),
         handlers: () => parentExecutor.handlers(),
         handler: (taskId) => parentExecutor.handler(taskId),
         handlerForCall: (callId) => parentExecutor.handlerForCall(callId),
@@ -871,7 +879,13 @@ describe('TowerExecTool', () => {
           get: (id: unknown) => {
             if (id === IAgentPermissionModeService) return { setMode: () => {} };
             if (id === IAgentLoopService) {
-              return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+              return {
+                data: () => ({ activeToolNames: undefined, disallowedTools: [] }),
+                update: () => {},
+                settledTools: () => undefined,
+                getEffectiveThinkingLevel: () => 'off',
+                republishStatus: () => {},
+              };
             }
             if (id === IAgentProfileService) {
               return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
@@ -1070,7 +1084,13 @@ describe('TowerExecTool', () => {
           get: (id: unknown) => {
             if (id === (IAgentPermissionModeService as unknown)) return { setMode: () => {} };
             if (id === (IAgentLoopService as unknown)) {
-              return { getEffectiveThinkingLevel: () => 'off', republishStatus: () => {} };
+              return {
+                data: () => ({ activeToolNames: undefined, disallowedTools: [] }),
+                update: () => {},
+                settledTools: () => undefined,
+                getEffectiveThinkingLevel: () => 'off',
+                republishStatus: () => {},
+              };
             }
             if (id === (IAgentScopeContext as unknown)) {
               return { agentId: createdAgentId, agentContext: stubAgentContext(createdAgentId, 1) };

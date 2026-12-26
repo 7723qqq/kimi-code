@@ -18,7 +18,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ToolCall } from '#human/llm/message';
 
@@ -114,9 +114,9 @@ describe('AgentPermissionGate', () => {
   }
 
   it('returns undefined without consulting approvals when no policy evaluates', async () => {
-    const svc = make();
+    make();
 
-    expect(await svc.authorize(makeContext('bash'))).toBeUndefined();
+    expect(await executorEvents.fireBeforeExecute(makeContext('bash'))).toBeUndefined();
     expect(resolvePermissionResolution).not.toHaveBeenCalled();
     expect(records).toEqual([]);
   });
@@ -125,14 +125,14 @@ describe('AgentPermissionGate', () => {
     const resolution: PermissionPolicyResolution = { kind: 'deny', message: 'nope' };
     policyResult = { policyName: 'user-configured-deny', result: resolution };
     const blocked: BeforeExecuteDecision = { veto: { output: 'nope', isError: true } };
-    resolvePermissionResolution.mockResolvedValue(blocked);
-    const svc = make();
+    resolvePermissionResolution.mockResolvedValue({ kind: 'deny', result: { output: 'nope', isError: true } });
+    make();
     const ctx = makeContext('bash');
 
-    expect(await svc.authorize(ctx)).toBe(blocked);
+    expect(await executorEvents.fireBeforeExecute(ctx)).toEqual(blocked);
     expect(resolvePermissionResolution).toHaveBeenCalledWith(
       resolution,
-      ctx,
+      expect.objectContaining({ toolCall: ctx.toolCall, args: ctx.args }),
       'user-configured-deny',
     );
   });
@@ -140,10 +140,10 @@ describe('AgentPermissionGate', () => {
   it('passes an approve result with executionMetadata straight through', async () => {
     const executionMetadata = { marker: true };
     policyResult = { policyName: 'p', result: { kind: 'approve', executionMetadata } };
-    resolvePermissionResolution.mockResolvedValue({ executionMetadata });
-    const svc = make();
+    resolvePermissionResolution.mockResolvedValue({ kind: 'approve', executionMetadata });
+    make();
 
-    expect(await svc.authorize(makeContext('bash'))).toEqual({ executionMetadata });
+    expect(await executorEvents.fireBeforeExecute(makeContext('bash'))).toEqual({ executionMetadata });
   });
 
   it('tracks the policy decision with the reason payload', async () => {
@@ -155,9 +155,9 @@ describe('AgentPermissionGate', () => {
         reason: { matched_rule: 'Bash', match_strategy: 'literal' },
       },
     };
-    const svc = make();
+    make();
 
-    await svc.authorize(makeContext('Bash'));
+    await executorEvents.fireBeforeExecute(makeContext('Bash'));
 
     expect(records).toContainEqual({
       event: 'permission_policy_decision',
@@ -177,7 +177,7 @@ describe('AgentPermissionGate', () => {
   it('vetoes with the resolved denial and ends adjudication on a deny resolution', async () => {
     const blocked: BeforeExecuteDecision = { veto: { output: 'nope', isError: true } };
     policyResult = { policyName: 'p', result: { kind: 'deny', message: 'nope' } };
-    resolvePermissionResolution.mockResolvedValue(blocked);
+    resolvePermissionResolution.mockResolvedValue({ kind: 'deny', result: { output: 'nope', isError: true } });
     make();
     const later = mock();
     executorEvents.executor.registerHook({ permitting: later });
@@ -189,16 +189,15 @@ describe('AgentPermissionGate', () => {
   });
 
   it('defers an ask resolution to a cold waitUntil factory', async () => {
-    const synthetic: BeforeExecuteDecision = { veto: { output: 'Plan review handled.' } };
     const ask: PermissionPolicyResolution = { kind: 'ask' };
     policyResult = { policyName: 'p', result: ask };
-    requestToolApproval.mockResolvedValue(synthetic);
+    requestToolApproval.mockResolvedValue({ kind: 'deny', result: { output: 'Plan review handled.' } });
     make();
     const ctx = makeContext('ExitPlanMode');
 
     const decision = await executorEvents.fireBeforeExecute(ctx);
 
-    expect(decision).toEqual(synthetic);
+    expect(decision).toEqual({ veto: { output: 'Plan review handled.' } });
     expect(requestToolApproval).toHaveBeenCalledWith(
       expect.objectContaining({ toolCall: ctx.toolCall }),
       ask,

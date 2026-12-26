@@ -1,30 +1,43 @@
 import { describe, expect, it } from 'bun:test';
-import type { InProcessEdgeNativeRuntime } from './nativeRuntime';
+import type { InProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import {
   DEFAULT_ATOMIC_PRINCIPLES,
   findUngroundedNumbers,
   routeAndVerifyPrinciple,
   solvePromoPrinciple,
   solveTwoGroupPairPrinciple,
-} from './principleRouter';
+} from '#/features/edgeCoProcessor/principleRouter';
 
 function createFakeRuntime(handlers: {
   noul: (state: string, prompt: string) => number;
   generate: (prompt: string) => string;
 }): InProcessEdgeNativeRuntime {
   return {
-    risk: async () => undefined,
-    embed: async () => [],
-    rerank: async () => [],
-    ensureGpuStarted: async () => {},
-    gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
-    gpuDecideNoul: async (state, prompt) => {
+    risk: () => Promise.resolve(undefined),
+    embed: () => Promise.resolve([]),
+    rerank: () => Promise.resolve([]),
+    ensureGpuStarted: () => Promise.resolve(),
+    gpuDecide: () => Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+    gpuDecideNoul: (state, prompt) => {
       const pTrue = handlers.noul(state, prompt);
-      return { probs: [1 - pTrue, pTrue], selected: pTrue >= 0.5 ? 1 : 0, confidence: Math.max(pTrue, 1 - pTrue) };
+      return Promise.resolve({ probs: [1 - pTrue, pTrue], selected: pTrue >= 0.5 ? 1 : 0, confidence: Math.max(pTrue, 1 - pTrue) });
     },
-    gpuGenerate: async (prompt) => ({ text: handlers.generate(prompt), tokens: 32, elapsedMs: 12 }),
-    stop: async () => {},
+    gpuGenerate: (prompt) => Promise.resolve({ text: handlers.generate(prompt), tokens: 32, elapsedMs: 12 }),
+    stop: () => Promise.resolve(),
   };
+}
+
+function noulForPrompt(prompt: string): number {
+  if (prompt.includes('different attributes')) return 0.96;
+  if (prompt.includes('buy-M-get-K')) return 0.01;
+  return 0.95;
+}
+
+function extractionAttempt(call: number): string {
+  if (call === 1) {
+    return JSON.stringify({ g1_name: '木球', g1_targetA: 1, g1_targetB: 1, g1_other: 0, g2_name: '金属球', g2_targetA: 4, g2_targetB: 3, g2_other: 2, distinguishable: true });
+  }
+  return JSON.stringify({ g1_name: '木球', g1_targetA: 5, g1_targetB: 8, g1_other: 6, g2_name: '金属球', g2_targetA: 4, g2_targetB: 3, g2_other: 2, distinguishable: true });
 }
 
 describe('principleRouter solvers', () => {
@@ -77,36 +90,29 @@ describe('routeAndVerifyPrinciple', () => {
   it('retries once when extraction invents ungrounded numbers and succeeds', async () => {
     let calls = 0;
     const rt = createFakeRuntime({
-      noul: (_state, prompt) => (prompt.includes('different attributes') ? 0.96 : prompt.includes('buy-M-get-K') ? 0.01 : 0.95),
+      noul: (_state, prompt) => noulForPrompt(prompt),
       generate: () => {
         calls += 1;
-        if (calls === 1) {
-          return JSON.stringify({ g1_name: '木球', g1_targetA: 1, g1_targetB: 1, g1_other: 0, g2_name: '金属球', g2_targetA: 4, g2_targetB: 3, g2_other: 2, distinguishable: true });
-        }
-        return JSON.stringify({ g1_name: '木球', g1_targetA: 5, g1_targetB: 8, g1_other: 6, g2_name: '金属球', g2_targetA: 4, g2_targetB: 3, g2_other: 2, distinguishable: true });
+        return extractionAttempt(calls);
       },
     });
     const out = await routeAndVerifyPrinciple(rt, '木球：红5，蓝8，绿6；金属球：红4，蓝3，绿2。', DEFAULT_ATOMIC_PRINCIPLES);
-    expect(out.matched).toBe(true);
-    if (out.matched) {
-      expect(out.answer).toBe(14);
-      expect(out.retried).toBe(true);
-    }
+    expect(out).toMatchObject({ matched: true, answer: 14, retried: true });
   });
 
   it('escalates honestly when retry still emits ungrounded numbers', async () => {
     const rt = createFakeRuntime({
-      noul: (_state, prompt) => (prompt.includes('different attributes') ? 0.96 : prompt.includes('buy-M-get-K') ? 0.01 : 0.95),
+      noul: (_state, prompt) => noulForPrompt(prompt),
       generate: () =>
         JSON.stringify({ g1_name: '木球', g1_targetA: 99, g1_targetB: 88, g1_other: 77, g2_name: '金属球', g2_targetA: 4, g2_targetB: 3, g2_other: 2, distinguishable: true }),
     });
     const out = await routeAndVerifyPrinciple(rt, '木球：红5，蓝8，绿6；金属球：红4，蓝3，绿2。', DEFAULT_ATOMIC_PRINCIPLES);
-    expect(out.matched).toBe(false);
-    if (!out.matched) {
-      expect(out.escalated).toBe(true);
-      expect(out.reason).toBe('ungrounded_extraction');
-      expect(out.ungroundedValues).toEqual([99, 88, 77]);
-    }
+    expect(out).toMatchObject({
+      matched: false,
+      escalated: true,
+      reason: 'ungrounded_extraction',
+      ungroundedValues: [99, 88, 77],
+    });
   });
 
   it('escalates cleanly when no principle gate matches', async () => {
@@ -115,7 +121,6 @@ describe('routeAndVerifyPrinciple', () => {
       generate: () => '{}',
     });
     const out = await routeAndVerifyPrinciple(rt, '帮我写一首关于春天的诗。', DEFAULT_ATOMIC_PRINCIPLES);
-    expect(out.matched).toBe(false);
-    if (!out.matched) expect(out.reason).toBe('no_principle_matched');
+    expect(out).toMatchObject({ matched: false, reason: 'no_principle_matched' });
   });
 });

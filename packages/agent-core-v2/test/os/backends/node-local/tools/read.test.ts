@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, jest, mock } from 'bun:test';
 
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
@@ -6,7 +7,6 @@ import { MEDIA_SNIFF_BYTES } from '#/agent/media/file-type';
 import type { IAgentProfileService } from '#/agent/profile/profile';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { type ReadInput, ReadInputSchema, TRANSCODE_MAX_BYTES } from '#/agent/tools/os/read/read';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
@@ -14,15 +14,13 @@ import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { unboundedResult } from '@moonshot-ai/core/tool/result-limit';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { PathSecurityError } from '#/tool/path-access';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
 
-import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
+
+import { stubBootstrap } from '../../../../app/bootstrap/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
 import { stubAgentEnvironment } from '../../../../environment/stubs';
 import { IProjectContext } from '../../../../session/workspaceContext/stub-workspace-context';
@@ -87,7 +85,7 @@ function createReadTool(
   skillCatalog: ISessionSkillCatalog = {
     catalog: { getSkillRoots: () => [] },
   } as unknown as ISessionSkillCatalog,
-  truncation: IAgentToolResultTruncationService = stubToolResultTruncationService(),
+  bootstrap: ReturnType<typeof stubBootstrap> = stubBootstrap(),
   profile: IAgentProfileService = stubProfileService({ image_in: true, video_in: true }),
   toolPolicy: IAgentToolPolicyService = {
     isToolActive: () => true,
@@ -112,7 +110,7 @@ function createReadTool(
       _serviceBrand: undefined,
       getMediaReadContext: () => undefined,
     },
-    truncation,
+    bootstrap,
     stubConfigService(),
     profile,
     toolPolicy,
@@ -221,7 +219,7 @@ function isPromiseLike(
 async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolResult> {
   let execution: ToolExecution;
   try {
-    const resolved = tool.resolveExecution(args);
+    const resolved = resolveExecutionForTest(tool, args);
     execution = isPromiseLike(resolved) ? await resolved : resolved;
   } catch (error) {
     const output =
@@ -232,7 +230,7 @@ async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolR
           }`;
     return { isError: true, output };
   }
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_read',
@@ -267,7 +265,7 @@ function createRegistryBackedTool(environmentValue: FakeEnvironment) {
     IProjectContext('/workspace'),
     { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
     { _serviceBrand: undefined, getMediaReadContext: () => undefined },
-    stubToolResultTruncationService(),
+    stubBootstrap(),
     stubConfigService(),
     stubProfileService({ image_in: true, video_in: true }),
     { isToolActive: () => true } as unknown as IAgentToolPolicyService,
@@ -285,7 +283,7 @@ async function connectingReadExecution(status?: 'connecting') {
   );
   Object.assign(environmentValue, { host: env, fs });
   const { tool } = createRegistryBackedTool(environmentValue);
-  const execution = await tool.resolveExecution({ path: '/workspace/a.txt' });
+  const execution = await resolveExecutionForTest(tool, { path: '/workspace/a.txt' });
   if (!('execute' in execution)) throw new Error('expected executable Read tool');
   return { environmentValue, execution };
 }
@@ -586,7 +584,7 @@ describe('ReadTool', () => {
 
   it('matches permission args with glob path semantics', async () => {
     const tool = toolWithContent('');
-    const execution = await tool.resolveExecution({ path: '/etc/passwd' });
+    const execution = await resolveExecutionForTest(tool, { path: '/etc/passwd' });
     if (execution.isError === true) throw new TypeError('expected runnable execution');
 
     expect(execution.matchesRule?.('/etc/**')).toBe(true);
@@ -1258,18 +1256,15 @@ describe('ReadTool', () => {
     },
   );
 
-  it('returns agent event log lines untruncated and marks the read spill-exempt', async () => {
+  it('returns agent event log lines untruncated and opts out of default truncation', async () => {
     const long = 'x'.repeat(2_000 + 10);
-    const truncation: IAgentToolResultTruncationService = {
-      ...stubToolResultTruncationService(),
-      isWireJournalPath: (path) => path.endsWith('/wire.jsonl'),
-    };
+    const bootstrap = stubBootstrap('/home/user/.kimi-code');
     const tool = createReadTool(
       createSpiedFs([long, 'short'].join('\n')).fs,
       createTestEnv(),
       PERMISSIVE_WORKSPACE,
       undefined,
-      truncation,
+      bootstrap,
     );
 
     const result = await execute(tool, {
@@ -1281,21 +1276,18 @@ describe('ReadTool', () => {
     expect(output).not.toContain('...');
     expect(result.note).not.toContain('were truncated');
     expect(result.note).toContain('Kimi Code agent event log');
-    expect(result.spillExempt).toBe(true);
+    expect(tool.resultLimiter).toBe(unboundedResult);
   });
 
   it('reads a whole long event log record with an explicit character budget', async () => {
     const huge = 'y'.repeat(150_100);
-    const truncation: IAgentToolResultTruncationService = {
-      ...stubToolResultTruncationService(),
-      isWireJournalPath: (path) => path.endsWith('/wire.jsonl'),
-    };
+    const bootstrap = stubBootstrap('/home/user/.kimi-code');
     const tool = createReadTool(
       createSpiedFs(`${huge}\nshort`).fs,
       createTestEnv(),
       PERMISSIVE_WORKSPACE,
       undefined,
-      truncation,
+      bootstrap,
     );
     const result = await execute(tool, {
       path: '/home/user/.kimi-code/sessions/ws/session/agents/main/wire.jsonl',
@@ -1307,7 +1299,6 @@ describe('ReadTool', () => {
     expect(result.isError).not.toBe(true);
     expect(result.output).toBe(`1\t${huge}`);
     expect(result.note).toContain('Requested range complete.');
-    expect(result.spillExempt).toBe(true);
   });
 
   it('returns a whole large final event log record within the requested character budget', async () => {
@@ -1331,7 +1322,7 @@ describe('ReadTool', () => {
 
     expect(result.output).toBe(`1\t${long}\n2\tshort`);
     expect(result.truncated).toBeUndefined();
-    expect(result.spillExempt).toBe(true);
+    expect(tool.resultLimiter).toBe(unboundedResult);
   });
 
   it('fits complete lines and status within the default character budget', async () => {

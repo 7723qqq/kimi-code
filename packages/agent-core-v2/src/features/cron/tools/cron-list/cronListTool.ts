@@ -1,12 +1,14 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { CRON_MAIN_AGENT_ONLY, mainAgentOnlyExecution } from '#/agent/tools/mainAgentOnly';
+import { CRON_MAIN_AGENT_ONLY, mainAgentOnlyPreparation } from '#/agent/tools/mainAgentOnly';
 import { IAgentCronService } from '#/features/cron/cronService';
 import { type CronTask } from '#/features/cron/cronTask';
 import { cronToHuman, parseCronExpression } from '#/features/cron/internal/cron-expr';
 import { formatLocalIsoWithOffset } from '#/features/cron/internal/format';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { RepoMutations, ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
-
+import { RepoMutations, ToolSideEffects } from '#/tool/toolContract';
 import { ICronListTool, CronListInputSchema, type CronListInput } from './cron-list';
 import CRON_LIST_DESCRIPTION from './cron-list.md?raw';
 
@@ -36,29 +38,31 @@ export class CronListTool implements ICronListTool {
     @IAgentScopeContext private readonly scope: IAgentScopeContext,
   ) {}
 
-  resolveExecution(_args: CronListInput): ToolExecution {
-    const denied = mainAgentOnlyExecution(this.scope, CRON_MAIN_AGENT_ONLY);
+  prepare(context: ToolPrepareContext<CronListInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
+    const prepared: AgentToolPrepared = { approvalRule: this.name };
+    const denied = mainAgentOnlyPreparation(this.scope, CRON_MAIN_AGENT_ONLY, prepared);
     if (denied !== undefined) return denied;
     return {
-      description: 'Listing scheduled cron jobs',
-      approvalRule: this.name,
-      execute: async () => {
-        const tasks = this.cron.list();
-        const nowMs = this.cron.now();
-        const records = tasks.map((t) => this.renderRecord(t, nowMs));
-        const header = `cron_jobs: ${String(tasks.length)}`;
-        if (records.length === 0) {
-          return {
-            output: `${header}\nNo cron jobs scheduled.`,
-            isError: false,
-          };
-        }
-        return {
-          output: `${header}\n${records.join('\n---\n')}`,
-          isError: false,
-        };
+      type: 'execute',
+      prepared: {
+        description: 'Listing scheduled cron jobs',
+        approvalRule: this.name,
       },
     };
+  }
+
+  execute(
+    ctx: ToolExecuteContext<CronListInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): ToolReturn {
+    const tasks = this.cron.list();
+    const nowMs = this.cron.now();
+    const records = tasks.map((t) => this.renderRecord(t, nowMs));
+    const header = `cron_jobs: ${String(tasks.length)}`;
+    if (records.length === 0) {
+      return okTextToolReturn(ctx, `${header}\nNo cron jobs scheduled.`);
+    }
+    return okTextToolReturn(ctx, `${header}\n${records.join('\n---\n')}`);
   }
 
   private renderRecord(task: CronTask, nowMs: number): string {

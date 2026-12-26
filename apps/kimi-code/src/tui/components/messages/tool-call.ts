@@ -3019,7 +3019,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         parts.push(currentTheme.fg('error', t('tui.messages.toolCall.phaseFailed')));
         break;
       case 'backgrounded':
-        parts.push(t('tui.messages.agentGroup.backgrounded'));
+        parts.push(`◐ ${t('tui.messages.agentGroup.backgrounded')}`);
         break;
     }
     return parts.length > 0 ? currentTheme.fg('textDim', ` · ${parts.join(' · ')}`) : '';

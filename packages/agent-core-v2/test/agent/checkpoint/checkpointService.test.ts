@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,8 +15,13 @@ import type { IAgentContextMemoryService } from '#/agent/contextMemory/contextMe
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
+import type {
+  AgentToolAfterContext,
+  AgentToolDecisionContext,
+  AgentToolHook,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -25,14 +31,16 @@ import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import type { ExecutableTool } from '#/tool/toolContract';
+
 import { ToolAccesses } from '#/tool/toolContract';
+
 
 import { stubFlag } from '../../app/flag/stubs';
 import { appService, execEnvServices, permissionModeServices, testAgent } from '../../harness';
 
 let workDir: string;
 
-const writeTool: ExecutableTool<{ path: string; content: string }> = {
+const writeTool: ExecutableTool<{ path: string; content: string }> = legacyTool({
   name: 'FileWrite',
   description: 'Write content to a file.',
   parameters: {
@@ -52,7 +60,7 @@ const writeTool: ExecutableTool<{ path: string; content: string }> = {
       return { output: 'written' };
     },
   }),
-};
+});
 
 function writeCall(path: string, content: string) {
   return {
@@ -212,33 +220,19 @@ function createCheckpointHarness(): CheckpointHarness {
   const storage = new InMemoryStorageService();
   const published: CheckpointRestoredPayload[] = [];
   const history: unknown[] = [];
-  let willExecute: ((event: WillExecuteToolEvent) => void) | undefined;
-  let didExecute:
-    | ((
-        ctx: ToolDidExecuteContext,
-        next: (ctx?: ToolDidExecuteContext) => Promise<void>,
-      ) => unknown)
+  let beforeExecute:
+    | ((context: AgentToolDecisionContext) => void | Promise<void>)
+    | undefined;
+  let afterExecute:
+    | ((context: AgentToolAfterContext) => ToolResult | void | Promise<ToolResult | void>)
     | undefined;
   let participant: { reconcileAfterUndo(): Promise<void> } | undefined;
 
   const toolExecutor = {
-    onWillExecuteTool: (listener: (event: WillExecuteToolEvent) => void) => {
-      willExecute = listener;
+    registerHook: (hook: AgentToolHook) => {
+      if (hook.beforeExecute !== undefined) beforeExecute = hook.beforeExecute;
+      if (hook.afterExecute !== undefined) afterExecute = hook.afterExecute;
       return toDisposable(() => {});
-    },
-    hooks: {
-      onDidExecuteTool: {
-        register: (
-          _id: string,
-          handler: (
-            ctx: ToolDidExecuteContext,
-            next: (ctx?: ToolDidExecuteContext) => Promise<void>,
-          ) => unknown,
-        ) => {
-          didExecute = handler;
-          return toDisposable(() => {});
-        },
-      },
     },
   } as unknown as IAgentToolExecutorService;
 
@@ -277,27 +271,40 @@ function createCheckpointHarness(): CheckpointHarness {
     published,
     history,
     write: async (turnId, path, content) => {
-      if (willExecute === undefined || didExecute === undefined) {
+      if (beforeExecute === undefined || afterExecute === undefined) {
         throw new Error('checkpoint hooks were not registered');
       }
-      const waits: Promise<unknown>[] = [];
-      willExecute({
-        turnId,
-        execution: { accesses: [{ kind: 'file', operation: 'write', path }] },
-        waitUntil: (thenable: Promise<unknown>) => {
-          waits.push(thenable);
-        },
-      } as unknown as WillExecuteToolEvent);
-      await Promise.all(waits);
+      const call = {
+        type: 'function' as const,
+        id: `call-${String(turnId)}-${path}`,
+        name: 'FileWrite',
+        arguments: '{}',
+      };
+      const accesses = [{ kind: 'file' as const, operation: 'write' as const, path }];
+      await beforeExecute({
+        call,
+        taskId: call.id,
+        args: { path, content },
+        prepared: { accesses },
+        context: { turnId, origin: { kind: 'user' } },
+        signal: new AbortController().signal,
+      } as unknown as AgentToolDecisionContext);
       await writeFile(path, content, 'utf8');
-      await didExecute(
-        {
-          turnId,
-          outcome: 'executed',
-          accesses: [{ kind: 'file', operation: 'write', path }],
-        } as unknown as ToolDidExecuteContext,
-        async () => {},
-      );
+      await afterExecute({
+        call,
+        taskId: call.id,
+        args: { path, content },
+        prepared: { accesses },
+        context: { turnId, origin: { kind: 'user' } },
+        signal: new AbortController().signal,
+        fields: {},
+        set: () => {},
+        result: {
+          toolCallId: call.id,
+          content: [{ type: 'text', text: 'ok' }],
+          outcome: { type: 'success' },
+        },
+      } as unknown as AgentToolAfterContext);
     },
     undo: async () => {
       if (participant === undefined)

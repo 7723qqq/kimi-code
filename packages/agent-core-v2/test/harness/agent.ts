@@ -74,6 +74,7 @@ import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCa
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import type { ToolInfo } from '#/tool/toolContract';
+
 import { WorkspaceStateService } from '#/project/state/projectStateService';
 
 import { BUILTIN_REPLAYABLE_STATE_KEYS } from '../state/builtinReplayableKeys';
@@ -87,7 +88,6 @@ import { type QuestionResult } from '#/features/interaction/question';
 import { type QuestionRequest } from '#/features/interaction/question';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { type LogLevel } from '#/_base/log/log';
-import { promptMetadataTextFromContentParts } from '#/agent/prompt/promptMetadataText';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
 import { noModelEndpoint, withModelEndpoint, type TestModelEndpoint } from './model-endpoint';
 import {
@@ -118,11 +118,10 @@ import { LocalEnvironment } from '#/environment/localEnvironment';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import type {
-  ExecutableTool,
-  ExecutableToolOutput as ToolOutput,
-  ExecutableToolResult,
-} from '#/tool/toolContract';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolOutput as ToolOutput, ExecutableToolResult } from '#test/harness/legacyTypes';
+
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -252,7 +251,6 @@ import {
 } from '#/llm-adapter/provider/provider';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
 import type { PathAccessOperation } from '#/session/workspaceContext/workspaceContext';
 import { type AgentModelDefinition } from '#/state/agentModel';
 import { IWireService } from '#/wire/wire';
@@ -1488,6 +1486,7 @@ export class AgentTestContext {
       );
 
     const bootstrap = this.root.accessor.get(IBootstrapService);
+    const rootAccessor = this.root.accessor;
     const workspaceId = 'test-workspace';
     const agentTelemetry = this.root.accessor
       .get(ITelemetryService)
@@ -1514,7 +1513,9 @@ export class AgentTestContext {
             reg.defineInstance(ISessionNotify, {
               _serviceBrand: undefined,
               ready: Promise.resolve(),
-              enabled: notifyUserAvailable(this.root.accessor.get(IFlagService), bootstrap),
+              get enabled() {
+                return notifyUserAvailable(rootAccessor.get(IFlagService), bootstrap);
+              },
             });
             reg.defineInstance(ISessionSkillCatalogData, {
               _serviceBrand: undefined,
@@ -2005,6 +2006,7 @@ export class AgentTestContext {
     void this.get(IAgentToolActivationService).activate();
     this.get(IAgentToolDedupeService);
     this.get(IAgentExternalHooksService);
+    this.get(IAgentToolResultPipelineService);
     const tasks = this.get(IAgentTaskService);
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);
@@ -3514,16 +3516,6 @@ async function submitPromptFacade(
   payload: PromptPayload,
 ): Promise<PromptLaunchResult | undefined> {
   const loop = ctx.get(IAgentLoopService);
-  if (ctx.get(IAgentScopeContext).agentId === MAIN_AGENT_ID) {
-    await applyPromptMetadataUpdate(
-      {
-        metadata: ctx.get(ISessionMetadata),
-        eventService: ctx.get(IEventService),
-        sessionId: ctx.get(ISessionContext).sessionId,
-      },
-      promptMetadataTextFromContentParts(payload.input),
-    );
-  }
   const status = loop.snapshot();
   const { id } = loop.submit(loopUserEntry({
     message: { role: 'user', content: [...payload.input] },

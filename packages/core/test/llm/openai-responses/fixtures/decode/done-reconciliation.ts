@@ -65,11 +65,23 @@ export default {
     },
     { type: 'part', part: { type: 'think', think: 'Think', meta: { itemId: 'rs_1' } } },
     { type: 'part', part: { type: 'think', think: 'ing', meta: { itemId: 'rs_1' } } },
-    { type: 'part', part: { type: 'think', think: 'raw ', meta: { itemId: 'rs_1' } } },
-    { type: 'part', part: { type: 'think', think: 'thought', meta: { itemId: 'rs_1' } } },
     {
       type: 'part',
-      part: { type: 'think', think: '', encrypted: 'enc-1', meta: { itemId: 'rs_1' } },
+      part: { type: 'think', think: 'raw ', reasoningKey: 'reasoning_text', meta: { itemId: 'rs_1' } },
+    },
+    {
+      type: 'part',
+      part: { type: 'think', think: 'thought', reasoningKey: 'reasoning_text', meta: { itemId: 'rs_1' } },
+    },
+    {
+      type: 'part',
+      part: {
+        type: 'think',
+        think: '',
+        encrypted: 'enc-1',
+        reasoningKey: 'reasoning_text',
+        meta: { itemId: 'rs_1' },
+      },
     },
     { type: 'messageId', messageId: 'resp-1' },
     { type: 'finish', finish: { finishReason: 'completed', rawFinishReason: 'completed' } },

@@ -14,10 +14,28 @@ import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolRe
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import type { ExecutableToolResult } from '#/tool/toolContract';
-import type { ContentPart } from '#human/llm/message';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
+
+function assertStringOutput(value: unknown): asserts value is string {
+  if (typeof value !== 'string') throw new Error('expected string output');
+}
+
+function assertContentParts(value: unknown): asserts value is ContentPart[] {
+  if (!Array.isArray(value)) throw new Error('expected content parts output');
+}
+
+function assertTextPointer(value: unknown): asserts value is { readonly type: 'text'; readonly text: string } {
+  if (value === null || typeof value !== 'object' || (value as { readonly type?: unknown }).type !== 'text') {
+    throw new Error('expected pointer text first');
+  }
+}
+
+function textOfPart(part: ContentPart): string {
+  return part.type === 'text' ? part.text : '';
+}
 
 describe('ToolResultTruncationService', () => {
   let disposables: DisposableStore;
@@ -72,7 +90,7 @@ describe('ToolResultTruncationService', () => {
   it('persists oversized string output and renders a bounded model preview', async () => {
     const fullOutput = `HEAD_MARKER\n${bulk('x', 500)}MIDDLE_MARKER\n${bulk('y', 20)}TAIL_MARKER\n`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup Tool',
       toolCallId: 'call:lookup',
       result: { output: fullOutput, isError: true },
@@ -82,7 +100,7 @@ describe('ToolResultTruncationService', () => {
     expect(result.isError).toBe(true);
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('Tool output exceeded 50000 characters');
     expect(rendered).toContain('tool_name: Lookup Tool');
     expect(rendered).toContain('tool_call_id: call:lookup');
@@ -105,7 +123,7 @@ describe('ToolResultTruncationService', () => {
   it('renders the spill suffix after the pointer and strips the spill field', async () => {
     const full = `HEAD\n${bulk('x', 600)}TAIL\n`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_bash',
       result: {
@@ -118,7 +136,7 @@ describe('ToolResultTruncationService', () => {
     expect('spill' in result).toBe(false);
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain(`output_size_chars: ${String(full.length)}`);
     expect(rendered).toContain('Command failed with exit code: 1.');
     await expect(readFile(renderedOutputPath(rendered), 'utf8')).resolves.toBe(full);
@@ -127,7 +145,7 @@ describe('ToolResultTruncationService', () => {
   it('reports when retention preserved only a prefix of the full output', async () => {
     const preserved = bulk('x', 600);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_partial',
       result: {
@@ -138,7 +156,7 @@ describe('ToolResultTruncationService', () => {
 
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('the first 60000 characters (of 25000000) were saved to a file.');
     expect(rendered).not.toContain('the full output was saved');
     expect(rendered).toContain(
@@ -151,7 +169,7 @@ describe('ToolResultTruncationService', () => {
     const full = bulk('x', 110_000);
     const retained = bulk('x', 110_000).slice(0, 10_000_000);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__big',
       toolCallId: 'call_huge',
       result: { output: full },
@@ -159,7 +177,7 @@ describe('ToolResultTruncationService', () => {
 
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('the first 10000000 characters (of 11000000) were saved to a file.');
     await expect(readFile(renderedOutputPath(rendered), 'utf8')).resolves.toBe(retained);
   });
@@ -169,7 +187,7 @@ describe('ToolResultTruncationService', () => {
     await writeFile(existing, 'full log', 'utf8');
     const retained = bulk('x', 600);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_prespilled',
       result: {
@@ -180,7 +198,7 @@ describe('ToolResultTruncationService', () => {
 
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain(`output_path: ${existing}`);
     expect(rendered).toContain('the full output was saved to a file.');
     expect(rendered).toContain('output_size_chars: 120000');
@@ -196,16 +214,16 @@ describe('ToolResultTruncationService', () => {
     } as const;
     const output: ContentPart[] = [{ type: 'text', text: bulk('x', 600) }, image];
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__t',
       toolCallId: 'call_mcp_media',
       result: { output },
     });
 
     expect(result.truncated).toBe(true);
-    if (!Array.isArray(result.output)) throw new Error('expected content parts output');
+    assertContentParts(result.output);
     const [pointer, ...media] = result.output;
-    if (pointer?.type !== 'text') throw new Error('expected pointer text first');
+    assertTextPointer(pointer);
     expect(pointer.text).toContain('Tool output exceeded 50000 characters');
     expect(pointer.text).toContain('the full text output was saved to a file');
     expect(media).toEqual([image]);
@@ -216,7 +234,7 @@ describe('ToolResultTruncationService', () => {
     const longLine = 'y'.repeat(30_000);
     const full = `first line\n${longLine}\n${longLine}\nlast line`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Grep',
       toolCallId: 'call_grep',
       result: { output: full },
@@ -225,7 +243,7 @@ describe('ToolResultTruncationService', () => {
     expect(result.truncated).toBe(true);
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('first line\n');
     expect(rendered).toContain(`${'y'.repeat(1_984)}[...truncated]\n`);
     expect(rendered).toContain('last line');
@@ -240,7 +258,7 @@ describe('ToolResultTruncationService', () => {
     const notice = 'notice: binary part dropped';
     const full = `${notice}\n${'y'.repeat(30_000)}\n${'z'.repeat(30_000)}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__t',
       toolCallId: 'call_suffix_inline',
       result: { output: full, spill: { suffix: notice } },
@@ -248,7 +266,7 @@ describe('ToolResultTruncationService', () => {
 
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain(
       '[Per-line truncation occurred; the complete output was saved to a file.',
     );
@@ -258,7 +276,7 @@ describe('ToolResultTruncationService', () => {
   it('keeps suffix lines that are not present in the shaped output', async () => {
     const full = `${'y'.repeat(30_000)}\n${'z'.repeat(30_000)}`;
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_suffix_unique',
       result: { output: full, spill: { suffix: 'task_id: task-9' } },
@@ -266,7 +284,7 @@ describe('ToolResultTruncationService', () => {
 
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain(
       '[Per-line truncation occurred; the complete output was saved to a file.',
     );
@@ -283,16 +301,16 @@ describe('ToolResultTruncationService', () => {
       image,
     ];
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'mcp__s__t',
       toolCallId: 'call_mcp_media_append',
       result: { output },
     });
 
     expect(result.truncated).toBe(true);
-    if (!Array.isArray(result.output)) throw new Error('expected content parts output');
+    assertContentParts(result.output);
     const textParts = result.output.filter((part) => part.type === 'text');
-    const rendered = textParts.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    const rendered = textParts.map(textOfPart).join('');
     expect(rendered).toContain(
       '[Per-line truncation occurred; the complete text output was saved to a file (media parts stay attached to this result).',
     );
@@ -302,7 +320,7 @@ describe('ToolResultTruncationService', () => {
   it('replaces output when per-line shaping still exceeds the char cap', async () => {
     const full = `${'y'.repeat(3_000)}\n`.repeat(40);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Grep',
       toolCallId: 'call_grep_cap',
       result: { output: full },
@@ -310,7 +328,7 @@ describe('ToolResultTruncationService', () => {
 
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('Tool output exceeded 50000 characters');
     expect(rendered).not.toContain('Per-line truncation occurred');
     await expect(readFile(renderedOutputPath(rendered), 'utf8')).resolves.toBe(full);
@@ -358,14 +376,14 @@ describe('ToolResultTruncationService', () => {
       { type: 'text', text: 'y'.repeat(50_001) },
     ];
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup',
       toolCallId: 'call_text_parts',
       result: { output },
     });
 
     expect(result.truncated).toBe(true);
-    if (!Array.isArray(result.output)) throw new Error('expected content parts output');
+    assertContentParts(result.output);
     const texts = result.output
       .filter((part): part is Extract<ContentPart, { type: 'text' }> => part.type === 'text')
       .map((part) => part.text)
@@ -379,7 +397,7 @@ describe('ToolResultTruncationService', () => {
   it('spills results flagged as truncated instead of passing them through', async () => {
     const full = bulk('z', 501);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Read',
       toolCallId: 'call_truncated',
       result: { output: full, truncated: true },
@@ -388,7 +406,7 @@ describe('ToolResultTruncationService', () => {
     expect(result.truncated).toBe(true);
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('Tool output exceeded 50000 characters');
     await expect(readFile(renderedOutputPath(rendered), 'utf8')).resolves.toBe(full);
   });
@@ -413,7 +431,7 @@ describe('ToolResultTruncationService', () => {
   });
 
   it('handles empty output strings without truncation', async () => {
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Empty',
       toolCallId: 'call_empty',
       result: { output: '' },
@@ -426,7 +444,7 @@ describe('ToolResultTruncationService', () => {
   it('handles output that is exactly one byte over the limit', async () => {
     const oneOver = 'x'.repeat(50_001);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'OneOver',
       toolCallId: 'call_one_over',
       result: { output: oneOver },
@@ -435,14 +453,14 @@ describe('ToolResultTruncationService', () => {
     expect(result.truncated).toBe(true);
     const rendered = result.output;
     expect(typeof rendered).toBe('string');
-    if (typeof rendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(rendered);
     expect(rendered).toContain('output_path:');
   });
 
   it('preserves output that is exactly at the boundary of the truncation limit', async () => {
     const exactlyAtLimit = 'x'.repeat(50_000);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Boundary',
       toolCallId: 'call_boundary',
       result: { output: exactlyAtLimit },
@@ -455,7 +473,7 @@ describe('ToolResultTruncationService', () => {
   it('uses a tool name with special characters in the output path', async () => {
     const fullOutput = 'y'.repeat(50_001);
 
-    const result = await truncation.truncateForModel<ExecutableToolResult>({
+    const result = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'My Super Tool!@#$%',
       toolCallId: 'call_special',
       result: { output: fullOutput },
@@ -478,13 +496,11 @@ describe('ToolResultTruncationService', () => {
       }),
     );
     ix.stub(IFileSystemStorageService, {
-      write: async () => {
-        throw new Error('disk full');
-      },
+      write: () => Promise.reject(new Error('disk full')),
     } as unknown as IFileSystemStorageService);
     const failing = ix.createInstance(ToolResultTruncationService);
 
-    const longLine = await failing.truncateForModel<ExecutableToolResult>({
+    const longLine = await failing.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup',
       toolCallId: 'call_fail_long_line',
       result: { output: 'x'.repeat(60_000) },
@@ -492,12 +508,12 @@ describe('ToolResultTruncationService', () => {
     expect(longLine.truncated).toBe(true);
     const renderedLongLine = longLine.output;
     expect(typeof renderedLongLine).toBe('string');
-    if (typeof renderedLongLine !== 'string') throw new Error('expected string output');
+    assertStringOutput(renderedLongLine);
     expect(renderedLongLine).not.toContain('output_path:');
     expect(renderedLongLine).toContain('could not be saved to a file');
     expect(renderedLongLine.length).toBeLessThan(10_000);
 
-    const shortLines = await failing.truncateForModel<ExecutableToolResult>({
+    const shortLines = await failing.truncateForModel<AgentToolResultData>({
       toolName: 'Lookup',
       toolCallId: 'call_fail_short_lines',
       result: { output: 'short line\n'.repeat(6_000) },
@@ -505,7 +521,7 @@ describe('ToolResultTruncationService', () => {
     expect(shortLines.truncated).toBe(true);
     const renderedShortLines = shortLines.output;
     expect(typeof renderedShortLines).toBe('string');
-    if (typeof renderedShortLines !== 'string') throw new Error('expected string output');
+    assertStringOutput(renderedShortLines);
     expect(renderedShortLines).not.toContain('output_path:');
     expect(renderedShortLines).toContain('could not be saved to a file');
     expect(renderedShortLines.length).toBeLessThan(10_000);
@@ -531,7 +547,7 @@ describe('ToolResultTruncationService', () => {
     const bearer = `Bearer ${'A'.repeat(32)}`;
     const fullOutput = `AUTH: ${bearer}\n${bulk('x', 600)}`;
 
-    const spec = await truncation.truncateForModel<ExecutableToolResult>({
+    const spec = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Read',
       toolCallId: 'call_spec_read',
       result: { output: fullOutput },
@@ -539,11 +555,11 @@ describe('ToolResultTruncationService', () => {
     });
     const specRendered = spec.output;
     expect(typeof specRendered).toBe('string');
-    if (typeof specRendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(specRendered);
     expect(specRendered).toContain(bearer);
     expect(specRendered).not.toContain('contains_redactions');
 
-    const src = await truncation.truncateForModel<ExecutableToolResult>({
+    const src = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Read',
       toolCallId: 'call_src_read',
       result: { output: fullOutput },
@@ -551,7 +567,7 @@ describe('ToolResultTruncationService', () => {
     });
     const srcRendered = src.output;
     expect(typeof srcRendered).toBe('string');
-    if (typeof srcRendered !== 'string') throw new Error('expected string output');
+    assertStringOutput(srcRendered);
     expect(srcRendered).not.toContain(bearer);
     expect(srcRendered).toContain('<REDACTED:TOKEN:');
     expect(srcRendered).toContain('contains_redactions=true');
@@ -559,24 +575,24 @@ describe('ToolResultTruncationService', () => {
 
   it('redacts secrets in short outputs and in per-line shaped outputs without leaking raw tokens', async () => {
     const secret = 'sk-proj-abcdefghijklmnopqrstuvwxyz123456';
-    const shortRes = await truncation.truncateForModel<ExecutableToolResult>({
+    const shortRes = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Bash',
       toolCallId: 'call_short_secret',
       result: { output: `API_KEY=${secret}\n` },
     });
     expect(typeof shortRes.output).toBe('string');
-    if (typeof shortRes.output !== 'string') throw new Error('expected string output');
+    assertStringOutput(shortRes.output);
     expect(shortRes.output).not.toContain(secret);
     expect(shortRes.output).toContain('<REDACTED:SECRET:');
     expect(shortRes.output).toContain('contains_redactions=true');
 
-    const shapedRes = await truncation.truncateForModel<ExecutableToolResult>({
+    const shapedRes = await truncation.truncateForModel<AgentToolResultData>({
       toolName: 'Grep',
       toolCallId: 'call_shaped_secret',
       result: { output: `token=${secret}\n${'y'.repeat(30_000)}\n${'z'.repeat(30_000)}` },
     });
     expect(typeof shapedRes.output).toBe('string');
-    if (typeof shapedRes.output !== 'string') throw new Error('expected string output');
+    assertStringOutput(shapedRes.output);
     expect(shapedRes.output).toContain('Per-line truncation occurred');
     expect(shapedRes.output).not.toContain(secret);
     expect(shapedRes.output).toContain('<REDACTED:SECRET:');

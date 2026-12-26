@@ -35,6 +35,7 @@ export type { McpOAuthStoreMeta };
 
 export interface StoredMcpOAuthTokens extends OAuthTokens {
   readonly obtained_at?: number;
+  readonly client_id?: string;
 }
 
 export interface McpOAuthProviderOptions {
@@ -91,6 +92,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
         await this.store.write(tokensFile, {
           ...incoming,
           obtained_at: incoming.obtained_at ?? this.now(),
+          client_id: this.clientCache?.client_id,
         });
       },
       remove: async () => {
@@ -99,6 +101,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       parse: (value) => OAuthTokensSchema.safeParse(value).data,
       normalize: (tokens) => OAuthTokensSchema.safeParse(tokens).data ?? tokens,
       track: options.track,
+      acquireLock: async () => (await this.store.acquireLock?.(this.storeKey)) ?? (() => Promise.resolve()),
       afterCommit: async (tokens) => {
         if (tokens === undefined) {
           await this.store.remove(metaFile);
@@ -167,7 +170,17 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     await this.ready;
+    if (this._redirectUrl === undefined) this.clientCache = await this.clientOfStoredTokens();
     return this.clientCache;
+  }
+
+  private async clientOfStoredTokens(): Promise<OAuthClientInformationMixed | undefined> {
+    const tokens = await this.store.read<StoredMcpOAuthTokens>(`${this.storeKey}${TOKENS_SUFFIX}`);
+    if (this.clientCache !== undefined && tokens?.client_id === this.clientCache.client_id) {
+      return this.clientCache;
+    }
+    const stored = await this.store.read<OAuthClientInformationFull>(`${this.storeKey}${CLIENT_SUFFIX}`);
+    return stored ?? this.clientCache;
   }
 
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {

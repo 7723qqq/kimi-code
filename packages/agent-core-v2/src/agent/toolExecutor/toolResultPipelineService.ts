@@ -22,7 +22,10 @@ import {
   toolResultDataToToolResult,
   type AgentToolResultData,
 } from './toolResult';
-import { IAgentToolResultPipelineService, type AgentToolResultReplacement } from './toolResultPipeline';
+import {
+  type AgentToolResultReplacement,
+  type IAgentToolResultPipelineService,
+} from './toolResultPipeline';
 
 export class AgentToolResultPipelineService extends Service implements IAgentToolResultPipelineService {
   declare readonly _serviceBrand: undefined;
@@ -37,6 +40,7 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
     @IAgentExternalHooksService private readonly externalHooks: IAgentExternalHooksService,
   ) {
     super();
+    (toolDedupe as { markResultPipelineActive?(): void }).markResultPipelineActive?.();
     const settleRegistration = toolExecutor.registerResultSettler?.((context) => this.settle(context));
     if (settleRegistration !== undefined) this._register(settleRegistration);
   }
@@ -80,7 +84,7 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
       didExecuteContextOf(working, data, isSyntheticToolResult(snapshot, current)),
       context.context.steerSignal,
     );
-    if (replacedOutput !== undefined) data = { ...data, output: replacedOutput as AgentToolResultData['output'] };
+    if (replacedOutput !== undefined) data = { ...data, output: replacedOutput };
 
     if (hasResult || partial !== undefined || replacedOutput !== undefined) {
       data = await this.truncation.truncateForModel({

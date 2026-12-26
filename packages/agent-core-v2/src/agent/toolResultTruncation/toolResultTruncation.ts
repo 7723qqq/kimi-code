@@ -1,7 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
-export interface ToolResultTruncationInput<T extends ExecutableToolResult = ExecutableToolResult> {
+export interface ToolResultTruncationInput<T extends AgentToolResultData = AgentToolResultData> {
   readonly toolName: string;
   readonly toolCallId: string;
   readonly result: T;
@@ -11,7 +11,7 @@ export interface ToolResultTruncationInput<T extends ExecutableToolResult = Exec
 export interface IAgentToolResultTruncationService {
   readonly _serviceBrand: undefined;
 
-  truncateForModel<T extends ExecutableToolResult>(input: ToolResultTruncationInput<T>): Promise<T>;
+  truncateForModel<T extends AgentToolResultData>(input: ToolResultTruncationInput<T>): Promise<T>;
 
   isSpillFilePath(path: string): boolean;
 

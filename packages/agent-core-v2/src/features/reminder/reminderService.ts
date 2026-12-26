@@ -97,17 +97,16 @@ function appendReminder(
   content: string,
   notification: ReminderNotification,
 ): void {
-  const message: ContextMessage = {
+  const message = {
     role: 'user',
     content: [{ type: 'text', text: wrapSystemReminder(content) }],
-    toolCalls: [],
     origin: {
       kind: 'injection',
       variant: notification.variant,
       disclosure: notification.disclosure,
       ownerPromptId: notification.ownerPromptId,
     },
-  };
+  } as unknown as ContextMessage;
   const loop = runtime.get(IAgentLoopService);
   if (loop.snapshot().state === 'running') {
     const core = toCoreMessage(message as never);
@@ -211,9 +210,8 @@ function appendResult(
     deliver({
       role: 'user',
       content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
-      toolCalls: [],
       origin,
-    });
+    } as unknown as ContextMessage);
     return;
   }
   if (isRawInjectionMessage(resolved)) {
@@ -224,22 +222,28 @@ function appendResult(
     ) {
       return;
     }
-    deliver({
-      role: message.role,
-      content: [...message.content],
-      toolCalls: [],
-      tools: message.tools,
-      origin,
-    });
+    if (message.role === 'system') {
+      deliver({
+        role: 'system',
+        content: [...message.content],
+        tools: message.tools === undefined ? undefined : [...message.tools],
+        origin,
+      } as unknown as ContextMessage);
+    } else {
+      deliver({
+        role: 'user',
+        content: [...message.content],
+        origin,
+      } as unknown as ContextMessage);
+    }
     return;
   }
   if (resolved.length === 0) return;
   deliver({
     role: 'user',
     content: [...resolved],
-    toolCalls: [],
     origin,
-  });
+  } as unknown as ContextMessage);
 }
 
 async function inject(

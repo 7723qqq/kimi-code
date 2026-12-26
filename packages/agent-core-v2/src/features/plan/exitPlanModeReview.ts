@@ -1,23 +1,25 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { PlanReviewDecision, reviewDecisionFromLabel } from '#/features/interaction/reviewDecisions';
-import type { ApprovalResponse, PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
-import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+  ApprovalResponse,
+  PermissionPolicyContext,
+  PermissionPolicyResolution,
+  ToolAuthorizationDecision,
+} from '#/agent/permissionPolicy/types';
+import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type { PlanResolvedEvent, PlanSubmittedEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 
 import type { IAgentPlanService } from './plan';
 
 function planPreflightResult(
-  display: Extract<NonNullable<ResolvedToolExecutionHookContext['execution']['display']>, { kind: 'plan_review' }>,
-): BeforeExecuteDecision {
+  display: Extract<PermissionPolicyContext['execution']['display'], { kind: 'plan_review' }>,
+): ToolAuthorizationDecision {
   const preflight = display.preflight;
   if (preflight === undefined) {
     return {
-      veto: {
+      kind: 'deny',
+      result: {
         isError: true,
         output:
           'Plan preflight review is unavailable (reviewer failed or timed out). This is not necessarily a plan defect. Retry ExitPlanMode once; if it fails again, tell the user that plan review is unavailable instead of rewriting the plan in a loop.',
@@ -33,7 +35,7 @@ function planPreflightResult(
     }
   }
   if (lines.length === 1) lines.push(`- ${preflight.summary}`);
-  return { veto: { isError: false, output: lines.join('\n') } };
+  return { kind: 'deny', result: { isError: false, output: lines.join('\n') } };
 }
 
 const PLAN_REVIEW_NON_INTERACTIVE_MESSAGE =
@@ -49,8 +51,8 @@ export class ExitPlanModeReview {
   ) {}
 
   async requestApproval(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
+    context: PermissionPolicyContext,
+  ): Promise<ToolAuthorizationDecision | undefined> {
     const display = context.execution.display;
     if (display?.kind !== 'plan_review') return undefined;
     if (display.plan.trim().length === 0) return undefined;
@@ -58,7 +60,8 @@ export class ExitPlanModeReview {
       this.consecutivePreflightUnavailable += 1;
       const exhausted = this.consecutivePreflightUnavailable >= 2;
       return {
-        veto: {
+        kind: 'deny',
+        result: {
           isError: true,
           output: exhausted
             ? 'Plan preflight review is persistently unavailable. Stop calling ExitPlanMode and report this failure to the user.'
@@ -77,6 +80,7 @@ export class ExitPlanModeReview {
       context,
       {
         kind: 'ask',
+        reviewable: 'never',
         reason: {
           has_options: display.options !== undefined,
         },

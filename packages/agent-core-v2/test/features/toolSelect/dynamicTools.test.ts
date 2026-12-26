@@ -12,6 +12,7 @@ import {
 } from '#/features/toolSelect/dynamicTools';
 import { type ToolInfo } from '#/tool/toolContract';
 
+
 function announcement(added: readonly string[], removed: readonly string[]): ContextMessage {
   const text = `<system-reminder>\n${renderLoadableToolsAnnouncement(added, removed).trim()}\n</system-reminder>`;
   return {

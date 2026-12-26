@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, jest, type Mock } from 'bu
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentPermissionGate, type ToolAuthorizationRule } from '#/agent/permissionGate/permissionGate';
+import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
   PermissionMode,
   PermissionPolicyResolution,
   PermissionPolicyResult,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -19,7 +22,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { AgentPlanService } from '#/features/plan/planService';
@@ -31,6 +34,7 @@ import { IBlobStore } from '#/persistence/interface/blobStore';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ToolAccesses } from '#/tool/toolContract';
+
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { ToolCall } from '#human/llm/message';
 
@@ -119,20 +123,20 @@ function planReviewDisplay(
 
 function mapResolution(
   resolution: PermissionPolicyResolution | undefined,
-): BeforeExecuteDecision | undefined {
+): ToolAuthorizationDecision | undefined {
   if (resolution === undefined) return undefined;
   if (resolution.kind === 'deny') {
-    return { veto: { output: resolution.message ?? '', isError: true } };
+    return { kind: 'deny', result: { output: resolution.message ?? '', isError: true } };
   }
   if (resolution.kind === 'approve') {
     return resolution.executionMetadata === undefined
-      ? undefined
-      : { executionMetadata: resolution.executionMetadata };
+      ? { kind: 'approve' }
+      : { kind: 'approve', executionMetadata: resolution.executionMetadata };
   }
   if (resolution.kind !== 'result') {
     throw new Error('the review stub only resolves synthetic results, approvals and denials');
   }
-  return { veto: resolution.result };
+  return { kind: 'deny', result: resolution.result };
 }
 
 describe('AgentPlanService plan-guard listener', () => {
@@ -140,7 +144,7 @@ describe('AgentPlanService plan-guard listener', () => {
   let ix: TestInstantiationService;
   let executorEvents: ToolExecutorEventStubs;
   let permissionRan: boolean;
-  let permissionStandInRegistered: boolean;
+  let authorizationRules: ToolAuthorizationRule[];
   let records: TelemetryRecord[];
   let requests: ApprovalRequestRecord[];
   let approvalResponse: ApprovalResponse;
@@ -159,7 +163,7 @@ describe('AgentPlanService plan-guard listener', () => {
     mode = 'manual';
     files = new Map();
     permissionRan = false;
-    permissionStandInRegistered = false;
+    authorizationRules = [];
     executorEvents = stubToolExecutorEvents();
 
     const toolApproval: IAgentToolApprovalService = {
@@ -199,6 +203,18 @@ describe('AgentPlanService plan-guard listener', () => {
         reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
         reg.definePartialInstance(IAgentToolPolicyService, { isToolActive: () => true });
         reg.defineInstance(IAgentToolApprovalService, toolApproval);
+        reg.defineInstance(IAgentPermissionGate, {
+          _serviceBrand: undefined,
+          data: () => ({ mode, rules: [] }),
+          registerAuthorization: (rule: ToolAuthorizationRule) => {
+            authorizationRules.push(rule);
+            return { dispose: () => {
+              const index = authorizationRules.indexOf(rule);
+              if (index >= 0) authorizationRules.splice(index, 1);
+            } };
+          },
+          registerReviewer: () => ({ dispose: () => {} }),
+        } as unknown as IAgentPermissionGate);
         reg.defineInstance(
           IAgentPermissionModeService,
           stubPermissionModeService(() => mode),
@@ -252,17 +268,46 @@ describe('AgentPlanService plan-guard listener', () => {
   async function run(
     ctx: ResolvedToolExecutionHookContext,
   ): Promise<BeforeExecuteDecision | undefined> {
-    if (!permissionStandInRegistered) {
-      permissionStandInRegistered = true;
-      disposables.add(
-        executorEvents.executor.registerHook({
-          permitting: () => {
-            permissionRan = true;
-          },
-        }),
-      );
+    permissionRan = false;
+    const decision = await executorEvents.fireBeforeExecute(ctx);
+    if (decision !== undefined) return decision;
+    const prepared = ctx.execution as unknown as {
+      readonly accesses?: unknown;
+      readonly display?: unknown;
+      readonly description?: string;
+      readonly approvalRule?: string;
+      readonly matchesRule?: unknown;
+    };
+    const decisionContext: AgentToolDecisionContext = {
+      call: ctx.toolCall,
+      taskId: 'stub-task',
+      args: ctx.args,
+      signal: ctx.signal,
+      context: { origin: ctx.origin ?? 'loop', turnId: ctx.turnId, trace: ctx.trace },
+      prepared: {
+        approvalRule: prepared.approvalRule ?? ctx.toolCall.name,
+        ...(prepared.accesses === undefined ? {} : { accesses: prepared.accesses as never }),
+        ...(prepared.display === undefined ? {} : { display: prepared.display as never }),
+        ...(prepared.description === undefined ? {} : { description: prepared.description }),
+        ...(prepared.matchesRule === undefined ? {} : { matchesRule: prepared.matchesRule as never }),
+      } as never,
+      defer: () => {},
+    };
+    for (const rule of [...authorizationRules]) {
+      const resolved = await rule(decisionContext);
+      if (resolved === undefined) continue;
+      if (resolved.kind === 'deny') return { veto: resolved.result };
+      if (resolved.kind === 'approve' && resolved.final === true) {
+        return {
+          allow: true,
+          ...(resolved.executionMetadata === undefined
+            ? {}
+            : { executionMetadata: resolved.executionMetadata }),
+        };
+      }
     }
-    return executorEvents.fireBeforeExecute(ctx);
+    permissionRan = true;
+    return undefined;
   }
 
   describe('subagents', () => {
@@ -375,11 +420,13 @@ describe('AgentPlanService plan-guard listener', () => {
       expect(permissionRan).toBe(false);
     });
 
-    it('allows TaskStop while plan mode is active so pre-existing background work can be stopped', async () => {
+    it('blocks TaskStop while plan mode is active', async () => {
       await enterPlan();
       const decision = await run(hookContext('TaskStop', { args: { task_id: 'bash-abc12345' } }));
 
-      expect(decision).toBeUndefined();
+      expect(decision?.veto?.isError).toBe(true);
+      expect(decision?.veto?.output).toContain('TaskStop is not available in plan mode');
+      expect(permissionRan).toBe(false);
     });
 
     it.each(['Agent', 'AgentSwarm'] as const)(

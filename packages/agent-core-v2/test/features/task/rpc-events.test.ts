@@ -8,6 +8,8 @@ import { join } from 'pathe';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import {
   type AgentTaskInfo,
   IAgentTaskService,
@@ -46,6 +48,7 @@ import {
 } from '../../harness';
 import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
 import { submitPromptTurn } from '../../agent/loop/stubs';
+import { stubGoal } from '../../features/goal/stubs';
 import { createAgentTaskPersistence, type TaskServiceTestManager } from './stubs';
 
 type FireAndForgetTrigger = IExternalHooksRunnerService['fireAndForgetTrigger'];
@@ -1101,13 +1104,21 @@ describe('AgentTaskService — notification delivery', () => {
       await readerFixture.manager.loadFromDisk();
       const output = outputString(
         await executeTool(
-          new TaskOutputTool(readerFixture.manager),
+          new TaskOutputTool(
+            readerFixture.manager,
+            noopTelemetryService,
+            stubGoal(),
+            makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
+          ),
           toolContext('task_output_reload', { task_id: taskId }),
         ),
       );
 
+      expect(output).toContain('output_status: completed');
       expect(output).toContain('status: killed');
-      expect(output).toContain('full_output_available: true');
+      expect(output).toContain('terminal_reason: stopped');
+      expect(output).toContain('full_output_hint:');
+      expect(output).toContain('[new_output]');
       expect(output).toContain(`${PARTIAL_OUTPUT_NOTICE}\n\n${STOPPED_AGENT_FINDING}`);
     } finally {
       if (readerFixture !== undefined) {

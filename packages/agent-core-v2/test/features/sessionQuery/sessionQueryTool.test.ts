@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -17,7 +18,8 @@ import {
 } from '#/features/sessionQuery/toolPresentation';
 import { type SessionLineageTrace } from '#/features/sessionQuery/types';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { type ExecutableToolContext } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#test/harness/legacyTypes';
+
 
 function sessionContextStub(): ISessionContext {
   return {
@@ -77,14 +79,17 @@ async function execute(
   operation: string,
   operationArgs: Record<string, unknown> = {},
 ): Promise<{ isError: boolean; output: string }> {
-  const execution = tool.resolveExecution({ operation, operationArgs } as never);
+  const execution = resolveExecutionForTest(tool, { operation, operationArgs } as never);
   if (execution.isError === true) return execution as { isError: boolean; output: string };
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_sq',
     signal: new AbortController().signal,
   };
-  return execution.execute(ctx) as Promise<{ isError: boolean; output: string }>;
+  return (execution.execute(ctx) as Promise<{ isError?: boolean; output: string }>).then((result) => ({
+    isError: result.isError === true,
+    output: result.output,
+  }));
 }
 
 describe('toolInput', () => {

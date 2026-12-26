@@ -71,14 +71,14 @@ modules, not duplicates:
 | --- | --- | --- |
 | `human/agent/` — xstate actor machine, turn, slices, history schema | `agent/loop/`, `agent/contextMemory/` | The v2 loop drives the kernel machine through `agent/loop/machine/engine.ts`. |
 | `human/session/` — session machine, stores, slices, events | `session/` (lifecycle, subagent, terminal, usage…) | The kernel owns the actor; the v2 layer owns lifecycle, persistence wiring, and services. |
-| `human/compaction/` | `agent/fullCompaction/`, `agent/microCompaction/` | **Removed.** The kernel copy was orphaned by the loop refactor and had no importers. Compaction now lives only in the v2 domain; see below. |
+| `human/compaction/` | `features/compaction/`, `agent/microCompaction/` | **Removed.** The kernel copy was orphaned by the loop refactor and had no importers. Compaction now lives only in the v2 domain; see below. |
 | `human/store/`, `human/persist/`, `human/eventStore/` | `persistence/`, `state/` | Kernel storage primitives versus v2 persistence services. |
 | `human/llm/` | `llm-adapter/` | The kernel is the implementation; `llm-adapter` is the v2 compatibility boundary. |
 
 ## Removed: `human/compaction/`
 
 `human/compaction/` was deleted as orphaned (zero importers). Compaction lives only in the
-v2 domain — `agent/fullCompaction/` and `agent/microCompaction/`, with prompt assets
+v2 domain — `features/compaction/` and `agent/microCompaction/`, with prompt assets
 `compaction-instruction.md` and `compaction-summary-prefix.md`. The pure selection/text
 helpers shared by live compaction and legacy replay live in `human/agent/compactionSelection.ts`
 and `human/agent/compactionText.ts` (no DI or prompt-asset dependencies), consumed by v2

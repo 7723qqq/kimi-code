@@ -7,7 +7,8 @@ import {
   type BeginAuthorizationResult,
   type McpOAuthService,
 } from '#/mcpCore/oauth/service';
-import type { ToolUpdate } from '#/tool/toolContract';
+import type { ToolUpdate } from '#test/harness/legacyTypes';
+
 
 import { executeTool } from '../../../mcpCore/stubs';
 
@@ -197,8 +198,7 @@ describe('createMcpAuthTool', () => {
       reconnect: async () => undefined,
       signal: controller.signal,
     });
-    const final = await result;
-    expect(final.isError).toBe(true);
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
     expect(beginCalled).toBe(false);
   });
 });

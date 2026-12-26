@@ -8,8 +8,11 @@ import {
 } from '#/agent/loop/history';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
-import { toLegacyToolReturn } from '#/tool/executor';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import { toolResultDataToReturn } from '#/agent/toolExecutor/toolResult';
+import type { ExecutableToolResult } from '#test/harness/legacyTypes';
+
+const toLegacyToolReturn = (result: any, name: string) => toolResultDataToReturn(result, name);
+
 
 const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
 const CALL_ID = 'call_1';

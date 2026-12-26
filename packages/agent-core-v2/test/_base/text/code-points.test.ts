@@ -4,6 +4,10 @@ import { codePointBoundaryStart, sliceOnCodePointBoundary } from '#/_base/text/c
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
+function sampleTextChar(index: number): string {
+  return index % 3 === 0 ? '\u{1F600}' : 'x';
+}
+
 describe('sliceOnCodePointBoundary', () => {
   it('returns the input when it fits within the limit', () => {
     expect(sliceOnCodePointBoundary('short', 10)).toBe('short');
@@ -30,9 +34,7 @@ describe('sliceOnCodePointBoundary', () => {
   });
 
   it('never emits a lone surrogate across randomized cuts', () => {
-    const text = Array.from({ length: 200 }, (_, i) =>
-      i % 3 === 0 ? '\u{1F600}' : 'x',
-    ).join('');
+    const text = Array.from({ length: 200 }, (_, i) => sampleTextChar(i)).join('');
     for (let end = 0; end <= text.length + 1; end++) {
       expect(LONE_SURROGATE.test(sliceOnCodePointBoundary(text, end))).toBe(false);
     }

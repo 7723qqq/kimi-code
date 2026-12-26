@@ -1,6 +1,9 @@
 import { IAgentSpecRunService } from '#/features/spec/run/specRun';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { ToolSideEffects } from '#/tool/toolContract';
 
 import {
   SpecRequestInstallInputSchema,
@@ -19,11 +22,21 @@ export class SpecRequestInstallTool implements ISpecRequestInstallTool {
 
   constructor(@IAgentSpecRunService private readonly run: IAgentSpecRunService) {}
 
-  resolveExecution(args: SpecRequestInstallInput): ToolExecution {
+  prepare(context: ToolPrepareContext<SpecRequestInstallInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
     return {
-      description: 'Requesting the local install step',
-      approvalRule: this.name,
-      execute: async () => {
+      type: 'execute',
+      prepared: {
+        description: 'Requesting the local install step',
+        approvalRule: this.name,
+      },
+    };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SpecRequestInstallInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async () => {
         const reason =
           args.reason?.trim() === undefined || args.reason.trim() === ''
             ? 'Install the built TUI and desktop app, then resume the spec run.'
@@ -35,7 +48,7 @@ export class SpecRequestInstallTool implements ISpecRequestInstallTool {
             'Stop this session, run `bun scripts/install-local.mjs --install` in a new shell, then restart and run `/spec resume`.',
           ].join('\n'),
         };
-      },
-    };
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }

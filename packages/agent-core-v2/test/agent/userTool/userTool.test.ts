@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -277,7 +278,7 @@ describe('AgentUserToolService (wire-backed)', () => {
 
     const tool = execRegistry.resolve(toolA.name);
     expect(tool).toBeDefined();
-    const execution = await tool!.resolveExecution({ query: 'x' });
+    const execution = await resolveExecutionForTest(tool!, { query: 'x' });
     if (!('execute' in execution)) throw new Error('expected a runnable execution');
 
     const resultPromise = execution.execute({

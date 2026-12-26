@@ -3,7 +3,8 @@ import { describe, expect, it } from 'bun:test';
 import type { IConfigService } from '#/app/config/config';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+
+import type { ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 import {
   isSandboxBackendAvailable,
   resolveSandboxPolicy,

@@ -2090,11 +2090,6 @@ export default {
             description:
               '启用 tower 模式：让多个 agent 围绕同一目标协同工作，通过 /tower 命令切换。',
           },
-          wait_for: {
-            title: 'WaitFor 工具',
-            description:
-              '向模型提供 WaitFor 工具，使其能在当前轮内等待后台任务，而不必结束本轮后被重新调用。',
-          },
           goal_subagent_verifier: {
             title: '目标子代理验证器',
             description:

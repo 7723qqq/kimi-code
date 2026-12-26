@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { ExecutableTool } from '#/tool/toolContract';
+
 
 import {
   openTestAgent,
@@ -73,7 +75,7 @@ function toolName(call: GenerateCall): string[] {
 }
 
 function echoTool(): ExecutableTool<{ value?: string }> {
-  return {
+  return legacyTool({
     name: 'Echo',
     description: 'Echo the supplied value back.',
     parameters: {
@@ -85,7 +87,7 @@ function echoTool(): ExecutableTool<{ value?: string }> {
       approvalRule: 'Echo',
       execute: async () => ({ output: 'echo:ok' }),
     }),
-  };
+  });
 }
 
 async function toolTurn(

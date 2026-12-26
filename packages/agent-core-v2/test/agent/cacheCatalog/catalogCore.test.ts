@@ -233,7 +233,7 @@ describe('prompt cache catalog core', () => {
     expect(addedText(first!, second!)).toContain('reads images');
   });
 
-  test('B11: changing Read limits keeps the tool list and sends the new description in a reminder', async () => {
+  test('B11: changing Read limits keeps the tool list without sending a description-only reminder', async () => {
     const agent = await newAgent();
     await runTurn(agent, 'first');
     await agent.get(IConfigService).set('read', { maxChars: 12_345, defaultMaxChars: 6_789 });
@@ -246,7 +246,7 @@ describe('prompt cache catalog core', () => {
     expect(liveRead).not.toBe(requestToolDescription(first!, 'Read'));
     expect(second!.tools).toEqual(first!.tools);
     expect(third!.tools).toEqual(first!.tools);
-    expect(addedText(first!, second!)).toContain(liveRead!);
+    expect(addedText(first!, second!)).not.toContain(liveRead!);
   });
 
   test('B11: disabling and re-enabling a tool keeps the tool list', async () => {

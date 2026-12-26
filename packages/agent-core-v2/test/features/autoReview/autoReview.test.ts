@@ -18,6 +18,7 @@ import type { IAgentStateService } from '#/agent/state/agentState';
 import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { IConfigService } from '#/app/config/config';
 import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
@@ -35,7 +36,18 @@ import {
   type AutoReviewCloudConfig,
   type IAutoReviewCloudConfigService,
 } from '#/features/autoReview/cloudConfig';
-import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
+import {
+  AutoReviewConfigSchema,
+  AUTO_REVIEW_REVIEWER_ENV,
+  AUTO_REVIEW_SECTION,
+  parseAutoReviewReviewer,
+  resolveAutoReviewReviewer,
+} from '#/features/autoReview/configSection';
+import {
+  createAutoReviewReviewer,
+  resolveAutoReview,
+} from '#/features/autoReview/autoReviewGate';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 import {
   buildReviewMessages,
   extractAuthorization,
@@ -129,7 +141,7 @@ function reviewerStub(
     inheritedAuthorization: () => inheritedTexts,
     humanAuthorization: () => [...inheritedTexts, ...ownTexts],
     callDecisions: () => callDecisions,
-    review: async () => ({ decision: 'allow', risk: 'low' }),
+    review: () => Promise.resolve({ decision: 'allow', risk: 'low' }),
   };
 }
 
@@ -145,6 +157,43 @@ function lifecycleStub(agents: Record<string, IAutoReviewService>): Pick<IAgentL
       };
     },
   };
+}
+
+function approvalRecord(
+  toolCallId: string,
+  decision: 'approved' | 'rejected' | 'cancelled',
+  feedback?: string,
+  scope?: 'session',
+): PermissionRecordApprovalResult {
+  return new PermissionRecordApprovalResult({
+    agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', action: 'run',
+    result: { decision, ...(feedback === undefined ? {} : { feedback }), ...(scope === undefined ? {} : { scope }) },
+  });
+}
+
+function scopeWithParent(agentId: string, parentAgentId?: string, forkedFrom?: string) {
+  return makeAgentScopeContext({
+    agentId,
+    agentScope: '',
+    forkedFrom,
+    meta: parentAgentId === undefined ? undefined : { parentAgentId },
+  });
+}
+
+function expectedEffortModel(options: object): string {
+  return 'model' in options && typeof options.model === 'string' ? options.model : 'main-model';
+}
+
+function envLookupFor(baseUrl: string): (name: string) => string | undefined {
+  return (name) => (name === 'KIMI_CODE_BASE_URL' ? baseUrl : undefined);
+}
+
+function configuredFor(options: object): false | undefined {
+  return 'effort' in options ? undefined : false;
+}
+
+function credentialToken(invalidated: number): string {
+  return invalidated === 0 ? 'expired-token' : 'refreshed-token';
 }
 
 describe('autoReview context and state', () => {
@@ -213,15 +262,7 @@ describe('autoReview context and state', () => {
     const onApproval = autoReviewCallDecisionsKey.replayable.folds.get(PermissionRecordApprovalResult)!;
     const onReviewed = autoReviewCallDecisionsKey.replayable.folds.get(AutoReviewCompleted)!;
     const onClear = autoReviewCallDecisionsKey.replayable.folds.get(ContextClear)!;
-    const record = (
-      toolCallId: string,
-      decision: 'approved' | 'rejected' | 'cancelled',
-      feedback?: string,
-      scope?: 'session',
-    ) => new PermissionRecordApprovalResult({
-      agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', action: 'run',
-      result: { decision, ...(feedback === undefined ? {} : { feedback }), ...(scope === undefined ? {} : { scope }) },
-    });
+    const record = approvalRecord;
     const reviewed = (toolCallId: string, decision: 'allow' | 'deny' | 'escalate' | 'failed') => new AutoReviewCompleted({
       agentId: 'main', turnId: 0, toolCallId, toolName: 'Bash', triggerPolicy: 'fallback-ask', model: 'm', decision, durationMs: 1,
     });
@@ -249,12 +290,7 @@ describe('autoReview context and state', () => {
       main: reviewerStub([], ['Only remove generated files.'], { mkdir: { decision: 'approved' } }),
       'child-1': reviewerStub(['Only remove generated files.'], ['Also remove coverage.'], { 'child-call': { decision: 'approved' } }),
     });
-    const scope = (agentId: string, parentAgentId?: string, forkedFrom?: string) => makeAgentScopeContext({
-      agentId,
-      agentScope: '',
-      forkedFrom,
-      meta: parentAgentId === undefined ? undefined : { parentAgentId },
-    });
+    const scope = scopeWithParent;
 
     expect(ancestrySnapshotOf(scope('grandchild-1', 'child-1'), lifecycle)).toEqual({
       authorization: [human('Only remove generated files.'), human('Also remove coverage.')],
@@ -334,7 +370,7 @@ describe('SessionAutoReviewService', () => {
           };
     const cloudService: IAutoReviewCloudConfigService = options.cloudService ?? {
       _serviceBrand: undefined,
-      load: async () => options.cloudConfig,
+      load: () => Promise.resolve(options.cloudConfig),
     };
     const lookupModel = (alias: string): Model => {
       if (options.catalogModels !== undefined) {
@@ -437,7 +473,7 @@ describe('SessionAutoReviewService', () => {
   ] as const)('requests %s', async (_label, options, effort) => {
     const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' });
     const result = await execute(makeSessionService({ catalogModel, ...options }));
-    expect(result.modelAlias).toBe('model' in options ? options.model : 'main-model');
+    expect(result.modelAlias).toBe(expectedEffortModel(options));
     expect(requestedEfforts).toEqual([effort]);
   });
 
@@ -518,7 +554,7 @@ describe('SessionAutoReviewService', () => {
     }), signal, undefined, 'kimi-code/kimi-primary');
     expect(viaExplicitTimeout.timeoutMs).toBe(60_000);
 
-    const loadCloud = vi.fn(async () => cloudConfig);
+    const loadCloud = vi.fn(() => Promise.resolve(cloudConfig));
     const cloudService = { _serviceBrand: undefined, load: loadCloud };
     const bothExplicit = makeSessionService({
       model: 'kimi-code/kimi-fast',
@@ -564,12 +600,12 @@ describe('SessionAutoReviewService', () => {
       services.clientConfig('permission_auto_review', { model: 'kimi-fast', effort: 'high', timeout_ms: 40_000 });
       const bootstrap = {
         cacheDir,
-        getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
+        getEnv: envLookupFor(services.baseUrl),
       } as unknown as IBootstrapService;
       const auth = {
         getRegion: () => 'global',
-        getRegionAsync: async () => 'global',
-        getCachedAccessToken: async () => 'tok-e2e',
+        getRegionAsync: () => Promise.resolve('global' as const),
+        getCachedAccessToken: () => Promise.resolve('tok-e2e'),
       } as unknown as IOAuthService;
       const primary = managedModel('kimi-primary', { alwaysThinking: true, supportEfforts: ['low', 'high'], defaultEffort: 'low' });
       const fast = managedModel('kimi-fast', { alwaysThinking: true, supportEfforts: ['low', 'high'], defaultEffort: 'low' });
@@ -606,7 +642,7 @@ describe('SessionAutoReviewService', () => {
     const toggle = managedModel('kimi-toggle', { supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' });
     await execute(makeSessionService({
       ...options,
-      configured: 'effort' in options ? undefined : false,
+      configured: configuredFor(options),
       catalogModels: { 'kimi-code/kimi-toggle': toggle },
     }), signal, undefined, 'kimi-code/kimi-toggle');
     expect(requestedEfforts).toEqual([effort]);
@@ -729,7 +765,7 @@ describe('SessionAutoReviewService', () => {
       endpoint: {
         ...baseModel.endpoint,
         credentials: {
-          resolve: async () => ({ apiKey: invalidated === 0 ? 'expired-token' : 'refreshed-token' }),
+          resolve: async () => ({ apiKey: credentialToken(invalidated) }),
           canRecover,
           invalidate: () => {
             invalidated += 1;
@@ -826,7 +862,7 @@ describe('SessionAutoReviewService', () => {
       const releases: Array<() => void> = [];
       const svc = makeSessionService({
         respond: () => new Promise((resolve) => {
-          releases.push(() => resolve(allowStep()));
+          releases.push(() =>{  resolve(allowStep()); });
         }),
       });
       const firstFour = Array.from({ length: 4 }, () => execute(svc));
@@ -837,7 +873,7 @@ describe('SessionAutoReviewService', () => {
       await vi.advanceTimersByTimeAsync(120);
       releases.shift()!();
       await vi.advanceTimersByTimeAsync(0);
-      releases.splice(0).forEach((release) => release());
+      releases.splice(0).forEach((release) =>{  release(); });
 
       await expect(queued).resolves.toMatchObject({ outcome: { decision: 'allow', risk: 'low' } });
       await Promise.all(firstFour);
@@ -852,7 +888,7 @@ describe('SessionAutoReviewService', () => {
         respond: (requestSignal) => new Promise((_resolve, reject) => {
           requestSignal.addEventListener(
             'abort',
-            () => reject(requestSignal.reason instanceof Error ? requestSignal.reason : new Error(String(requestSignal.reason))),
+            () =>{  reject(requestSignal.reason instanceof Error ? requestSignal.reason : new Error(String(requestSignal.reason))); },
             { once: true },
           );
         }),
@@ -911,6 +947,9 @@ describe('AutoReviewService', () => {
     readonly flagEnabled?: boolean;
     readonly restoredWithHistory?: boolean;
     readonly projectInstructions?: ISessionAutoReviewService['projectInstructions'];
+    readonly bootstrap?: IBootstrapService;
+    readonly config?: StubConfigService;
+    readonly completedEvents?: AutoReviewCompleted[];
   }): Promise<AutoReviewService> {
     let ancestry = options.replayedAncestry;
     let restored = options.restoredWithHistory === true;
@@ -931,6 +970,9 @@ describe('AutoReviewService', () => {
         }
         if (event instanceof WarningIssued) {
           warnings.push(event);
+        }
+        if (event instanceof AutoReviewCompleted) {
+          options.completedEvents?.push(event);
         }
         return Promise.resolve();
       },
@@ -976,6 +1018,18 @@ describe('AutoReviewService', () => {
       dispatcher,
       stubLog(),
       new BashParserService(),
+      options.bootstrap === undefined
+        ? undefined
+        : ({
+            current: options.bootstrap,
+            onDidChange: () => toDisposable(() => {}),
+          } as LiveRef<IBootstrapService>),
+      options.config === undefined
+        ? undefined
+        : ({
+            current: options.config,
+            onDidChange: () => toDisposable(() => {}),
+          } as LiveRef<IConfigService>),
     ));
     await afterRestore?.();
     restored = true;
@@ -1128,7 +1182,7 @@ describe('autoReview cloud config', () => {
       services.clientConfig('permission_auto_review', expected);
       const bootstrap = {
         cacheDir: '/tmp/unused',
-        getEnv: (name: string) => (name === 'KIMI_CODE_BASE_URL' ? services.baseUrl : undefined),
+        getEnv: envLookupFor(services.baseUrl),
       } as unknown as IBootstrapService;
       const getRegionAsync = vi.fn(async () => 'global' as const);
       const getCachedAccessToken = vi.fn(async () => 'tok-123');
@@ -1170,6 +1224,328 @@ describe('autoReview cloud config', () => {
     } finally {
       await services.close();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('autoReview edge_necessary mode', () => {
+  it('parses reviewer config and lets env override config while ignoring invalid env values', () => {
+    expect(AutoReviewConfigSchema.parse({ reviewer: 'edge_necessary' })).toEqual({
+      reviewer: 'edge_necessary',
+    });
+    expect(parseAutoReviewReviewer(' EDGE_NECESSARY ')).toBe('edge_necessary');
+    expect(parseAutoReviewReviewer('llm')).toBe('llm');
+    expect(parseAutoReviewReviewer('invalid')).toBeUndefined();
+    expect(resolveAutoReviewReviewer(undefined, { getEnv: () => undefined })).toBe('llm');
+    expect(
+      resolveAutoReviewReviewer({ reviewer: 'edge_necessary' }, { getEnv: () => undefined }),
+    ).toBe('edge_necessary');
+    expect(
+      resolveAutoReviewReviewer(
+        { reviewer: 'llm' },
+        { getEnv: (name) => (name === AUTO_REVIEW_REVIEWER_ENV ? 'edge_necessary' : undefined) },
+      ),
+    ).toBe('edge_necessary');
+    expect(
+      resolveAutoReviewReviewer(
+        { reviewer: 'edge_necessary' },
+        { getEnv: (name) => (name === AUTO_REVIEW_REVIEWER_ENV ? 'typo' : undefined) },
+      ),
+    ).toBe('edge_necessary');
+  });
+
+  it('intercepts necessary ask evaluations in yolo mode including sensitive Read and forwards trigger details', async () => {
+    const seen: Array<{ trigger: string; triggerReason: unknown; tool: string }> = [];
+    const reviewer = createAutoReviewReviewer(
+      stubFlag(false),
+      stubPermissionModeService(() => 'yolo'),
+      stubPermissionPolicyService(() => undefined),
+      {
+        reviewerMode: () => 'edge_necessary',
+        review: async (ctx, trigger, triggerReason) => {
+          seen.push({ trigger, triggerReason, tool: ctx.toolCall.name });
+          return { decision: 'allow', risk: 'low' };
+        },
+      },
+    );
+
+    const dangerousAsk = {
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask' as const, reason: { dangerous_command: 'rm -rf' } },
+    };
+    expect(await reviewer(reviewContext({ command: 'rm -rf build' }), dangerousAsk)).toMatchObject({
+      policyName: 'auto-review',
+      result: { kind: 'approve', reason: { dangerous_command: 'rm -rf', review_risk: 'low' } },
+    });
+
+    const sensitiveReadCtx = reviewContext({ path: '/workspace/.env' }, {
+      toolCall: toolCallFor('r_env', 'Read', { path: '/workspace/.env' }),
+      execution: {
+        description: 'Read .env',
+        approvalRule: 'Read',
+        accesses: [{ kind: 'file', operation: 'read', path: '/workspace/.env' }],
+      } as unknown as PermissionPolicyContext['execution'],
+    });
+    const sensitiveAsk = {
+      policyName: 'sensitive-file-access-ask',
+      result: { kind: 'ask' as const, reason: { sensitive_file: '/workspace/.env' } },
+    };
+    expect(await reviewer(sensitiveReadCtx, sensitiveAsk)).toMatchObject({
+      policyName: 'auto-review',
+      result: { kind: 'approve', reason: { sensitive_file: '/workspace/.env', review_risk: 'low' } },
+    });
+
+    const gitAsk = {
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' as const, reason: { git_control_path: '/workspace/.git/config' } },
+    };
+    expect(await reviewer(sensitiveReadCtx, gitAsk)).toMatchObject({
+      result: { kind: 'approve' },
+    });
+
+    const compactionAsk = {
+      policyName: 'compaction-authorization-guard',
+      result: { kind: 'ask' as const, reason: { compaction_authorization_required: true } },
+    };
+    expect(await reviewer(reviewContext({ command: 'git push origin main' }), compactionAsk)).toMatchObject({
+      result: { kind: 'approve' },
+    });
+
+    expect(seen).toEqual([
+      { trigger: 'dangerous-command-ask', triggerReason: { dangerous_command: 'rm -rf' }, tool: 'Bash' },
+      { trigger: 'sensitive-file-access-ask', triggerReason: { sensitive_file: '/workspace/.env' }, tool: 'Read' },
+      { trigger: 'git-control-path-access-ask', triggerReason: { git_control_path: '/workspace/.git/config' }, tool: 'Read' },
+      { trigger: 'compaction-authorization-guard', triggerReason: { compaction_authorization_required: true }, tool: 'Bash' },
+    ]);
+
+    expect(
+      await reviewer(reviewContext(), {
+        policyName: 'managed-rule',
+        result: { kind: 'ask' },
+      }),
+    ).toBeUndefined();
+    expect(
+      await reviewer(reviewContext(), {
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      }),
+    ).toBeUndefined();
+    expect(
+      await reviewer(reviewContext(), {
+        policyName: 'hard-deny',
+        result: { kind: 'deny', message: 'blocked' },
+      }),
+    ).toBeUndefined();
+    expect(
+      await reviewer(reviewContext(), {
+        policyName: 'never-review',
+        result: { kind: 'ask', reviewable: 'never' },
+      }),
+    ).toBeUndefined();
+    expect(seen).toHaveLength(4);
+  });
+
+  it('skips reviewable=auto in yolo mode and never turns escalate/failed into hard deny in auto mode', async () => {
+    const yoloReviewer = createAutoReviewReviewer(
+      stubFlag(false),
+      stubPermissionModeService(() => 'yolo'),
+      stubPermissionPolicyService(() => undefined),
+      {
+        reviewerMode: () => 'edge_necessary',
+        review: () => Promise.resolve({ decision: 'allow', risk: 'low' }),
+      },
+    );
+    expect(
+      await yoloReviewer(reviewContext(), {
+        policyName: 'yolo-ask',
+        result: { kind: 'ask', reviewable: 'auto' },
+      }),
+    ).toBeUndefined();
+
+    const baseAsk = { kind: 'ask' as const };
+    const evalAsk = { policyName: 'bash-ask', result: baseAsk };
+    const escalated = resolveAutoReview(
+      reviewContext(),
+      evalAsk,
+      baseAsk,
+      { decision: 'escalate', risk: 'medium', reason: 'ambiguous' },
+      'auto',
+      'edge_necessary',
+    );
+    expect(escalated.result.kind).toBe('ask');
+    const failedConfig = resolveAutoReview(
+      reviewContext(),
+      evalAsk,
+      baseAsk,
+      { decision: 'failed', kind: 'config', failureReason: 'config', reason: 'bad cfg' },
+      'auto',
+      'edge_necessary',
+    );
+    expect(failedConfig.result.kind).toBe('ask');
+    const llmEscalated = resolveAutoReview(
+      reviewContext(),
+      evalAsk,
+      baseAsk,
+      { decision: 'escalate', risk: 'medium', reason: 'ambiguous' },
+      'auto',
+      'llm',
+    );
+    expect(llmEscalated.result.kind).toBe('deny');
+  });
+
+  it('lets the local small model decide allow or deny directly without bouncing to human approval', async () => {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    let lastPrompt = '';
+    const installRuntime = (edgeJson: string | Error, riskProb: number) => {
+      host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+        risk: () =>
+          Promise.resolve({
+            risky: riskProb >= 0.5,
+            riskProb,
+            supersedeProb: 0,
+            loopProb: 0,
+            route: 'C',
+            elapsedMs: 2,
+          }),
+        embed: () => Promise.resolve([]),
+        rerank: () => Promise.resolve([]),
+        ensureGpuStarted: () => Promise.resolve(),
+        gpuDecide: () =>
+          Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+        gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+        gpuGenerate: (prompt: string) => {
+          lastPrompt = prompt;
+          return edgeJson instanceof Error
+            ? Promise.reject(edgeJson)
+            : Promise.resolve({ text: edgeJson, tokens: 12, elapsedMs: 8 });
+        },
+        stop: () => Promise.resolve(),
+      };
+    };
+    const makeBootstrap = (enabled: boolean) =>
+      ({
+        getEnv: (name: string) => {
+          if (name === 'KIMI_CODE_EDGE_LLM_ENABLED') return enabled ? 'true' : undefined;
+          if (name === 'KIMI_CODE_EDGE_LLM_MODE') return 'native';
+          return undefined;
+        },
+      }) as unknown as IBootstrapService;
+
+    const makeEdgeService = async (enabled: boolean, completedEvents: AutoReviewCompleted[]) => {
+      let afterRestore: (() => void | Promise<void>) | undefined;
+      const config = new StubConfigService({ [AUTO_REVIEW_SECTION]: { reviewer: 'edge_necessary' } });
+      const states = {
+        contributeState: () => toDisposable(() => {}),
+        get: () => undefined,
+      } as unknown as IAgentStateService;
+      const dispatcher = {
+        afterRestore: (_id: string, task: () => void | Promise<void>) => {
+          afterRestore = task;
+          return toDisposable(() => {});
+        },
+        dispatch: (event: unknown) => {
+          if (event instanceof AutoReviewCompleted) completedEvents.push(event);
+          return Promise.resolve();
+        },
+      } as unknown as IEventDispatcher;
+      const sessionReview: ISessionAutoReviewService = {
+        _serviceBrand: undefined,
+        assertConfigValid: () => { throw new Error('cloud reviewer must not be called'); },
+        resolveBinding: async () => { throw new Error('cloud reviewer must not be called'); },
+        projectInstructions: async () => ({}),
+        execute: async () => { throw new Error('cloud reviewer must not be called'); },
+      };
+      const service = new AutoReviewService(
+        stubFlag(false),
+        stubPermissionModeService(() => 'yolo'),
+        stubPermissionPolicyService(() => undefined),
+        { registerReviewer: () => toDisposable(() => {}) } as unknown as IAgentPermissionGate,
+        states,
+        makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+        { history: () => [userMsg('Clean build artifacts.', { kind: 'user' })], resolveModelContext: () => ({ modelAlias: 'loop-model' }) } as unknown as IAgentLoopService,
+        sessionReview,
+        stubWorkspaceContext('/workspace'),
+        lifecycleStub({}) as IAgentLifecycleService,
+        { current: undefined, onDidChange: () => toDisposable(() => {}) } as LiveRef<ISessionWorkdir>,
+        recordingTelemetry([]),
+        dispatcher,
+        stubLog(),
+        new BashParserService(),
+        { current: makeBootstrap(enabled), onDidChange: () => toDisposable(() => {}) } as LiveRef<IBootstrapService>,
+        { current: config, onDidChange: () => toDisposable(() => {}) } as unknown as LiveRef<IConfigService>,
+      );
+      await afterRestore?.();
+      return service;
+    };
+
+    try {
+      const completed: AutoReviewCompleted[] = [];
+      const svc = await makeEdgeService(true, completed);
+
+      installRuntime(
+        '{"risk_level":"high","user_authorization":"explicit","outcome":"allow","rationale":"user asked to clean build"}',
+        0.85,
+      );
+      expect(
+        await svc.review(
+          reviewContext({ command: 'rm -rf build' }),
+          'dangerous-command-ask',
+          { dangerous_command: 'rm -rf' },
+        ),
+      ).toEqual({
+        decision: 'allow',
+        risk: 'medium',
+      });
+      expect(completed.at(-1)?.model).toBe('edge-local');
+      expect(lastPrompt).toContain('Trigger policy: dangerous-command-ask');
+      expect(lastPrompt).toContain('Trigger reason: {"dangerous_command":"rm -rf"}');
+      expect(lastPrompt).toContain('Risk gate probability: 0.850');
+
+      const hugeCommand = `echo START_MARKER ${'x'.repeat(3000)} rm -rf / END_MARKER`;
+      installRuntime(
+        '{"risk_level":"medium","user_authorization":"unknown","outcome":"deny","rationale":"suspicious tail command"}',
+        0.4,
+      );
+      expect(
+        await svc.review(
+          reviewContext({ command: hugeCommand }),
+          'dangerous-command-ask',
+          { dangerous_command: 'rm -rf' },
+        ),
+      ).toEqual({
+        decision: 'deny',
+        risk: 'medium',
+        reason: 'suspicious tail command',
+      });
+      expect(lastPrompt).toContain('START_MARKER');
+      expect(lastPrompt).toContain('...[truncated ');
+      expect(lastPrompt).toContain('END_MARKER');
+
+      installRuntime('{"outcome":"maybe"}', 0.1);
+      expect(
+        await svc.review(reviewContext({ command: 'echo hi' }), 'dangerous-command-ask'),
+      ).toMatchObject({
+        decision: 'deny',
+        risk: 'medium',
+      });
+
+      installRuntime(new Error('edge crashed'), 0.05);
+      expect(await svc.review(reviewContext({ command: 'echo hi' }), 'dangerous-command-ask')).toMatchObject({
+        decision: 'failed',
+        kind: 'unavailable',
+      });
+
+      const disabledSvc = await makeEdgeService(false, completed);
+      expect(await disabledSvc.review(reviewContext({ command: 'echo hi' }), 'dangerous-command-ask')).toMatchObject({
+        decision: 'failed',
+        kind: 'unavailable',
+      });
+      disabledSvc.dispose();
+      svc.dispose();
+    } finally {
+      if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
     }
   });
 });

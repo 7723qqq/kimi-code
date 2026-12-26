@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
@@ -29,7 +30,8 @@ import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
-import type { ExecutableToolResult, ExecutableToolContext } from '#/tool/toolContract';
+import type { ExecutableToolResult, ExecutableToolContext } from '#test/harness/legacyTypes';
+
 import { IProjectContext } from '#test/session/workspaceContext/stub-workspace-context';
 
 function decodePowerShellArgs(args: readonly string[]): string {
@@ -188,7 +190,7 @@ async function executeTool(
   tool: PowerShellTool,
   args: PowerShellInput,
 ): Promise<ExecutableToolResult> {
-  const execution = await tool.resolveExecution(args);
+  const execution = await resolveExecutionForTest(tool, args);
   if (execution.isError === true) return execution;
   return execution.execute({
     turnId: 0,
@@ -334,7 +336,7 @@ describe('PowerShellTool', () => {
       type: 'object',
       properties: { command: { type: 'string' } },
     });
-    const execution = tool.resolveExecution({ command: 'Get-Date' });
+    const execution = resolveExecutionForTest(tool, { command: 'Get-Date' });
     if (execution.isError === true) throw new Error('unexpected error result');
     expect(execution.display?.kind).toBe('command');
     expect(execution.approvalRule).toBeDefined();
@@ -456,7 +458,7 @@ describe('PowerShellTool environment binding', () => {
       async () => ({ path: 'C:\\pwsh.exe', kind: 'pwsh' }),
     );
 
-    const execution = tool.resolveExecution({ command: 'Get-Date', cwd: 'sub' });
+    const execution = resolveExecutionForTest(tool, { command: 'Get-Date', cwd: 'sub' });
     if (execution.isError === true) throw new Error('unexpected error result');
     const displayCwd = (execution.display as { cwd?: string }).cwd;
 
@@ -487,7 +489,7 @@ describe('PowerShellTool environment binding', () => {
       () => acquired,
     );
 
-    const execution = tool.resolveExecution({ command: 'Get-Date' });
+    const execution = resolveExecutionForTest(tool, { command: 'Get-Date' });
     if (execution.isError === true) throw new Error('unexpected error result');
     acquired = replacement;
 
@@ -507,7 +509,7 @@ describe('PowerShellTool environment binding', () => {
     const spawn: IHostProcessService['spawn'] = async () => processWithOutput({});
     const env = environmentFor('gen-1', { _serviceBrand: undefined, spawn } as unknown as IHostProcessService);
     const tool = toolWithEnvironment(spawn, () => env, () => env);
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       command: 'Write-Output ok; Remove-Item -Recurse dist',
       description: 'clean build',
     });

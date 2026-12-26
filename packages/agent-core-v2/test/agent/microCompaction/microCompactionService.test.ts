@@ -36,6 +36,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { OrderedHookSlot } from '#/hooks';
 import { IHostClock } from '#/os/interface/hostClock';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { type WireRecord } from '#/wire/record';
@@ -565,7 +566,7 @@ describe('AgentMicroCompactionService', () => {
           { sessionId } as never,
           { now: () => new Date(0) } as never,
           stubLog(),
-          { current: { homeDir: dir } } as never,
+          { current: { homeDir: dir, getEnv: () => undefined } } as never,
         );
         instance.setConfig({ minContentTokens: 1 });
         return {
@@ -696,7 +697,7 @@ describe('AgentMicroCompactionService', () => {
           { sessionId: 'session-boundary' } as never,
           { now: () => new Date(0) } as never,
           stubLog(),
-          { current: { homeDir: dir } } as never,
+          { current: { homeDir: dir, getEnv: () => undefined } } as never,
         );
         instance.setConfig({ minContentTokens: 1, semanticCompaction: false });
         return {
@@ -775,5 +776,131 @@ describe('AgentMicroCompactionService', () => {
     expect(JSON.stringify(second.slice(0, 3))).toBe(frozenPrefixSnapshot);
     expect(textOf(second[5])).toContain('<fact_card epoch="mc_6"');
     expect(textOf(second[5])).toContain('src/b.ts');
+  });
+
+  it('persists edge-enriched establishedConstraints to epoch-manifest.json and carries them forward', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-mc-edge-'));
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () =>
+        Promise.resolve({
+          text: JSON.stringify({
+            establishedConstraints: ['Keep Bun >= 1.5 toolchain'],
+            sourceRefs: ['src/a.ts'],
+          }),
+          tokens: 18,
+          elapsedMs: 12,
+        }),
+      stop: () => Promise.resolve(),
+    };
+    const envValues: Readonly<Record<string, string | undefined>> = {
+      KIMI_CODE_EDGE_LLM_ENABLED: 'true',
+      KIMI_CODE_EDGE_LLM_MODE: 'native',
+      KIMI_CODE_EDGE_LLM_MODEL: 'spark-x2.6-4b',
+    };
+    let cutoff = 0;
+    const instance = new AgentMicroCompactionService(
+      { enabled: () => true } as never,
+      { get: () => history } as never,
+      { scope: () => 'agents/main' } as never,
+      { get: () => ({ size: 100 }) } as never,
+      {
+        data: () => ({
+          modelCapabilities: { max_input_tokens: 1000 },
+          thinkingLevel: 'medium',
+          systemPrompt: 'sys',
+        }),
+        resolveModelContext: () => ({
+          model: { provider: 'minimax-cn-coding-plan', name: 'DeepSeek-Flash' },
+        }),
+        getModelWireName: () => 'DeepSeek-Flash',
+      } as never,
+      {
+        hooks: {
+          onWillBeginStep: { register: () => ({ dispose: () => {} }) },
+          onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        },
+      } as never,
+      { contributeState: () => {}, get: () => ({ cutoff }) } as never,
+      { dispatch: async () => {} } as never,
+      { track2: () => {} } as never,
+      { subscribe: () => ({ dispose: () => {} }) } as never,
+      { sessionId: 'session-edge-1' } as never,
+      { now: () => new Date(1000) } as never,
+      stubLog(),
+      { current: { homeDir: dir, getEnv: (key: string) => envValues[key] } } as never,
+    );
+    try {
+      instance.setConfig({ minContentTokens: 1, keepRecentMessages: 0 });
+      history.push(
+        userMessage('edit a.ts'),
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [
+            {
+              type: 'function',
+              id: 'e1',
+              name: 'Edit',
+              arguments: '{"path":"src/a.ts","old_text":"x","new_text":"y"}',
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'e1',
+          toolCalls: [],
+          content: [{ type: 'text', text: 'Edited src/a.ts\n'.repeat(4) }],
+        },
+        userMessage('edit b.ts'),
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [
+            {
+              type: 'function',
+              id: 'e2',
+              name: 'Edit',
+              arguments: '{"path":"src/b.ts","old_text":"m","new_text":"n"}',
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'e2',
+          toolCalls: [],
+          content: [{ type: 'text', text: 'Edited src/b.ts\n'.repeat(4) }],
+        },
+      );
+      cutoff = 3;
+      const first = instance.compact(history);
+      const frozenFirst = JSON.stringify(first.slice(0, 3));
+      const manifestPath = join(dir, 'agents/main', 'epoch-manifest.json');
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 40));
+      const saved = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        frozenFactCards: { establishedConstraints?: string[] }[];
+      };
+      expect(saved.frozenFactCards[0]?.establishedConstraints).toEqual([
+        'Keep Bun >= 1.5 toolchain',
+      ]);
+
+      cutoff = 6;
+      const second = instance.compact(history);
+      expect(JSON.stringify(second.slice(0, 3))).toBe(frozenFirst);
+      expect(textOf(second[5])).toContain('Keep Bun >= 1.5 toolchain');
+      instance.dispose();
+    } finally {
+      if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

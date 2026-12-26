@@ -7,8 +7,12 @@ import {
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-account';
 
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IOAuthService } from '#/features/auth/auth';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
 import { IEventService } from '#/app/event/event';
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -42,6 +46,15 @@ const MAX_TITLE_DIGEST_ASSISTANT = 200;
 
 const MAX_TITLE_DIGEST_INPUT_LENGTH = 3000;
 
+const EDGE_TITLE_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+  },
+  required: ['title'],
+  additionalProperties: false,
+};
+
 type TitleGenerationResult =
   | { title: string; outcome: 'ok' | 'truncated' }
   | { title?: undefined; reason: NonNullable<SessionTitleGenerationFinishedEvent['reason']> };
@@ -61,6 +74,7 @@ export class SessionTitleService implements ISessionTitleService {
     @IHostRequestHeaders private readonly hostHeaders: IHostRequestHeaders,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
+    @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
   ) {}
 
   async generateTitle(opts?: {
@@ -138,6 +152,14 @@ export class SessionTitleService implements ISessionTitleService {
   ): Promise<TitleGenerationResult> {
     const current = await this.metadata.read();
     if (!force && current.titleKind === 'custom') return { reason: 'custom_title' };
+    const edgeTitle = await this.generateEdgeTitle(chatContent);
+    if (edgeTitle !== undefined) {
+      return this.applyTitle(
+        edgeTitle.slice(0, MAX_GENERATED_TITLE_LENGTH),
+        force,
+        edgeTitle.length > MAX_GENERATED_TITLE_LENGTH ? 'truncated' : 'ok',
+      );
+    }
     if (this.kimiTitleProvider() === undefined) {
       return this.generateLocalTitle(chatContent, force);
     }
@@ -207,6 +229,42 @@ export class SessionTitleService implements ISessionTitleService {
       force,
       result.title.length > MAX_GENERATED_TITLE_LENGTH ? 'truncated' : 'ok',
     );
+  }
+
+  private async generateEdgeTitle(chatContent: string): Promise<string | undefined> {
+    const boot = this.bootstrap?.current;
+    if (boot === undefined) return undefined;
+    const edgeOpts = resolveEdgeCoProcessorOptions(boot);
+    if (edgeOpts === undefined) return undefined;
+    try {
+      const client = createHttpEdgeCoProcessorClient(edgeOpts);
+      const result = await client.editShort<{ readonly title?: unknown }>(
+        'memory',
+        {
+          system:
+            'Write a short title for this conversation (at most 40 characters) in the user language. Return JSON only: {"title":"..."}.',
+          state: chatContent,
+          prompt: 'Return {"title": "..."} with no quotes, preamble, or trailing period.',
+          schema: EDGE_TITLE_SCHEMA,
+          schemaName: 'session_title',
+          maxTokens: 48,
+          temperature: 0,
+        },
+        (raw) => (typeof raw === 'object' && raw !== null ? (raw as { title?: unknown }) : {}),
+      );
+      if (typeof result.value.title !== 'string') return undefined;
+      const cleaned = result.value.title
+        .trim()
+        .replace(/^["'“”]|["'“”]$/g, '')
+        .replace(/[.。]+$/, '')
+        .trim();
+      return cleaned.length > 0 ? cleaned : undefined;
+    } catch (error) {
+      this.log.debug(
+        `chat_title edge generation failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
   }
 
   private async generateLocalTitle(

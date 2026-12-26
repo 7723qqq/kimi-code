@@ -1,16 +1,20 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import type { IInstantiationService } from '#/_base/di/instantiation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { IConfigService } from '#/app/config/config';
-import type { RunnableToolExecution, ToolExecution } from '#/tool/toolContract';
+import type { RunnableToolExecution, ToolExecution } from '#test/harness/legacyTypes';
+
 import { classifyCodeExit, runCodeInSubprocess } from '#/features/codeRuntime/codeExecutor';
 import { createWindowsGuard, MEMORY_CAP_BYTES, type Win32Kernel32 } from '#/features/codeRuntime/memoryGuard';
 import { RunCodeTool } from '#/features/codeRuntime/runCodeTool';
+
+const packageRoot = resolve(import.meta.dirname, '../../..');
 
 interface FakeKernel32 extends Win32Kernel32 {
   readonly calls: string[];
@@ -164,6 +168,31 @@ describe('code exit classification route', () => {
   });
 });
 
+describe('runCodeShimMain', () => {
+  it('runs the shim and reports a completion frame', async () => {
+    const shimPath = resolve(packageRoot, 'src/features/codeRuntime/codeShimSource.ts');
+    const proc = Bun.spawn({
+      cmd: [
+        process.execPath,
+        '-e',
+        `import { runCodeShimMain } from ${JSON.stringify(shimPath)}; runCodeShimMain();`,
+      ],
+      cwd: packageRoot,
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      windowsHide: true,
+    });
+    const stdin = proc.stdin;
+    stdin.write('{"code":"return 42","maxOutputChars":100000,"timeoutMs":30000,"toolBridge":false}\n');
+    stdin.end();
+
+    const stdout = await new Response(proc.stdout).text();
+    await proc.exited;
+    expect(stdout.trim()).toBe('{"type":"done","value":42}');
+  });
+});
+
 describe('runCodeInSubprocess', () => {
   it('runs a program and returns its JSON completion value', async () => {
     const outcome = await runCodeInSubprocess('return 1 + 2;');
@@ -211,6 +240,14 @@ describe('runCodeInSubprocess', () => {
     const outcome = await runCodeInSubprocess('const x = 1; return;');
     expect(outcome.error).toBeUndefined();
     expect(outcome.value).toBeUndefined();
+  });
+
+  it('processes the final completion frame before classifying a clean worker exit', async () => {
+    for (let i = 0; i < 10; i++) {
+      const outcome = await runCodeInSubprocess(`return ${i};`);
+      expect(outcome.error).toBeUndefined();
+      expect(outcome.value).toBe(i);
+    }
   });
 
   it('terminates a runaway program after the timeout', async () => {
@@ -329,7 +366,7 @@ describe('RunCodeTool', () => {
     expect(tool.name).toBe('run_code');
     expect((tool.parameters['properties'] as Record<string, unknown>)['code']).toBeDefined();
 
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       code: "console.log('hi'); return { n: 42 };",
       timeout_ms: 30_000,
     });
@@ -347,7 +384,7 @@ describe('RunCodeTool', () => {
 
   it('marks a failing program as an error result', async () => {
     const tool = new RunCodeTool(configStub);
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       code: "throw new Error('nope');",
       timeout_ms: 30_000,
     });
@@ -380,6 +417,9 @@ describe('RunCodeTool', () => {
             toolCallId: call.id,
             toolName: call.name,
             result: {
+              toolCallId: call.id,
+              content: [{ type: 'text' as const, text: `contents:${parsed.path}` }],
+              outcome: { type: 'success' as const },
               output: `contents:${parsed.path}`,
               isError: false,
             },
@@ -392,7 +432,7 @@ describe('RunCodeTool', () => {
 
     const tool = new RunCodeTool(configStub, fakeInstantiation);
     const execution = asRunnableExecution(
-      tool.resolveExecution({
+      resolveExecutionForTest(tool, {
         code: `
           const [a, b] = await Promise.all([
             tools.read_file({ path: 'a.txt' }),

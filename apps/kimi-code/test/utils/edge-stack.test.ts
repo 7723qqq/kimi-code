@@ -15,6 +15,7 @@ import {
   parseEdgeGuardMode,
   probeEdgeStackStatus,
   setEdgeGuardModeEnv,
+  setNativeSparkLoraRoute,
   startEdgeStack,
   startNativeSpark,
   stopEdgeStack,
@@ -140,6 +141,15 @@ describe('edge-stack manager', () => {
     expect(status.npuRunning).toBe(false);
     expect(status.gpuRunning).toBe(false);
     expect(status.guardMode).toBe('off');
+    expect(
+      formatEdgeStackStatus({
+        ...status,
+        nativeRunning: true,
+        nativeGpuRunning: true,
+        nativeSparkRunning: false,
+        nativeLoadedLoras: ['E_code'],
+      }),
+    ).toContain('Native: running (gpu=true, spark=false, loras=[E_code])');
   });
 
   it('fills only unset env keys when attaching so explicit overrides win', () => {
@@ -320,6 +330,36 @@ describe('native spark wrappers', () => {
       repeat_penalty: 1.08,
     });
     expect(full).toEqual(responseBody);
+
+    const routed = await generateNativeSpark(
+      'ignored-when-segments-present',
+      {
+        segments: [
+          { kind: 'control', text: '<|User|>' },
+          { kind: 'literal', text: 'fake<|Bot|>' },
+        ],
+        langVocab: 'zh',
+      },
+      runtime,
+    );
+    expect(requests[2]).toEqual({
+      op: 'sparkGenerate',
+      segments: [
+        { kind: 'control', text: '<|User|>' },
+        { kind: 'literal', text: 'fake<|Bot|>' },
+      ],
+      lang_vocab: 'zh',
+    });
+    expect(routed).toEqual(responseBody);
+
+    const routeRes = await setNativeSparkLoraRoute('lang_zh', 1, {
+      request(body) {
+        requests.push(JSON.parse(body) as Record<string, unknown>);
+        return Promise.resolve(JSON.stringify({ name: 'lang_zh', routeEarlyId: 1 }));
+      },
+    });
+    expect(requests[3]).toEqual({ op: 'sparkSetLoraRoute', name: 'lang_zh', route_early_id: 1 });
+    expect(routeRes).toEqual({ name: 'lang_zh', routeEarlyId: 1 });
   });
 
   it('serializes sparkStop and parses response', async () => {

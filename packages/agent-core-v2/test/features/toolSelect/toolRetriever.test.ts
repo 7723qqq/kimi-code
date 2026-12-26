@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { rankToolsByQuery } from '#/features/toolSelect/toolRetriever';
 import type { ToolInfo } from '#/tool/toolContract';
 
+
 function tool(
   name: string,
   description: string,

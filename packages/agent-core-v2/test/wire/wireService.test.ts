@@ -23,6 +23,8 @@ import { WIRE_MIN_READER_VERSION, WIRE_PROTOCOL_VERSION } from '#/wire/migration
 import { AGENT_WIRE_RECORD_KEY, createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { wireJournalBackupKey } from '#/wire/repair';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
+import { toLlmMessage, type Message as LegacyMessage } from '#/wire/message';
+import { toCoreMessage } from '#/human/message';
 import { WireTurnClock } from '#/wire/turnClock';
 import type { IWireService } from '#/wire/wire';
 import type { ContentPart } from '#human/llm/message';
@@ -31,6 +33,16 @@ import { recordingWireLog, registerTestAgentWire, testWireScope, noopLogger } fr
 
 const SCOPE = 'wire';
 const KEY = 'journal-test';
+
+function restoreOnDiskRecord(record: WireRecord): WireRecord {
+  if (record.type !== 'context.append_message') return record;
+  const message = record['message'] as LegacyMessage & { id?: string; origin?: unknown };
+  const restored: Record<string, unknown> = { ...toCoreMessage(toLlmMessage(message)) };
+  if (message.id !== undefined) restored['id'] = message.id;
+  if (message.origin !== undefined) restored['origin'] = message.origin;
+  if (Array.isArray(message.toolCalls)) restored['toolCalls'] = message.toolCalls;
+  return { ...record, message: restored };
+}
 
 let disposables: DisposableStore;
 let ix: TestInstantiationService;
@@ -1279,7 +1291,11 @@ describe('WireService tree projection', () => {
     expect(wire.branches()).toEqual(['main', 'b1']);
     expect(wire.nextSeq()).toBe(8);
 
-    expect(await collect(wire.read())).toEqual([...onDisk.slice(0, 3), onDisk[5]!, onDisk[6]!]);
+    expect(await collect(wire.read())).toEqual([
+      ...onDisk.slice(0, 3).map(restoreOnDiskRecord),
+      onDisk[5]!,
+      { ...onDisk[6]!, fromTurnId: undefined },
+    ]);
     expect(await collect(wire.readRaw())).toEqual(onDisk);
 
     await expectRejects(wire.switchBranch({ turns: 2 }), (error) => {

@@ -12,10 +12,11 @@ import type {
 } from '@moonshot-ai/core/tool/types';
 import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import type { AgentToolResultData } from './toolResult';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export interface AgentToolPrepared {
   interruptionResult?: (abort: ToolAbort) => AgentToolResultData | undefined;
+  readonly stopBatchAfterThis?: boolean | undefined;
   readonly accesses?: ToolAccesses | undefined;
   readonly concurrencySafe?: boolean | undefined;
   readonly display?: ToolInputDisplay | undefined;
@@ -36,6 +37,7 @@ export interface AgentToolResultFields {
 }
 
 export interface AgentToolExecutionMetadata {
+  readonly stopBatchAfterThis?: boolean | undefined;
   readonly accesses?: ToolAccesses | undefined;
   readonly concurrencySafe?: boolean | undefined;
   readonly display?: ToolInputDisplay | undefined;
@@ -48,6 +50,8 @@ export interface AgentToolUpdate {
   readonly kind: 'stdout' | 'stderr' | 'progress' | 'status' | 'custom';
   readonly text?: string | undefined;
   readonly percent?: number | undefined;
+  readonly customKind?: string | undefined;
+  readonly customData?: unknown;
   readonly replace?: boolean | undefined;
   readonly fields?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -102,12 +106,20 @@ export function applyToolUpdate(
       ctx.write(update.text ?? '');
       return;
     case 'status':
-      ctx.set({ status: update.text, statusReplace: update.replace });
+      ctx.set({
+        status: update.text,
+        statusReplace: update.replace,
+        ...(update.customKind === undefined ? {} : { customKind: update.customKind }),
+        ...(update.customKind === undefined ? {} : { customData: update.customData }),
+      });
       return;
     case 'progress':
       ctx.set({ progress: { text: update.text, percent: update.percent, replace: update.replace } });
       return;
     case 'custom':
+      if (update.customKind !== undefined) {
+        ctx.set({ customKind: update.customKind, customData: update.customData });
+      }
       return;
   }
 }
@@ -268,4 +280,24 @@ export function writeSettledOpenFields(
     update['truncated'] = fields.truncated;
   }
   if (Object.keys(update).length > 0) context.set(update);
+}
+
+export function toolResultToReturn(
+  result: {
+    readonly output: string | readonly ContentPart[];
+    readonly isError?: boolean;
+    readonly stopTurn?: boolean;
+    readonly stopTurnReason?: string;
+  },
+  toolName: string,
+): ToolReturn {
+  const stop = {
+    ...(result.stopTurn === true ? { stopTurn: true as const } : {}),
+    ...(result.stopTurnReason === undefined ? {} : { stopTurnReason: result.stopTurnReason }),
+  };
+  const output = typeof result.output === 'string' ? result.output : [...result.output];
+  if (result.isError === true) {
+    return { ...failedContentToolReturn(output, `Tool "${toolName}" failed.`), ...stop };
+  }
+  return { ...contentToolReturn(output), ...stop };
 }

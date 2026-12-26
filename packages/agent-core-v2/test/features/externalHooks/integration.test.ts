@@ -76,7 +76,6 @@ import {
   ISessionSubagentService,
 } from '#/features/subagent/session/subagent';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IWireService } from '#/wire/wire';
 import { ILogService } from '#/_base/log/log';
 
@@ -477,9 +476,7 @@ describe('IExternalHooksRunnerService integration', () => {
       const gates: Array<() => void> = [];
       let blockReload = false;
       let hooks: HookDef[] = [];
-      type ValidatingHook = NonNullable<
-        Parameters<IAgentToolExecutorService['registerHook']>[0]['validating']
-      >;
+      type ValidatingHook = Parameters<IAgentToolExecutorService['registerArgumentRewriter']>[0];
       let validating: ValidatingHook | undefined;
       const toolExecutor = stubToolExecutor();
 
@@ -505,13 +502,12 @@ describe('IExternalHooksRunnerService integration', () => {
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, {
             ...toolExecutor,
-            registerHook: (hook: Parameters<IAgentToolExecutorService['registerHook']>[0]) => {
-              validating = hook.validating;
+            registerArgumentRewriter: (
+              hook: Parameters<IAgentToolExecutorService['registerArgumentRewriter']>[0],
+            ) => {
+              validating = hook;
               return { dispose: () => {} };
             },
-          });
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
           });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
@@ -634,9 +630,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -742,9 +735,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -815,9 +805,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -1028,9 +1015,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -1670,9 +1654,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => 'pending session context',
           });
@@ -1742,9 +1723,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -1905,9 +1883,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IAgentLoopService, loop);
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, stubToolExecutor());
-          reg.definePartialInstance(IAgentToolResultTruncationService, {
-            truncateForModel: (input) => Promise.resolve(input.result),
-          });
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
@@ -2114,6 +2089,7 @@ describe('AgentExternalHooksService fire-and-forget', () => {
     const hookSlot = { register: () => ({ dispose: () => undefined }) };
     const unit = {
       registerHook: () => ({ dispose: () => undefined }),
+      registerArgumentRewriter: () => ({ dispose: () => undefined }),
       hooks: {
         onDidExecuteTool: hookSlot,
         onBeforeSubmitPrompt: hookSlot,
@@ -2136,9 +2112,6 @@ describe('AgentExternalHooksService fire-and-forget', () => {
       {
         dispatch: () => Promise.reject(new Error('dispatch failed')),
       } as unknown as IEventDispatcher,
-      {
-        truncateForModel: (input: { result: unknown }) => Promise.resolve(input.result),
-      } as unknown as IAgentToolResultTruncationService,
       stubAgentWire(),
       {
         _serviceBrand: undefined,
@@ -2185,6 +2158,7 @@ describe('AgentExternalHooksService fire-and-forget', () => {
     const hookSlot = { register: () => ({ dispose: () => undefined }) };
     const unit = {
       registerHook: () => ({ dispose: () => undefined }),
+      registerArgumentRewriter: () => ({ dispose: () => undefined }),
       hooks: {
         onDidExecuteTool: hookSlot,
         onBeforeSubmitPrompt: hookSlot,
@@ -2209,9 +2183,6 @@ describe('AgentExternalHooksService fire-and-forget', () => {
       stubSessionMetadata(),
       { agentId: MAIN_AGENT_ID } as unknown as IAgentScopeContext,
       { dispatch: () => Promise.resolve() } as unknown as IEventDispatcher,
-      {
-        truncateForModel: (input: { result: unknown }) => Promise.resolve(input.result),
-      } as unknown as IAgentToolResultTruncationService,
       stubAgentWire(),
       {
         _serviceBrand: undefined,

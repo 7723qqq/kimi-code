@@ -1,12 +1,16 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { createControlledPromise } from '@antfu/utils';
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import type { Message, ToolCall, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ToolResultBody } from '@moonshot-ai/core/tool/result-limit';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import type { HookHandler } from '#/hooks';
+import { IAgentLoopService, type BeforeStepContext, type PromptSubmitContext } from '#/agent/loop/loop';
+import { ErrorCodes, isError2 } from '#/errors';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import { CoreLoopEvent, lastUserMessage, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
@@ -19,7 +23,6 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -32,8 +35,9 @@ import type {
   TurnStepStartedPayload,
   TurnStepStreamResetPayload,
 } from '#/agent/loop/turnEvents';
-import { PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { PromptAborted, PromptCompleted, PromptStarted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { ExecutableTool } from '#/tool/toolContract';
+
 import type { ProcessTaskInfo } from '#/features/task/agent/types';
 
 import {
@@ -46,8 +50,33 @@ import {
 import { submitPromptTurn } from './stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
+function expectPromptNotFound(fn: () => unknown): void {
+  let failure: unknown;
+  try {
+    fn();
+  } catch (error) {
+    failure = error;
+  }
+  expect(isError2(failure) && failure.code === ErrorCodes.PROMPT_NOT_FOUND).toBe(true);
+}
+
+function lastUserText(call: { readonly history: readonly unknown[] }): string | undefined {
+  for (let index = call.history.length - 1; index >= 0; index -= 1) {
+    const message = call.history[index] as {
+      readonly role?: string;
+      readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+    } | undefined;
+    if (message?.role !== 'user') continue;
+    return (message.content ?? [])
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text ?? '')
+      .join('');
+  }
+  return undefined;
+}
+
 function makeStaticPairTool(name: string): ExecutableTool<{ value: string }> {
-  return {
+  return legacyTool({
     name,
     description: `${name} test tool`,
     parameters: {
@@ -60,7 +89,7 @@ function makeStaticPairTool(name: string): ExecutableTool<{ value: string }> {
       approvalRule: name,
       execute: () => Promise.resolve({ output: `${name}:${value}`, note: `${name} note` }),
     }),
-  };
+  });
 }
 
 function rejectBeforeExecuteHook(rejectedName: string) {
@@ -70,6 +99,58 @@ function rejectBeforeExecuteHook(rejectedName: string) {
         throw new Error(`${rejectedName} rejected before execute`);
       }
     },
+  };
+}
+
+function holdStepOn(
+  targetTurnId: number,
+  enter: () => void,
+  release: Promise<void>,
+): HookHandler<BeforeStepContext> {
+  return async (hookCtx, next) => {
+    if (hookCtx.turnId === targetTurnId) {
+      enter();
+      await release;
+    }
+    await next();
+  };
+}
+
+function waitForAbort(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    signal.addEventListener('abort', () => {
+      resolve();
+    }, { once: true });
+  });
+}
+
+function holdPromptUntilAbort(
+  targetPromptId: string,
+  enter: () => void,
+): HookHandler<PromptSubmitContext> {
+  return async (hookCtx, next) => {
+    if (hookCtx.promptMessage.id !== targetPromptId) {
+      await next();
+      return;
+    }
+    enter();
+    await waitForAbort(hookCtx.signal);
+    await next();
+  };
+}
+
+function holdPromptOn(
+  targetPromptId: string,
+  enter: () => void,
+  release: Promise<void>,
+): HookHandler<PromptSubmitContext> {
+  return async (hookCtx, next) => {
+    if (hookCtx.promptMessage.id === targetPromptId) {
+      enter();
+      await release;
+    }
+    await next();
   };
 }
 
@@ -189,12 +270,6 @@ describe('core LoopService integration', () => {
         now.mockReturnValue(100);
       },
     });
-    const truncation = ctx.get(IAgentToolResultTruncationService);
-    const truncate = truncation.truncateForModel.bind(truncation);
-    const finalizer = spyOn(truncation, 'truncateForModel').mockImplementation(async (input) => {
-      now.mockReturnValue(250);
-      return truncate(input);
-    });
     try {
       const lookupCall: ToolCall = {
         type: 'function',
@@ -202,7 +277,7 @@ describe('core LoopService integration', () => {
         name: 'Lookup',
         arguments: '{"query":"moon"}',
       };
-      const lookupTool: ExecutableTool<{ query: string }> = {
+      const lookupTool: ExecutableTool<{ query: string }> = legacyTool({
         name: 'Lookup',
         description: 'Look up a short test value.',
         parameters: {
@@ -214,6 +289,12 @@ describe('core LoopService integration', () => {
         resolveExecution: ({ query }) => query === 'sun'
           ? { output: 'synthetic-result', isError: true }
           : {
+              resultLimiter: {
+                limit: (body: ToolResultBody) => {
+                  now.mockReturnValue(250);
+                  return { body, truncated: false };
+                },
+              },
               approvalRule: 'Lookup',
               execute: async (toolCtx) => {
                 toolCtx.onUpdate?.({ kind: 'stdout', text: 'live-output\n' });
@@ -221,7 +302,7 @@ describe('core LoopService integration', () => {
                 return { output: 'lookup-result' };
               },
             },
-      };
+      });
       await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 0 });
       ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
@@ -285,7 +366,6 @@ describe('core LoopService integration', () => {
       expect(ctx.get(IAgentToolExecutorService).handlers()).toEqual([]);
     } finally {
       subscription.dispose();
-      finalizer.mockRestore();
       now.mockRestore();
     }
   });
@@ -357,7 +437,7 @@ describe('core LoopService integration', () => {
       name: 'Lookup',
       arguments: '{"query":"moon"}',
     });
-    const lookupTool: ExecutableTool<{ query: string }> = {
+    const lookupTool: ExecutableTool<{ query: string }> = legacyTool({
       name: 'Lookup',
       description: 'Look up a short test value.',
       parameters: {
@@ -370,7 +450,7 @@ describe('core LoopService integration', () => {
         approvalRule: 'Lookup',
         execute: async () => ({ output: 'lookup-result' }),
       }),
-    };
+    });
     ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
     loop.hooks.onDidFinishStep.register('ordinary-notify', async (hookCtx, next) => {
@@ -718,7 +798,7 @@ describe('core LoopService integration', () => {
   it('restores an interrupted public Wire turn without resuming Core-only unfinished state', async () => {
     const original = createTestAgent();
     await original.restorePersisted();
-    const workTool: ExecutableTool = {
+    const workTool: ExecutableTool = legacyTool({
       name: 'Work',
       description: 'Pretend to work.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -726,7 +806,7 @@ describe('core LoopService integration', () => {
         approvalRule: 'Work',
         execute: () => new Promise(() => {}),
       }),
-    };
+    });
     original.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
     original.get(IAgentToolRegistryService).register(workTool);
     original.mockNextResponse(
@@ -881,7 +961,7 @@ describe('core LoopService integration', () => {
           pid: 123,
           exitCode: null,
         };
-        const workTool: ExecutableTool = {
+        const workTool: ExecutableTool = legacyTool({
           name: 'Work',
           description: 'Complete background work.',
           parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -923,7 +1003,7 @@ describe('core LoopService integration', () => {
               };
             },
           }),
-        };
+        });
         subject.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
         subject.get(IAgentToolRegistryService).register(workTool);
         subject.mockNextResponse(
@@ -1025,14 +1105,14 @@ describe('core LoopService integration', () => {
           expect(recordsText).toContain(`type=\\"task.${status}\\"`);
           expect(recordsText).toContain('source_kind=\\"background_task\\"');
           expect(recordsText).toContain('Wall time:');
-          expect(recordsText).toContain('<output-file');
+          expect(recordsText).toContain('<output-preview');
           expect(recordsText).not.toContain('[async tool');
           expect(records.some((record) =>
             record.type === 'turn.prompt' &&
             (record['origin'] as { kind?: string; taskId?: string }).kind === 'task' &&
             (record['origin'] as { taskId?: string }).taskId === taskId
           )).toBe(true);
-          expect(JSON.stringify(subject.llmInputs())).toContain('<output-file');
+          expect(JSON.stringify(subject.llmInputs())).toContain('<output-preview');
           expect(JSON.stringify(records)).toContain('async finished');
           if (completionError !== undefined) {
             expect(JSON.stringify(records)).toContain(`task:${taskId}:failed`);
@@ -1083,6 +1163,273 @@ describe('core LoopService integration', () => {
 
     expect(() => handle.accessor.get(IAgentScopeContext)).toThrow();
     (subject as unknown as { root: { dispose(): void } }).root.dispose();
+  });
+  it('settles queued prompt cancellation from core prompt.canceled and enforces PROMPT_NOT_FOUND', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const aborted: string[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gate = loop.hooks.onWillBeginStep.register(
+      'hold-active-turn',
+      holdStepOn(0, () => {
+        entered.resolve();
+      }, release),
+    );
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'tail answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'first' }] },
+        meta: { promptId: 'p_first', origin: { kind: 'user' } },
+      }));
+      await entered;
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'queued' }] },
+        meta: { promptId: 'p_queued', origin: { kind: 'user' } },
+      }));
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'tail' }] },
+        meta: { promptId: 'p_tail', origin: { kind: 'user' } },
+      }));
+      const queuedHandle = loop.promptHandle('p_queued')!;
+
+      expect(loop.cancel({ promptId: 'p_queued' })).toBe(true);
+      await expect(queuedHandle.launched).resolves.toBeUndefined();
+      await expect(queuedHandle.completion).resolves.toEqual({
+        promptId: 'p_queued',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(queuedHandle.state).toBe('cancelled');
+      expect(aborted).toEqual(['p_queued']);
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_queued' }));
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_unknown' }));
+
+      release.resolve();
+      await expect(loop.promptHandle('p_first')!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.promptHandle('p_tail')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_first' }));
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['first', 'tail']);
+      expect(aborted).toEqual(['p_queued']);
+    } finally {
+      release.resolve();
+      gate.dispose();
+      subscription.dispose();
+    }
+  });
+
+  it('commits TurnCancel before PromptAborted and clears per-turn bookkeeping on starting-window cancel', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const internals = loop as unknown as {
+      prompts: {
+        hasPendingTurns(): boolean;
+        pending(turnId: number): unknown;
+        entryForTurn(turnId: number): unknown;
+        materializedTurnIds: Map<string, number>;
+      };
+    };
+    const entered = createControlledPromise<void>();
+    const gate = loop.hooks.onBeforeSubmitPrompt.register(
+      'hold-starting-prompt',
+      holdPromptUntilAbort('p_starting', () => {
+        entered.resolve();
+      }),
+    );
+    try {
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'starting prompt' }] },
+        meta: { promptId: 'p_starting', origin: { kind: 'user' } },
+      }));
+      await entered;
+      expect(internals.prompts.hasPendingTurns()).toBe(true);
+      expect(internals.prompts.pending(0)).toBeDefined();
+
+      const wireTypes: string[] = [];
+      const wire = ctx.get(IWireService);
+      const appendRecord = wire.appendRecord.bind(wire);
+      const wireSpy = spyOn(wire, 'appendRecord').mockImplementation((record, dehydrate) => {
+        wireTypes.push(record.type);
+        appendRecord(record, dehydrate);
+      });
+      const handle = loop.promptHandle('p_starting')!;
+      expect(loop.cancel({ promptId: 'p_starting' })).toBe(true);
+      await expect(handle.launched).resolves.toBeUndefined();
+      wireSpy.mockRestore();
+
+      expect(wireTypes).toEqual(['turn.cancel', 'prompt.aborted']);
+      await expect(handle.completion).resolves.toEqual({
+        promptId: 'p_starting',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(internals.prompts.hasPendingTurns()).toBe(false);
+      expect(internals.prompts.pending(0)).toBeUndefined();
+      expect(internals.prompts.entryForTurn(0)).toBeUndefined();
+      expect(internals.prompts.materializedTurnIds.size).toBe(0);
+
+      ctx.mockNextResponse({ type: 'text', text: 'survivor answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'survivor prompt' }] },
+        meta: { promptId: 'p_survivor', origin: { kind: 'user' } },
+      }));
+      await expect(loop.promptHandle('p_survivor')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['survivor prompt']);
+    } finally {
+      gate.dispose();
+    }
+  });
+
+  it('settles prompts and notifications cancelled or dropped before the loop starts', async () => {
+    const aborted: string[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const loop = ctx.get(IAgentLoopService);
+    const lease = loop.tryAcquireHold('quiescence');
+    expect(lease).toBeDefined();
+    try {
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'parked before start' }] },
+        meta: { promptId: 'p_parked', origin: { kind: 'user' } },
+      }));
+      const parkedHandle = loop.promptHandle('p_parked')!;
+      expect(loop.cancel({ promptId: 'p_parked' })).toBe(true);
+      await expect(parkedHandle.launched).resolves.toBeUndefined();
+      await expect(parkedHandle.completion).resolves.toEqual({
+        promptId: 'p_parked',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expectPromptNotFound(() => loop.cancel({ promptId: 'p_parked' }));
+
+      const onDrop = mock(() => {});
+      const note = loop.notify({
+        message: { role: 'user', id: 'n_parked', content: [{ type: 'text', text: 'parked notification' }], toolCalls: [] },
+        onDrop,
+      });
+      const noteHandle = loop.promptHandle('n_parked')!;
+      note.drop();
+      expect(note.dropped).toBe(true);
+      expect(onDrop).toHaveBeenCalledTimes(1);
+      await expect(noteHandle.launched).resolves.toBeUndefined();
+      await expect(noteHandle.completion).resolves.toEqual({
+        promptId: 'n_parked',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(aborted).toEqual(['p_parked', 'n_parked']);
+    } finally {
+      lease?.dispose();
+    }
+
+    ctx.mockNextResponse({ type: 'text', text: 'live answer' });
+    loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'live prompt' }] },
+      meta: { promptId: 'p_live', origin: { kind: 'user' } },
+    }));
+    await expect(loop.promptHandle('p_live')!.completion).resolves.toMatchObject({ state: 'completed' });
+    expect(ctx.llmCalls.map(lastUserText)).toEqual(['live prompt']);
+    const records = await ctx.persistedWireRecords();
+    const prompts = records.filter((record) => record.type === 'turn.prompt');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ promptId: 'p_live', turnId: 0 });
+    subscription.dispose();
+  });
+
+  it('settles a queued notification waiter and emits PromptAborted when dropped before materialization', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const aborted: string[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gate = loop.hooks.onBeforeSubmitPrompt.register(
+      'hold-blocker-step',
+      holdPromptOn('p_blocker', () => {
+        entered.resolve();
+      }, release),
+    );
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'blocker answer' });
+      ctx.mockNextResponse({ type: 'text', text: 'tail answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'blocker' }] },
+        meta: { promptId: 'p_blocker', origin: { kind: 'user' } },
+      }));
+      await entered;
+      const onDrop = mock(() => {});
+      const note = loop.notify({
+        message: { role: 'user', id: 'n_drop', content: [{ type: 'text', text: 'drop before consume' }], toolCalls: [] },
+        onDrop,
+      });
+      const noteHandle = loop.promptHandle('n_drop')!;
+      note.drop();
+
+      expect(note.dropped).toBe(true);
+      expect(onDrop).toHaveBeenCalledTimes(1);
+      await expect(noteHandle.launched).resolves.toBeUndefined();
+      await expect(noteHandle.completion).resolves.toEqual({
+        promptId: 'n_drop',
+        result: undefined,
+        state: 'cancelled',
+      });
+      expect(aborted).toEqual(['n_drop']);
+
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'tail' }] },
+        meta: { promptId: 'p_tail', origin: { kind: 'user' } },
+      }));
+      release.resolve();
+      await expect(loop.promptHandle('p_blocker')!.completion).resolves.toMatchObject({ state: 'completed' });
+      await expect(loop.promptHandle('p_tail')!.completion).resolves.toMatchObject({ state: 'completed' });
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['blocker', 'tail']);
+      expect(aborted).toEqual(['n_drop']);
+    } finally {
+      release.resolve();
+      gate.dispose();
+      subscription.dispose();
+    }
+  });
+
+  it('returns false when cancelling a stale Turn handle or non-active turnId', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'first' }] },
+      meta: { promptId: 'p_first', origin: { kind: 'user' } },
+    }));
+    const firstTurn = await loop.promptHandle('p_first')!.launched;
+    await loop.promptHandle('p_first')!.completion;
+    expect(firstTurn?.id).toBe(0);
+
+    const entered = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const gate = loop.hooks.onWillBeginStep.register(
+      'hold-stale-second',
+      holdStepOn(1, () => {
+        entered.resolve();
+      }, release),
+    );
+    try {
+      ctx.mockNextResponse({ type: 'text', text: 'second answer' });
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'second' }] },
+        meta: { promptId: 'p_second', origin: { kind: 'user' } },
+      }));
+      await entered;
+      const secondTurn = await loop.promptHandle('p_second')!.launched;
+      expect(secondTurn?.id).toBe(1);
+
+      expect(firstTurn!.cancel()).toBe(false);
+      expect(loop.cancel({ turnId: 0 })).toBe(false);
+      expect(secondTurn!.signal.aborted).toBe(false);
+      expect(loop.snapshot()).toMatchObject({ state: 'running', activeTurnId: 1 });
+
+      release.resolve();
+      await expect(secondTurn!.result).resolves.toMatchObject({ type: 'completed' });
+      expect(secondTurn!.cancel()).toBe(false);
+    } finally {
+      release.resolve();
+      gate.dispose();
+    }
   });
 });
 
@@ -1156,18 +1503,18 @@ describe('loop settled baseline tools', () => {
     let resumed: TestAgentContext | undefined;
     let legacy: TestAgentContext | undefined;
     try {
-      const alpha: ExecutableTool = {
+      const alpha: ExecutableTool = legacyTool({
         name: 'Alpha',
         description: 'Alpha persisted schema.',
         parameters: { type: 'object', properties: { a: { type: 'string' } } },
         resolveExecution: () => ({ approvalRule: 'Alpha', execute: () => Promise.resolve({ output: 'a' }) }),
-      };
-      const beta: ExecutableTool = {
+      });
+      const beta: ExecutableTool = legacyTool({
         name: 'Beta',
         description: 'Beta persisted schema.',
         parameters: { type: 'object', properties: { b: { type: 'string' } } },
         resolveExecution: () => ({ approvalRule: 'Beta', execute: () => Promise.resolve({ output: 'b' }) }),
-      };
+      });
       agent.get(IAgentToolRegistryService).register(alpha);
       agent.get(IAgentToolRegistryService).register(beta);
       await agent.restorePersisted();
@@ -1227,7 +1574,7 @@ describe('loop settled baseline tools', () => {
     const agent = createTestAgent();
     let resumed: TestAgentContext | undefined;
     try {
-      const lookupV1: ExecutableTool<{ query: string }> = {
+      const lookupV1: ExecutableTool<{ query: string }> = legacyTool({
         name: 'Lookup',
         description: 'Original lookup schema.',
         parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
@@ -1235,7 +1582,7 @@ describe('loop settled baseline tools', () => {
           approvalRule: 'Lookup',
           execute: () => Promise.resolve({ output: 'v1' }),
         }),
-      };
+      });
       agent.get(IAgentToolRegistryService).register(lookupV1);
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
@@ -1259,7 +1606,7 @@ describe('loop settled baseline tools', () => {
 
       const persistence = new InMemoryWireRecordPersistence(records);
       resumed = createTestAgent(wireRecordPersistenceServices(persistence));
-      const lookupV2: ExecutableTool = {
+      const lookupV2: ExecutableTool = legacyTool({
         name: 'Lookup',
         description: 'Rewritten lookup schema from current registry.',
         parameters: { type: 'object', properties: { renamed: { type: 'number' } } },
@@ -1267,8 +1614,8 @@ describe('loop settled baseline tools', () => {
           approvalRule: 'Lookup',
           execute: () => Promise.resolve({ output: 'v2' }),
         }),
-      };
-      const lateTool: ExecutableTool = {
+      });
+      const lateTool: ExecutableTool = legacyTool({
         name: 'LateTool',
         description: 'Registered only in the new process.',
         parameters: { type: 'object', properties: {} },
@@ -1276,7 +1623,7 @@ describe('loop settled baseline tools', () => {
           approvalRule: 'LateTool',
           execute: () => Promise.resolve({ output: 'late' }),
         }),
-      };
+      });
       resumed.get(IAgentToolRegistryService).register(lookupV2);
       resumed.get(IAgentToolRegistryService).register(lateTool);
       await resumed.get(IConfigService).set(TOOLS_SECTION, { disabled: ['LateTool'] });
@@ -1308,18 +1655,18 @@ describe('loop settled baseline tools', () => {
     const agent = createTestAgent();
     let resumed: TestAgentContext | undefined;
     try {
-      const alpha: ExecutableTool = {
+      const alpha: ExecutableTool = legacyTool({
         name: 'Alpha',
         description: 'Alpha schema.',
         parameters: { type: 'object', properties: {} },
         resolveExecution: () => ({ approvalRule: 'Alpha', execute: () => Promise.resolve({ output: 'a' }) }),
-      };
-      const echo: ExecutableTool = {
+      });
+      const echo: ExecutableTool = legacyTool({
         name: 'mcp__srv__echo',
         description: 'Echo schema.',
         parameters: { type: 'object', properties: {} },
         resolveExecution: () => ({ approvalRule: 'mcp__srv__echo', execute: () => Promise.resolve({ output: 'echo' }) }),
-      };
+      });
       agent.get(IAgentToolRegistryService).register(alpha);
       agent.get(IAgentToolRegistryService).register(echo, { source: 'mcp' });
       await agent.restorePersisted();

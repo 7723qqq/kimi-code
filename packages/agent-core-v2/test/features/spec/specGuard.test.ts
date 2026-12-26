@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -11,6 +12,7 @@ import {
   type PermissionMode,
   type PermissionPolicyResolution,
   type PermissionPolicyResult,
+  type ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -19,7 +21,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import {
   type BeforeExecuteDecision,
   type ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -39,7 +41,9 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { ToolAccesses, type ToolResult } from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
+import type { ToolResult } from '#test/harness/legacyTypes';
+
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { type ToolCall } from '#human/llm/message';
 
@@ -112,12 +116,20 @@ function hookContext(
 
 function mapResolution(
   resolution: PermissionPolicyResolution | undefined,
-): BeforeExecuteDecision | undefined {
+): ToolAuthorizationDecision | undefined {
   if (resolution === undefined) return undefined;
-  if (resolution.kind !== 'result') {
-    throw new Error('the review stub only resolves synthetic results');
+  if (resolution.kind === 'deny') {
+    return { kind: 'deny', result: { output: resolution.message ?? '', isError: true } };
   }
-  return { veto: resolution.result };
+  if (resolution.kind === 'approve') {
+    return resolution.executionMetadata === undefined
+      ? { kind: 'approve' }
+      : { kind: 'approve', executionMetadata: resolution.executionMetadata };
+  }
+  if (resolution.kind !== 'result') {
+    throw new Error('the review stub only resolves synthetic results, approvals and denials');
+  }
+  return { kind: 'deny', result: resolution.result };
 }
 
 function makeEnterSpecModeTool(ix: TestInstantiationService): EnterSpecModeTool {
@@ -135,7 +147,7 @@ function makeEnterSpecModeTool(ix: TestInstantiationService): EnterSpecModeTool 
 }
 
 async function runEnterSpecMode(tool: EnterSpecModeTool): Promise<ToolResult> {
-  const execution = await tool.resolveExecution({});
+  const execution = await resolveExecutionForTest(tool, {});
   if (execution.isError === true) throw new Error('expected a runnable execution');
   return execution.execute({
     turnId: 0,

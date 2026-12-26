@@ -1,3 +1,6 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { normalizeResultUrl } from '#/features/web/app/webSearch/providers/fusion';
@@ -6,14 +9,7 @@ import { IWebFetchService } from '#/features/web/app/web';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
-import {
-  RepoMutations,
-  ToolAccesses,
-  ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { RepoMutations, ToolAccesses, ToolSideEffects } from '#/tool/toolContract';
 
 import {
   type IWebSearchTool,
@@ -40,34 +36,34 @@ export class WebSearchTool implements IWebSearchTool {
     @IWebFetchService private readonly webFetch: IWebFetchService,
   ) {}
 
-  resolveExecution(args: WebSearchInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<WebSearchInput>): ToolPreparation<AgentToolPrepared> {
     const preview = args.query.length > 40 ? `${args.query.slice(0, 40)}…` : args.query;
     return {
-      accesses: ToolAccesses.none(),
-      description: args.mode === 'ask' ? `Researching: ${preview}` : `Searching: ${preview}`,
-      display: { kind: 'search', query: args.query },
-      approvalRule: literalRulePattern(this.name, args.query),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.query),
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.none(),
+        description: args.mode === 'ask' ? `Researching: ${preview}` : `Searching: ${preview}`,
+        display: { kind: 'search', query: args.query },
+        approvalRule: literalRulePattern(this.name, args.query),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.query),
+      },
     };
   }
 
-  private async execution(
-    args: WebSearchInput,
-    { toolCallId, signal }: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+  async execute(
+    ctx: ToolExecuteContext<WebSearchInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, signal } = ctx;
     const provider = this.providerService.getWebSearchProvider(this.profile.getModel());
     if (provider === undefined) {
-      return {
-        isError: true,
-        output:
-          'Web search is no longer configured; the provider was removed after this session started.',
-      };
+      return failedToolReturn(
+        'Web search is no longer configured; the provider was removed after this session started.',
+      );
     }
     try {
       const limit = args.maxResults ?? (args.mode === 'ask' ? 8 : undefined);
       const results = await provider.search(args.query, {
-        toolCallId,
+        toolCallId: call.id,
         signal,
         scope: args.scope,
         freshness: args.freshness,
@@ -75,29 +71,27 @@ export class WebSearchTool implements IWebSearchTool {
         limit,
       });
       if (results.length === 0) {
-        return { output: 'No search results found.', isError: false };
+        return okTextToolReturn(ctx, 'No search results found.');
       }
 
       if (args.mode === 'ask') {
-        return await this.runAskResearch(args.query, results, toolCallId, signal);
+        return await this.runAskResearch(ctx, args.query, results, call.id, signal);
       }
 
-      return formatSearchResults(results);
+      return formatSearchResults(ctx, results);
     } catch (error) {
       if (signal.aborted) throw error;
-      return {
-        isError: true,
-        output: classifySearchError(error),
-      };
+      return failedToolReturn(classifySearchError(error));
     }
   }
 
   private async runAskResearch(
+    ctx: { set(fields: Record<string, unknown>): void },
     query: string,
     results: readonly WebSearchResult[],
     toolCallId: string,
     signal: AbortSignal,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     const fetcher = this.webFetch.getUrlFetcher();
     const candidates: WebSearchResult[] = [];
     const seen = new Set<string>();
@@ -154,7 +148,9 @@ export class WebSearchTool implements IWebSearchTool {
 
     const passages = rankPassages(query, documents, ASK_PASSAGE_LIMIT);
     const builder = new ToolOutputAccumulator();
-    builder.write(`Research results for "${query}" (${String(sources.filter((s) => s.fetched).length)}/${String(sources.length)} pages fetched):\n\n`);
+    builder.write(
+      `Research results for "${query}" (${String(sources.filter((s) => s.fetched).length)}/${String(sources.length)} pages fetched):\n\n`,
+    );
 
     if (passages.length > 0) {
       builder.write('## Key Passages\n\n');
@@ -182,11 +178,14 @@ export class WebSearchTool implements IWebSearchTool {
     builder.write(
       '\nWhen you rely on any passage or source in your answer, cite it inline as a markdown link, e.g. [title](url).',
     );
-    return builder.ok();
+    return builder.toToolReturn(ctx);
   }
 }
 
-function formatSearchResults(results: readonly WebSearchResult[]): ExecutableToolResult {
+function formatSearchResults(
+  ctx: { set(fields: Record<string, unknown>): void },
+  results: readonly WebSearchResult[],
+): ToolReturn {
   const builder = new ToolOutputAccumulator();
   let first = true;
   for (const result of results) {
@@ -207,7 +206,7 @@ function formatSearchResults(results: readonly WebSearchResult[]): ExecutableToo
     'When you rely on a result in your answer, cite it inline as a markdown link, e.g. [title](url).',
   );
 
-  return builder.ok();
+  return builder.toToolReturn(ctx);
 }
 
 function classifySearchError(error: unknown): string {
@@ -234,4 +233,3 @@ function classifySearchError(error: unknown): string {
   }
   return `Search failed: ${message}`;
 }
-

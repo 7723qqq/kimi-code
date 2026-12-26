@@ -50,7 +50,8 @@ import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
-import type { ExecutableToolResult as AgentToolResultData } from '#/tool/toolContract';
+import type { ExecutableToolResult as AgentToolResultData } from '#test/harness/legacyTypes';
+
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
@@ -1187,6 +1188,8 @@ export class Conversation {
               this.allowCompactionSnipBreak(first);
               if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
                 this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
+                this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
+              } else if (kept === undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined) {
                 this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
               }
             }, () => {});

@@ -141,14 +141,17 @@ import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2';
 import { SessionMcpService } from '@moonshot-ai/agent-core-v2';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2';
 import { IProjectLocalConfigService, WorkspaceFsService } from '@moonshot-ai/agent-core-v2';
-import { ILogService } from '@moonshot-ai/agent-core-v2';
+import {
+  ILogService,
+  ISessionRunGate,
+  IWireService,
+} from '@moonshot-ai/agent-core-v2';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
-import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
-import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import type { IProjectFsService, Scope, ProjectInstance } from '@moonshot-ai/agent-core-v2';
 import {
+  activateEdgeRuntimeForHost,
   bootstrap,
   DEFAULT_AGENT_PROFILE_NAME,
   drainLogCloses,
@@ -157,8 +160,10 @@ import {
   ensureKimiHome,
   ensureMainAgent,
   getOrRestoreAgent,
+  hasExplicitNativeEdgeEnv,
   knowledgeClose,
   reloadOnStale,
+  stopBuiltInEdgeRuntimeForHost,
   agentContextOf,
   AgentStatusUpdated,
   ContextClear,
@@ -473,6 +478,8 @@ export interface SDKRpcClientV2Options {
   readonly pluginNodeRunner?: PluginNodeRunner;
   /** Extra DI seeds merged into the engine bootstrap, for hosts and tests that override a service. */
   readonly serviceSeeds?: ScopeSeed;
+  /** Controls host-level local edge coprocessor activation; defaults to explicit native env vars only. */
+  readonly edgeRuntime?: boolean;
 }
 
 /**
@@ -564,6 +571,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   private readonly sessionAccessQueues = new Map<string, Promise<void>>();
   /** App-scope subscriptions (global event forwarding, lifecycle tracking), disposed in {@link close}. */
   private readonly appSubscriptions: IDisposable[] = [];
+  private readonly edgeActivation:
+    | Promise<{ readonly builtInNativeActive: boolean; readonly attachedSidecar: boolean }>
+    | undefined;
 
   constructor(options: SDKRpcClientV2Options = {}) {
     super();
@@ -576,6 +586,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
     ensureKimiHome(this.homeDir);
     this.telemetry = options.telemetry ?? noopTelemetryClient;
+    if (
+      options.edgeRuntime === true ||
+      (options.edgeRuntime !== false &&
+        process.platform === 'win32' &&
+        hasExplicitNativeEdgeEnv(process.env))
+    ) {
+      this.edgeActivation = activateEdgeRuntimeForHost(process.env).catch(() => ({
+        builtInNativeActive: false,
+        attachedSidecar: false,
+      }));
+    }
     let notifyIdentityChanged: ((change: KimiAuthIdentityChange) => void) | undefined;
     this.auth = new KimiAuthFacade({
       homeDir: this.homeDir,
@@ -628,7 +649,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         notify();
         return;
       }
-      void app.accessor.get(IConfigService).reload().catch(() => {}).then(notify);
+      void app.accessor.get(IConfigService).reload().catch(() => { return; }).then(notify);
     };
     this.remoteEnvironmentProvider = app.accessor
       .get(IEnvironmentService)
@@ -698,7 +719,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const sessions = this.app.accessor.get(ISessionManager);
     await Promise.all(
       sessions.list().map(async (handle) => {
-        await sessions.close(handle.id).catch(() => undefined);
+        await sessions.close(handle.id).catch(() => { return; });
       }),
     );
     // Same shutdown order as kap-server: drain the session-index mirror while
@@ -721,6 +742,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
     await drainLogCloses();
+    if (this.edgeActivation !== undefined) {
+      const edgeState = await this.edgeActivation;
+      if (edgeState.builtInNativeActive) {
+        await stopBuiltInEdgeRuntimeForHost().catch(() => { return; });
+      }
+    }
   }
 
   /**
@@ -1958,6 +1985,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   private async doCreateSession(input: CreateSessionOptions): Promise<SessionSummary> {
+    if (this.edgeActivation !== undefined) {
+      await this.edgeActivation;
+    }
     const workDir = normalizeRequiredWorkDir('createSession', input.workDir);
     if (input.environmentCwd !== undefined && input.environmentId === undefined) {
       throw new KimiError(ErrorCodes.REQUEST_INVALID, 'createSession environmentCwd requires environmentId');
@@ -2161,6 +2191,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     // engine has no caller `mcpServers` channel on create/resume (caller
     // servers are an ACP-side concern to be designed separately).
     return this.runSessionAccess(input.id, async () => {
+      if (this.edgeActivation !== undefined) {
+        await this.edgeActivation;
+      }
       // The main agent's fold depends only on the persisted wire, never on
       // the restore outcome, so it starts as soon as the wire path is known
       // and overlaps the engine's materialization.
@@ -2215,7 +2248,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           replayTurnLimit,
         );
       })
-      .catch(() => undefined);
+      .catch((): FoldedAgentReplay | undefined => { return; });
   }
 
   /**
@@ -3949,7 +3982,7 @@ function normalizeRequiredWorkDir(operation: string, workDir: string): string {
  * a workspace record the engine's `createOrTouch` would accept.
  */
 async function assertUsableWorkDir(fs: IHostFileSystem, workDir: string): Promise<void> {
-  const stat = await fs.stat(workDir).catch(() => {});
+  const stat = await fs.stat(workDir).catch(() => { return; });
   if (stat === undefined) {
     throw new KimiError(ErrorCodes.FS_PATH_NOT_FOUND, `workDir ${workDir} does not exist`);
   }

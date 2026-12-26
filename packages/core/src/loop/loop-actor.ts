@@ -1042,14 +1042,14 @@ class LoopActor implements Loop {
       this.mailbox.queue(steered);
       return;
     }
-    this.turn.pending.push(...steered.map((message) => ({ kind: 'notify' as const, message })));
+    this.turn.pending.push(...steered.map((message) => ({ kind: 'notify' as const, message, injected: true as const })));
   }
 
   private adoptNotify(): void {
     if (this.turn === undefined) return;
     const pending = this.mailbox.takeNotify();
     if (pending.length === 0) return;
-    this.turn.pending.push(...pending.map((message) => ({ kind: 'notify' as const, message })));
+    this.turn.pending.push(...pending.map((message) => ({ kind: 'notify' as const, message, injected: true as const })));
   }
 
   moveQueued(promptId: string, beforePromptId?: string): boolean {
@@ -1082,14 +1082,14 @@ class LoopActor implements Loop {
     this.check({ type: 'input.cancel', promptId });
     if (!this.open()) return undefined;
     const turn = options?.includeStarting === true ? this.turn : undefined;
-    if (
-      turn !== undefined &&
-      turn.pending.some(
-        (item) => item.kind !== 'remind' && promptIdOf(item.message) === promptId,
-      )
-    ) {
+    const matched = turn?.pending.filter(
+      (item) => item.kind !== 'remind' && promptIdOf(item.message) === promptId,
+    );
+    if (turn !== undefined && matched !== undefined && matched.length > 0) {
       const ack = this.cancelTurnInput(turn, promptId);
-      this.requestAbort(turn, undefined, !this.held);
+      if (!turn.announced || matched.some((item) => item.injected !== true)) {
+        this.requestAbort(turn, undefined, !this.held);
+      }
       this.kick();
       return ack;
     }
@@ -1799,7 +1799,10 @@ class LoopActor implements Loop {
   ): void {
     if (!this.isCurrent(turn) || turn.phase !== 'appending') return;
     if (step !== undefined && !this.isCurrentStep(turn, step)) return;
-    if (turn.pending[0] !== item) return;
+    if (turn.pending[0] !== item) {
+      this.advanceInputs(turn, step);
+      return;
+    }
     turn.pending.shift();
     const failures = run.failures;
     this.commitInput(turn, step, item, run.message, run.blocked);
@@ -1821,7 +1824,10 @@ class LoopActor implements Loop {
   ): void {
     if (!this.isCurrent(turn) || turn.phase !== 'appending') return;
     if (step !== undefined && !this.isCurrentStep(turn, step)) return;
-    if (turn.pending[0] !== item) return;
+    if (turn.pending[0] !== item) {
+      this.advanceInputs(turn, step);
+      return;
+    }
     turn.pending.shift();
     this.commitInput(turn, step, item, item.message, item.blocked);
     turn.pending.unshift({
@@ -2149,7 +2155,7 @@ class LoopActor implements Loop {
     }
     step.partialMessage = undefined;
     step.partialContent = undefined;
-    if (this.finishSteeredStep(turn, step)) return;
+    if (outcome.type !== 'done' && this.finishSteeredStep(turn, step)) return;
     if (toolCalls.length > 0) {
       turn.phase = 'batching';
       this.post({ type: 'batch.start', turn, step });

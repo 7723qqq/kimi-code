@@ -48,7 +48,7 @@ export async function proposeConceptLabelWithEdge(
   const result = await client.editShort<{ readonly label?: unknown }>(
     'memory',
     {
-      system: 'Produce a concise 2-5 word concept label in JSON only.',
+      system: 'Name the specific shared topic of the notes as a 2-5 word noun phrase in JSON only: {"label":"..."}. Avoid generic words like Release, Development, General, or Notes.',
       state: cleaned.join('\n'),
       prompt: 'Return {"label": "..."}.',
       schema: CONCEPT_LABEL_SCHEMA,

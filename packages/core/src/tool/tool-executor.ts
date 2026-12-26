@@ -55,7 +55,7 @@ interface Deferred<T> {
 }
 
 function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => undefined;
+  let resolve: (value: T) => void = () => { return; };
   const promise = new Promise<T>((yes) => {
     resolve = yes;
   });
@@ -127,7 +127,7 @@ export class ToolExecutor<TContext = unknown> {
 }
 
 export function isToolDetachAck(value: ToolExecutionResponse): value is ToolDetachAck {
-  return 'detached' in value && value.detached === true;
+  return 'detached' in value &&  value.detached;
 }
 
 function isPreExecutionHookError(error: ToolError): boolean {
@@ -222,6 +222,8 @@ class CallControl<TContext> {
   private readonly detachment = deferred<ToolDetachAck>();
   private release: (result: ToolResult) => void = () => {};
   private readonly listeners = new Set<(event: ToolHandlerEvent<any, any>) => void>();
+  private readonly deferredReleases: Array<() => void> = [];
+  private resourcesReleased = false;
   private closeError: string | undefined;
   private hasPrepared = false;
 
@@ -259,6 +261,7 @@ class CallControl<TContext> {
         return completion;
       },
       detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
+      release: () =>{  this.releaseResources(); },
       snapshot: () => this.snapshot(),
       output: (maxPreviewBytes?: number) => this.output(maxPreviewBytes),
       fields: () => this.fields(),
@@ -282,7 +285,7 @@ class CallControl<TContext> {
           return;
         }
       };
-      this.observe((event) => emit({ call: this.call, context: this.context, handler, ...event }));
+      this.observe((event) =>{  emit({ call: this.call, context: this.context, handler, ...event }); });
       emit({ call: this.call, context: this.context, handler, type: 'created' });
     }
     return handler;
@@ -314,22 +317,22 @@ class CallControl<TContext> {
             return fields();
           },
           result,
-          set: (fields) => this.update(fields),
+          set: (fields) =>{  this.update(fields); },
         };
         const replaced = await this.host.hook?.afterExecute?.(hookContext);
         if (replaced !== undefined) result = reconcile(result, replaced, this.call.id);
-      } catch (thrown) {
-        const thrownError = toToolError(this, thrown);
+      } catch (error) {
+        const thrownError = toToolError(this, error);
         const failed = this.fail(thrownError);
         const settled =
           result.outcome.type === 'aborted' ? { ...failed, outcome: result.outcome } : failed;
         result =
           result.durationMs === undefined ? settled : { ...settled, durationMs: result.durationMs };
       }
-    } catch (thrown) {
-      const error = toToolError(this, thrown);
-      if (isPreExecutionHookError(error)) {
-        const failure = preExecutionHookFailure(error);
+    } catch (error) {
+      const toolError = toToolError(this, error);
+      if (isPreExecutionHookError(toolError)) {
+        const failure = preExecutionHookFailure(toolError);
         log.error(
           {
             ...this.logContext('tool.failed'),
@@ -339,7 +342,7 @@ class CallControl<TContext> {
         );
         throw failure;
       }
-      result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
+      result = this.errorResult(toolError, [{ type: 'text', text: toolError.reason }]);
     }
     this.change(() => {
       this.settledResult = result;
@@ -423,17 +426,20 @@ class CallControl<TContext> {
         ...this.decisionContext(),
         ...this.view,
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
-        onDetach: (acknowledge) => this.onDetach(acknowledge),
+        onDetach: (acknowledge) =>{  this.onDetach(acknowledge); },
         onAbandon: (handler) => {
           if (!this.frozen) this.abandonHandler = handler;
         },
         write: (text) => this.write(text),
         useOutputFile: () => this.useOutputFile(),
         flush: () => this.flush(),
-        set: (fields) => this.set(fields),
+        set: (fields) =>{  this.set(fields); },
       };
       let returned: ToolReturn;
-      const execute = async (): Promise<ToolReturn> => tool.execute!(toolContext);
+      const execute = async (): Promise<ToolReturn> => {
+        if (tool.execute === undefined) throw new Error(`Tool ${tool.name} has no execute handler`);
+        return tool.execute(toolContext);
+      };
       try {
         returned =
           this.host.wrapExecute === undefined
@@ -443,17 +449,17 @@ class CallControl<TContext> {
         this.settleExecution();
       }
       return this.returned(returned);
-    } catch (thrown) {
-      if (thrown instanceof ToolStop && thrown.result !== undefined) {
-        return this.returned(thrown.result, thrown.error);
+    } catch (error) {
+      if (error instanceof ToolStop && error.result !== undefined) {
+        return this.returned(error.result, error.error);
       }
       const currentTool = this.host.resolveTool(this.call.name);
       if (this.wasStopped() && currentTool !== undefined) this.use(currentTool);
-      const error = this.wasStopped()
+      const toolError = this.wasStopped()
         ? abortedError(this.call, this.phase, 'stopped', this.stopCause())
-        : toToolError(this, thrown);
-      if (isPreExecutionHookError(error)) throw preExecutionHookFailure(error);
-      return this.fail(error);
+        : toToolError(this, error);
+      if (isPreExecutionHookError(toolError)) throw preExecutionHookFailure(toolError);
+      return this.fail(toolError);
     }
   }
 
@@ -567,6 +573,7 @@ class CallControl<TContext> {
       context: this.context,
       signal: this.signal,
       prepared: this.prepared,
+      defer: (release) =>{  this.deferRelease(release); },
     };
   }
 
@@ -745,12 +752,13 @@ class CallControl<TContext> {
     const hadStopping = this.stopping !== undefined;
     if (typeof tool.stopping === 'function') {
       const stopping = tool.stopping.bind(tool);
-      this.stopping = (reason) =>
+      this.stopping = (reason) => {
         stopping({
           ...this.view,
           reason,
           abandon: (result, durationMs) => this.abandon(result, durationMs),
-        });
+          defer: (release) => this.deferRelease(release),
+        }); };
     }
     if (!hadStopping && this.stopped !== undefined && this.stopping !== undefined) {
       try {
@@ -778,6 +786,39 @@ class CallControl<TContext> {
     this.abandonHandler = undefined;
     this.detachAck = undefined;
     this.execution?.end();
+    this.releaseResources();
+  }
+
+  private deferRelease(release: () => void): void {
+    if (this.resourcesReleased) {
+      this.runRelease(release);
+      return;
+    }
+    this.deferredReleases.push(release);
+  }
+
+  releaseResources(): void {
+    if (this.resourcesReleased) return;
+    this.resourcesReleased = true;
+    const pending = this.deferredReleases.splice(0);
+    for (let index = pending.length - 1; index >= 0; index -= 1) {
+      const release = pending[index];
+      if (release !== undefined) this.runRelease(release);
+    }
+  }
+
+  private runRelease(release: () => void): void {
+    try {
+      release();
+    } catch (error) {
+      log.warn(
+        {
+          ...this.logContext('tool.resource_release_failed'),
+          reason: errorMessage(error),
+        },
+        'tool event',
+      );
+    }
   }
 
   settleExecution(): void {
@@ -917,6 +958,7 @@ class CallControl<TContext> {
         );
       }
     }
+    this.releaseResources();
     const error = abortedError(this.call, this.currentPhase, 'abandoned', this.stopped.reason);
     const measured = durationMs ?? resolvedValue?.durationMs;
     const result =
@@ -979,6 +1021,7 @@ class CallControl<TContext> {
     this.change(() => {
       this.detachedAck = detached;
     });
+    this.releaseResources();
     log.info(this.logContext('tool.detached'), 'tool event');
     this.detachment.resolve(detached);
     return detached;
@@ -1012,15 +1055,25 @@ class CallControl<TContext> {
         complete();
       };
       if (delay !== undefined) {
-        timer = setTimeout(() => finish(() => reject(new ToolTimeoutError(delay))), delay);
+        timer = setTimeout(() => {
+          finish(() => reject(new ToolTimeoutError(delay)));
+        }, delay);
         timer.unref?.();
       }
       if (abortSignal !== undefined) {
-        abortListener = onAbort(abortSignal, () => finish(() => reject(abortSignal.reason)));
+        abortListener = onAbort(abortSignal, () => {
+          finish(() => reject(abortSignal.reason));
+        });
       }
       completion.then(
-        (result) => finish(() => resolve(result)),
-        (error: unknown) => finish(() => reject(error)),
+        (result) => {
+          finish(() => resolve(result));
+          return;
+        },
+        (error: unknown) => {
+          finish(() => reject(error));
+          return;
+        },
       );
     });
   }
@@ -1167,12 +1220,14 @@ function generateTaskId(name: string): string {
   const prefix = name
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .replaceAll(/^-+|-+$/g, '');
   const bytes = randomBytes(8);
   let suffix = '';
   for (let index = 0; index < bytes.length; index += 1) {
-    suffix += TASK_ID_ALPHABET[bytes[index]! % TASK_ID_ALPHABET.length];
+    const byte = bytes[index];
+    if (byte === undefined) break;
+    suffix += TASK_ID_ALPHABET[byte % TASK_ID_ALPHABET.length];
   }
   return `${prefix === '' ? 'task' : prefix}-${suffix}`;
 }

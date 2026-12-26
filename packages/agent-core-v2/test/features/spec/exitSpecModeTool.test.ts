@@ -1,10 +1,12 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import type { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { IDraftReviewService } from '#/features/draftReview/draftReview';
 import { IAgentSpecService, type SpecData } from '#/features/spec/spec';
 import { ExitSpecModeTool } from '#/features/spec/tools/exit-spec-mode/exitSpecModeTool';
-import type { ToolExecution, ToolResult } from '#/tool/toolContract';
+import type { ToolExecution, ToolResult } from '#test/harness/legacyTypes';
+
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 
@@ -124,8 +126,8 @@ function toolFor(options: {
 }
 
 async function runTool(tool: ExitSpecModeTool): Promise<ToolResult> {
-  const execution: ToolExecution = await tool.resolveExecution({});
-  if ('isError' in execution && execution.isError === true) {
+  const execution: ToolExecution = await resolveExecutionForTest(tool, {});
+  if (!('execute' in execution)) {
     throw new Error('expected a runnable execution');
   }
   return execution.execute({
@@ -300,7 +302,7 @@ describe('ExitSpecModeTool telemetry and read cost', () => {
       },
     });
 
-    await tool.resolveExecution({}, { signal: controller.signal });
+    await resolveExecutionForTest(tool, {}, { signal: controller.signal });
 
     expect(seen).toBe(controller.signal);
   });

@@ -7,7 +7,7 @@ import type {
   ToolReturn,
 } from '@moonshot-ai/core/tool/types';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
-import type { AnyNativeExecutableTool, ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
+import type { AnyNativeExecutableTool, ToolAccesses, ToolDelivery, ToolResultSpill } from '#/tool/toolContract';
 
 import type { AgentToolAfterContext, AgentToolContext, AgentToolDecisionContext, AgentToolFields } from './toolExecutor';
 import {
@@ -30,6 +30,7 @@ export interface AgentToolResultData {
   readonly spillExempt?: true | undefined;
   readonly stopTurn?: boolean | undefined;
   readonly stopTurnReason?: string | undefined;
+  readonly delivery?: ToolDelivery | undefined;
 }
 
 export type ToolExecutionOutcome =
@@ -147,7 +148,11 @@ export function didExecuteContextOf(
   data: AgentToolResultData = toolResultDataOf(context),
   synthetic = false,
 ): ToolDidExecuteContext {
-  const failure = context.result.outcome.type === 'failed' ? context.result.outcome.error : undefined;
+  const failure = context.result.outcome.type === 'failed'
+    ? context.result.outcome.error
+    : context.result.outcome.type === 'aborted'
+      ? context.result.outcome.error
+      : undefined;
   const outcome: ToolExecutionOutcome = synthetic
     ? 'synthetic'
     : failure?.type === 'invalid'
@@ -156,7 +161,9 @@ export function didExecuteContextOf(
         ? 'resolution-failed'
         : failure?.phase === 'starting' || failure?.phase === 'permitting'
           ? 'vetoed'
-          : context.result.outcome.type === 'aborted' ? 'aborted' : 'executed';
+          : context.result.outcome.type === 'aborted'
+            ? failure?.phase === 'execute' ? 'executed' : 'aborted'
+            : 'executed';
   return {
     turnId: context.context.turnId,
     signal: context.signal,
@@ -210,9 +217,8 @@ export function toolResultDataToToolResult(
     return {
       ...context.result,
       content: converted.content,
-      outcome: context.result.outcome.type === 'failed'
-        ? context.result.outcome
-        : {
+      outcome: context.result.outcome.type === 'success'
+        ? {
             type: 'failed',
             error: {
               outcome: 'failed',
@@ -221,7 +227,8 @@ export function toolResultDataToToolResult(
               reason: converted.reason,
               data: converted.data,
             },
-          },
+          }
+        : context.result.outcome,
       ...stop,
     };
   }
@@ -234,8 +241,9 @@ export function toolResultDataOf(
 ): AgentToolResultData {
   const fields = context.fields;
   const note = typeof fields['note'] === 'string' ? fields['note'] : undefined;
+  const split = splitSettledToolContent(context.result, note);
   const base = {
-    output: joinedTextOrParts(context.result.content),
+    output: split.output,
     ...(context.result.stopTurn === true ? { stopTurn: true as const } : {}),
     ...(context.result.stopTurnReason === undefined ? {} : { stopTurnReason: context.result.stopTurnReason }),
   };

@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { z } from 'zod';
@@ -26,7 +27,9 @@ import {
   SessionModelContribution,
   type SessionModelDefinition,
 } from '#/state/agentModel';
-import { type AgentTool, type ToolExecution } from '#/tool/toolContract';
+import { type AgentTool } from '#/tool/toolContract';
+import type { ToolExecution } from '#test/harness/legacyTypes';
+
 
 interface IGreeter {
   readonly _serviceBrand: undefined;
@@ -56,6 +59,17 @@ class TestTool implements ITestTool {
       execute: async () => ({ output: '' }),
     };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 const TestConfigSchema = {

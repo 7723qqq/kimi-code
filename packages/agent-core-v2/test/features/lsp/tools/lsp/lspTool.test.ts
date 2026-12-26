@@ -102,7 +102,7 @@ describe('LspTool', () => {
       position: { line: 2, character: 4 },
       workspaceRoot: '/ws',
     });
-    expect(result.isError).toBe(false);
+    expect(result.isError).toBeUndefined();
     expect((result as { output: string }).output).toContain('def.ts:3:5');
   });
 
@@ -118,7 +118,7 @@ describe('LspTool', () => {
       ...BASE_CONTEXT,
       args: { operation: 'hover', file_path: '/ws/a.ts', line: 1, character: 1 },
     });
-    expect(result).toEqual({ isError: false, output: '**type**: string' });
+    expect(result).toEqual({ output: '**type**: string' });
   });
 
   it('renders an empty hover', async () => {
@@ -128,7 +128,6 @@ describe('LspTool', () => {
       args: { operation: 'hover', file_path: '/ws/a.ts', line: 1, character: 1 },
     });
     expect(result).toEqual({
-      isError: false,
       output: 'No hover information available at this position.',
     });
   });
@@ -139,7 +138,7 @@ describe('LspTool', () => {
       ...BASE_CONTEXT,
       args: { operation: 'findReferences', file_path: '/ws/a.ts', line: 1, character: 1 },
     });
-    expect(result).toEqual({ isError: false, output: 'No locations found.' });
+    expect(result).toEqual({ output: 'No locations found.' });
   });
 
   it('fails loud when the session has no workspace root', async () => {

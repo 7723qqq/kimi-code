@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { type CollectionView } from '#/_base/di/collection';
@@ -34,11 +35,15 @@ import {
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
-import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+import type { AgentTool } from '#/tool/toolContract';
+import type { ToolExecution } from '#test/harness/legacyTypes';
+import { stubToolExecutorEvents } from '../toolExecutor/stubs';
+
 import '#/features/subagent/tools/agent/agentTool';
 import '#/agent/tools/edit/editTool';
 import '#/agent/tools/os/bash/bashTool';
@@ -62,6 +67,17 @@ class StubTool implements AgentTool {
   resolveExecution(): ToolExecution {
     return { isError: true, output: 'stub' };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 const IAlphaTool = createDecorator<AgentTool>('activationTestAlphaTool');
@@ -188,7 +204,7 @@ describe('AgentToolActivationService', () => {
     };
   }
 
-  function createActivationHost() {
+  function createActivationHost(executor = stubToolExecutorEvents().executor) {
     disposables = new DisposableStore();
     const ix = createServices(disposables, {
       strict: true,
@@ -212,6 +228,7 @@ describe('AgentToolActivationService', () => {
           onDidChange: Event.None as Event<void>,
         } satisfies ISessionToolPolicyGate);
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+        reg.defineInstance(IAgentToolExecutorService, executor);
         reg.define(IAgentToolActivationService, AgentToolActivationService);
         reg.define(IAlphaTool, AlphaTool);
         reg.define(IBetaTool, BetaTool);
@@ -564,6 +581,7 @@ describe('AgentToolActivationService', () => {
         [IAgentEnvironmentService, { _serviceBrand: undefined, ...environmentStub }],
         [IAgentStateService, new AgentStateService()],
         [IAgentToolPolicyService, toolPolicyStub()],
+        [IAgentToolExecutorService, stubToolExecutorEvents().executor],
         ...extra,
       ];
     }

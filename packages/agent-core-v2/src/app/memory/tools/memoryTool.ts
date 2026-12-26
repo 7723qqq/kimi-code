@@ -23,18 +23,22 @@ import {
 import { IMemoryRepo } from '#/app/memory/memoryRepo';
 import { IMemoryStore } from '#/app/memory/memoryStore';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from '#/features/associativeMemory/flag';
+import { BTW_AGENT_LABEL } from '#/features/btw/btw';
 import { GIT_MEMORY_FLAG_ID } from '#/features/gitMemory/flag';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolSideEffects,
   type AgentTool,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import DESCRIPTION from './memory.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const MAX_REFERENCE_CANDIDATES = 8;
 const MEMORY_LOCK_WAIT_MS = 2_000;
@@ -94,19 +98,25 @@ export class MemoryTool implements IMemoryTool {
     private readonly options: { readonly gitTimeoutMs?: number; readonly lockWaitMs?: number } = {},
   ) {}
 
-  resolveExecution(args: MemoryToolInput): ToolExecution {
-    const action = args.action;
-
+  prepare({ args }: ToolPrepareContext<MemoryToolInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: t('toolsV2.memory.memoryAction', { action: action }),
-      approvalRule: this.name,
-      execute: async () => {
-        if (action === 'write' || action === 'delete') {
-          return this.withMemoryLock((commitAllowed) => this.runAction(args, commitAllowed));
-        }
-        return this.runAction(args, true);
+      type: 'execute',
+      prepared: {
+        description: t('toolsV2.memory.memoryAction', { action: args.action }),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<MemoryToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const action = args.action;
+    const result: AgentToolResultData =
+      action === 'write' || action === 'delete'
+        ? await this.withMemoryLock((commitAllowed) => this.runAction(args, commitAllowed))
+        : await this.runAction(args, true);
+    return toolResultToReturn(result, this.name);
   }
 
   private async runAction(args: MemoryToolInput, commitAllowed: boolean) {
@@ -551,7 +561,11 @@ function buildRelPath(scope: MemoryScope, scopeId: string, fileName: string): st
 registerAgentToolService(IMemoryTool, MemoryTool, {
   name: 'Memory',
   domain: 'memory',
-  when: (accessor) =>
-    accessor.get(IAgentScopeContext).agentId === 'main' &&
-    !accessor.get(IFlagService).enabled(ASSOCIATIVE_MEMORY_FLAG_ID),
+  when: (accessor) => {
+    const scope = accessor.get(IAgentScopeContext);
+    return (
+      (scope.agentId === 'main' || scope.meta?.labels?.[BTW_AGENT_LABEL] === 'true') &&
+      !accessor.get(IFlagService).enabled(ASSOCIATIVE_MEMORY_FLAG_ID)
+    );
+  },
 });

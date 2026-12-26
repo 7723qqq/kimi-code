@@ -30,8 +30,10 @@ import { profileKey } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import type { ToolExecutionEvent } from '@moonshot-ai/core/tool/types';
+import { IAgentToolExecutorService, type AgentToolContext, type AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import type { AgentToolPreparation } from '#/agent/toolExecutor/toolPrepared';
+import { settledDidExecuteContextOf, type ToolDidExecuteContext } from '#/agent/toolExecutor/toolResult';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -68,6 +70,7 @@ export class AgentAgentsMdReminderService
   private readonly readRecently = new Set<string>();
   private readonly telemetryFired = new Set<string>();
   private readonly projectRootByDir = new Map<string, string>();
+  private readonly pendingProbes = new Set<Promise<void>>();
 
   constructor(
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
@@ -111,14 +114,30 @@ export class AgentAgentsMdReminderService
         this.seedInjected([...promptPaths, ...snapshotPaths], effectiveCwd);
       }),
     );
-    const handler = async (
-      ctx: ToolDidExecuteContext,
-      next: () => Promise<void>,
-    ): Promise<void> => {
-      await this.probeAndRemind(ctx);
-      await next();
-    };
-    this._register(toolExecutor.hooks.onDidExecuteTool.register('agentsMdReminder', handler));
+    this._register(
+      toolExecutor.registerHook({
+        observe: (
+          event: Readonly<ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>>,
+        ) => {
+          if (event.type !== 'change') return;
+          const ctx = settledDidExecuteContextOf(
+            event.call,
+            event.context,
+            event.handler.snapshot(),
+            new AbortController().signal,
+          );
+          if (ctx === undefined) return;
+          const probe = this.probeAndRemind(ctx).finally(() => {
+            this.pendingProbes.delete(probe);
+          });
+          this.pendingProbes.add(probe);
+        },
+      }),
+    );
+  }
+
+  async settled(): Promise<void> {
+    if (this.pendingProbes.size > 0) await Promise.all(this.pendingProbes);
   }
 
   seedInjected(paths: readonly string[], cwd: string): void {

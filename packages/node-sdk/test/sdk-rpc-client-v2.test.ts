@@ -29,6 +29,7 @@ import { promisify } from 'node:util';
 
 import { createGitRepository, createGitWorktree, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import {
   drainQueryStoreDisposals,
@@ -46,6 +47,7 @@ import {
   IAgentConversationUndoService,
   IAgentFullCompactionService,
   IAgentPluginCommandService,
+  IAgentLoopService,
   IAgentPromptChannel,
   IAgentSkillService,
   IAgentToolActivationService,
@@ -1199,7 +1201,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = getLiveSessionById(client.engineAccessor, 'ses_steer_result')!
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
-      jest.spyOn(main.accessor.get(IAgentPromptChannel), 'submitSteer').mockResolvedValue({
+      jest.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient').mockResolvedValue({
         prompt_id: 'prompt-steer',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'queued',
@@ -1258,7 +1260,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
       const submitSpy = jest.spyOn(main.accessor.get(IAgentPromptChannel), 'submit');
-      const steerSpy = jest.spyOn(main.accessor.get(IAgentPromptChannel), 'submitSteer');
+      const steerSpy = jest.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = jest.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
       const beginSpy = jest.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
       const undoSpy = jest.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
@@ -2922,11 +2924,16 @@ key = "${titleOAuthRef.key}"
           const prompt = agent.accessor.get(IAgentProfileService).getSystemPrompt();
           expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
           if (offered) {
+            const notifyArgs = { title: 'Checking', message: 'Checking this subtask.' };
             expect(
-              agent.accessor
-                .get(INotifyUserTool)
-                .resolveExecution({ title: 'Checking', message: 'Checking this subtask.' }),
-            ).toMatchObject({ accesses: [], approvalRule: 'NotifyUser' });
+              agent.accessor.get(INotifyUserTool).prepare?.({
+                call: { type: 'function', id: 'notify-prepare', name: 'NotifyUser', arguments: JSON.stringify(notifyArgs) },
+                taskId: 'notify-task',
+                args: notifyArgs,
+                context: { origin: 'loop', turnId: 0 },
+                signal: new AbortController().signal,
+              }),
+            ).toMatchObject({ type: 'execute', prepared: { accesses: [], approvalRule: 'NotifyUser' } });
           }
         }
         const main = lifecycle.handleOf('main')!;
@@ -2970,18 +2977,24 @@ key = "${titleOAuthRef.key}"
           }
           sessionNotifyOn = nowOn;
           if (nowOn) {
-            const execution = currentMain.accessor
-              .get(INotifyUserTool)
-              .resolveExecution({ title: 'Working', message: 'Still working.' });
-            if (!('execute' in execution)) throw new Error('Expected executable notification');
-            expect(
-              await execution.execute({ signal: new AbortController().signal } as never),
-            ).toEqual({
-              isError: false,
-              output: nextEnabled
+            const notify = currentMain.accessor.get(INotifyUserTool);
+            const toolExecutor = new ToolExecutor([notify]);
+            const handler = toolExecutor.execute(
+              {
+                type: 'function',
+                id: `notify-${String(index)}`,
+                name: notify.name,
+                arguments: JSON.stringify({ title: 'Working', message: 'Still working.' }),
+              },
+              { origin: 'loop', turnId: 1 },
+            );
+            const result = await handler.wait();
+            const output = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+            expect(output).toBe(
+              nextEnabled
                 ? 'Update shown to the user.'
                 : 'Notifications are disabled; the update was not displayed.',
-            });
+            );
           }
           await current.accessor.get(IAgentLifecycleService).create({
             agentId: `late-worker-${index}`,
@@ -4705,7 +4718,6 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
         expect(flags).toContain('notify_user');
-        expect(flags).toContain('wait_for');
       }
       await session.close();
       await harness.resumeSession({ id: session.id });

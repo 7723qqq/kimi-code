@@ -36,7 +36,7 @@ export interface PluginUpdateNotifierDeps {
 const MCP_TOOL_NAME_PREFIX = 'mcp__';
 const PLUGIN_MCP_TOOL_NAME_PREFIX = `${MCP_TOOL_NAME_PREFIX}plugin-`;
 // Plugin MCP servers run under the runtime name `plugin-<id>:<server>`
-// (pluginMcpRuntimeName in packages/agent-core-v2/src/app/plugin/manager.ts).
+// (pluginMcpRuntimeName in packages/agent-core-v2/src/features/plugin/app/manager.ts).
 const PLUGIN_MCP_RUNTIME_NAME = /^plugin-([a-z0-9][a-z0-9_-]{0,63}):/;
 
 /** Cheap name check for plugin-provided MCP tools (`mcp__plugin-…`). */

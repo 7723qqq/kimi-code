@@ -1,10 +1,13 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { formatTaskRecord } from '#/features/task/agent/tools/format';
+import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { matchesGlobRuleSubject } from '#/tool/rule-match';
-import { RepoMutations, ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
+import { RepoMutations, ToolSideEffects } from '#/tool/toolContract';
 
 import { ITaskListTool, TaskListInputSchema, type TaskListInput } from './task-list';
 import TASK_LIST_DESCRIPTION from './task-list.md?raw';
@@ -49,25 +52,24 @@ export class TaskListTool implements ITaskListTool {
 
   constructor(@IAgentTaskService private readonly tasks: IAgentTaskService) {}
 
-  resolveExecution(args: TaskListInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<TaskListInput>): ToolPreparation<AgentToolPrepared> {
     const listScope = (args.active_only ?? true) ? 'active' : 'all';
-    return {
-      description: 'Listing background tasks',
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, listScope),
-      execute: async () => {
-        const activeOnly = args.active_only ?? true;
-        const limit = args.limit ?? 20;
-        const all = this.tasks.list(activeOnly);
-        return {
-          output: formatTaskList(all.slice(0, limit), activeOnly, {
-            totalCount: all.length,
-            outputSizeBytes: (taskId) => this.tasks.outputSizeBytes?.(taskId),
-          }),
-          isError: false,
-        };
-      },
-    };
+    return taskToolPreparation(this.name, 'Listing background tasks', listScope);
+  }
+
+  execute(
+    ctx: ToolExecuteContext<TaskListInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): ToolReturn {
+    const activeOnly = ctx.args.active_only ?? true;
+    const limit = ctx.args.limit ?? 20;
+    const all = this.tasks.list(activeOnly);
+    return okTextToolReturn(
+      ctx,
+      formatTaskList(all.slice(0, limit), activeOnly, {
+        totalCount: all.length,
+        outputSizeBytes: (taskId) => this.tasks.outputSizeBytes?.(taskId),
+      }),
+    );
   }
 }
 

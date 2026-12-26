@@ -10,23 +10,21 @@ import type {
 import { IAgentLoopService, type PromptLaunchResult, type Turn } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { visibilityClientKind } from '#/app/clientKind/clientKind';
 import { IEventService } from '#/app/event/event';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2 } from '#/errors';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { skillActivationPart } from '#human/agent/origin';
 import type { ContentPart } from '#human/llm/message';
 
 import { isUserActivatableSkillType, type SkillDefinition } from './catalog/types';
-import {
-  promptMetadataTextFromBundledSkills,
-  promptMetadataTextFromSkill,
-  renderUserSlashSkillPrompt,
-} from './prompt';
+import { renderUserSlashSkillPrompt } from './prompt';
 import { ISessionSkillCatalog } from './session/skillCatalog';
 import type {
   PromptSkillActivation,
@@ -69,6 +67,7 @@ export class AgentSkillService implements IAgentSkillService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
   async activate(input: SkillActivationInput): Promise<PromptLaunchResult> {
@@ -117,16 +116,6 @@ export class AgentSkillService implements IAgentSkillService {
     if (turn.id === undefined) {
       throw new Error2(ErrorCodes.INTERNAL, 'Skill activation turn ended before it started');
     }
-    if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-      await applyPromptMetadataUpdate(
-        {
-          metadata: this.metadata,
-          eventService: this.eventService,
-          sessionId: this.sessionContext.sessionId,
-        },
-        promptMetadataTextFromSkill(input),
-      );
-    }
     return { turn_id: turn.id };
   }
 
@@ -147,16 +136,6 @@ export class AgentSkillService implements IAgentSkillService {
       await catalog.ready;
       await this.loop.ready();
       prepared = input.skills.map((skill) => this.prepareBundled(skill));
-      if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
-        await applyPromptMetadataUpdate(
-          {
-            metadata: this.metadata,
-            eventService: this.eventService,
-            sessionId: this.sessionContext.sessionId,
-          },
-          promptMetadataTextFromBundledSkills(input),
-        );
-      }
       for (const activation of prepared) {
         void this.recordActivation(activation.origin).catch(onUnexpectedError);
       }
@@ -181,6 +160,7 @@ export class AgentSkillService implements IAgentSkillService {
         }),
         { steerIfActive: input.steerIfActive },
       ));
+      this.recordPromptVisibility();
       if (admission.cancellation !== undefined) {
         this.loop.cancel({ promptId: id }, admission.cancellation);
       }
@@ -344,7 +324,18 @@ export class AgentSkillService implements IAgentSkillService {
       }),
       { steerIfActive: steer },
     );
+    this.recordPromptVisibility();
     return this.loop.waitPrompt(id, 'launched');
+  }
+
+  private recordPromptVisibility(): void {
+    if (this.scopeContext.agentContext.agentId !== MAIN_AGENT_ID) return;
+    void recordPromptVisibility({
+      metadata: this.metadata,
+      eventService: this.eventService,
+      sessionId: this.sessionContext.sessionId,
+      clientKind: visibilityClientKind(this.bootstrap.clientKind),
+    });
   }
 
   private userActivatableSkill(input: {

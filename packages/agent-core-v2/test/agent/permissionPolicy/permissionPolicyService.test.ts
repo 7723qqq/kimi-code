@@ -37,10 +37,10 @@ import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } fr
 import { ToolAccesses, type ToolAccesses as ToolAccessList } from "#/tool/toolContract";
 import type { ToolInputDisplay } from "#/tool/toolInputDisplay";
 import type { ToolCall } from "#human/llm/message";
-import { type ResolvedToolExecutionHookContext } from "#/agent/toolExecutor/toolHooks";
+import { type ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 import { recordingTelemetry, type TelemetryRecord } from "../../app/telemetry/stubs";
 import { stubPermissionModeService } from "../permissionMode/stubs";
-import { stubToolExecutorEvents } from "../toolExecutor/stubs";
+import { stubToolExecutorEvents, type ToolExecutorEventStubs } from "../toolExecutor/stubs";
 import { SYMLINKS } from "../../_support/symlinkSupport";
 
 const signal = new AbortController().signal;
@@ -57,10 +57,12 @@ describe('AgentPermissionPolicyService chain', () => {
   let hostArgs: HostArgs;
   let dangerousCommandGuardEnabled: boolean;
   let records: TelemetryRecord[];
+  let executorEvents: ToolExecutorEventStubs;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     records = [];
+    executorEvents = stubToolExecutorEvents();
     mode = 'manual';
     rules = [];
     sessionApprovalRulePatterns = [];
@@ -105,7 +107,7 @@ describe('AgentPermissionPolicyService chain', () => {
           _serviceBrand: undefined,
           onDidChange: () => ({ dispose: () => {} }),
           isAvailable: () => true,
-          inspect() { return (this as IAgentEnvironmentService).acquire().environment; },
+          inspect(this: IAgentEnvironmentService) { return this.acquire().environment; },
           acquire: () => ({
             track: (resource) => resource,
             environment: {
@@ -130,20 +132,21 @@ describe('AgentPermissionPolicyService chain', () => {
             },
             dispose: () => {},
           }),
-          acquireWhenReady() { return Promise.resolve((this as IAgentEnvironmentService).acquire()); },
+          acquireWhenReady(this: IAgentEnvironmentService) { return Promise.resolve(this.acquire()); },
           workspaceRoots: () => ({ workDir: '/workspace', additionalDirs: [] }),
         });
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
         reg.definePartialInstance(IAgentToolApprovalService, {
           resolvePermissionResolution: async () => undefined,
+          requestToolApproval: async () => undefined,
         });
-        reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
+        reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
         reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.definePartialInstance(IGitService, { findWorkTree: async () => null });
         reg.definePartialInstance(IAgentGuardianService, {
           enabled: false,
           circuitOpen: false,
-          review: async () => ({
+          review: () => Promise.resolve({
             verdict: 'allow' as const,
             riskLevel: 'low',
             userAuthorization: 'explicit',
@@ -270,7 +273,7 @@ describe('AgentPermissionPolicyService chain', () => {
       }),
     ).resolves.toMatchObject({
       policyName: 'dangerous-command-ask',
-      result: { kind: 'ask', reason: { dangerous_command: 'shutdown' } },
+      result: { kind: 'ask', reviewable: 'always', reason: { dangerous_command: 'shutdown' } },
     });
   });
 
@@ -355,7 +358,7 @@ describe('AgentPermissionPolicyService chain', () => {
       }),
     ).resolves.toMatchObject({
       policyName: 'dangerous-command-ask',
-      result: { kind: 'ask', reason: { dangerous_command: matched } },
+      result: { kind: 'ask', reviewable: 'always', reason: { dangerous_command: matched } },
     });
   });
 
@@ -488,7 +491,7 @@ describe('AgentPermissionPolicyService chain', () => {
       }),
     ).resolves.toMatchObject({
       policyName: 'dangerous-command-ask',
-      result: { kind: 'ask', reason: { dangerous_command: matched } },
+      result: { kind: 'ask', reviewable: 'always', reason: { dangerous_command: matched } },
     });
   });
 
@@ -540,7 +543,7 @@ describe('AgentPermissionPolicyService chain', () => {
         }),
       ).resolves.toMatchObject({
         policyName: 'dangerous-command-ask',
-        result: { kind: 'ask', reason: { unanalyzable_command: true } },
+        result: { kind: 'ask', reviewable: 'always', reason: { unanalyzable_command: true } },
       });
 
       mode = 'yolo';
@@ -722,7 +725,7 @@ describe('AgentPermissionPolicyService chain', () => {
     'GIT_PAGER=evil git log',
     'LC_ALL=/etc/passwd grep foo notes.txt',
     'timeout -s KILL 5 ls',
-    'cat notes.txt\u202e',
+    'cat notes.txt\u202E',
     'cat notes.txt\u0000',
     'cat \'\'',
     'pwd \'\'',
@@ -800,7 +803,7 @@ describe('AgentPermissionPolicyService chain', () => {
   });
 
   it('records a fallback reason when the approval signal aborts during the path check', async () => {
-    const gate = ix.get(IAgentPermissionGate);
+    ix.get(IAgentPermissionGate);
     const controller = new AbortController();
     controller.abort();
     const paths = Array.from({ length: 8 }, (_, index) => `notes-${index}.txt`);
@@ -810,7 +813,7 @@ describe('AgentPermissionPolicyService chain', () => {
     });
     records.length = 0;
 
-    await gate.authorize({ ...context, signal: controller.signal });
+    await executorEvents.fireBeforeExecute({ ...context, signal: controller.signal });
 
     expect(records).toHaveLength(1);
     expect(records[0]?.properties).toMatchObject({
@@ -943,7 +946,7 @@ describe('AgentPermissionPolicyService chain', () => {
   );
 
   it('tracks command families and executable names without command arguments', async () => {
-    const gate = ix.get(IAgentPermissionGate);
+    ix.get(IAgentPermissionGate);
     const cases = [
       ['cat notes.txt', 'bash-read-only-approve', 'approve', { command_family: 'cat' }],
       ['git stash list', 'bash-read-only-approve', 'approve', { command_family: 'git.stash.list' }],
@@ -953,11 +956,11 @@ describe('AgentPermissionPolicyService chain', () => {
       ['cat .env', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'path_check_failed' }],
       ['cat $HOME/private.txt', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'unsafe_arguments' }],
       ['cat notes.txt > private.txt', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'unsupported_structure' }],
-      ['cat private.txt\u202e', 'fallback-ask', 'ask', { read_only_rejection: 'parse_failed' }],
+      ['cat private.txt\u202E', 'fallback-ask', 'ask', { read_only_rejection: 'parse_failed' }],
     ] as const;
     for (const [command, policyName, decision, extra] of cases) {
       records.length = 0;
-      await gate.authorize(policyContext({ toolName: 'Bash', args: { command } }));
+      await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command } }));
       expect(records).toEqual([{
         event: 'permission_policy_decision',
         properties: {
@@ -1024,7 +1027,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
           _serviceBrand: undefined,
           onDidChange: () => ({ dispose: () => {} }),
           isAvailable: () => true,
-          inspect() { return (this as IAgentEnvironmentService).acquire().environment; },
+          inspect(this: IAgentEnvironmentService) { return this.acquire().environment; },
           acquire: () => {
             if (environmentAcquireError !== undefined) throw environmentAcquireError();
             return {
@@ -1052,7 +1055,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
               dispose: () => {},
             };
           },
-          acquireWhenReady() { return Promise.resolve((this as IAgentEnvironmentService).acquire()); },
+          acquireWhenReady(this: IAgentEnvironmentService) { return Promise.resolve(this.acquire()); },
           workspaceRoots: () => ({ workDir: '/workspace', additionalDirs: [] }),
         });
         reg.defineInstance(ITelemetryService, recordingTelemetry([]));
@@ -1062,7 +1065,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
         reg.definePartialInstance(IAgentGuardianService, {
           enabled: false,
           circuitOpen: false,
-          review: async () => ({
+          review: () => Promise.resolve({
             verdict: 'allow' as const,
             riskLevel: 'low',
             userAuthorization: 'explicit',
@@ -1408,7 +1411,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
       }),
     ).resolves.toMatchObject({
       policyName: 'git-control-path-access-ask',
-      result: { kind: 'ask', reason: { git_control_path: join(workspaceDir, '.git/config') } },
+      result: { kind: 'ask', reviewable: 'always', reason: { git_control_path: join(workspaceDir, '.git/config') } },
     });
   });
 
@@ -1421,7 +1424,7 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
       }),
     ).resolves.toMatchObject({
       policyName: 'sensitive-file-access-ask',
-      result: { kind: 'ask', reason: { sensitive_file: join(workspaceDir, '.env') } },
+      result: { kind: 'ask', reviewable: 'always', reason: { sensitive_file: join(workspaceDir, '.env') } },
     });
   });
 
@@ -1595,7 +1598,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
           _serviceBrand: undefined,
           onDidChange: () => ({ dispose: () => {} }),
           isAvailable: () => true,
-          inspect() { return (this as IAgentEnvironmentService).acquire().environment; },
+          inspect(this: IAgentEnvironmentService) { return this.acquire().environment; },
           acquire: () => ({
             track: (resource) => resource,
             environment: {
@@ -1621,7 +1624,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
             },
             dispose: () => {},
           }),
-          acquireWhenReady() { return Promise.resolve((this as IAgentEnvironmentService).acquire()); },
+          acquireWhenReady(this: IAgentEnvironmentService) { return Promise.resolve(this.acquire()); },
           workspaceRoots: () => ({ workDir: winWorkDir, additionalDirs: [] }),
         });
         reg.defineInstance(ITelemetryService, recordingTelemetry([]));
@@ -1631,7 +1634,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
         reg.definePartialInstance(IAgentGuardianService, {
           enabled: false,
           circuitOpen: false,
-          review: async () => ({
+          review: () => Promise.resolve({
             verdict: 'allow' as const,
             riskLevel: 'low',
             userAuthorization: 'explicit',

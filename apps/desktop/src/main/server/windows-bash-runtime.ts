@@ -6,7 +6,7 @@ import { userInfo } from 'node:os';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { app } from 'electron';
-import { ProbeShellNotFoundError } from '@moonshot-ai/agent-core-v2/_base/execEnv/environmentProbe';
+import { ProbeShellNotFoundError } from '@moonshot-ai/agent-core-v2';
 import { log } from '../diagnostics/log';
 
 interface WindowsBashRuntimeEnv extends Readonly<Record<string, string>> {

@@ -13,13 +13,13 @@ import {
   renderReplacedPointer,
   renderUnpersistedPointer,
 } from '#/tool/outputPointer';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
-  type ExecutableToolResult,
 } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 import { distillToolOutput } from '#/features/returnShaping/distiller';
 import { redactSecretsAndBlobs } from '#/features/returnShaping/redact';
@@ -36,7 +36,7 @@ const TRUNCATION_MARKER = '[...truncated]';
 const encoder = new TextEncoder();
 
 interface ShapedOutput {
-  readonly output: ExecutableToolResult['output'];
+  readonly output: AgentToolResultData['output'];
   readonly textChars: number;
   readonly hasMedia: boolean;
 }
@@ -54,7 +54,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
     this.storageScope = agent.scope('tool-results');
   }
 
-  async truncateForModel<T extends ExecutableToolResult>(
+  async truncateForModel<T extends AgentToolResultData>(
     input: ToolResultTruncationInput<T>,
   ): Promise<T> {
     const { result } = input;
@@ -187,7 +187,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
   }
 }
 
-function shapedCharCount(output: ExecutableToolResult['output'], maxLineChars: number): number {
+function shapedCharCount(output: AgentToolResultData['output'], maxLineChars: number): number {
   if (typeof output === 'string') return shapedStringChars(output, maxLineChars);
   let chars = 0;
   for (const part of output) {
@@ -224,12 +224,12 @@ function shapedStringChars(text: string, maxLineChars: number): number {
   return chars;
 }
 
-function hasMediaPart(output: ExecutableToolResult['output']): boolean {
+function hasMediaPart(output: AgentToolResultData['output']): boolean {
   if (typeof output === 'string') return false;
   return output.some((part) => part.type !== 'text' && part.type !== 'think');
 }
 
-function shapeOutput(output: ExecutableToolResult['output'], maxLineChars: number): ShapedOutput {
+function shapeOutput(output: AgentToolResultData['output'], maxLineChars: number): ShapedOutput {
   if (typeof output === 'string') {
     const shaped = shapeStringPerLine(output, maxLineChars);
     return { output: shaped.text, textChars: shaped.text.length, hasMedia: false };
@@ -278,14 +278,14 @@ function shapeStringPerLine(
 }
 
 interface RedactedToolOutput {
-  readonly output: ExecutableToolResult['output'];
+  readonly output: AgentToolResultData['output'];
   readonly redactedSecrets: number;
   readonly elidedBlobs: number;
   readonly containsRedactions: boolean;
 }
 
 function redactToolResultOutput(
-  output: ExecutableToolResult['output'],
+  output: AgentToolResultData['output'],
   options: { readonly filePath?: string; readonly toolName?: string },
 ): RedactedToolOutput {
   if (typeof output === 'string') {
@@ -331,7 +331,7 @@ function formatRedactionNote(redacted: RedactedToolOutput): string {
     .join('\n');
 }
 
-function persistableToolResultText(output: ExecutableToolResult['output']): string {
+function persistableToolResultText(output: AgentToolResultData['output']): string {
   if (typeof output === 'string') return output;
   let text = '';
   for (const part of output) {
@@ -342,9 +342,9 @@ function persistableToolResultText(output: ExecutableToolResult['output']): stri
 }
 
 function mergeSpillPointer(
-  output: ExecutableToolResult['output'],
+  output: AgentToolResultData['output'],
   pointer: string,
-): ExecutableToolResult['output'] {
+): AgentToolResultData['output'] {
   if (typeof output === 'string') return pointer;
   const mediaParts = output.filter((part) => part.type !== 'text' && part.type !== 'think');
   if (mediaParts.length === 0) return pointer;
@@ -370,9 +370,9 @@ function renderAppendedSpillPointer(
 }
 
 function appendToToolResultOutput(
-  output: ExecutableToolResult['output'],
+  output: AgentToolResultData['output'],
   note: string,
-): ExecutableToolResult['output'] {
+): AgentToolResultData['output'] {
   if (typeof output === 'string') {
     return output.endsWith('\n') || output.length === 0 ? `${output}${note}` : `${output}\n${note}`;
   }

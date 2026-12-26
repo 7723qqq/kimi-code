@@ -43,6 +43,7 @@ export {
   type SuperAgentTicketFilter,
   type SuperAgentTicketWire,
 } from './superagent';
+export { handleEdgeCommand } from './edge';
 export { handleWorkflowCommand } from './workflow';
 export { handleFeedbackCommand, showMcpServers, showStatusReport, showUsage } from './info';
 export { handlePluginsCommand } from './plugins';

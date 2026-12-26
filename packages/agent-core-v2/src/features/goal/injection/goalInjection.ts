@@ -16,7 +16,7 @@ import GOAL_PAUSED_REMINDER from './goal-paused-reminder.md?raw';
 
 export interface GoalInjectionOptions {
   readonly getGoal: () => GoalSnapshot | null;
-  readonly isWaitForEnabled?: () => boolean;
+  readonly isTaskOutputEnabled?: () => boolean;
   readonly isNotifyUserEnabled?: () => boolean;
 }
 
@@ -26,12 +26,12 @@ interface GoalReminderDisclosure {
   readonly objective: string;
   readonly completionCriterion?: string;
   readonly active: boolean;
-  readonly waitForEnabled: boolean;
+  readonly taskOutputEnabled: boolean;
   readonly notifyUserEnabled: boolean;
 }
 
-export const GOAL_WAIT_FOR_GUIDANCE =
-  'If the next step depends on a running background task and no other work can proceed, use WaitFor rather than ending the turn.';
+export const GOAL_TASK_OUTPUT_GUIDANCE =
+  'If you are waiting for background sub-agents or bash tasks to finish, call TaskOutput with a positive timeout to wait for them inside this turn instead of ending the turn; ending the turn just gets you re-invoked again and again. You can also use the waiting time to do useful parallel work. Either way, make sure every goal turn is productive.';
 
 export const GOAL_NOTIFY_USER_GUIDANCE =
   'Use NotifyUser for a meaningful progress update without ending the turn.';
@@ -67,13 +67,13 @@ export class GoalInjection extends Service {
     if (!injection.isNewTurn) return undefined;
     const goal = this.options.getGoal();
     if (goal === null || goal.status === 'complete') return undefined;
-    const waitForEnabled = this.options.isWaitForEnabled?.() === true;
+    const taskOutputEnabled = this.options.isTaskOutputEnabled?.() === true;
     const notifyUserEnabled = this.options.isNotifyUserEnabled?.() === true;
-    const disclosure = goalDisclosure(goal, waitForEnabled, notifyUserEnabled);
+    const disclosure = goalDisclosure(goal, taskOutputEnabled, notifyUserEnabled);
     const full =
       goal.status !== 'active' || needsFullGoalReminder(injection, disclosure, this.context.get());
     return {
-      content: buildGoalReminder(goal, waitForEnabled, notifyUserEnabled, full),
+      content: buildGoalReminder(goal, taskOutputEnabled, notifyUserEnabled, full),
       disclosure,
       rearmOnCompaction: true,
     };
@@ -102,7 +102,7 @@ export class GoalInjection extends Service {
 
 function goalDisclosure(
   goal: GoalSnapshot,
-  waitForEnabled: boolean,
+  taskOutputEnabled: boolean,
   notifyUserEnabled: boolean,
 ): GoalReminderDisclosure {
   return {
@@ -111,7 +111,7 @@ function goalDisclosure(
     objective: goal.objective,
     completionCriterion: goal.completionCriterion,
     active: goal.status === 'active',
-    waitForEnabled,
+    taskOutputEnabled,
     notifyUserEnabled,
   };
 }
@@ -130,7 +130,7 @@ function needsFullGoalReminder(
     previous.status !== goal.status ||
     previous.objective !== goal.objective ||
     previous.completionCriterion !== goal.completionCriterion ||
-    previous.waitForEnabled !== goal.waitForEnabled ||
+    previous.taskOutputEnabled !== goal.taskOutputEnabled ||
     previous.notifyUserEnabled !== goal.notifyUserEnabled
   ) {
     return true;
@@ -156,7 +156,7 @@ function buildPausedNote(goal: GoalSnapshot): string {
 
 function buildGoalReminder(
   goal: GoalSnapshot,
-  waitForEnabled: boolean,
+  taskOutputEnabled: boolean,
   notifyUserEnabled: boolean,
   full: boolean,
 ): string {
@@ -175,7 +175,7 @@ function buildGoalReminder(
     completion_criterion_block: completionCriterionBlock(goal),
     status: goal.status,
     progress: `${goal.turnsUsed} continuation turns, ${goal.tokensUsed} tokens, ${formatElapsed(goal.wallClockMs)} elapsed`,
-    wait_for_guidance: waitForEnabled ? ` ${GOAL_WAIT_FOR_GUIDANCE}` : '',
+    task_output_guidance: taskOutputEnabled ? ` ${GOAL_TASK_OUTPUT_GUIDANCE}` : '',
     notify_user_guidance: notifyUserEnabled ? ` ${GOAL_NOTIFY_USER_GUIDANCE}` : '',
   });
 }

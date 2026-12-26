@@ -1,5 +1,6 @@
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { LifecycleScope } from '#/app/scopes';
+import { BTW_AGENT_LABEL } from '#/features/btw/btw';
 import { Feature } from '#/features/feature';
 import { registerFeature } from '#/features/featureRegistry';
 
@@ -16,7 +17,10 @@ export class SessionQueryFeature extends Feature {
     this.contributeTool(ISessionQueryTool, SessionQueryTool, {
       name: 'session_query',
       domain: 'sessionQuery',
-      when: (accessor) => accessor.get(IAgentScopeContext).agentId === 'main',
+      when: (accessor) => {
+        const scope = accessor.get(IAgentScopeContext);
+        return scope.agentId === 'main' || scope.meta?.labels?.[BTW_AGENT_LABEL] === 'true';
+      },
     });
   }
 }

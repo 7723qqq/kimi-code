@@ -1,5 +1,5 @@
 import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook/tool-executor/registry';
-import type { ToolExecutorHook } from '#/tool/executor';
+import type { ToolExecutorHook } from '@moonshot-ai/core/tool/types';
 
 export function toolExecutorHook<TContext, TPrepared>(
   hooks: readonly ToolExecutorHook<TContext, TPrepared>[],

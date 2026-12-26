@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock, type Mock } from 'bun:test';
 
 import { stubImageLimits } from '../../media/stubs';
@@ -20,7 +21,9 @@ import type { IAgentProfileService } from '#/agent/profile/profile';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { WorkspaceConfig } from '#/tool/path-access';
-import { ToolAccesses, type ExecutableToolContext, type ExecutableToolResult, type ToolExecution } from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/node-local/tools/rgLocator';
 import { EditTool } from '#/agent/tools/edit/editTool';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
@@ -29,8 +32,8 @@ import { GrepTool } from '#/agent/tools/os/grep/grepTool';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
 import { WriteTool } from '#/agent/tools/os/write/writeTool';
 import { createFakeHostFs } from '../../../tools/fixtures/fake-exec';
+import { stubBootstrap } from '../../../app/bootstrap/stubs';
 import { stubConfigService } from '../../../app/config/stubs';
-import { stubToolResultTruncationService } from '../../toolResultTruncation/stubs';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { IProjectContext } from '../../../session/workspaceContext/stub-workspace-context';
 
@@ -194,7 +197,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'Read',
       fs: textFs('visible content'),
       resolve: (service, path = '/workspace/a.txt') =>
-        new ReadTool(
+        resolveExecutionForTest(new ReadTool(
           service,
           workspace,
           skillCatalog,
@@ -202,12 +205,12 @@ function toolCases(): readonly ToolCase[] {
             _serviceBrand: undefined,
             getMediaReadContext: () => undefined,
           },
-          stubToolResultTruncationService(),
+          stubBootstrap(),
           stubConfigService(),
           profile,
           toolPolicy,
           toolRegistry,
-        ).resolveExecution({ path }),
+        ), { path }),
       expectOutcome: (result) => {
         expect(result.isError).not.toBe(true);
         expect(result.output).toContain('visible content');
@@ -217,7 +220,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'Write',
       fs: writableFs(),
       resolve: (service, path = '/workspace/a.txt') =>
-        new WriteTool(service, workspace).resolveExecution({ path, content: 'hello' }),
+        resolveExecutionForTest(new WriteTool(service, workspace), { path, content: 'hello' }),
       expectOutcome: (result) => {
         expect(result.isError).not.toBe(true);
         expect(result.output).toContain('Wrote 5 bytes');
@@ -227,7 +230,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'Edit',
       fs: createFakeHostFs(),
       resolve: (service, path = '/workspace/a.txt') =>
-        new EditTool(editService, service, workspace).resolveExecution({
+        resolveExecutionForTest(new EditTool(editService, service, workspace), {
           path,
           old_string: 'foo',
           new_string: 'bar',
@@ -241,7 +244,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'Grep',
       fs: createFakeHostFs(),
       resolve: (service) =>
-        new GrepTool(service, workspace, noopTelemetryService).resolveExecution({ pattern: 'needle' }),
+        resolveExecutionForTest(new GrepTool(service, workspace, noopTelemetryService), { pattern: 'needle' }),
       expectOutcome: (result) => {
         expect(outputText(result)).toContain('ripgrep');
       },
@@ -250,7 +253,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'Glob',
       fs: writableFs(),
       resolve: (service) =>
-        new GlobTool(service, workspace, noopTelemetryService).resolveExecution({ pattern: '**/*.ts' }),
+        resolveExecutionForTest(new GlobTool(service, workspace, noopTelemetryService), { pattern: '**/*.ts' }),
       expectOutcome: (result) => {
         expect(outputText(result)).toContain('ripgrep');
       },
@@ -259,7 +262,7 @@ function toolCases(): readonly ToolCase[] {
       name: 'ReadImage',
       fs: pngFs(),
       resolve: (service) =>
-        new ReadTool(
+        resolveExecutionForTest(new ReadTool(
           service,
           workspace,
           skillCatalog,
@@ -271,12 +274,12 @@ function toolCases(): readonly ToolCase[] {
               imageLimits: stubImageLimits(),
             }),
           },
-          stubToolResultTruncationService(),
+          stubBootstrap(),
           stubConfigService(),
           profile,
           toolPolicy,
           toolRegistry,
-        ).resolveExecution({ path: '/workspace/a.png' }),
+        ), { path: '/workspace/a.png' }),
       expectOutcome: () => {},
     },
   ];
@@ -284,7 +287,7 @@ function toolCases(): readonly ToolCase[] {
 
 async function finish(resolved: ToolExecution | Promise<ToolExecution>): Promise<ExecutableToolResult> {
   const execution = await resolved;
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_guard',
@@ -330,7 +333,7 @@ describe('tool environment generation guard', () => {
       const harness = connectSwappingHarness(tool.fs);
 
       const execution = await tool.resolve(harness.service, '~/a.txt');
-      if (execution.isError === true) throw new Error('expected a runnable execution');
+      if (!('execute' in execution)) throw new Error('expected a runnable execution');
       expect(execution.display).toMatchObject({ kind: 'file_io', path: '/home/fake/a.txt' });
 
       const result = await finish(execution);
@@ -373,7 +376,7 @@ describe('tilde resolution against the reconnected host', () => {
   it('resolves ~ against the reconnected host home instead of /', async () => {
     const { service, calls } = pendingThenReadyHarness({ homeDir: '/home/me' });
     const tool = new GlobTool(service, IProjectContext('/workspace'), noopTelemetryService);
-    const execution = await tool.resolveExecution({ pattern: '**/*.ts', path: '~/projects' });
+    const execution = await resolveExecutionForTest(tool, { pattern: '**/*.ts', path: '~/projects' });
     expect(calls).toEqual(['connect']);
     expect((execution as Extract<ToolExecution, { execute: unknown }>).accesses).toEqual(
       ToolAccesses.searchTree('/home/me/projects'),
@@ -396,7 +399,7 @@ describe('tilde resolution against the reconnected host', () => {
     );
     registry.register(pending);
     const tool = new GlobTool(registryBackedService(registry), IProjectContext('/workspace'), noopTelemetryService);
-    await expect(tool.resolveExecution({ pattern: '**/*.ts', path: '~/projects' })).rejects.toThrow(
+    await expect(resolveExecutionForTest(tool, { pattern: '**/*.ts', path: '~/projects' })).rejects.toThrow(
       'connection refused',
     );
   });
@@ -422,7 +425,7 @@ describe('Bash environment generation guard', () => {
 
   it('rejects execution when the generation changes after a ready resolve', async () => {
     const harness = readyHarness(createFakeHostFs());
-    const resolved = bashTool(harness.service).resolveExecution({ command: 'echo hi' });
+    const resolved = resolveExecutionForTest(bashTool(harness.service), { command: 'echo hi' });
 
     await harness.registration.remove();
     harness.registry.register(replacementReadyEnvironment());
@@ -434,7 +437,7 @@ describe('Bash environment generation guard', () => {
 
   it('does not treat a pending resolve reconnect as an environment change', async () => {
     const harness = connectSwappingHarness(createFakeHostFs());
-    const result = await finish(bashTool(harness.service).resolveExecution({ command: 'echo hi' }));
+    const result = await finish(resolveExecutionForTest(bashTool(harness.service), { command: 'echo hi' }));
 
     expect(harness.calls).toEqual(['connect']);
     expect(outputText(result)).not.toContain(ENVIRONMENT_CHANGED_OUTPUT);
@@ -459,7 +462,7 @@ describe('Bash environment generation guard', () => {
       },
     };
 
-    const result = await finish(bashTool(service).resolveExecution({ command: 'echo hi', cwd: '/tmp' }));
+    const result = await finish(resolveExecutionForTest(bashTool(service), { command: 'echo hi', cwd: '/tmp' }));
 
     expect(result.isError).toBe(true);
     expect(outputText(result)).toContain('cannot be resolved on the target');
@@ -477,7 +480,7 @@ describe('Read symlink guard', () => {
         _serviceBrand: undefined,
         getMediaReadContext: () => undefined,
       },
-      stubToolResultTruncationService(),
+      stubBootstrap(),
       stubConfigService(),
       profile,
       toolPolicy,
@@ -499,7 +502,7 @@ describe('Read symlink guard', () => {
     const harness = readyHarness(linkedFs('/outside/id_rsa'));
 
     const result = await finish(
-      readTool(harness.service).resolveExecution({ path: '/workspace/notes.txt' }),
+      resolveExecutionForTest(readTool(harness.service), { path: '/workspace/notes.txt' }),
     );
 
     expect(result.isError).toBe(true);
@@ -510,7 +513,7 @@ describe('Read symlink guard', () => {
     const harness = readyHarness(linkedFs('/outside/notes.txt'));
 
     const result = await finish(
-      readTool(harness.service).resolveExecution({ path: '/workspace/notes.txt' }),
+      resolveExecutionForTest(readTool(harness.service), { path: '/workspace/notes.txt' }),
     );
 
     expect(result.isError).toBe(true);
@@ -521,7 +524,7 @@ describe('Read symlink guard', () => {
     const harness = readyHarness(linkedFs('/workspace/notes.txt'));
 
     const result = await finish(
-      readTool(harness.service).resolveExecution({ path: '/workspace/notes.txt' }),
+      resolveExecutionForTest(readTool(harness.service), { path: '/workspace/notes.txt' }),
     );
 
     expect(result.isError).not.toBe(true);

@@ -17,13 +17,12 @@ import { buildDaemonFileUrl, mediaExtensionForMime } from '#/agent/media/mediaRe
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
 import type { EnvironmentPath } from '#/environment/environment';
-import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { type ContentPart } from '#/human/llm/message';
 import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { contentToolReturn, failedContentToolReturn, type AgentToolResultFields } from '#/agent/toolExecutor/toolPrepared';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
-import { type ExecutableToolResult } from '#/tool/toolContract';
 
 export interface McpOriginalsTarget {
   readonly fs: IHostFileSystem;
@@ -155,7 +154,7 @@ export async function mcpResultToExecutableOutput(
   result: MCPToolResult,
   qualifiedToolName: string,
   options: McpOutputOptions = {},
-): Promise<ExecutableToolResult> {
+): Promise<AgentToolResultData> {
   options.signal?.throwIfAborted();
   const converted: ContentPart[] = [];
   const attachmentNotices: string[] = [];
@@ -540,12 +539,12 @@ function collapseSingleText(parts: readonly ContentPart[]): string | ContentPart
   return [...parts];
 }
 
-export async function mcpResultToToolResultData(
+export function mcpResultToToolResultData(
   result: MCPToolResult,
   qualifiedToolName: string,
   options: McpOutputOptions = {},
 ): Promise<AgentToolResultData> {
-  return (await mcpResultToExecutableOutput(result, qualifiedToolName, options)) as AgentToolResultData;
+  return mcpResultToExecutableOutput(result, qualifiedToolName, options);
 }
 
 export async function mcpResultToToolReturn(

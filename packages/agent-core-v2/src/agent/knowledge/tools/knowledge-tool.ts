@@ -4,16 +4,19 @@ import { createDecorator } from '#/_base/di/instantiation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolSideEffects,
   type AgentTool,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import { IAgentKnowledgeService } from '../knowledge';
+import { BTW_AGENT_LABEL } from '#/features/btw/btw';
 import TOOL_DESCRIPTION from './knowledge-tool.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const KnowledgeInputSchema = z.object({
   action: z.enum(['search', 'add', 'confirm', 'reject']),
@@ -44,15 +47,23 @@ export class KnowledgeTool implements IKnowledgeTool {
 
   constructor(@IAgentKnowledgeService private readonly knowledge: IAgentKnowledgeService) {}
 
-  resolveExecution(input: KnowledgeInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<KnowledgeInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Knowledge: ${input.action}`,
-      approvalRule: this.name,
-      execute: async () => this.execute(input),
+      type: 'execute',
+      prepared: {
+        description: `Knowledge: ${args.action}`,
+        approvalRule: this.name,
+      },
     };
   }
 
-  private async execute(input: KnowledgeInput): Promise<ExecutableToolResult> {
+  async execute({
+    args,
+  }: ToolExecuteContext<KnowledgeInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    return toolResultToReturn(await this.runAction(args), this.name);
+  }
+
+  private async runAction(input: KnowledgeInput): Promise<AgentToolResultData> {
     switch (input.action) {
       case 'search': {
         const query = input.query ?? '';
@@ -120,5 +131,8 @@ export class KnowledgeTool implements IKnowledgeTool {
 registerAgentToolService(IKnowledgeTool, KnowledgeTool, {
   name: 'Knowledge',
   domain: 'knowledge',
-  when: (accessor) => accessor.get(IAgentScopeContext).agentId === 'main',
+  when: (accessor) => {
+    const scope = accessor.get(IAgentScopeContext);
+    return scope.agentId === 'main' || scope.meta?.labels?.[BTW_AGENT_LABEL] === 'true';
+  },
 });

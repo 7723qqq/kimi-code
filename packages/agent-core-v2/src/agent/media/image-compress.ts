@@ -20,6 +20,7 @@ import {
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
 } from './image-format-policy';
+import { decodeWebp } from './webp-decode';
 import { isAnimatedWebp } from './webp-animated';
 
 export const MAX_IMAGE_EDGE_PX = 2000;
@@ -741,8 +742,19 @@ function mayHaveTransparency(bytes: Uint8Array): boolean {
 async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<JimpImage> {
   const { Jimp } = await import('jimp');
   if (normalizedMime === 'image/webp') {
-    const png = await new Bun.Image(bytes).png().bytes();
-    return Jimp.fromBuffer(Buffer.from(png));
+    let png: Uint8Array | undefined;
+    try {
+      png = await new Bun.Image(bytes).png().bytes();
+    } catch {
+      png = undefined;
+    }
+    if (png !== undefined) return Jimp.fromBuffer(Buffer.from(png));
+    const decoded = await decodeWebp(bytes);
+    return Jimp.fromBitmap({
+      data: Buffer.from(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength),
+      width: decoded.width,
+      height: decoded.height,
+    }) as JimpImage;
   }
   return Jimp.fromBuffer(Buffer.from(bytes));
 }

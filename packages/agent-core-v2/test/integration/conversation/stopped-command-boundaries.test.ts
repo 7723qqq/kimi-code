@@ -10,6 +10,7 @@ import { ISessionEventBus } from '#/app/event/eventBus';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS } from '#/tool/toolContract';
 
+
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { bash, say } from '@moonshot-ai/testkit/model';
 

@@ -6,7 +6,7 @@ import { join } from 'pathe';
 
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 import type { IConfigService } from '#/app/config/config';
 import { EventBusService } from '#/app/event/eventBusService';
 import type { IFlagService } from '#/app/flag/flag';
@@ -21,6 +21,7 @@ import { OrderedHookSlot } from '#/hooks';
 import type { IHostClock } from '#/os/interface/hostClock';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ToolAccesses } from '#/tool/toolContract';
+
 import type { ToolCall } from '#human/llm/message';
 
 import { fakeEnvironment, stubAgentEnvironment } from '../../environment/stubs';

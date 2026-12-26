@@ -438,7 +438,6 @@ export * from '#/features/advisor/advisorTranscript';
 export { AdvisorFeature } from '#/features/advisor/advisorFeature';
 import '#/features/promptPrediction/promptPredictionFeature';
 export * from '#/features/promptPrediction/promptPrediction';
-export * from '#/agent/toolExecutor/legacyHooks';
 export * from '#/features/mcp/session/ephemeralMcpServers';
 export * from '#/features/draftReview/draftReview';
 export * from '#/features/spec/spec';
@@ -935,7 +934,7 @@ export * from '#/features/mcp/agent/mcp';
 export * from '#/features/mcp/agent/mcpService';
 export * from '#/features/mcp/agent/mcpDiscoveryOps';
 export * from '#/features/mcp/agent/mcpFailureOps';
-export { mcpResultToExecutableOutput } from '#/features/mcp/agent/output';
+export { mcpResultToExecutableOutput, mcpResultToToolReturn } from '#/features/mcp/agent/output';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaReadContext';
@@ -1003,22 +1002,23 @@ export * from '#/features/notify/flag';
 export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';
 import '#/features/notify/notifyFeature';
+export * from '#/features/edgeCoProcessor/edgeLifecycle';
 export * from '#/features/superAgent/index';
 import '#/features/superAgent/superAgentFeature';
 export * from '#/features/tuiDom/flag';
 export * from '#/tool/toolContract';
-export * from '#/agent/toolExecutor/toolHooks';
+export * from '#/agent/toolExecutor/toolResult';
 export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
+export * from '#/agent/toolExecutor/toolResultPipeline';
+export * from '#/agent/toolExecutor/toolResultPipelineService';
+export * from '#/agent/toolResultTruncation/toolResultTruncation';
 export {
   ToolCallStarted,
   ToolProgress,
   ToolResultEvent,
 } from '#/agent/toolExecutor/toolExecutorEvents';
-export * from '#/agent/toolResultTruncation/toolResultTruncation';
-import '#/agent/toolResultTruncation/toolResultTruncationService';
-import '#/agent/toolActivation/toolActivationService';
-import '#/agent/toolRegistry/toolContribution';
+import '#/agent/toolActivation/toolActivationService';import '#/agent/toolRegistry/toolContribution';
 import '#/agent/toolRegistry/toolRegistry';
 import '#/agent/toolRegistry/toolRegistryService';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';

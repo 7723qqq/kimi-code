@@ -1,3 +1,5 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { rmSync } from 'node:fs';
@@ -109,6 +111,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
+
 import { IWireService } from '#/wire/wire';
 import { type ToolCall } from '#human/llm/message';
 import { setEnv, restoreEnvs, setGlobal, restoreGlobals } from '#test/helpers/stubs';
@@ -622,7 +625,7 @@ function sessionMetadataStub(agents: Readonly<Record<string, AgentMeta>>): ISess
     }),
     update: async () => {},
     updateSnapshot: async () => {},
-    applyPromptMetadata: async () => false,
+    applyPromptMetadata: () => undefined,
     addVisibleClients: async () => {},
     setTitle: async () => {},
     setGeneratedTitleIfUncustomized: async () => false,
@@ -886,12 +889,12 @@ describe('Agent tool description', () => {
       { type: 'object', properties: { b: { type: 'number' } } },
     ];
     const register = (name: string, parameters: Record<string, unknown>): ExecutableTool => {
-      const tool: ExecutableTool = {
+      const tool: ExecutableTool = legacyTool({
         name,
         description: name,
         parameters,
         resolveExecution: () => ({ approvalRule: name, execute: async () => ({ output: 'ok' }) }),
-      };
+      });
       registry.register(tool, { source: 'user' });
       return tool;
     };
@@ -906,7 +909,7 @@ describe('Agent tool description', () => {
     register('UnionWithoutType', { anyOf });
     register('NonObjectType', { type: 'string' });
     const validTool = register('AlreadyValid', validParameters);
-    const noParametersTool: ExecutableTool = {
+    const noParametersTool: ExecutableTool = legacyTool({
       name: 'NoParameters',
       description: 'NoParameters',
       parameters: undefined as unknown as Record<string, unknown>,
@@ -914,7 +917,7 @@ describe('Agent tool description', () => {
         approvalRule: 'NoParameters',
         execute: async () => ({ output: 'ok' }),
       }),
-    };
+    });
     registry.register(noParametersTool, { source: 'user' });
 
     const byName = new Map(ctx.toolsData().map((tool) => [tool.name, tool]));
@@ -1187,7 +1190,7 @@ describe('Agent tool description', () => {
       expect(webSearch).toBeDefined();
       expect(agentDescription()).toContain('WebSearch');
 
-      const execution = await webSearch!.resolveExecution({ query: 'internal docs' });
+      const execution = await resolveExecutionForTest(webSearch!, { query: 'internal docs' });
       if (!('execute' in execution)) throw new Error('expected runnable execution');
       const result = await execution.execute({
         turnId: 1,
@@ -2129,7 +2132,7 @@ describe('Agent tool execution contract', () => {
   it('declares no resource accesses so concurrent Agent calls can run in parallel', async () => {
     const context = await createAgentToolContext();
 
-    const execution = await agentTool(context).resolveExecution({
+    const execution = await resolveExecutionForTest(agentTool(context), {
       prompt: 'Investigate',
       description: 'Find cause',
       subagent_type: 'explore',
@@ -2144,7 +2147,7 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle);
     lifecycle.addHandle('agent-existing', 'explore');
 
-    const execution = await agentTool(context).resolveExecution({
+    const execution = await resolveExecutionForTest(agentTool(context), {
       prompt: 'Continue',
       description: 'Continue work',
       resume: ' agent-existing ',
@@ -2167,7 +2170,7 @@ describe('Agent tool execution contract', () => {
       ),
     );
 
-    const execution = await agentTool(context).resolveExecution({
+    const execution = await resolveExecutionForTest(agentTool(context), {
       prompt: 'Continue',
       description: 'Continue work',
       resume: 'agent-existing',
@@ -2187,7 +2190,7 @@ describe('Agent tool execution contract', () => {
       sessionService(ISessionMetadata, sessionMetadataStub({ 'agent-existing': subagentMeta() })),
     );
 
-    const execution = await agentTool(context).resolveExecution({
+    const execution = await resolveExecutionForTest(agentTool(context), {
       prompt: 'Continue',
       description: 'Continue work',
       resume: 'agent-existing',
@@ -4678,7 +4681,7 @@ describe('AgentSwarm tool execution contract', () => {
   it('declares broad accesses and does not expose permission rule argument matching', async () => {
     ctx = await openTestAgent();
 
-    const execution = await agentSwarmToolInSwarmMode(ctx).resolveExecution({
+    const execution = await resolveExecutionForTest(agentSwarmToolInSwarmMode(ctx), {
       description: 'Review files',
       prompt_template: 'Review {{item}}',
       items: ['src/a.ts', 'src/b.ts'],
@@ -4700,7 +4703,7 @@ describe('AgentSwarm tool execution contract', () => {
   it('counts resumed and item-based subagents in the display name', async () => {
     ctx = await openTestAgent();
 
-    const execution = await agentSwarmToolInSwarmMode(ctx).resolveExecution({
+    const execution = await resolveExecutionForTest(agentSwarmToolInSwarmMode(ctx), {
       description: 'Finish review',
       prompt_template: 'Review {{item}}',
       items: ['src/new.ts'],
@@ -5163,15 +5166,15 @@ describe('Agent tools', () => {
         [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "persistent": false, "maxContextTokens": 1000000 }
         [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } }, "origin": { "kind": "user" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ] } }
         [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "source": "normal", "promptId": "<msg-1>", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-1>", "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
         [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
         [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
         [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
         [wire] plugin.session_start        { "agentId": "main", "content": null, "time": "<time>" }
-        [wire] tool_select.initialized     { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
+        [wire] tool_select.initialized     { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "No tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "snapshot", "revision": 0, "tools": [] }, "ownerPromptId": "<msg-1>" } } } } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<auto-mode-enter-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "permission_mode", "ownerPromptId": "<msg-1>" } } } } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "No tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "snapshot", "revision": 0, "tools": [] }, "ownerPromptId": "<msg-1>" } } } } }
@@ -5180,11 +5183,11 @@ describe('Agent tools', () => {
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<auto-mode-enter-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "permission_mode", "ownerPromptId": "<msg-1>" } } } } }
         [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<auto-mode-enter-reminder>" } ], "origin": { "kind": "injection", "variant": "permission_mode", "ownerPromptId": "<msg-1>" } } ] }
         [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<auto-mode-enter-reminder>" } ], "origin": { "kind": "injection", "variant": "permission_mode", "ownerPromptId": "<msg-1>" } }, "time": "<time>" }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ] } }
-        [wire] tools.settled               { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WebSearch", "Workflow", "Write" ] } }
+        [wire] tools.settled               { "agentId": "main", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 3, "turnId": 0, "step": 1 } }
         [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-1>", "turnId": "0", "step": 1 }, "time": "<time>" }
-        [wire] llm.tools_snapshot          { "agentId": "main", "hash": "<tools-hash>", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
+        [wire] llm.tools_snapshot          { "agentId": "main", "hash": "<tools-hash>", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
         [wire] llm.request                 { "agentId": "main", "kind": "loop", "provider": "openai", "model": "mock-model", "modelAlias": "mock-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 2, "turnStep": "0.1", "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 2, "kind": "loop", "modelAlias": "mock-model", "turnStep": "0.1", "attempt": "1", "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 0, "step": 1 } }
@@ -5210,7 +5213,7 @@ describe('Agent tools', () => {
       `);
       expect(renderSnapshot(ctx.lastLlmInput())).toMatchInlineSnapshot(`
         "system: <system-prompt>
-        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, EnterSpecMode, ExitPlanMode, ExitSpecMode, FetchURL, GetGoal, Glob, Grep, Knowledge, Lookup, Memory, Read, run_code, session_query, SetGoalBudget, Skill, SnapshotList, SpecRequestInstall, SpecSubmitForReview, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WaitFor, WebSearch, Workflow, Write
+        tools: Agent, AgentSwarm, AskUserQuestion, Bash, CreateGoal, CronCreate, CronDelete, CronList, Edit, EnterSpecMode, ExitPlanMode, ExitSpecMode, FetchURL, GetGoal, Glob, Grep, Knowledge, Lookup, Memory, Read, run_code, session_query, SetGoalBudget, Skill, SnapshotList, SpecRequestInstall, SpecSubmitForReview, TaskList, TaskOutput, TaskStop, TodoList, UpdateGoal, WebSearch, Workflow, Write
         messages:
           user: text "Look up moon"
           user: text <auto-mode-enter-reminder>"
@@ -5987,9 +5990,16 @@ describe('Agent tools', () => {
               },
               "event": {
                 "continuation": "none",
+                "origin": {
+                  "kind": "user",
+                },
                 "outcome": {
                   "type": "done",
                 },
+                "promptId": "<msg-1>",
+                "promptIds": [
+                  "<msg-1>",
+                ],
                 "requestId": undefined,
                 "stopReason": "completed",
                 "turnId": 0,
@@ -6019,9 +6029,9 @@ describe('Agent tools', () => {
         [wire] tools.unregister_user_tool   { "agentId": "main", "name": "Lookup", "time": "<time>" }
         [emit] prompt.submitted             { "time": "<time>", "agentId": "main", "promptId": "<msg-2>", "userMessageId": "<msg-2>", "status": "running", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 1, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } }, "origin": { "kind": "user" }, "promptId": "<msg-2>", "promptIds": [ "<msg-2>" ] } }
         [wire] turn.prompt                  { "agentId": "main", "input": [ { "type": "text", "text": "Can you still use Lookup?" } ], "origin": { "kind": "user" }, "promptId": "<msg-2>", "turnId": 1, "trigger": "normal", "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "source": "normal", "promptId": "<msg-2>", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "attributes": { "origin": { "kind": "user" }, "tracked": true, "promptId": "<msg-2>", "createdAt": "<time>", "userMessageId": "<msg-2>" } } } }
         [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 6, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } } ] }
         [wire] context.append_message       { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Can you still use Lookup?" } ], "id": "<msg-2>", "origin": { "kind": "user" } }, "time": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 1, "step": 1, "stepId": "<uuid-6>" } }
@@ -6031,7 +6041,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "attributes": { "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] }, "ownerPromptId": "<msg-2>" } } } } }
         [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 7, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] }, "ownerPromptId": "<msg-2>" } } ] }
         [wire] context.append_message       { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "<tools_removed>\\nLookup\\n</tools_removed>\\n\\nNo tools are currently available for dynamic loading in this session. Do not call select_tools or guess tool names; use the tools you already have. Only a later <tools_added> announcement can make new tools loadable." }, { "type": "text", "text": "", "meta": { "kind": "tool_lifecycle", "added": [], "removed": [ "Lookup" ] } } ], "origin": { "kind": "injection", "variant": "loadable-tools", "disclosure": { "kind": "delta", "revision": 1, "added": [], "removed": [ { "name": "Lookup", "description": "Look up a short test value.", "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": [ "query" ], "additionalProperties": false }, "source": "user", "origin": "initial" } ] }, "ownerPromptId": "<msg-2>" } }, "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Workflow", "Write" ] } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "tools.settled", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "PowerShell", "Read", "run_code", "select_tools", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WebSearch", "Workflow", "Write" ] } }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 8, "turnId": 1, "step": 1 } }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
         [wire] llm.request                  { "agentId": "main", "kind": "loop", "provider": "openai", "model": "mock-model", "modelAlias": "mock-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "turnStep": "1.1", "time": "<time>" }
@@ -6051,7 +6061,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
         [wire] turn.ended                   { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptId": "<msg-2>", "promptIds": [ "<msg-2>" ], "origin": { "kind": "user" }, "stopReason": "completed", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
       `);
       expect(renderSnapshot(ctx.lastLlmInput())).toMatchInlineSnapshot(`
         "messages:

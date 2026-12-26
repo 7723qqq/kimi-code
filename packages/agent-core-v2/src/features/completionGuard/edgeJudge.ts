@@ -1,9 +1,14 @@
 import type { EdgeEnvReader } from '#/features/edgeCoProcessor/config';
+import { verifySourceRefs } from '#/features/edgeCoProcessor/grounding';
 import {
   formatNativeSparkPrompt,
   getInProcessEdgeNativeRuntime,
   jsonSchemaToGbnf,
 } from '#/features/edgeCoProcessor/nativeRuntime';
+import {
+  constrainSourceRefsSchema,
+  readSourceRefsFromValue,
+} from '#/features/edgeCoProcessor/protocol';
 import type { EdgeCoProcessorOptions } from '#/features/edgeCoProcessor/types';
 
 export type EdgeGuardMode = 'off' | 'shadow' | 'warn' | 'block';
@@ -210,8 +215,9 @@ const NATIVE_MICRO_REVIEW_SCHEMA: Readonly<Record<string, unknown>> = {
     severity: { type: 'string', enum: ['ok', 'warn', 'error'] },
     summary: { type: 'string' },
     fix: { type: 'string' },
+    sourceRefs: { type: 'array', items: { type: 'string' } },
   },
-  required: ['severity', 'summary', 'fix'],
+  required: ['severity', 'summary', 'fix', 'sourceRefs'],
   additionalProperties: false,
 };
 
@@ -249,23 +255,32 @@ export async function judgeAntiLazyStop(
         severity: 'ok',
         summary: 'No defect detected by native risk gate.',
         fix: '',
-        verifiedSourceRefs: allowedSourceRefs,
+        verifiedSourceRefs: [],
       };
     }
+    const constrainedSchema = constrainSourceRefsSchema(
+      NATIVE_MICRO_REVIEW_SCHEMA,
+      allowedSourceRefs,
+    );
     const prompt = formatNativeSparkPrompt(
-      'Concise code reviewer. Return JSON only. If receipt exit=0 and no defect exists, severity="ok". If receipt exit=1 or a real defect/rule violation exists, severity="error".',
+      'Concise code reviewer. Return JSON only. If receipt exit=0 and no defect exists, severity="ok". If receipt exit=1 or a real defect/rule violation exists, severity="error". Cite ONLY allowed sourceRefs.',
       `${diff}\nAllowed sourceRefs: ${JSON.stringify(allowedSourceRefs)}`,
     );
     const gen = await nativeRuntime.gpuGenerate(prompt, {
       maxTokens: 160,
-      grammar: jsonSchemaToGbnf(NATIVE_MICRO_REVIEW_SCHEMA),
+      grammar: jsonSchemaToGbnf(constrainedSchema),
       grammarRoot: 'root',
     });
     const parsed = JSON.parse(gen.text) as {
       readonly severity?: string;
       readonly summary?: string;
       readonly fix?: string;
+      readonly sourceRefs?: unknown;
     };
+    const checkedRefs = verifySourceRefs(readSourceRefsFromValue(parsed), allowedSourceRefs);
+    if (checkedRefs.rejected.length > 0 || checkedRefs.verified.length === 0) {
+      return undefined;
+    }
     const severity: 'ok' | 'warn' | 'error' =
       parsed.severity === 'error' || parsed.severity === 'warn' ? parsed.severity : 'ok';
     return {
@@ -274,7 +289,7 @@ export async function judgeAntiLazyStop(
       severity,
       summary: parsed.summary ?? '',
       fix: parsed.fix ?? '',
-      verifiedSourceRefs: allowedSourceRefs,
+      verifiedSourceRefs: checkedRefs.verified,
     };
   }
   const response = await fetchImpl(`${options.baseUrl}/v1/review/check`, {

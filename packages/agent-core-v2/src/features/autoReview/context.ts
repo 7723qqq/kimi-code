@@ -50,7 +50,7 @@ export function buildReviewMessages(
   const toolResults = new Map<string, ToolMessage>();
   for (const message of messages) {
     if (message.role === 'tool' && message.toolCallId !== undefined) {
-      toolResults.set(message.toolCallId, message as unknown as ToolMessage);
+      toolResults.set(message.toolCallId, message as ToolMessage);
     }
   }
   return [createUserMessage(renderPrompt(REVIEW_REQUEST, {

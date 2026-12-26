@@ -68,6 +68,7 @@ export class WorkspaceMcpService extends Disposable implements IProjectMcpServic
         environmentResolver: this.environmentResolver,
         environmentId: 'local',
         reconnectRetryEnabled: true,
+        trackPerConnectInitialLoad: true,
         resolveDefaults: () => this.mcpConfig.tunables(),
         resolveClientName: this.resolveClientName,
       });

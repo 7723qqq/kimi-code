@@ -13,14 +13,11 @@ import type { WireRecord } from '#/wire/record';
 import { WireTurnClock } from '#/wire/turnClock';
 import type { WireLine } from '#/wire/tree/tree';
 
-import { isUndoAnchorOrigin } from '#/agent/contextMemory/conversationTime';
-
-export interface TurnPromptAnchorInput {
-  readonly origin?: PromptOrigin;
-  readonly trigger?: TurnTrigger;
-  readonly input?: readonly ContentPart[];
-  readonly promptId?: string;
-}
+import {
+  isUndoAnchorTurnPrompt,
+  isValidUndoCount,
+  type TurnPromptAnchorInput,
+} from './undoAnchor';
 
 export const UNDO_PROTOCOL_EVENTS = [
   ContextAppendLoopEvent,
@@ -82,18 +79,6 @@ export interface TurnUndoCut {
 
 export interface TurnUndoCutResult extends TurnUndoProjection {
   readonly cut?: TurnUndoCut;
-}
-
-export function isValidUndoCount(count: number): boolean {
-  return Number.isSafeInteger(count) && count > 0;
-}
-
-export function isUndoAnchorTurnPrompt(prompt: TurnPromptAnchorInput): boolean {
-  if (prompt.trigger === 'continue') return false;
-  if (prompt.trigger === undefined && prompt.promptId === undefined && prompt.input?.length === 0) {
-    return false;
-  }
-  return isUndoAnchorOrigin(prompt.origin);
 }
 
 export function projectTurnUndo(

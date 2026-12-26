@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import {
   foldAppendMessage,
+  foldBeforeCompaction,
   foldLoopEvent,
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
@@ -735,5 +736,31 @@ describe('loop-event fold parity', () => {
       expect(actual).toEqual(expected);
     }
     expect(actual.map((message) => message.role)).toEqual(['assistant', 'tool', 'user']);
+  });
+
+  it('previews compaction settlement without consuming deferred messages', () => {
+    const correction: ContextMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'correction' }],
+      toolCalls: [],
+    };
+    let state: readonly ContextMessage[] = [];
+    state = foldLoopEvent(state, { type: 'step.begin', uuid: 's1' });
+    state = foldLoopEvent(state, {
+      type: 'tool.call',
+      stepUuid: 's1',
+      toolCallId: 'c1',
+      name: 'AskUserQuestion',
+      args: {},
+    });
+    state = foldAppendMessage(state, correction);
+    expect(state).toHaveLength(1);
+
+    const preview = foldBeforeCompaction(state);
+    expect(preview.map((message) => message.role)).toEqual(['assistant', 'tool', 'user']);
+    expect(preview[0]?.partial).toBeUndefined();
+    expect(preview[1]).toMatchObject({ role: 'tool', toolCallId: 'c1', isError: true });
+    expect(preview[2]).toEqual(correction);
+    expect(foldBeforeCompaction(state)).toEqual(preview);
   });
 });

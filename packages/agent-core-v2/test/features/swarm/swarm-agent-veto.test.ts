@@ -1,3 +1,4 @@
+import { registerLegacyBeforeExecute } from '#test/harness/legacyHookCompat';
 import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
 
 import { t, setLocale } from '@moonshot-ai/kimi-i18n';
@@ -6,12 +7,15 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
@@ -29,6 +33,7 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import type { ToolCall } from '#human/llm/message';
 
 import { stubContextMemory } from '../../agent/contextMemory/stubs';
+import { stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import {
   stubToolExecutorEvents,
   type ToolExecutorEventStubs,
@@ -80,6 +85,7 @@ function expectedVetoShape(): { veto: { output: string; isError: boolean } } {
 describe('AgentSwarmService —Agent tool veto in swarm mode', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
+  let loop: StubLoop;
   let executorEvents: ToolExecutorEventStubs;
   let permissionGateRan: boolean;
   let formatDenyMessage: Mock<(message: string) => string>;
@@ -92,6 +98,9 @@ describe('AgentSwarmService —Agent tool veto in swarm mode', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
+    loop = stubLoopWithHooks();
+    ix.stub(IAgentLoopService, loop);
+    ix.set(IAgentStateService, new AgentStateService());
     ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     ix.stub(IAgentToolPolicyService, {
       isToolActive: () => true,
@@ -127,8 +136,21 @@ describe('AgentSwarmService —Agent tool veto in swarm mode', () => {
   async function fire(
     ctx: ResolvedToolExecutionHookContext,
   ): Promise<BeforeExecuteDecision | undefined> {
+    const batchDecision = await loop.fireToolBatchStarting({
+      turnId: ctx.turnId,
+      step: 1,
+      toolCalls: ctx.toolCalls,
+    });
+    if (batchDecision !== undefined) {
+      return {
+        veto: {
+          output: batchDecision.blocked.message ?? batchDecision.blocked.reason,
+          isError: true,
+        },
+      };
+    }
     disposables.add(
-      executorEvents.executor.onBeforeExecuteTool(() => {
+      registerLegacyBeforeExecute(executorEvents.executor, () => {
         permissionGateRan = true;
       }),
     );

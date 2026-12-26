@@ -4,7 +4,7 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import { didExecuteContextOf, type ToolDidExecuteContext } from '#/agent/toolExecutor/toolResult';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -126,9 +126,10 @@ export class AgentHelloWorldService extends Service implements IAgentHelloWorldS
       ),
     );
     this._register(
-      toolExecutor.hooks.onDidExecuteTool.register('hello-world-run', async (ctx, next) => {
-        this.observeToolRound(ctx);
-        await next(ctx);
+      toolExecutor.registerHook({
+        afterExecute: (context) => {
+          this.observeToolRound(didExecuteContextOf(context));
+        },
       }),
     );
   }

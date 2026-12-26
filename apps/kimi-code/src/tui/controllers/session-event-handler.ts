@@ -603,7 +603,11 @@ export class SessionEventHandler {
       this.host.showStatus(t('tui.statusMessages.turnStoppedBlocked'), 'error');
     }
     this.host.streamingUI.resetToolUi();
-    this.host.streamingUI.finalizeTurn(sendQueued, event.continuation);
+    if (event.continuation === undefined || event.continuation === 'turn') {
+      this.host.streamingUI.finalizeTurn(sendQueued, event.continuation);
+    } else {
+      this.host.streamingUI.finalizeTurn(sendQueued, event.continuation, event.turnId);
+    }
     this.host.handlePromptPredictionTurnEnded?.(event);
     this.host.recordSessionActivity();
     this.renderPendingModelBlockedFallback();
@@ -951,7 +955,7 @@ export class SessionEventHandler {
   private handleToolProgress(event: ToolProgressEvent): void {
     // Input queued before the wait began would otherwise sit until the wait
     // returns; steering it now ends the wait so the model reads it first.
-    if (this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
+    if (this.host.streamingUI.markTaskOutputWaitRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
     if (event.update.customKind === 'goal.judge') {
@@ -1205,7 +1209,7 @@ export class SessionEventHandler {
         id: nextTranscriptId(),
         kind: 'assistant',
         renderMode: 'markdown',
-        content: buildGoalCompletionMessage(event.snapshot),
+        content: buildGoalCompletionMessage(event.snapshot, { compactElapsed: true }),
         goalCompletionData: true,
       });
       state.ui.requestRender();
@@ -1647,33 +1651,12 @@ export class SessionEventHandler {
 
   private finishCompaction(sendQueued: (item: QueuedMessage) => void): void {
     const hasActiveTurn = this.host.streamingUI.hasActiveTurn();
-    if (!hasActiveTurn && !this.host.state.queuedMessageDispatchPending) {
-      const next = this.host.shiftQueuedMessage();
-      if (next !== undefined) {
-        this.host.state.queuedMessageDispatchPending = true;
+    this.host.setAppState({ isCompacting: false });
+    if (!hasActiveTurn) {
+      this.host.streamingUI.resumeContinuation(sendQueued);
+      if (this.host.state.appState.streamingPhase === 'idle' && !this.host.state.queuedMessageDispatchPending) {
+        this.host.handlePromptPredictionIdle?.();
       }
-      this.host.setAppState({
-        isCompacting: false,
-        streamingPhase: 'idle',
-      });
-      this.host.resetLivePane();
-      if (next !== undefined) {
-        if (this.compactionQueueDispatchTimer !== undefined) {
-          this.timers.clearTimeout(this.compactionQueueDispatchTimer);
-        }
-        const session = this.host.session;
-        this.compactionQueueDispatchTimer = this.timers.setTimeout(() => {
-          this.compactionQueueDispatchTimer = undefined;
-          if (this.host.session !== session || this.host.aborted) return;
-          this.host.state.queuedMessageDispatchPending = false;
-          sendQueued(next);
-        }, 0);
-      }
-    } else {
-      this.host.setAppState({ isCompacting: false });
-    }
-    if (this.host.state.appState.streamingPhase === 'idle' && !this.host.state.queuedMessageDispatchPending) {
-      this.host.handlePromptPredictionIdle?.();
     }
   }
 

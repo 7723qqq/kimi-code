@@ -8,12 +8,17 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
+import { AgentPermissionGate } from '#/agent/permissionGate/permissionGateService';
+import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
   PermissionPolicyResolution,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
+import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -29,7 +34,6 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -38,10 +42,8 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import type { BeforeExecuteDecision } from '#/agent/toolExecutor/toolHooks';
-import type { ExecutableToolResult } from '#/tool/toolContract';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
 import type { ExitPlanModeInput } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 
@@ -49,6 +51,8 @@ import { createReminderStub } from '../reminder/stubs';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
+import { stubPermissionPolicyService } from '../../agent/permissionPolicy/stubs';
+import { stubPermissionRulesService } from '../../agent/permissionRules/stubs';
 import { draftReviewStub, stubPlanEnvironment } from './stubs';
 import { stubLoopWithHooks } from '../../agent/loop/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
@@ -68,20 +72,20 @@ type AskResult = Extract<PermissionPolicyResult, { kind: 'ask' }>;
 
 function mapResolution(
   resolution: PermissionPolicyResolution | undefined,
-): BeforeExecuteDecision | undefined {
+): ToolAuthorizationDecision | undefined {
   if (resolution === undefined) return undefined;
   if (resolution.kind === 'deny') {
-    return { veto: { output: resolution.message ?? '', isError: true } };
+    return { kind: 'deny', result: { output: resolution.message ?? '', isError: true } };
   }
   if (resolution.kind === 'approve') {
     return resolution.executionMetadata === undefined
-      ? undefined
-      : { executionMetadata: resolution.executionMetadata };
+      ? { kind: 'approve' }
+      : { kind: 'approve', executionMetadata: resolution.executionMetadata };
   }
   if (resolution.kind !== 'result') {
     throw new Error('the review stub only resolves synthetic results, approvals and denials');
   }
-  return { veto: resolution.result };
+  return { kind: 'deny', result: resolution.result };
 }
 
 interface BranchResult {
@@ -140,12 +144,6 @@ describe('ExitPlanMode approval branches end to end', () => {
         reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
         reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
         reg.defineInstance(ITelemetryService, { track2: () => {}, setContext: () => {} } as unknown as ITelemetryService);
-        reg.defineInstance(IAgentToolResultTruncationService, {
-          _serviceBrand: undefined,
-          truncateForModel: async (input: { result: ExecutableToolResult }) => input.result,
-          isSpillFilePath: () => false,
-          isWireJournalPath: () => false,
-        } as unknown as IAgentToolResultTruncationService);
         reg.defineInstance(IEventBus, {
           publish: () => {},
           subscribe: () => ({ dispose: () => {} }),
@@ -169,6 +167,9 @@ describe('ExitPlanMode approval branches end to end', () => {
         reg.defineInstance(IAgentReminderService, createReminderStub());
         reg.defineInstance(IAgentToolApprovalService, toolApproval);
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => 'manual'));
+        reg.defineInstance(IAgentPermissionRulesService, stubPermissionRulesService(() => []));
+        reg.defineInstance(IAgentPermissionPolicyService, stubPermissionPolicyService(() => undefined));
+        reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.defineInstance(IAgentStateService, new AgentStateService());
         reg.defineInstance(IAgentTodoService, {
           _serviceBrand: undefined,
@@ -212,7 +213,7 @@ describe('ExitPlanMode approval branches end to end', () => {
     executor = ix.get(IAgentToolExecutorService);
   });
 
-  afterEach(() => disposables.dispose());
+  afterEach(() =>{  disposables.dispose(); });
 
   async function runBranch(
     name: string,

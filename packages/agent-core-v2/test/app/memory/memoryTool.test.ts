@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,7 +20,7 @@ beforeAll(() => setLocale('en'));
 afterAll(() => setLocale(previousLocale));
 
 async function run(tool: MemoryTool, args: MemoryToolInput) {
-  const execution = await tool.resolveExecution(args);
+  const execution = await resolveExecutionForTest(tool, args);
   if (!('execute' in execution)) throw new Error('expected a runnable execution');
   return execution.execute({} as never);
 }

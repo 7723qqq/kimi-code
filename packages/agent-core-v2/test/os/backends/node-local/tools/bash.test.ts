@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
@@ -49,12 +50,10 @@ import {
   workspaceContextAdditionalDirsKey,
   workspaceContextWorkDirKey,
 } from '#/session/workspaceContext/workspaceContextService';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 import { isConcurrencySafe } from '#/tool/toolContract';
+
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { stubAgentEnvironment } from '../../../../environment/stubs';
@@ -600,11 +599,14 @@ function createFakeTaskService(
     onDidAppendOutput: () => ({ dispose: () => {} }),
     onDidChangeTask: () => ({ dispose: () => {} }),
     refresh(): void {},
-    async reconcile(): Promise<readonly never[]> {
-      return [];
+    reconcile(): Promise<readonly never[]> {
+      return Promise.resolve([]);
     },
-    async readOutputTail(): Promise<{ readonly offset: number; readonly data: Uint8Array }> {
-      return { offset: 0, data: new Uint8Array() };
+    readOutputTail(): Promise<{ readonly offset: number; readonly data: Uint8Array }> {
+      return Promise.resolve({ offset: 0, data: new Uint8Array() });
+    },
+    async readIncrementalOutput(): Promise<undefined> {
+      return undefined;
     },
     track(): never {
       throw new Error('fake IAgentTaskService.track is not implemented');
@@ -762,7 +764,7 @@ function createFakeTaskService(
       return service.stopAll(reason);
     },
 
-    drainWrites: async (): Promise<void> => Promise.resolve(),
+    drainWrites: async (): Promise<void> => {},
 
     async wait(taskId: string, timeoutMs = 30_000): Promise<AgentTaskInfo | undefined> {
       const entry = tasks.get(taskId);
@@ -828,7 +830,7 @@ async function executeTool(
   ctx: ReturnType<typeof context>,
 ): Promise<ExecutableToolResult> {
   const { args, ...executionContext } = ctx;
-  const resolved = tool.resolveExecution(args);
+  const resolved = resolveExecutionForTest(tool, args);
   const execution = isPromiseLike(resolved) ? await resolved : resolved;
   if (execution.isError === true) return execution;
   return execution.execute(executionContext as ExecutableToolContext);
@@ -908,7 +910,7 @@ describe('BashTool', () => {
         undefined,
         new BashParserService(),
       );
-      const execution = tool.resolveExecution({ command });
+      const execution = resolveExecutionForTest(tool, { command });
       if (!('execute' in execution)) throw new Error('expected runnable execution');
       return isConcurrencySafe(execution);
     }
@@ -940,7 +942,7 @@ describe('BashTool', () => {
 
     it('falls back to exclusive when no bash parser is provided', () => {
       const { runner } = createTestRunner(processWithOutput());
-      const execution = bashTool(runner).resolveExecution({ command: 'ls' });
+      const execution = resolveExecutionForTest(bashTool(runner), { command: 'ls' });
       if (!('execute' in execution)) throw new Error('expected runnable execution');
       expect(isConcurrencySafe(execution)).toBe(false);
     });
@@ -1722,7 +1724,7 @@ describe('BashTool', () => {
       return tasks.get(taskId)?.options.detachTimeoutMs;
     }
 
-    await expect(detachTimeoutMsFor({})).resolves.toBe(600_000);
+    await expect(detachTimeoutMsFor({})).resolves.toBe(0);
     await expect(detachTimeoutMsFor({ task: { bashTaskTimeoutS: 30 } })).resolves.toBe(30_000);
     await expect(detachTimeoutMsFor({ background: { bashTaskTimeoutS: 45 } })).resolves.toBe(
       45_000,
@@ -1782,8 +1784,8 @@ describe('BashTool display cwd', () => {
   }
 
   async function displayCwd(tool: BashTool, args: BashInput): Promise<string | undefined> {
-    const resolved: ToolExecution = await Promise.resolve(tool.resolveExecution(args));
-    if (resolved.isError === true) return undefined;
+    const resolved: ToolExecution = await Promise.resolve(resolveExecutionForTest(tool, args));
+    if (!('execute' in resolved)) return undefined;
     const display = resolved.display;
     return display?.kind === 'command' ? display.cwd : undefined;
   }
@@ -1876,7 +1878,7 @@ describe('BashTool background mode', () => {
     expect(result.output).toContain('automatic_notification: true');
     expect(result.output).toContain('The user moved this task to the background.');
     expect(result.output).toContain('detached_by_user: true');
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).toContain(
       'human_shell_hint: The task is visible in the background-task panel.',
     );
@@ -1936,7 +1938,7 @@ describe('BashTool background mode', () => {
     await running;
   });
 
-  it('applies the background timeout when a foreground command is detached', async () => {
+  it('does not apply a default timeout when a foreground command is detached', async () => {
     const timers = createFakeTimers();
     const { proc } = pendingProcess();
     const { runner } = createTestRunner(proc);
@@ -1956,7 +1958,7 @@ describe('BashTool background mode', () => {
     expect(service.getTask(task.taskId)?.status).toBe('running');
 
     await advanceFakeTimers(timers, 10 * 60 * 1000);
-    expect(service.getTask(task.taskId)?.status).toBe('timed_out');
+    expect(service.getTask(task.taskId)?.status).toBe('running');
   });
 
   it('moves a timed-out foreground command to the background instead of killing it', async () => {
@@ -1989,10 +1991,7 @@ describe('BashTool background mode', () => {
     expect(result.output).not.toContain('TAIL-BEFORE-TIMEOUT');
     const taskId = /^task_id: (\S+)/m.exec(result.output as string)?.[1];
     expect(taskId).toBeDefined();
-    expect(result.output).toContain(
-      'wait for the completion notification (and Read output_path after completion for the full output)',
-    );
-    expect(result.output).not.toContain(`TaskOutput(task_id="${taskId!}")`);
+    expect(result.output).toContain(`TaskOutput(task_id="${taskId!}", timeout=0)`);
     expect(service.getTask(taskId!)).toMatchObject({ status: 'running', detached: true });
 
     (proc.stdout as PassThrough).write('after timeout\n');
@@ -2021,7 +2020,7 @@ describe('BashTool background mode', () => {
     expect(result.output).toContain(`task_id: ${task.taskId}`);
     expect(result.output).toContain('detached_by_user: true');
     expect(result.output).toContain('You will be automatically notified when it completes');
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({
@@ -2065,10 +2064,7 @@ describe('BashTool background mode', () => {
     );
     expect(output).toContain('only the first 50000 are shown');
     expect(output).toContain('The task is still running');
-    expect(output).toContain(
-      'wait for the completion notification (and Read output_path after completion for the full output)',
-    );
-    expect(output).not.toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
     expect(output.indexOf(`task_id: ${task.taskId}`)).toBeLessThan(
       output.indexOf('foreground_output:'),
     );
@@ -2110,10 +2106,7 @@ describe('BashTool background mode', () => {
     expect(output).not.toContain('after detach');
     expect(output).toContain('foreground output truncated: 50019 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain(
-      'wait for the completion notification (and Read output_path after completion for the full output)',
-    );
-    expect(output).not.toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
 
     await waitForAssertion(async () => {
       const fullOutput = await service.readOutput(task.taskId);
@@ -2177,10 +2170,7 @@ describe('BashTool background mode', () => {
     const output = result.output as string;
     expect(output).toContain('foreground output truncated: 60000 characters');
     expect(output).toContain('only the first 50000 are shown');
-    expect(output).toContain(
-      'wait for the completion notification (and Read output_path after completion for the full output)',
-    );
-    expect(output).not.toContain(`TaskOutput(task_id="${task.taskId}")`);
+    expect(output).toContain(`TaskOutput(task_id="${task.taskId}", timeout=0)`);
 
     finish();
     await expect(service.wait(task.taskId)).resolves.toMatchObject({ status: 'completed' });
@@ -2215,7 +2205,7 @@ describe('BashTool background mode', () => {
     expect(result.output).toMatch(/task_id: bash-[0-9a-z]{8}/);
     expect(result.output).toContain('automatic_notification: true');
     expect((result as { brief?: string }).brief).toMatch(/^Started bash-[0-9a-z]{8}$/);
-    expect(result.output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(result.output).toContain('do NOT wait or poll it with TaskOutput');
     expect(result.output).not.toContain('block=false');
     expect(service.list(false)).toHaveLength(1);
   });
@@ -2350,7 +2340,7 @@ describe('BashTool background mode', () => {
     expect(service.getTask(taskId!)?.status).toBe('timed_out');
   });
 
-  it('timeout-stops a background task after the default 10 minute deadline', async () => {
+  it('does not timeout-stop a background task after the default 10 minute mark', async () => {
     const timers = createFakeTimers();
     const proc = processThatNeverExits();
     const { runner } = createTestRunner(proc);
@@ -2362,14 +2352,37 @@ describe('BashTool background mode', () => {
       context({
         command: 'sleep 999',
         run_in_background: true,
-        description: 'default deadline',
+        description: 'no default deadline',
       }),
     );
     expect(result).toMatchObject({ isError: false });
 
     await flushAsyncWork();
-    expect(timers.pending).toBe(1);
-    await advanceFakeTimers(timers, 600_000);
+    await advanceFakeTimers(timers, 3_600_000);
+
+    expect(proc.kill).not.toHaveBeenCalled();
+  });
+
+  it('timeout-stops a background task when an explicit timeout is passed', async () => {
+    const timers = createFakeTimers();
+    const proc = processThatNeverExits();
+    const { runner } = createTestRunner(proc);
+    const { service } = createFakeTaskService({ timers });
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service);
+
+    const result = await executeTool(
+      tool,
+      context({
+        command: 'sleep 999',
+        run_in_background: true,
+        description: 'explicit deadline',
+        timeout: 30,
+      }),
+    );
+    expect(result).toMatchObject({ isError: false });
+
+    await flushAsyncWork();
+    await advanceFakeTimers(timers, 30_000);
 
     expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
   });
@@ -2415,7 +2428,7 @@ describe('BashTool background mode', () => {
     expect(output).toContain('task_id:');
     expect(output).toContain('status: running');
     expect(output).toContain('automatic_notification: true');
-    expect(output).toContain('do NOT wait, poll, or call TaskOutput on it');
+    expect(output).toContain('do NOT wait or poll it with TaskOutput');
     expect(output).not.toContain('block=false');
     expect(output).toContain('human_shell_hint: The task is visible in the background-task panel.');
     expect(output).not.toContain('/tasks');
@@ -2661,7 +2674,7 @@ describe('command approval summary', () => {
       undefined,
       parser,
     );
-    const execution = tool.resolveExecution({ command: 'rm -rf build', description: 'clean cache' });
+    const execution = resolveExecutionForTest(tool, { command: 'rm -rf build', description: 'clean cache' });
     if (!('display' in execution)) throw new Error('expected ToolExecution with display');
     expect(execution.display).toMatchObject({
       kind: 'command',

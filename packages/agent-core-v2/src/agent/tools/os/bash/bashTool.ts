@@ -1,6 +1,21 @@
+import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 
-import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
+import type {
+  ExternalToolOutput,
+  ToolExecuteContext,
+  ToolPrepareContext,
+  ToolPreparation,
+  ToolReturn,
+  ToolStoppingContext,
+} from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  applyToolUpdate,
+  toolResultToReturn,
+  type AgentToolPrepared,
+  type AgentToolUpdate,
+} from '#/agent/toolExecutor/toolPrepared';
 
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { abortedToolOutput } from '#/_base/utils/abort';
@@ -30,10 +45,7 @@ import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   ToolSideEffects,
-  type ExecutableToolResult,
-  type ToolExecution,
   type ToolExecutionOrigin,
-  type ToolUpdate,
 } from '#/tool/toolContract';
 
 import {
@@ -44,14 +56,15 @@ import {
   normalizeTimeoutMs,
 } from '../shell/shellToolResults';
 import {
+  BASH_INTERRUPTED_BY_USER,
   type BashInput,
   BashInputSchema,
-  DEFAULT_BACKGROUND_TIMEOUT_S,
   IBashTool,
   isBashUserCancellation,
 } from './bash';
 import bashDescriptionTemplate from './bash.md?raw';
 import { ProcessTask } from './process-task';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;
 const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
@@ -59,7 +72,7 @@ const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
-  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified when it completes. Continue independent work; wait only if the next step needs its result. Use `TaskOutput` for a non-blocking snapshot and `TaskStop` only to cancel.';
+  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default; pass `timeout` on a run_in_background command to set a custom background limit. You are notified when it completes. Continue independent work; wait only if the next step needs its result. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel.';
 
 const NO_BACKGROUND_GUIDANCE =
   'Background execution is disabled for this agent. Do not set `run_in_background=true`.';
@@ -79,6 +92,12 @@ interface BashExecutionState {
   origin?: ToolExecutionOrigin;
   taskId?: string;
   timer?: ReturnType<typeof setTimeout>;
+  output?: () => { readonly path?: string; readonly totalBytes: number; readonly error?: string };
+}
+
+export interface BashPrepared extends AgentToolPrepared {
+  readonly expectedGeneration: string | undefined;
+  readonly state: BashExecutionState;
 }
 
 export class BashTool implements IBashTool {
@@ -118,7 +137,7 @@ export class BashTool implements IBashTool {
 
   private detachTimeoutMs(): number {
     const configuredS = resolveAgentTaskConfig(this.config)?.bashTaskTimeoutS;
-    if (configuredS === undefined) return DEFAULT_BACKGROUND_TIMEOUT_S * MS_PER_SECOND;
+    if (configuredS === undefined) return 0;
     return configuredS * MS_PER_SECOND;
   }
 
@@ -135,11 +154,11 @@ export class BashTool implements IBashTool {
     });
   }
 
-  resolveExecution(args: BashInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<BashInput>): ToolPreparation<BashPrepared> {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
     const state: BashExecutionState = { detached: args.run_in_background === true };
-    return {
+    const prepared: BashPrepared = {
       description: args.run_in_background
         ? `Starting background: ${preview}`
         : `Running: ${preview}`,
@@ -159,71 +178,115 @@ export class BashTool implements IBashTool {
       },
       approvalRule: literalRulePattern(this.name, args.command),
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
-      execute: ({
-        signal,
-        onUpdate,
-        onForegroundTaskStart,
-        toolCallId,
-        taskId,
-        useOutputFile,
-        origin,
-      }) => {
-        state.origin = origin;
-        return this.execution(
-          args,
-          signal,
-          toolCallId,
-          onUpdate,
-          onForegroundTaskStart,
-          expectedGeneration,
-          { taskId, useOutputFile },
-          state,
-        );
-      },
-      stopping: ({ reason, abandon }) => {
-        if (state.timer !== undefined) return;
-        const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
-        state.timer = setTimeout(() => {
-          state.timer = undefined;
-          const builder = state.builder;
-          if (
-            state.detached ||
-            builder === undefined ||
-            builder.nChars === 0 ||
-            !isBashUserCancellation(reason)
-          ) {
-            abandon();
-            return;
-          }
-          const message = abortedToolOutput(this.name, reason);
-          const separateNotice = state.origin === 'shellCommand' ? undefined : message;
-          if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
-            abandon(builder.error(message));
-            return;
-          }
-          const deliver = (outputPath?: string): void => {
-            abandon({
-              ...builder.error(''),
-              spill: { totalChars: builder.totalChars, outputPath, separateNotice },
-            });
-          };
-          const taskId = state.taskId;
-          if (taskId === undefined || typeof this.tasks.getOutputSnapshot !== 'function') {
-            deliver();
-            return;
-          }
-          void this.tasks.getOutputSnapshot(taskId, 0).then(
-            (snapshot) => {
-              deliver(snapshot.fullOutputAvailable ? snapshot.outputPath : undefined);
-            },
-            () => {
-              deliver();
-            },
-          );
-        }, graceMs);
-        state.timer.unref?.();
-      },
+      expectedGeneration,
+      state,
     };
+    return {
+      type: 'execute',
+      prepared,
+    };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<BashInput, AgentToolContext, AgentToolFields, BashPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared } = ctx;
+    const { state } = prepared;
+    state.origin = ctx.context.origin;
+    state.output = () => ctx.output(0);
+    const onForegroundTaskStart = (ctx as unknown as {
+      readonly onForegroundTaskStart?: (taskId: string) => void;
+    }).onForegroundTaskStart;
+    const result = await this.execution(
+      args,
+      ctx.signal,
+      ctx.call.id,
+      (update) => {
+        applyToolUpdate(ctx, update);
+      },
+      onForegroundTaskStart,
+      prepared.expectedGeneration,
+      { taskId: ctx.taskId, useOutputFile: () => ctx.useOutputFile() },
+      state,
+    );
+    this.applyResultFields(ctx, result);
+    return toolResultToReturn(result, this.name);
+  }
+
+  stopping(context: ToolStoppingContext<AgentToolFields, BashPrepared>): void {
+    const snapshot = context.snapshot();
+    const prepared = snapshot.prepared;
+    const state = prepared?.state;
+    if (prepared === undefined || state === undefined) {
+      context.abandon();
+      return;
+    }
+    if (!state.detached && isBashUserCancellation(context.reason)) {
+      prepared.interruptionResult = (abort) => {
+        const builder = state.builder;
+        if (builder === undefined || builder.nChars === 0) return;
+        if (builder.nChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
+          return abort.type === 'abandoned' ? builder.error(abort.reason) : undefined;
+        }
+        let outputPath: string | undefined;
+        const log = state.output?.();
+        if (
+          log !== undefined &&
+          log.error === undefined &&
+          snapshot.outputError === undefined &&
+          log.totalBytes > 0 &&
+          log.path !== undefined
+        ) {
+          outputPath = log.path;
+        }
+        if (outputPath === undefined && state.taskId !== undefined) {
+          const path = this.tasks.taskOutputPhysicalPath?.(state.taskId);
+          if (path !== undefined && hasNonEmptyFile(path)) outputPath = path;
+        }
+        const notice = abort.type === 'stopped' ? BASH_INTERRUPTED_BY_USER : abort.reason;
+        return {
+          ...builder.error(''),
+          spill: {
+            totalChars: builder.totalChars,
+            outputPath,
+            separateNotice: state.origin === 'shellCommand' ? undefined : notice,
+          },
+        };
+      };
+    }
+    if (state.timer !== undefined) return;
+    const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      const builder = state.builder;
+      if (
+        state.detached ||
+        builder === undefined ||
+        builder.nChars === 0 ||
+        !isBashUserCancellation(context.reason)
+      ) {
+        context.abandon();
+        return;
+      }
+      const message = abortedToolOutput(this.name, context.reason);
+      context.abandon(toolResultToReturn(builder.error(message), this.name));
+    }, graceMs);
+    state.timer.unref?.();
+  }
+
+  private applyResultFields(
+    ctx: { set(fields: Partial<AgentToolFields>): void },
+    result: AgentToolResultData,
+  ): void {
+    const fields: Record<string, unknown> = {};
+    const brief = (result as AgentToolResultData & { readonly brief?: string }).brief;
+    if (brief !== undefined) fields['brief'] = brief;
+    if (result.note !== undefined) fields['note'] = result.note;
+    if (result.truncated !== undefined) fields['truncated'] = result.truncated;
+    if (result.spill !== undefined) fields['spill'] = result.spill;
+    if (result.delivery !== undefined) fields['delivery'] = result.delivery;
+    if (result.isError !== undefined) fields['isError'] = result.isError;
+    if (Object.keys(fields).length > 0) ctx.set(fields);
   }
 
   private isConcurrencySafe(command: string): boolean {
@@ -287,12 +350,12 @@ export class BashTool implements IBashTool {
     args: BashInput,
     signal: AbortSignal,
     toolCallId: string,
-    onUpdate?: (update: ToolUpdate) => void,
+    onUpdate?: (update: AgentToolUpdate) => void,
     onForegroundTaskStart?: (taskId: string) => void,
     expectedGeneration?: string,
     outputContext?: { taskId?: string; useOutputFile?: () => ExternalToolOutput | undefined },
     stopState?: BashExecutionState,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const validationError = this.results.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
 
@@ -319,7 +382,9 @@ export class BashTool implements IBashTool {
     const timeoutMs = startsInBackground
       ? args.disable_timeout
         ? undefined
-        : normalizeTimeoutMs(args.timeout, true)
+        : args.timeout === undefined
+          ? this.detachTimeoutMs()
+          : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
 
     const physicalPath =
@@ -388,7 +453,7 @@ export class BashTool implements IBashTool {
           command,
           description,
           onProcessOutput,
-          () => lease.dispose(),
+          () =>{  lease.dispose(); },
           toolCallId,
         ),
         {
@@ -431,9 +496,9 @@ export class BashTool implements IBashTool {
             if (outputLimitTripped || proc.exitCode !== null || info.size <= MAX_OUTPUT_FILE_BYTES)
               return;
             outputLimitTripped = true;
-            void proc.kill('SIGTERM').catch(() => undefined);
+            void proc.kill('SIGTERM').catch(() => { return; });
           })
-          .catch(() => undefined);
+          .catch(() => { return; });
       }, OUTPUT_FILE_SIZE_CHECK_MS);
       sizeHandle.unref?.();
     }
@@ -496,6 +561,15 @@ registerAgentToolService(IBashTool, BashTool, {
   domain: 'os/backends',
   requiredEnvironmentCapabilities: ['process'],
 });
+
+function hasNonEmptyFile(path: string): boolean {
+  try {
+    const info = statSync(path);
+    return info.isFile() && info.size > 0;
+  } catch {
+    return false;
+  }
+}
 
 function closeProcessStdin(proc: IHostProcess): void {
   try {

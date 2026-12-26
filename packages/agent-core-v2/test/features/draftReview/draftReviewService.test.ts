@@ -14,12 +14,19 @@ interface RecordedEvent {
 
 const VALID_VERDICT = '{"ok":true,"summary":"ready","findings":[],"checked":[]}';
 
+function restoreEdgeRuntime(previous: unknown): void {
+  const g = globalThis as typeof globalThis & Record<string, unknown>;
+  if (previous === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
+  else g[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+}
+
 function harness(options: {
   readonly completions?: readonly string[];
   readonly abortCompletionOnSignal?: boolean;
   readonly timeoutMs?: number;
   readonly messages?: readonly unknown[];
   readonly userRequestStart?: number;
+  readonly bootstrap?: { readonly current: { getEnv(name: string): string | undefined } };
 }) {
   const events: RecordedEvent[] = [];
   const prompts: string[] = [];
@@ -100,12 +107,47 @@ function harness(options: {
     config as never,
     dispatcher as never,
     spec as never,
+    options.bootstrap as never,
   );
   return { service, events, removedIds, prompts };
 }
 
 function request(signal?: AbortSignal) {
   return { kind: 'plan' as const, draft: '# plan', draftSha256: 'hash', signal };
+}
+
+function fetchDraftReviewResponse(input: string | URL | Request): Promise<Response> {
+  const url = String(input);
+  if (url.endsWith('/v1/decide')) {
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          answers: [{ id: 'draft_grounding', probs: [0.02, 0.98], selected: 1, confidence: 0.98 }],
+        }),
+        { status: 200 },
+      ),
+    );
+  }
+  return Promise.resolve(
+    new Response(
+      JSON.stringify({
+        content: JSON.stringify({
+          ok: false,
+          summary: 'Unrequested rewrite beyond user request',
+          findings: [
+            {
+              severity: 'blocking',
+              area: 'scope',
+              finding: 'Rewrites backend in Go instead of fixing README typo',
+              requiredFix: 'Limit plan to the README typo',
+            },
+          ],
+          checked: ['user request'],
+        }),
+      }),
+      { status: 200 },
+    ),
+  );
 }
 
 describe('DraftReviewService', () => {
@@ -228,14 +270,14 @@ describe('DraftReviewService', () => {
     const g = globalThis as typeof globalThis & Record<string, unknown>;
     const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
     g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
-      risk: async () => undefined,
-      embed: async () => [],
-      rerank: async () => [],
-      ensureGpuStarted: async () => {},
-      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
-      gpuDecideNoul: async () => ({ probs: [0.1, 0.9], selected: 1, confidence: 0.9 }),
-      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
-      stop: async () => {},
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () => Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.1, 0.9], selected: 1, confidence: 0.9 }),
+      gpuGenerate: () => Promise.resolve({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: () => Promise.resolve(),
     };
     try {
       const { service, prompts } = harness({
@@ -246,8 +288,7 @@ describe('DraftReviewService', () => {
       expect(verdict.ok).toBe(true);
       expect(prompts[0]).toContain('[Local grounding pre-check (p=0.90)]');
     } finally {
-      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
-      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+      restoreEdgeRuntime(prev);
     }
   });
 
@@ -255,16 +296,14 @@ describe('DraftReviewService', () => {
     const g = globalThis as typeof globalThis & Record<string, unknown>;
     const prev = g[EDGE_NATIVE_RUNTIME_GLOBAL];
     g[EDGE_NATIVE_RUNTIME_GLOBAL] = {
-      risk: async () => undefined,
-      embed: async () => [],
-      rerank: async () => [],
-      ensureGpuStarted: async () => {
-        throw new Error('gpu offline');
-      },
-      gpuDecide: async () => ({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
-      gpuDecideNoul: async () => ({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
-      gpuGenerate: async () => ({ text: '{}', tokens: 1, elapsedMs: 1 }),
-      stop: async () => {},
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.reject(new Error('gpu offline')),
+      gpuDecide: () => Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () => Promise.resolve({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: () => Promise.resolve(),
     };
     try {
       const { service, prompts } = harness({
@@ -275,8 +314,74 @@ describe('DraftReviewService', () => {
       expect(verdict.ok).toBe(true);
       expect(prompts[0]).not.toContain('[Local grounding pre-check');
     } finally {
-      if (prev === undefined) delete g[EDGE_NATIVE_RUNTIME_GLOBAL];
-      else g[EDGE_NATIVE_RUNTIME_GLOBAL] = prev;
+      restoreEdgeRuntime(prev);
+    }
+  });
+
+  it('routes precheck through sidecar HTTP mode when bootstrap configures edge sidecar', async () => {
+    const prevFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        requestedUrls.push(String(input));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              answers: [{ id: 'draft_grounding', probs: [0.12, 0.88], selected: 1, confidence: 0.88 }],
+            }),
+            { status: 200 },
+          ),
+        );
+      },
+      { preconnect: prevFetch.preconnect },
+    ) as typeof fetch;
+    const envValues: Readonly<Record<string, string | undefined>> = {
+      KIMI_CODE_EDGE_LLM_ENABLED: 'true',
+      KIMI_CODE_EDGE_LLM_MODE: 'sidecar',
+      KIMI_CODE_EDGE_LLM_URL: 'http://127.0.0.1:8090',
+    };
+    try {
+      const { service, prompts } = harness({
+        completions: [VALID_VERDICT],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'fix typo' }] }],
+        bootstrap: { current: { getEnv: (name) => envValues[name] } },
+      });
+      const verdict = await service.review(request());
+      expect(verdict.ok).toBe(true);
+      expect(requestedUrls).toEqual([
+        'http://127.0.0.1:8090/v1/decide',
+        'http://127.0.0.1:8090/v1/edit/short',
+      ]);
+      expect(prompts[0]).toContain('[Local grounding pre-check (p=0.88)]');
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  it('rejects severe scope creep locally via edge structured review without spawning subagent', async () => {
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => fetchDraftReviewResponse(input),
+      { preconnect: prevFetch.preconnect },
+    ) as typeof fetch;
+    const envValues: Readonly<Record<string, string | undefined>> = {
+      KIMI_CODE_EDGE_LLM_ENABLED: 'true',
+      KIMI_CODE_EDGE_LLM_MODE: 'sidecar',
+      KIMI_CODE_EDGE_LLM_URL: 'http://127.0.0.1:8090',
+    };
+    try {
+      const { service, prompts, events } = harness({
+        completions: [VALID_VERDICT],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'fix typo' }] }],
+        bootstrap: { current: { getEnv: (name) => envValues[name] } },
+      });
+      const verdict = await service.review(request());
+      expect(verdict.ok).toBe(false);
+      expect(verdict.findings).toHaveLength(1);
+      expect(prompts).toHaveLength(0);
+      expect(events).toHaveLength(0);
+    } finally {
+      globalThis.fetch = prevFetch;
     }
   });
 });

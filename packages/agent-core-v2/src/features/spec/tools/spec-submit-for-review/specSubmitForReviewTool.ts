@@ -1,11 +1,11 @@
 import { IAgentSpecRunService } from '#/features/spec/run/specRun';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import {
@@ -27,24 +27,30 @@ export class SpecSubmitForReviewTool implements ISpecSubmitForReviewTool {
 
   constructor(@IAgentSpecRunService private readonly run: IAgentSpecRunService) {}
 
-  resolveExecution(args: SpecSubmitForReviewInput): ToolExecution {
+  prepare(context: ToolPrepareContext<SpecSubmitForReviewInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
     return {
-      description: 'Submitting spec for independent verification',
-      approvalRule: this.name,
-      execute: (context) => this.execution(args, context),
+      type: 'execute',
+      prepared: {
+        description: 'Submitting spec for independent verification',
+        approvalRule: this.name,
+      },
     };
   }
 
-  private async execution(
-    args: SpecSubmitForReviewInput,
-    context: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+  async execute({
+    args,
+    signal,
+  }: ToolExecuteContext<SpecSubmitForReviewInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
     try {
-      const result = await this.run.submitForReview(args.acceptanceReport, context.signal);
-      return { isError: !result.ok, output: result.output };
+      const result = await this.run.submitForReview(args.acceptanceReport, signal);
+      return toolResultToReturn({ isError: !result.ok, output: result.output }, this.name);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return { isError: true, output: `Spec verification failed to run: ${message}` };
+      return toolResultToReturn(
+        { isError: true, output: `Spec verification failed to run: ${message}` },
+        this.name,
+      );
     }
   }
 }

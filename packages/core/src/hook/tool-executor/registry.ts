@@ -9,6 +9,7 @@ import {
   createHookRegistry,
   type HookChainControl,
   type HookChains,
+  type HookImplementerRegistrar,
   type HookItem,
   type HookRegistrar,
   type HookRegistry,
@@ -22,10 +23,11 @@ export type ToolExecutorHookMap<TContext = unknown, TPrepared = unknown> = Requi
 
 export type ToolExecutorHookRegistry<TContext = unknown, TPrepared = unknown> = Omit<
   HookRegistry<ToolExecutorHookMap<TContext, TPrepared>>,
-  'add'
+  'add' | 'addImplementer'
 > & {
   readonly hook: ToolExecutorHook<TContext, TPrepared>;
   readonly addToolHook: HookRegistrar<ToolExecutorHookMap<TContext, TPrepared>, string>;
+  readonly addToolImplementer: HookImplementerRegistrar<ToolExecutorHookMap<TContext, TPrepared>, string>;
 };
 
 function rewriteDecisions(
@@ -116,6 +118,6 @@ export function createToolExecutorHookRegistry<TContext = unknown, TPrepared = u
   TPrepared
 > {
   const { hook, registry } = createHookRegistry(chains<TContext, TPrepared>());
-  const { add, ...rest } = registry;
-  return { ...rest, hook, addToolHook: add };
+  const { add, addImplementer, ...rest } = registry;
+  return { ...rest, hook, addToolHook: add, addToolImplementer: addImplementer };
 }

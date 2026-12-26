@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { USER_PROMPT_ORIGIN } from '#/agent/contextMemory/types';
@@ -97,7 +98,7 @@ describe('goal tools', () => {
     publishCoreTurnStarted(eventBus, 6);
     const tool = ctx.get(IAgentToolRegistryService).resolve('CreateGoal');
     if (tool === undefined) throw new Error('CreateGoal should be registered');
-    const execution = await tool.resolveExecution({ objective: 'stale task', replace: true });
+    const execution = await resolveExecutionForTest(tool, { objective: 'stale task', replace: true });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
@@ -118,7 +119,7 @@ describe('goal tools', () => {
     publishCoreTurnStarted(eventBus, 7);
     const tool = ctx.get(IAgentToolRegistryService).resolve('CreateGoal');
     if (tool === undefined) throw new Error('CreateGoal should be registered');
-    const execution = await tool.resolveExecution({ objective: 'stale task', replace: true });
+    const execution = await resolveExecutionForTest(tool, { objective: 'stale task', replace: true });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const created = await goals.createGoal({ objective: 'external task' });
 
@@ -136,7 +137,7 @@ describe('goal tools', () => {
   });
 
   it('SetGoalBudget reports no current goal without failing', async () => {
-    const execution = setGoalBudgetTool.resolveExecution({ value: 20, unit: 'turns' });
+    const execution = resolveExecutionForTest(setGoalBudgetTool, { value: 20, unit: 'turns' });
     if (execution.isError === true) throw new Error('execution should not be an error');
 
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_1', signal });
@@ -150,7 +151,7 @@ describe('goal tools', () => {
     await goals.createGoal({ objective: 'work' });
     await countGoalTurn(1);
 
-    const execution = setGoalBudgetTool.resolveExecution({ value: 1, unit: 'turns' });
+    const execution = resolveExecutionForTest(setGoalBudgetTool, { value: 1, unit: 'turns' });
     if (execution.isError === true) throw new Error('execution should not be an error');
 
     expect(execution.stopBatchAfterThis).toBe(true);
@@ -168,7 +169,7 @@ describe('goal tools', () => {
     await goals.createGoal({ objective: 'work' });
     await countGoalTurn(2);
 
-    const execution = setGoalBudgetTool.resolveExecution({ value: 5, unit: 'turns' });
+    const execution = resolveExecutionForTest(setGoalBudgetTool, { value: 5, unit: 'turns' });
     if (execution.isError === true) throw new Error('execution should not be an error');
 
     expect(execution.stopBatchAfterThis).toBeFalsy();
@@ -184,7 +185,7 @@ describe('goal tools', () => {
 
   it('SetGoalBudget does not apply a delayed execution to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    const execution = setGoalBudgetTool.resolveExecution({ value: 5, unit: 'turns' });
+    const execution = resolveExecutionForTest(setGoalBudgetTool, { value: 5, unit: 'turns' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
@@ -198,7 +199,7 @@ describe('goal tools', () => {
   });
 
   it('SetGoalBudget does not apply a no-goal execution to an externally created goal', async () => {
-    const execution = setGoalBudgetTool.resolveExecution({ value: 5, unit: 'turns' });
+    const execution = resolveExecutionForTest(setGoalBudgetTool, { value: 5, unit: 'turns' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const created = await goals.createGoal({ objective: 'external task' });
 
@@ -289,7 +290,7 @@ describe('goal tools', () => {
 
     expect(validateToolArgs(validator, { status: 'paused' })).not.toBeNull();
 
-    const execution = updateGoalTool.resolveExecution({ status: 'paused' } as never);
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'paused' } as never);
     expect(execution).toMatchObject({
       isError: true,
       output: 'Invalid goal status. Use `active`, `complete`, or `blocked`.',
@@ -299,7 +300,7 @@ describe('goal tools', () => {
 
   it('UpdateGoal complete returns the completion summary prompt and stops the turn', async () => {
     await goals.createGoal({ objective: 'ship it' });
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_c', signal });
 
@@ -334,13 +335,13 @@ describe('goal tools', () => {
       return judgeVerdict;
     };
     const updates: unknown[] = [];
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({
       turnId: 0,
       toolCallId: 'call_c',
       signal,
-      onUpdate: (update) => updates.push(update),
+      onUpdate: (update: unknown) => updates.push(update),
     });
 
     expect(result.stopTurn).toBe(true);
@@ -362,7 +363,7 @@ describe('goal tools', () => {
   it('UpdateGoal blocked returns the blocked-reason prompt and stops the turn', async () => {
     await goals.createGoal({ objective: 'ship it' });
     judgeVerdict = { ok: false, impossible: true, reason: 'missing credentials block the work' };
-    const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'blocked' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
 
@@ -375,7 +376,7 @@ describe('goal tools', () => {
   it('UpdateGoal keeps the goal active when the judge rejects completion', async () => {
     await goals.createGoal({ objective: 'ship it' });
     judgeVerdict = { ok: false, reason: 'the tests were never run' };
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_c', signal });
 
@@ -395,7 +396,7 @@ describe('goal tools', () => {
   it('UpdateGoal marks the goal blocked when the judge calls it impossible', async () => {
     await goals.createGoal({ objective: 'ship it' });
     judgeVerdict = { ok: false, impossible: true, reason: 'the objective contradicts itself' };
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_c', signal });
 
@@ -407,7 +408,7 @@ describe('goal tools', () => {
   it('UpdateGoal keeps the goal active when the judge rejects blocked', async () => {
     await goals.createGoal({ objective: 'ship it' });
     judgeVerdict = { ok: false, reason: 'no evidence of a concrete external blocker' };
-    const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'blocked' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
 
@@ -426,7 +427,7 @@ describe('goal tools', () => {
   it('UpdateGoal blocked completes the goal when the judge accepts the condition', async () => {
     await goals.createGoal({ objective: 'ship it' });
     judgeVerdict = { ok: true, reason: 'the transcript shows the work finished' };
-    const execution = updateGoalTool.resolveExecution({ status: 'blocked' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'blocked' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const result = await execution.execute({ turnId: 0, toolCallId: 'call_b', signal });
 
@@ -437,7 +438,7 @@ describe('goal tools', () => {
 
   it('UpdateGoal does not apply a delayed outcome to a replacement goal', async () => {
     await goals.createGoal({ objective: 'old task' });
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
@@ -452,7 +453,7 @@ describe('goal tools', () => {
   });
 
   it('UpdateGoal does not apply a no-goal outcome to an externally created goal', async () => {
-    const execution = updateGoalTool.resolveExecution({ status: 'complete' });
+    const execution = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (execution.isError === true) throw new Error('execution should not be an error');
     const created = await goals.createGoal({ objective: 'external task' });
 
@@ -530,17 +531,17 @@ describe('goal tools', () => {
   );
 
   it('UpdateGoal reports no active goal when completing/blocking/resuming without one', async () => {
-    const done = updateGoalTool.resolveExecution({ status: 'complete' });
+    const done = resolveExecutionForTest(updateGoalTool, { status: 'complete' });
     if (done.isError === true) throw new Error('execution should not be an error');
     const doneResult = await done.execute({ turnId: 0, toolCallId: 'call_n1', signal });
     expect(doneResult.output).toBe('Goal not completed: no active goal.');
 
-    const blocked = updateGoalTool.resolveExecution({ status: 'blocked' });
+    const blocked = resolveExecutionForTest(updateGoalTool, { status: 'blocked' });
     if (blocked.isError === true) throw new Error('execution should not be an error');
     const blockedResult = await blocked.execute({ turnId: 0, toolCallId: 'call_n2', signal });
     expect(blockedResult.output).toBe('Goal not blocked: no active goal.');
 
-    const resumed = updateGoalTool.resolveExecution({ status: 'active' });
+    const resumed = resolveExecutionForTest(updateGoalTool, { status: 'active' });
     if (resumed.isError === true) throw new Error('execution should not be an error');
     const resumedResult = await resumed.execute({ turnId: 0, toolCallId: 'call_n3', signal });
     expect(resumedResult.output).toBe('Goal not resumed: no current goal.');

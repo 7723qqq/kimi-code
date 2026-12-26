@@ -1,5 +1,5 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { abortedToolOutput, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentTaskService } from '#/features/task/agent/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
@@ -7,17 +7,16 @@ import { type ToolOutputAccumulatorResult, ToolOutputAccumulator } from '#/tool/
 import { outputSizeLine } from '#/tool/outputPointer';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
-  type ExecutableToolResult,
   type ToolExecutionOrigin,
 } from '#/tool/toolContract';
 
 import {
   BASH_INTERRUPTED_BY_USER,
-  DEFAULT_BACKGROUND_TIMEOUT_S,
   DEFAULT_TIMEOUT_S,
   MAX_BACKGROUND_TIMEOUT_S,
   MAX_TIMEOUT_S,
 } from '../bash/bash';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export const MS_PER_SECOND = 1000;
 
@@ -37,8 +36,7 @@ export function timeoutCapS(isBackground: boolean): number {
 }
 
 export function normalizeTimeoutMs(timeout: number | undefined, isBackground: boolean): number {
-  const defaultSeconds = isBackground ? DEFAULT_BACKGROUND_TIMEOUT_S : DEFAULT_TIMEOUT_S;
-  const value = timeout ?? defaultSeconds;
+  const value = timeout ?? DEFAULT_TIMEOUT_S;
   return Math.min(value, timeoutCapS(isBackground)) * MS_PER_SECOND;
 }
 
@@ -85,7 +83,7 @@ export class ShellToolResults {
   validateRunRequest(
     args: ShellToolCommandInput,
     signal: AbortSignal,
-  ): ExecutableToolResult | undefined {
+  ): AgentToolResultData | undefined {
     if (signal.aborted) return { isError: true, output: 'Aborted before command started' };
     if (args.command.length === 0) return { isError: true, output: 'Command cannot be empty.' };
     if (args.run_in_background !== true) return undefined;
@@ -111,7 +109,7 @@ export class ShellToolResults {
     foregroundTimeoutMs: number,
     signalAborted = false,
     origin?: ToolExecutionOrigin,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const current = this.tasks.getTask(taskId);
     const exitCode = current?.kind === 'process' ? current.exitCode : proc.exitCode;
     const stopReason =
@@ -178,7 +176,7 @@ export class ShellToolResults {
     taskId: string,
     result: ToolOutputAccumulatorResult,
     totalChars: number,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     if (totalChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) return result;
     const output = await this.tasks.getOutputSnapshot(taskId, 0);
     if (!output.fullOutputAvailable || output.outputPath === undefined) {
@@ -205,7 +203,7 @@ export class ShellToolResults {
     labels: { title: string; brief: string },
     builder = new ToolOutputAccumulator(),
     scenario: BackgroundStartScenario = 'background_started',
-  ): ExecutableToolResult {
+  ): AgentToolResultData {
     const current = this.tasks.getTask(taskId);
     const status = current?.status ?? 'running';
     const outputPath = current?.outputPath;
@@ -228,14 +226,14 @@ export class ShellToolResults {
     let truncationNotice = '';
     if (foregroundOutput.length < retainedOutput.length) {
       const fullOutputHint = this.allowBackground()
-        ? `wait for the completion notification (and Read output_path after completion for the full output)`
+        ? `use TaskOutput(task_id="${taskId}", timeout=0) to read incremental output, including output produced after this message`
         : 'you will be automatically notified when it completes';
       truncationNotice =
         `\n[foreground output truncated: ${String(builder.totalChars)} characters were produced ` +
         `before this task moved to the background; only the first ${String(foregroundOutput.length)} are shown. ` +
         `The task is still running and its output keeps growing — ${fullOutputHint}.]`;
     }
-    const result: ExecutableToolResult & {
+    const result: AgentToolResultData & {
       readonly brief: string;
     } = {
       isError: false,
@@ -251,7 +249,7 @@ export class ShellToolResults {
   nextStepLines(scenario: BackgroundStartScenario): string {
     if (scenario === 'foreground_detached' || scenario === 'foreground_detached_by_user') {
       const avoid = this.allowBackground()
-        ? 'do NOT wait, poll, or call TaskOutput on it'
+        ? 'do NOT wait or poll it with TaskOutput'
         : 'do NOT wait or poll';
       const moved =
         scenario === 'foreground_detached_by_user'
@@ -266,8 +264,8 @@ export class ShellToolResults {
       return 'next_step: You will be automatically notified when it completes.\n';
     }
     return (
-      'next_step: The completion arrives automatically in a later turn — do NOT wait, poll, ' +
-      'or call TaskOutput on it; continue with your current work.\n' +
+      'next_step: The completion arrives automatically in a later turn — do NOT wait or poll it ' +
+      'with TaskOutput right after starting; continue with your current work. Use TaskList to check current tasks, and TaskOutput only when you genuinely need its output or completion.\n' +
       'next_step: Use TaskStop only if the task must be cancelled.\n'
     );
   }

@@ -2162,11 +2162,6 @@ export default {
             description:
               'Enable tower mode: coordinate multiple agents on a shared objective, toggled with the /tower command.',
           },
-          wait_for: {
-            title: 'WaitFor tool',
-            description:
-              'Give the model the WaitFor tool so it can wait for background tasks inside the current turn instead of ending the turn and being re-invoked.',
-          },
           goal_subagent_verifier: {
             title: 'Goal subagent verifier',
             description:

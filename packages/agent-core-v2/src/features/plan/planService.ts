@@ -11,14 +11,15 @@ import { generateHeroSlug } from '#/_base/utils/hero-slug';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
 import {
-  legacyExecutionContext,
-  legacyStartingDecision,
-  type LegacyDecisionContext,
-} from '#/agent/toolExecutor/legacyHooks';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+  IAgentPermissionGate,
+  type ToolAuthorizationDecision,
+} from '#/agent/permissionGate/permissionGate';
+import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
+import { IAgentToolApprovalService, denyToolExecution } from '#/agent/toolApproval/toolApproval';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IEventBus } from '#/app/event/eventBus';
@@ -36,7 +37,7 @@ import { IBlobStore } from '#/persistence/interface/blobStore';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ToolStartingDecision } from '#/tool/executor';
+import type { ToolStartingDecision } from '@moonshot-ai/core/tool/types';
 import type { ToolFileAccess } from '#/tool/toolContract';
 
 import { ExitPlanModeReview } from './exitPlanModeReview';
@@ -69,6 +70,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
+    @IAgentPermissionGate permissionGate: IAgentPermissionGate,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -98,6 +100,11 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
     this._register(new PlanModeInjection(reminder, this, this.context, agentState));
     this._register(this.registerPlanGuard(toolExecutor));
+    this._register(
+      permissionGate.registerAuthorization((decisionContext) =>
+        this.authorizeToolExecution(decisionContext),
+      ),
+    );
   }
 
   private registerPlanGuard(toolExecutor: IAgentToolExecutorService): IDisposable {
@@ -107,7 +114,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private async guardToolExecution(
-    context: LegacyDecisionContext,
+    context: AgentToolDecisionContext,
   ): Promise<ToolStartingDecision | void> {
     const toolName = context.call.name;
     let plan: PlanData;
@@ -115,26 +122,14 @@ export class AgentPlanService extends Service implements IAgentPlanService {
       plan = await this.status();
     } catch (error) {
       onUnexpectedError(error);
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
+      return rejectToolCall(
+        context,
+        denyToolExecution(
           this.toolApproval.formatDenyMessage(
             'Plan mode status could not be read; tool execution denied.',
           ),
         ),
-      });
-    }
-
-    if (toolName === 'ExitPlanMode') {
-      if (plan === null) return undefined;
-      const decision = await this.review.requestApproval(legacyExecutionContext(context));
-      if (decision?.veto !== undefined || decision?.allow === true) {
-        return legacyStartingDecision(context, decision);
-      }
-      if (decision?.executionMetadata !== undefined) {
-        (context.context as { metadata?: unknown }).metadata = decision.executionMetadata;
-        return { skipPermitting: true };
-      }
-      return undefined;
+      );
     }
 
     if (plan === null) return undefined;
@@ -142,9 +137,10 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     if (toolName === 'Agent' || toolName === 'AgentSwarm') {
       const denial = delegatedProfileDenial(context.args, PLAN_READ_ONLY_PROFILES);
       if (denial !== undefined) {
-        return legacyStartingDecision(context, {
-          veto: denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
-        });
+        return rejectToolCall(
+          context,
+          denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
+        );
       }
       return undefined;
     }
@@ -152,25 +148,62 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
       if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) {
-        return { skipPermitting: true };
+        return undefined;
       }
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
+      return rejectToolCall(
+        context,
+        denyToolExecution(
           this.toolApproval.formatDenyMessage(planModeWriteDeniedMessage(plan.path)),
         ),
-      });
+      );
+    }
+
+    if (toolName === 'TaskStop') {
+      return rejectToolCall(
+        context,
+        denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            'TaskStop is not available in plan mode. Call ExitPlanMode to exit plan mode before stopping a background task.',
+          ),
+        ),
+      );
     }
 
     if (toolName === 'CronCreate' || toolName === 'CronDelete') {
-      return legacyStartingDecision(context, {
-        veto: denyToolExecution(
+      return rejectToolCall(
+        context,
+        denyToolExecution(
           this.toolApproval.formatDenyMessage(
             `${toolName} is not available in plan mode because it would mutate scheduled work that runs after plan exit. Call ExitPlanMode first.`,
           ),
         ),
-      });
+      );
     }
 
+    return undefined;
+  }
+
+  private async authorizeToolExecution(
+    context: AgentToolDecisionContext,
+  ): Promise<ToolAuthorizationDecision | void> {
+    const plan = await this.status();
+    if (plan === null) return undefined;
+    const toolName = context.call.name;
+
+    if (toolName === 'ExitPlanMode') {
+      const decision = await this.review.requestApproval(toPermissionPolicyContext(context));
+      if (decision?.kind === 'deny') return decision;
+      if (decision?.executionMetadata !== undefined) {
+        return { kind: 'approve', final: true, executionMetadata: decision.executionMetadata };
+      }
+      return undefined;
+    }
+
+    if (toolName !== 'Write' && toolName !== 'Edit') return undefined;
+    const target = this.planFileTarget(plan.id);
+    if (target !== undefined && (await this.writesOnlyPlanFile(context, target))) {
+      return { kind: 'approve', final: true };
+    }
     return undefined;
   }
 
@@ -363,11 +396,12 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private async writesOnlyPlanFile(
-    context: LegacyDecisionContext,
+    context: AgentToolDecisionContext,
     target: PlanFileTarget,
   ): Promise<boolean> {
-    if (context.prepared.kind !== 'execute') return false;
-    const writeAccesses = (context.prepared.execution.accesses ?? []).filter(
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    if (execution === undefined) return false;
+    const writeAccesses = (execution.accesses ?? []).filter(
       (access): access is ToolFileAccess =>
         access.kind === 'file' &&
         (access.operation === 'write' || access.operation === 'readwrite'),

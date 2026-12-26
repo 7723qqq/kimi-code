@@ -10,8 +10,8 @@ import {
 } from '#/agent/fileCapture/fileCapture';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -89,12 +89,18 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     }
     if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
       this._register(
-        toolExecutor.onWillExecuteTool((event) => this.onSubagentWillExecuteTool(event)),
+        toolExecutor.registerHook({
+          beforeExecute: (context) => this.onSubagentWillExecuteTool(context),
+        }),
       );
       return;
     }
 
-    this._register(toolExecutor.onWillExecuteTool((event) => this.onWillExecuteTool(event)));
+    this._register(
+      toolExecutor.registerHook({
+        beforeExecute: (context) => this.onWillExecuteTool(context),
+      }),
+    );
     this._register(
       onCoreTurnLifecycle(eventBus, {
         onStarted: (turnId, envelope) => {
@@ -341,20 +347,20 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     return { version: entry.version, content };
   }
 
-  private onWillExecuteTool(event: WillExecuteToolEvent): void {
-    const path = editTargetPath(event.execution.display);
-    if (path === undefined) return;
-    event.waitUntil(this.enqueue(() => this.capture(path, event.turnId, event.toolCall?.id)));
+  private onWillExecuteTool(context: AgentToolDecisionContext): Promise<void> {
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    const path = editTargetPath(execution?.display);
+    if (path === undefined) return Promise.resolve();
+    return this.enqueue(() => this.capture(path, context.context.turnId, context.call.id));
   }
 
-  private onSubagentWillExecuteTool(event: WillExecuteToolEvent): void {
-    const path = editTargetPath(event.execution.display);
-    if (path === undefined) return;
+  private onSubagentWillExecuteTool(context: AgentToolDecisionContext): Promise<void> {
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    const path = editTargetPath(execution?.display);
+    if (path === undefined) return Promise.resolve();
     const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
-    if (main === undefined) return;
-    event.waitUntil(
-      main.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path, event.toolCall?.id),
-    );
+    if (main === undefined) return Promise.resolve();
+    return main.accessor.get(IAgentFileHistoryService).captureForActiveTurn(path, context.call.id);
   }
 
   captureForActiveTurn(path: string, callId?: string): Promise<void> {

@@ -1,7 +1,11 @@
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import type { PermissionPolicy, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
+import {
+  type PermissionPolicy,
+  type PermissionPolicyContext,
+  type PermissionPolicyEvaluationState,
+  type PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
 import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import {
   IBashParserService,
   type BashParseResult,
@@ -164,9 +168,13 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
     @IConfigService private readonly config: IConfigService,
   ) {}
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
+  evaluate(
+    context: PermissionPolicyContext,
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyResult | undefined {
+    const mode = state?.mode ?? this.modeService.mode;
     if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
-    if (this.modeService.mode === 'auto') return undefined;
+    if (mode === 'auto') return undefined;
     if (context.toolCall.name !== 'Bash' && context.toolCall.name !== 'PowerShell') return undefined;
     const command = bashCommandText(context.args);
     const verdict =
@@ -177,10 +185,10 @@ export class DangerousCommandAskPermissionPolicyService implements PermissionPol
           : analyzeSource(command, 0, (source) => this.bashParser.parse(source, PARSE_OPTIONS));
     if (verdict === undefined) return undefined;
     if (verdict.kind === 'dangerous') {
-      return { kind: 'ask', reason: { dangerous_command: verdict.command } };
+      return { kind: 'ask', reviewable: 'always', reason: { dangerous_command: verdict.command } };
     }
-    if (this.modeService.mode === 'yolo') return undefined;
-    return { kind: 'ask', reason: { unanalyzable_command: true } };
+    if (mode === 'yolo') return undefined;
+    return { kind: 'ask', reviewable: 'always', reason: { unanalyzable_command: true } };
   }
 }
 

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
 import { DefaultToolApprovePermissionPolicyService } from '#/agent/permissionPolicy/policies/default-tool-approve';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 import { ToolAccesses } from '#/tool/toolContract';
+
 import type { ToolCall } from '#human/llm/message';
 
 const signal = new AbortController().signal;

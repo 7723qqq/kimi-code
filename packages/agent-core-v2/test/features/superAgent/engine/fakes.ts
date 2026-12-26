@@ -11,6 +11,7 @@ import type {
 import { SuperAgentEngine } from '#/features/superAgent/engine/engine';
 import type {
   SuperAgentClock,
+  SuperAgentEngineOptions,
   SuperAgentIds,
   SuperAgentSessionHost,
   SuperAgentSessionRef,
@@ -283,6 +284,7 @@ export interface HarnessOptions {
   readonly maxAttentions?: number;
   readonly maxHealthEntries?: number;
   readonly healthRetentionMs?: number;
+  readonly preAssess?: SuperAgentEngineOptions['preAssess'];
   readonly autoStart?: boolean;
 }
 
@@ -352,6 +354,7 @@ export async function startEngine(options: HarnessOptions = {}): Promise<EngineH
     ...(options.healthRetentionMs === undefined
       ? {}
       : { healthRetentionMs: options.healthRetentionMs }),
+    ...(options.preAssess === undefined ? {} : { preAssess: options.preAssess }),
   });
   if (options.autoStart !== false) await engine.start();
   return { engine, store, sessions, sources, clock, ids };

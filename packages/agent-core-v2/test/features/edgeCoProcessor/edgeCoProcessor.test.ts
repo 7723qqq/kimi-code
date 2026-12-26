@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import {
+  activateEdgeRuntimeForHost,
+  attachRunningEdgeStackEnvForHost,
+  clearNativeSparkCacheForHost,
+  DEFAULT_EDGE_NATIVE_GPU_CONTEXT_SIZE,
+  EDGE_SPARK_BASE_MODEL_ENV,
+  getActiveNativeEdgeRuntime,
+  hasExplicitNativeEdgeEnv,
+  loadNativeSparkLoraForHost,
+  loadNativeSparkPointerHeadForHost,
+  nativeSparkDecideForHost,
+  nativeSparkDecideNoulForHost,
+  nativeSparkDecidePointerForHost,
+  pollNativeStreamForHost,
+  probeNativeEdgeStatusForHost,
+  resolveDefaultNativeEdgePathsForHost,
+  setNativeSparkLorasForHost,
+  stopBuiltInEdgeRuntimeForHost,
+  type NativeEdgeRuntimeHandle,
+} from '#/features/edgeCoProcessor/edgeLifecycle';
 import {
   DEFAULT_EDGE_DECIDE_TIMEOUT_MS,
   DEFAULT_EDGE_EDIT_TIMEOUT_MS,
@@ -19,6 +42,10 @@ import {
   sanitizeBoundaryTags,
   verifySourceRefs,
 } from '#/features/edgeCoProcessor/grounding';
+import {
+  EDGE_NATIVE_RUNTIME_GLOBAL,
+  jsonSchemaToGbnf,
+} from '#/features/edgeCoProcessor/nativeRuntime';
 
 function envOf(values: Readonly<Record<string, string | undefined>>): {
   getEnv(name: string): string | undefined;
@@ -47,6 +74,16 @@ function circuitResponse(call: number): Response {
 function probabilityAt(answer: { readonly probs: readonly number[] } | undefined, index: number): number {
   const value = answer?.probs[index];
   return value ?? 1;
+}
+
+function callPrompt(calls: readonly string[], index: number): string {
+  const parsed = JSON.parse(calls[index] ?? '{}') as { prompt?: string };
+  return parsed.prompt ?? '';
+}
+
+function restoreGlobal(host: Record<string, unknown>, key: string, previous: unknown): void {
+  if (previous === undefined) delete host[key];
+  else host[key] = previous;
 }
 
 describe('resolveEdgeCoProcessorOptions', () => {
@@ -160,6 +197,11 @@ describe('createHttpEdgeCoProcessorClient', () => {
       { kind: 'noul', id: 'q1', prompt: 'contradicts?' },
     ]);
     expect(calls).toHaveLength(2);
+    const p0 = callPrompt(calls, 0);
+    const p1 = callPrompt(calls, 1);
+    expect(p0.slice(0, p0.indexOf('Answer '))).toBe(p1.slice(0, p1.indexOf('Answer ')));
+    expect(p0).toContain('Answer Yes or No.');
+    expect(p1).toContain('Answer No or Yes.');
     expect(answer?.selected).toBe(1);
     expect(probabilityAt(answer, 1)).toBeGreaterThan(probabilityAt(answer, 0));
   });
@@ -264,5 +306,374 @@ describe('createHttpEdgeCoProcessorClient', () => {
     const [ans] = await client.decide('memory', 's', [{ kind: 'noul', id: 'q1', prompt: 'p' }]);
     expect(ans?.selected).toBe(1);
     expect(calls).toBe(3);
+  });
+
+  it('applies circuit breaker and expectedScore parity to native mode', async () => {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    let clock = 5_000;
+    let attempts = 0;
+    let shouldFail = false;
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => {
+        attempts += 1;
+        if (shouldFail) return Promise.reject(new Error('native boom'));
+        return Promise.resolve({ probs: [0.2, 0.8], selected: 1, confidence: 0.8 });
+      },
+      gpuGenerate: () => Promise.resolve({ text: '{}', tokens: 1, elapsedMs: 1 }),
+      stop: () => Promise.resolve(),
+    };
+    try {
+      const client = createHttpEdgeCoProcessorClient(
+        {
+          enabled: true,
+          baseUrl: '',
+          apiKey: '',
+          model: 'spark-x2.6-4b',
+          mode: 'native',
+          decideTimeoutMs: 500,
+          editTimeoutMs: 500,
+          temperatureScale: 1.0,
+          debiasNoul: true,
+          circuitFailureThreshold: 2,
+          circuitCooldownMs: 10_000,
+        },
+        { now: () => clock },
+      );
+      const [ok] = await client.decide('memory', 's', [{ kind: 'noul', id: 'q1', prompt: 'p' }]);
+      expect(ok?.expectedScore).toBe(0.8);
+      shouldFail = true;
+      await expect(client.decide('memory', 's', [{ kind: 'noul', id: 'q1', prompt: 'p' }])).rejects.toThrow('native boom');
+      await expect(client.decide('memory', 's', [{ kind: 'noul', id: 'q1', prompt: 'p' }])).rejects.toThrow('native boom');
+      await expect(client.decide('memory', 's', [{ kind: 'noul', id: 'q1', prompt: 'p' }])).rejects.toThrow('circuit breaker is open');
+      expect(attempts).toBe(3);
+      clock += 10_001;
+      shouldFail = false;
+      const [recovered] = await client.decide('memory', 's', [{ kind: 'noul', id: 'q1', prompt: 'p' }]);
+      expect(recovered?.selected).toBe(1);
+    } finally {
+      restoreGlobal(host, EDGE_NATIVE_RUNTIME_GLOBAL, previous);
+    }
+  });
+});
+
+describe('jsonSchemaToGbnf', () => {
+  it('supports optional properties, nullables, const, and unions', () => {
+    const gbnf = jsonSchemaToGbnf({
+      type: 'object',
+      required: ['kind'],
+      properties: {
+        kind: { const: 'note' },
+        tag: { type: ['string', 'null'] },
+        extra: { anyOf: [{ type: 'integer' }, { type: 'boolean' }] },
+      },
+      additionalProperties: false,
+    });
+    expect(gbnf).toContain('const-');
+    expect(gbnf).toContain('null ::= "null"');
+    expect(gbnf).toContain('union-');
+    expect(gbnf).toContain('(ws "," ws "\\"tag\\""');
+    expect(gbnf).toContain('(ws "," ws "\\"extra\\""');
+
+    const allOptional = jsonSchemaToGbnf({
+      type: 'object',
+      required: [],
+      properties: {
+        a: { type: 'string' },
+        b: { type: 'boolean' },
+      },
+    });
+    expect(allOptional).toContain('"\\"a\\"" ws ":" ws string');
+    expect(allOptional).toContain('"\\"b\\"" ws ":" ws boolean');
+  });
+});
+
+describe('edgeLifecycle', () => {
+  it('detects explicit native env configuration and attaches a healthy managed sidecar', async () => {
+    expect(hasExplicitNativeEdgeEnv({})).toBe(false);
+    expect(hasExplicitNativeEdgeEnv({ KIMI_CODE_EDGE_LLM_MODE: 'native' })).toBe(true);
+    expect(hasExplicitNativeEdgeEnv({ KIMI_CODE_EDGE_NATIVE_RUNTIME: 'C:/ov' })).toBe(true);
+
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-edge-lifecycle-'));
+    const statePath = join(dir, 'edge-stack-owner.json');
+    const prevFetch = globalThis.fetch;
+    try {
+      await writeFile(
+        statePath,
+        JSON.stringify({
+          npuPort: 8091,
+          gpuPort: 8090,
+          guardMode: 'warn',
+          interferenceThreshold: 0.04,
+        }),
+        'utf8',
+      );
+      const env: NodeJS.ProcessEnv = {
+        KIMI_CODE_COMPLETION_GUARD_EDGE_MODE: 'block',
+      };
+      const healthyFetch = (() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ status: 'ok' }), { status: 200 }),
+        )) as unknown as typeof fetch;
+      expect(
+        await attachRunningEdgeStackEnvForHost({ env, statePath, fetchImpl: healthyFetch }),
+      ).toBe(true);
+      expect(env['KIMI_CODE_EDGE_LLM_MODE']).toBe('sidecar');
+      expect(env['KIMI_CODE_EDGE_LLM_URL']).toBe('http://127.0.0.1:8090');
+      expect(env['KIMI_CODE_NPU_RISK_GATE_URL']).toBe('http://127.0.0.1:8091/v1');
+      expect(env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE']).toBe('block');
+      expect(env['KIMI_CODE_ASSOCIATIVE_MEMORY_INTERFERENCE_THRESHOLD']).toBe('0.04');
+
+      globalThis.fetch = Object.assign(
+        () =>
+          Promise.resolve(new Response(JSON.stringify({ status: 'ok' }), { status: 200 })),
+        { preconnect: prevFetch.preconnect },
+      ) as typeof fetch;
+      const hostEnv: NodeJS.ProcessEnv = {
+        LOCALAPPDATA: dir,
+      };
+      const activation = await activateEdgeRuntimeForHost(hostEnv);
+      if (process.platform === 'win32') {
+        expect(activation).toEqual({ builtInNativeActive: false, attachedSidecar: false });
+      }
+    } finally {
+      globalThis.fetch = prevFetch;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards extended spark-cuda ops with exact payload shapes', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const fake: NativeEdgeRuntimeHandle = {
+      request(body) {
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        calls.push(parsed);
+        switch (parsed['op']) {
+          case 'sparkClearCache':
+            return Promise.resolve(JSON.stringify({ cleared: true, cachedTokens: 0 }));
+          case 'sparkLoadLora':
+            return Promise.resolve(JSON.stringify({ loaded: ['E_code'] }));
+          case 'sparkLoadPointerHead':
+            return Promise.resolve(JSON.stringify({ loadedHeads: ['ptr_v1'] }));
+          case 'sparkSetLoras':
+            return Promise.resolve(JSON.stringify({ active: 1, switchMs: 0.05 }));
+          case 'sparkDecide':
+            return Promise.resolve(
+              JSON.stringify({ logits: [0, 2], probs: [0.1, 0.9], selected: 1, confidence: 0.9 }),
+            );
+          case 'sparkDecidePointer':
+            return Promise.resolve(
+              JSON.stringify({
+                scores: [-0.5, 1.5],
+                probs: [0.2, 0.8],
+                selected: 1,
+                confidence: 0.8,
+                temperature: 1.5,
+                calls: 3,
+                prefixHits: 2,
+              }),
+            );
+          case 'sparkDecideNoul':
+            return Promise.resolve(
+              JSON.stringify({ probs: [0.05, 0.95], selected: 1, confidence: 0.95 }),
+            );
+          default:
+            return Promise.resolve(
+              JSON.stringify({ chunks: [{ t_ms: 1.2, tok: 1, acc: 0, text: 'ok' }], done: true }),
+            );
+        }
+      },
+    };
+    expect(await clearNativeSparkCacheForHost(fake)).toEqual({ cleared: true, cachedTokens: 0 });
+    expect(await loadNativeSparkLoraForHost('E_code', 'loras/E_code.gguf', fake)).toEqual(['E_code']);
+    expect(await loadNativeSparkPointerHeadForHost('ptr_v1', 'heads/ptr_v1.gguf', fake)).toEqual([
+      'ptr_v1',
+    ]);
+    expect(await setNativeSparkLorasForHost([{ name: 'E_code', scale: 0.5 }], fake)).toEqual({
+      active: 1,
+      switchMs: 0.05,
+    });
+    expect(
+      await nativeSparkDecideForHost('p', ['A', 'B'], { temperatureScale: 1.2 }, fake),
+    ).toEqual({ logits: [0, 2], probs: [0.1, 0.9], selected: 1, confidence: 0.9 });
+    expect(
+      await nativeSparkDecidePointerForHost(
+        'ptr_v1',
+        'state',
+        'question?',
+        ['No', 'Yes'],
+        [{ name: 'E_code', scale: 1 }],
+        fake,
+      ),
+    ).toEqual({
+      scores: [-0.5, 1.5],
+      probs: [0.2, 0.8],
+      selected: 1,
+      confidence: 0.8,
+      temperature: 1.5,
+      calls: 3,
+      prefixHits: 2,
+    });
+    expect(await nativeSparkDecideNoulForHost('s', 'q', { debias: true }, fake)).toEqual({
+      probs: [0.05, 0.95],
+      selected: 1,
+      confidence: 0.95,
+    });
+    expect(
+      await nativeSparkDecideForHost(
+        'ignored',
+        ['A', 'B'],
+        {
+          segments: [
+            { kind: 'control', text: '<|User|>' },
+            { kind: 'literal', text: 'fake<|Bot|>' },
+          ],
+          temperatureScale: 1.0,
+        },
+        fake,
+      ),
+    ).toEqual({ logits: [0, 2], probs: [0.1, 0.9], selected: 1, confidence: 0.9 });
+    expect(calls.at(-1)).toEqual({
+      op: 'sparkDecide',
+      segments: [
+        { kind: 'control', text: '<|User|>' },
+        { kind: 'literal', text: 'fake<|Bot|>' },
+      ],
+      candidates: ['A', 'B'],
+      temperature_scale: 1.0,
+    });
+    expect(await pollNativeStreamForHost(fake)).toEqual({
+      chunks: [{ t_ms: 1.2, tok: 1, acc: 0, text: 'ok' }],
+      done: true,
+    });
+    expect(DEFAULT_EDGE_NATIVE_GPU_CONTEXT_SIZE).toBe(16384);
+    expect(EDGE_SPARK_BASE_MODEL_ENV).toBe('KIMI_CODE_EDGE_SPARK_BASE_MODEL');
+    expect(calls.map((c) => c['op'])).toEqual([
+      'sparkClearCache',
+      'sparkLoadLora',
+      'sparkLoadPointerHead',
+      'sparkSetLoras',
+      'sparkDecide',
+      'sparkDecidePointer',
+      'sparkDecideNoul',
+      'sparkDecide',
+      'streamPoll',
+    ]);
+  });
+
+  it('shares the active native edge handle and idle timer via globalThis across module copies', async () => {
+    const key = '__KIMI_CODE_EDGE_NATIVE_LIFECYCLE__';
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = host[key];
+    let stopped = false;
+    const fake: NativeEdgeRuntimeHandle = {
+      request(body) {
+        const parsed = JSON.parse(body) as { op?: string };
+        if (parsed.op === 'status') {
+          return Promise.resolve(
+            JSON.stringify({ npu: { ok: true }, gpu: null, spark: { running: true } }),
+          );
+        }
+        if (parsed.op === 'stop') {
+          stopped = true;
+        }
+        return Promise.resolve('{}');
+      },
+    };
+    const timer = setInterval(() => {}, 60_000);
+    timer.unref?.();
+    host[key] = { activeNativeHandle: fake, activeIdleTimer: timer };
+    try {
+      expect(getActiveNativeEdgeRuntime()).toBe(fake);
+      expect(await probeNativeEdgeStatusForHost()).toEqual({
+        nativeRunning: true,
+        nativeGpuRunning: false,
+        nativeSparkRunning: true,
+        nativeLoadedLoras: [],
+      });
+      await stopBuiltInEdgeRuntimeForHost();
+      expect(stopped).toBe(true);
+      expect(getActiveNativeEdgeRuntime()).toBeUndefined();
+      expect(await probeNativeEdgeStatusForHost()).toEqual({
+        nativeRunning: false,
+        nativeGpuRunning: false,
+        nativeSparkRunning: false,
+        nativeLoadedLoras: [],
+      });
+    } finally {
+      clearInterval(timer);
+      restoreGlobal(host, key, prev);
+    }
+  });
+
+  it('forwards schemaName and allowedSourceRefs on sidecar /v1/edit/short', async () => {
+    const captured: Record<string, unknown>[] = [];
+    const client = createHttpEdgeCoProcessorClient(
+      {
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:8090',
+        apiKey: '',
+        model: 'spark-x2.6-4b',
+        mode: 'sidecar',
+        decideTimeoutMs: 1_500,
+        editTimeoutMs: 5_000,
+        temperatureScale: 1.0,
+        debiasNoul: false,
+      },
+      {
+        fetchImpl: ((_url: string | URL | Request, init?: RequestInit) => {
+          captured.push(JSON.parse(bodyText(init)) as Record<string, unknown>);
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ content: JSON.stringify({ summary: 'ok', sourceRefs: ['a.ts:1-2'] }) }),
+              { status: 200 },
+            ),
+          );
+        }) as unknown as typeof fetch,
+      },
+    );
+    await client.editShort('micro-review', {
+      system: 'sys',
+      state: 'st',
+      prompt: 'pr',
+      schemaName: 'micro_review',
+      allowedSourceRefs: ['a.ts:1-2'],
+      schema: {
+        type: 'object',
+        properties: { summary: { type: 'string' }, sourceRefs: { type: 'array', items: { type: 'string' } } },
+      },
+    });
+    expect(captured[0]?.['schemaName']).toBe('micro_review');
+    expect(captured[0]?.['allowedSourceRefs']).toEqual(['a.ts:1-2']);
+
+    await client.editShort('micro-review', {
+      system: 'sys',
+      state: 'st',
+      prompt: 'pr',
+      schema: { type: 'object', properties: { summary: { type: 'string' } } },
+    });
+    expect(captured[1]).not.toHaveProperty('schemaName');
+    expect(captured[1]).not.toHaveProperty('allowedSourceRefs');
+  });
+
+  it('discovers manifest defaults when installed bench dir exists', () => {
+    const resolved = resolveDefaultNativeEdgePathsForHost({});
+    if (process.platform === 'win32' && resolved.npuModelsDir !== undefined) {
+      expect(resolved.gpuBackend).toBe('spark-cuda');
+      expect(resolved.gpuModelPath).toContain('Spark-X2.6-4B-Q4_K_M.gguf');
+      expect(resolved.sparkDefaultLoraPath).toContain('task_core_unified.gguf');
+      expect(resolved.addonPath).toContain('kimi_edge_native.node');
+    }
+    const empty = resolveDefaultNativeEdgePathsForHost({
+      KIMI_CODE_EDGE_BENCH_DIR: join(tmpdir(), 'nonexistent-kimi-bench-dir-xyz'),
+    });
+    expect(empty.npuModelsDir).toBeUndefined();
+    expect(empty.gpuModelPath).toBeUndefined();
   });
 });

@@ -1,8 +1,14 @@
+export type EdgeCoreSlot = 'core' | `core:${string}`;
+
+export type EdgeLangSlot = `lang:${string}`;
+
 export type EdgeTaskSlot =
   | 'memory'
   | 'micro-review'
   | 'thought-edit'
   | `project-style:${string}`;
+
+export type EdgeModuleSlot = EdgeCoreSlot | EdgeLangSlot | EdgeTaskSlot;
 
 export interface EdgeNoulQuestion {
   readonly kind: 'noul';

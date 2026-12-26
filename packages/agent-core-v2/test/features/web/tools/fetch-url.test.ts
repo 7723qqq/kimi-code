@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { lookup } from 'node:dns/promises';
 
@@ -7,11 +8,8 @@ import { WebSearchTool } from '#/features/web/tools/web-search/webSearchTool';
 import { createFailoverWebSearchProvider } from '#/features/web/app/webSearch/webSearchService';
 import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
 import { type UrlFetcher, type UrlFetchResult } from '#/features/web/app/tools/fetch-url-types';
-import {
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 import { waitUntil } from '#test/helpers/waitFor';
 
 void mock.module('node:dns/promises', () => ({ lookup: mock() }));
@@ -34,7 +32,7 @@ async function execute(
   url: string,
   signal: AbortSignal,
 ): Promise<ExecutableToolResult> {
-  const resolved = tool.resolveExecution({ url });
+  const resolved = resolveExecutionForTest(tool, { url });
   const execution = isPromiseLike(resolved) ? await resolved : resolved;
   if (execution.isError === true) return execution;
   const ctx: ExecutableToolContext = { turnId: 0, toolCallId: 'call_fetch', signal };
@@ -274,7 +272,7 @@ describe('LocalFetchURLProvider abort signal', () => {
       _serviceBrand: undefined,
       getUrlFetcher: () => ({ fetch }),
     });
-    const execution = await tool.resolveExecution({
+    const execution = await resolveExecutionForTest(tool, {
       url: 'https://example.com/long',
       query: 'rate limits',
       maxChars: 2000,
@@ -344,7 +342,7 @@ describe('WebSearchTool ask mode and scoped failover', () => {
       },
     );
 
-    const execution = await tool.resolveExecution({
+    const execution = await resolveExecutionForTest(tool, {
       query: 'bun sqlite fts5 bm25',
       mode: 'ask',
       scope: 'docs',

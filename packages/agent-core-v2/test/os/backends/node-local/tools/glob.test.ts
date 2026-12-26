@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -27,11 +28,8 @@ import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { PathSecurityError, type PathClass } from '#/tool/path-access';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 
 import { IProjectContext } from '../../../../session/workspaceContext/stub-workspace-context';
 
@@ -272,7 +270,7 @@ function isPromiseLike(
 async function execute(tool: GlobTool, args: GlobInput): Promise<ExecutableToolResult> {
   let execution: ToolExecution;
   try {
-    const resolved = tool.resolveExecution(args);
+    const resolved = resolveExecutionForTest(tool, args);
     execution = isPromiseLike(resolved) ? await resolved : resolved;
   } catch (error) {
     const output =
@@ -283,7 +281,7 @@ async function execute(tool: GlobTool, args: GlobInput): Promise<ExecutableToolR
           }`;
     return { isError: true, output };
   }
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_glob',

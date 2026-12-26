@@ -1,9 +1,11 @@
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import { IAgentSuperAgentModeService } from '../../mode/superAgentMode';
@@ -27,18 +29,25 @@ export class SuperAgentModeExitTool implements ISuperAgentModeExitTool {
     @IAgentSuperAgentModeService private readonly mode: IAgentSuperAgentModeService,
   ) {}
 
-  resolveExecution(_args: SuperAgentModeExitInput): ToolExecution {
+  prepare(context: ToolPrepareContext<SuperAgentModeExitInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
     return {
-      description: 'Leaving SuperAgent mode',
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        await this.mode.exit();
-        return {
-          output:
-            'SuperAgent mode is off. Normal tools are restored; tickets and workers keep running.',
-        };
+      type: 'execute',
+      prepared: {
+        description: 'Leaving SuperAgent mode',
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute(
+    context: ToolExecuteContext<SuperAgentModeExitInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    void context;
+    await this.mode.exit();
+    return textToolReturn(
+      'SuperAgent mode is off. Normal tools are restored; tickets and workers keep running.',
+    );
   }
 }

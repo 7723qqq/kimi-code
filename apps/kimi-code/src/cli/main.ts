@@ -98,9 +98,13 @@ export async function handleMainCommand(
   let builtInEdgeActive = false;
   if (process.platform === 'win32') {
     const edgeStack = await import('../utils/edge-stack');
+    const edgeMode = process.env['KIMI_CODE_EDGE_LLM_MODE']?.trim().toLowerCase();
+    const edgeEnabled = process.env['KIMI_CODE_EDGE_LLM_ENABLED']?.trim().toLowerCase();
     const wantsNative =
-      process.env['KIMI_CODE_EDGE_LLM_MODE']?.trim().toLowerCase() === 'native' ||
-      (process.env['KIMI_CODE_EDGE_NATIVE_RUNTIME']?.trim().length ?? 0) > 0;
+      edgeMode === 'native' ||
+      (process.env['KIMI_CODE_EDGE_NATIVE_RUNTIME']?.trim().length ?? 0) > 0 ||
+      ((edgeEnabled === '1' || edgeEnabled === 'true' || edgeEnabled === 'yes') &&
+        (edgeMode === undefined || edgeMode.length === 0));
     if (wantsNative) {
       builtInEdgeActive = await edgeStack.startBuiltInEdgeRuntime().catch(() => false);
     }
@@ -128,7 +132,7 @@ export async function handleMainCommand(
   } finally {
     if (builtInEdgeActive) {
       const { stopBuiltInEdgeRuntime } = await import('../utils/edge-stack');
-      await stopBuiltInEdgeRuntime().catch(() => undefined);
+      await stopBuiltInEdgeRuntime().catch(() => null);
     }
   }
 }

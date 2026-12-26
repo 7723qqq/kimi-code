@@ -35,7 +35,7 @@ describe('CompactionAuthorizationGuardPermissionPolicyService', () => {
     );
 
     expect(await policy.evaluate(toolCallContext('Bash', { command: 'git push origin main' }))).toEqual(
-      { kind: 'ask', reason: { compaction_authorization_required: true } },
+      { kind: 'ask', reviewable: 'always', reason: { compaction_authorization_required: true } },
     );
   });
 

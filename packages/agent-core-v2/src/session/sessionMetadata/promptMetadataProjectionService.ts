@@ -7,7 +7,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
-import { applyPromptMetadataUpdate } from './promptMetadata';
+import { publishPromptMetadata } from './promptMetadata';
 import { ISessionPromptMetadataProjection } from './promptMetadataProjection';
 import { lastPromptMetadataText, promptMetadataTextOf } from './promptMetadataSource';
 import { ISessionMetadata } from './sessionMetadata';
@@ -75,13 +75,14 @@ export class SessionPromptMetadataProjection
   }
 
   private write(text: string | undefined): void {
-    void applyPromptMetadataUpdate(
-      {
-        metadata: this.metadata,
-        eventService: this.eventService,
-        sessionId: this.ctx.sessionId,
-      },
-      text,
-    ).catch(() => undefined);
+    if (this.apply(text)) return;
+    void this.metadata.ready.then(() => this.apply(text), () => undefined);
+  }
+
+  private apply(text: string | undefined): boolean {
+    const patch = this.metadata.applyPromptMetadata(text);
+    if (patch === undefined) return false;
+    publishPromptMetadata(this.eventService, this.ctx.sessionId, patch);
+    return true;
   }
 }

@@ -105,6 +105,7 @@ function environmentLayerViolation(absFile, targetAbs, specifier) {
 
 const HUMAN_VOCABULARY = new Set([
   'agent/origin',
+  'message',
   'llm/message',
   'llm/usage',
   'llm/capability',

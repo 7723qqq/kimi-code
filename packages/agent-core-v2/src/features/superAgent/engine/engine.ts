@@ -222,6 +222,7 @@ export class SuperAgentEngine {
   private readonly clock: { now(): number };
   private readonly ids: SuperAgentIds;
   private readonly initialPolicy: Policy | undefined;
+  private readonly preAssess: SuperAgentEngineOptions['preAssess'];
   private readonly dedupe = new Set<string>();
   private readonly routable = new RoutableEvaluations();
   private readonly notified = new NotifiedTickets();
@@ -247,6 +248,7 @@ export class SuperAgentEngine {
     this.sources = options.sources;
     this.clock = options.clock ?? { now: () => Date.now() };
     this.ids = options.ids ?? { next: (prefix: string) => `${prefix}_${randomToken()}` };
+    this.preAssess = options.preAssess;
     this.state = createInitialState(policy);
   }
 
@@ -2977,6 +2979,31 @@ export class SuperAgentEngine {
         now,
       );
       return { status: 'handled' };
+    }
+    if (payload.strength === 'inferred' && this.preAssess !== undefined) {
+      let preDecision: { readonly kind: 'ignore'; readonly reason: string } | undefined;
+      try {
+        preDecision = await this.preAssess({
+          evaluationId: payload.evaluationId,
+          source: payload.triggers[0]?.source ?? '',
+          strength: payload.strength,
+          policy: this.state.policy,
+          triggers: payload.triggers,
+        });
+      } catch {
+        preDecision = undefined;
+      }
+      if (preDecision?.kind === 'ignore') {
+        await this.commit([
+          {
+            type: 'evaluation.decided',
+            evaluationId: payload.evaluationId,
+            decision: { kind: 'ignore', reason: preDecision.reason },
+          },
+          { type: 'effect.removed', effectId: effect.id },
+        ]);
+        return { status: 'handled' };
+      }
     }
     let sessionId: string;
     try {

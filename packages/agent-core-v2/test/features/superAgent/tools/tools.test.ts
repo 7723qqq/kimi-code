@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
@@ -47,7 +48,7 @@ import {
 } from '#/features/superAgent/tools/route/route';
 import { SuperAgentRouteTool } from '#/features/superAgent/tools/route/routeTool';
 import { profileIs } from '#/features/superAgent/tools/shared';
-import { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
+import type { IAgentSuperAgentModeService } from '#/features/superAgent/mode/superAgentMode';
 import { SuperAgentAnswerTool } from '#/features/superAgent/tools/answer/answerTool';
 import { SuperAgentDispatchTool } from '#/features/superAgent/tools/dispatch/dispatchTool';
 import { SuperAgentModeExitTool } from '#/features/superAgent/tools/modeExit/modeExitTool';
@@ -57,11 +58,9 @@ import { SuperAgentStopTicketTool } from '#/features/superAgent/tools/stopTicket
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionMetadata, SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult } from '#test/harness/legacyTypes';
+import type { ExecutableTool } from '#/tool/toolContract';
+
 
 function outputJson(value: unknown): string {
   return JSON.stringify(value) ?? '';
@@ -74,10 +73,10 @@ const EMPTY_CONTEXT = {
 } as ExecutableToolContext;
 
 function run<T>(
-  tool: { resolveExecution(input: T): ToolExecution },
+  tool: ExecutableTool<T>,
   input: T,
 ): Promise<ExecutableToolResult> {
-  const execution = tool.resolveExecution(input);
+  const execution = resolveExecutionForTest(tool, input);
   if (!('execute' in execution) || execution.execute === undefined) {
     throw new Error('expected a runnable execution');
   }

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { createControlledPromise } from '@antfu/utils';
-import { basename } from 'pathe';
 
 import {
   resetUnexpectedErrorHandler,
@@ -9,6 +8,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
@@ -25,6 +25,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { DEFAULT_TOOL_RESULT_MAX_CHARS } from '#/tool/toolContract';
+
 import type { LlmRequester } from '#human/llm/requester/requester';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
@@ -288,9 +289,12 @@ describe('SkillTool', () => {
     const outputPath = /^output_path: (.+)$/m.exec(reminderText)?.[1];
     expect(outputPath).toBeDefined();
     if (outputPath === undefined) throw new Error('expected a spill output path');
+    const taskIdMatch = /\/tasks\/(skill-result-[0-9a-z]{8})\/output\.log$/.exec(outputPath);
+    expect(taskIdMatch).not.toBeNull();
+    const taskId = (taskIdMatch as RegExpExecArray)[1];
     const storage = ctx.get(IFileSystemStorageService);
-    const scope = ctx.get(IAgentScopeContext).scope('tool-results');
-    const saved = await storage.read(scope, basename(outputPath));
+    const scope = `${ctx.get(IAgentScopeContext).scope()}/tasks/${taskId}`;
+    const saved = await storage.read(scope, 'output.log');
     expect(saved).toBeDefined();
     if (saved === undefined) throw new Error('expected saved skill content');
     expect(new TextDecoder().decode(saved)).toBe(renderedSkillContent);
@@ -439,6 +443,7 @@ describe('AgentSkillService fire-and-forget', () => {
         ...dispatcher,
       } as unknown as IEventDispatcher,
       { agentContext: { agentId: 'sub' } } as unknown as IAgentScopeContext,
+      { clientKind: undefined } as unknown as IBootstrapService,
     );
   }
 

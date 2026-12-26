@@ -1,8 +1,10 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { join } from 'node:path';
 
 
-import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 import type { IHostFileSystem, HostFileStat } from '#/os/interface/hostFileSystem';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -74,7 +76,7 @@ function createBackend(options: {
 }
 
 async function finish(execution: ToolExecution): Promise<ExecutableToolResult> {
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   return execution.execute({
     turnId: 0,
     toolCallId: 'call_rg',
@@ -90,22 +92,22 @@ const TOOLS: readonly {
     name: 'GlobTool',
     execute: async (backend) =>
       finish(
-        await new GlobTool(
+        await resolveExecutionForTest(new GlobTool(
           stubAgentEnvironment(backend),
           IProjectContext('/workspace'),
           noopTelemetryService,
-        ).resolveExecution({ pattern: '**/*.ts' }),
+        ), { pattern: '**/*.ts' }),
       ),
   },
   {
     name: 'GrepTool',
     execute: async (backend) =>
       finish(
-        await new GrepTool(
+        await resolveExecutionForTest(new GrepTool(
           stubAgentEnvironment(backend),
           IProjectContext('/workspace'),
           noopTelemetryService,
-        ).resolveExecution({ pattern: 'needle' }),
+        ), { pattern: 'needle' }),
       ),
   },
 ];

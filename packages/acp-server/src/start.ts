@@ -15,7 +15,9 @@ import { Readable, Writable } from 'node:stream';
 
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
+  activateEdgeRuntimeForHost,
   bootstrap,
+  stopBuiltInEdgeRuntimeForHost,
   drainLogCloses,
   drainQueryStoreDisposals,
   drainSessionIndexMirror,
@@ -109,6 +111,7 @@ export async function runAcpServerWithStream(
   // `ILogOptions` (logSeed) is required by the Session-scoped log writer; any
   // session creation would otherwise fail to instantiate the Session scope.
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
+  const edgeActivation = await activateEdgeRuntimeForHost(process.env);
   // `bootstrap()` seeds `IFileSystemStorageService` with a `FileStorageService`
   // rooted at `homeDir`, so session metadata, wire records, blobs, and the
   // session index all persist to disk. `clientIdentity` is required by the
@@ -237,6 +240,9 @@ export async function runAcpServerWithStream(
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
+      if (edgeActivation.builtInNativeActive) {
+        await stopBuiltInEdgeRuntimeForHost().catch(() => { return; });
+      }
     })();
     return closePromise;
   };

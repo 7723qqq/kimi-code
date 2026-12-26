@@ -1,3 +1,5 @@
+import { registerLegacyBeforeExecute } from '#test/harness/legacyHookCompat';
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -19,7 +21,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
@@ -62,14 +64,15 @@ import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { SessionSubagentService } from '#/features/subagent/session/subagentService';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ExecutableToolContext } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#test/harness/legacyTypes';
+
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import type { ToolCall } from '#human/llm/message';
 
 import SWARM_MODE_ENTER_REMINDER from '../../../src/features/swarm/agent/enter-reminder.md?raw';
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
-import { stubLoopWithHooks } from '../../agent/loop/stubs';
+import { stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import {
   stubToolExecutorEvents,
   type ToolExecutorEventStubs,
@@ -320,6 +323,7 @@ function realSubagents(
 describe('AgentSwarmService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
+  let loop: StubLoop;
   let executorEvents: ToolExecutorEventStubs;
   let permissionGateRan: boolean;
   let formatDenyMessage: Mock<(message: string) => string>;
@@ -339,7 +343,7 @@ describe('AgentSwarmService', () => {
     ix.set(IAgentContextMemoryService, new SyncDescriptor(AgentContextMemoryService));
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
-    const loop = stubLoopWithHooks();
+    loop = stubLoopWithHooks();
     ix.stub(IAgentLoopService, loop);
     ix.set(IAgentStateService, new AgentStateService());
     ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
@@ -415,8 +419,21 @@ describe('AgentSwarmService', () => {
   async function fire(
     ctx: ResolvedToolExecutionHookContext,
   ): Promise<BeforeExecuteDecision | undefined> {
+    const batchDecision = await loop.fireToolBatchStarting({
+      turnId: ctx.turnId,
+      step: 1,
+      toolCalls: ctx.toolCalls,
+    });
+    if (batchDecision !== undefined) {
+      return {
+        veto: {
+          output: batchDecision.blocked.message ?? batchDecision.blocked.reason,
+          isError: true,
+        },
+      };
+    }
     disposables.add(
-      executorEvents.executor.onBeforeExecuteTool(() => {
+      registerLegacyBeforeExecute(executorEvents.executor, () => {
         permissionGateRan = true;
       }),
     );
@@ -931,7 +948,7 @@ describe('AgentSwarmTool', () => {
       stubConfig(),
       realSubagents(stubSwarmCatalog(), stubConfig(), stubCallerProfile()),
     );
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       description: 'Review files',
       prompt_template: 'Review {{item}}',
       items: ['src/a.ts', 'src/b.ts'],

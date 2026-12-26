@@ -21,7 +21,7 @@ export class CompactionAuthorizationGuardPermissionPolicyService implements Perm
     if (context.toolCall.name !== 'Bash' && context.toolCall.name !== 'PowerShell') return undefined;
     const command = bashCommandText(context.args);
     if (command === undefined || !IRREVERSIBLE_COMMAND.test(command)) return undefined;
-    return { kind: 'ask', reason: { compaction_authorization_required: true } };
+    return { kind: 'ask', reviewable: 'always', reason: { compaction_authorization_required: true } };
   }
 }
 

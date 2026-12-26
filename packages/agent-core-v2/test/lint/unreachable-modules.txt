@@ -1,10 +1,10 @@
 src/_base/di/test.ts  test-helper  DI test host used by the engine suites
 src/_base/di/testInstantiationService.ts  test-helper  instantiation service used by src/_base/di tests
 src/_base/utils/types.ts  test-only  type helpers reached only by upstream and local test harnesses
+src/_base/lifecycle/index.ts  upstream-dead  barrel re-exporting disposer/errors/ledger; nothing imports the barrel on either side
 src/app/sessionManager/sessionProject.ts  fork-dead  project-grouping primitives pending session integration (#5204)
 src/environment/fakeEnvironment.ts  test-helper  fake host used by the workspace suites
 src/features/associativeMemory/eval.ts  harness  fork-only recall evaluation driven by its eval tests and bench; absent upstream
-src/features/swarm/session/swarmMemberTask.ts  upstream-dead  upstream 2.7.0 swarm member task; the fork swarm never starts it
 src/human/credentials/index.ts  upstream-dead  barrel re-exported only by human/index.ts on both sides, with no product or test chain
 src/human/credentials/kimi-oauth.ts  test-only  exercised directly by its upstream and local credential tests
 src/human/eventStore/index.ts  upstream-dead  re-exported by human/index.ts on both sides but otherwise unused
@@ -71,7 +71,6 @@ src/human/tool/executor.ts  fork-dead  machine-loop tool cluster retired with th
 src/human/tool/machine.ts  fork-dead  machine-loop tool cluster retired with the 2.7.0 loop runtime; no product path imports it
 src/human/tool/tool.ts  fork-dead  machine-loop tool cluster retired with the 2.7.0 loop runtime; no product path imports it
 src/human/utils/abort.ts  fork-dead  machine-loop utility retired with the 2.7.0 loop runtime; no product path imports it
-src/tool/executor/validate.ts  upstream-dead  one-line re-export of @moonshot-ai/core/tool/validate; product code imports the core module directly
 
 src/features/spec/specCodeGate.ts  test-only  interface-test and token-ratio helpers pinned only by their spec unit tests
 src/features/spec/specContextPack.ts  test-only  spec worker task-card builder pinned only by its spec unit test
@@ -89,6 +88,8 @@ src/_base/utils/fileLock.ts  fork-dead  lock-file helper added during the minidb
 src/_base/utils/sqliteKv.ts  fork-dead  sqlite key-value helper added during the minidb removal; no product or test module imports it now
 src/_base/utils/tokenize.ts  fork-dead  text tokenizer added during the minidb removal; no product or test module imports it now
 src/app/llmProtocol/usage.ts  fork-dead  native-build bridge re-exporting the core usage contract; product modules import the core path directly
+src/features/edgeCoProcessor/principleRouter.ts  fork-dead  standalone principle router; specs/local-memory-model-rust/PLAN.md records no confirmed product caller yet, covered by test/features/edgeCoProcessor/principleRouter.test.ts
+src/features/plugin/agent/index.ts  upstream-dead  plugin barrel re-exporting agentPlugin/agentPluginService; no product or test module imports the barrel
 src/features/completionGuard/index.ts  fork-dead  completion-guard barrel; product entry points export the individual modules directly
 src/features/completionGuard/deltaRedFilter.ts  fork-dead  exported only by the completion-guard barrel
 src/features/completionGuard/diffCoverageGate.ts  fork-dead  exported only by the completion-guard barrel

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { qualifyMcpToolName, sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { isMcpToolName } from '#/tool/toolContract';
 
+
 describe('sanitizeMcpNamePart', () => {
   it('passes alphanumeric, underscore, and dash through unchanged', () => {
     expect(sanitizeMcpNamePart('github_v2-alpha')).toBe('github_v2-alpha');

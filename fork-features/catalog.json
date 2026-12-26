@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repository": "7723qqq/kimi-code",
   "upstream": "MoonshotAI/kimi-code",
-  "updatedAt": "2026-12-24",
+  "updatedAt": "2026-12-25",
   "baselineHead": "baf2a5725b",
   "features": [
     {
@@ -222,7 +222,7 @@
         "file:packages/agent-core-v2/src/features/persistent/persistentFeature.ts",
         "contains:packages/agent-core-v2/src/features/persistent/persistent.ts::PERSISTENT_DEADLINE_MS",
         "contains:packages/agent-core-v2/src/index.ts::#/features/persistent/persistentFeature",
-        "contains:packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts::features/persistent"
+        "contains:packages/agent-core-v2/src/features/compaction/compactionUtils.ts::features/persistent"
       ],
       "tests": [
         "cd packages/agent-core-v2 && bun test --isolate test/features/persistent"
@@ -734,7 +734,7 @@
       ],
       "probes": [
         "file:packages/agent-core-v2/src/agent/toolResultTruncation/toolResultTruncationService.ts",
-        "contains:packages/agent-core-v2/src/index.ts::#/agent/toolResultTruncation/toolResultTruncationService"
+        "contains:packages/agent-core-v2/src/index.ts::#/agent/toolResultTruncation/toolResultTruncation"
       ],
       "tests": [
         "cd packages/agent-core-v2 && bun test --isolate test/agent/toolResultTruncation"
@@ -1265,6 +1265,91 @@
       "lastVerifiedCommit": "baf2a5725b"
     },
     {
+      "id": "edge-coprocessor",
+      "name": "Edge Co-Processor 本地小模型异构协处理器（NPU/GPU/CUDA）",
+      "category": "tools-and-runtime",
+      "risk": "high",
+      "status": "experimental",
+      "summary": "基于 Intel NPU（bge-small-zh / bge-reranker-base / mode-a-4head-v6）与 Spark-X2.6-4B GPU（HTTP Sidecar、进程内 N-API kimi_edge_native.node 与独立 rust/spark-cuda）提供 Mode A 校准决策、Mode B 有界短生成、WinRT OCR VisionDigest 与空闲显存回收，并接入 associativeMemory、microCompaction、contextProjector、completionGuard、draftReview、promptOptimizer、guardian、sessionTitle、toolSelect 与 knowledgeLearner。",
+      "guide": "guides/tools-and-runtime.md",
+      "entryPoints": [
+        "cli:kimi edge start|stop|status",
+        "tui:/edge",
+        "env:KIMI_CODE_EDGE_LLM_ENABLED",
+        "env:KIMI_CODE_EDGE_LLM_MODE"
+      ],
+      "paths": [
+        "packages/agent-core-v2/src/features/edgeCoProcessor/",
+        "apps/kimi-code/src/utils/edge-stack.ts",
+        "apps/kimi-code/src/cli/sub/edge.ts",
+        "apps/kimi-code/src/tui/commands/edge.ts",
+        "rust/memory-llm/",
+        "rust/spark-cuda/",
+        "scripts/npu_memory_server.py",
+        "scripts/start-edge-stack.ps1",
+        "scripts/start-npu-memory.ps1",
+        "scripts/start-memory-llm.ps1",
+        "specs/local-memory-model-rust/edge-models.manifest.json"
+      ],
+      "probes": [
+        "file:packages/agent-core-v2/src/features/edgeCoProcessor/protocol.ts",
+        "file:packages/agent-core-v2/src/features/edgeCoProcessor/client.ts",
+        "file:packages/agent-core-v2/src/features/edgeCoProcessor/nativeRuntime.ts",
+        "file:packages/agent-core-v2/src/features/edgeCoProcessor/visionDigest.ts",
+        "file:packages/agent-core-v2/src/features/edgeCoProcessor/edgeLifecycle.ts",
+        "file:specs/local-memory-model-rust/edge-models.manifest.json",
+        "file:rust/memory-llm/native/src/vision.rs",
+        "file:rust/spark-cuda/src/grammar.rs",
+        "file:rust/spark-cuda/src/lora.rs",
+        "contains:rust/spark-cuda/src/model/graph.rs::forward_graph_body_with_loras",
+        "contains:rust/spark-cuda/src/model/prefill.rs::forward_prefill_with_loras",
+        "contains:rust/spark-cuda/src/kernels/gemm_batch_mma.cu::gemm_q4_k_batch_mma",
+        "contains:rust/spark-cuda/src/kernels/gemm_batch_mma.cu::gemm_q6_k_batch_mma",
+        "contains:rust/spark-cuda/src/model/mod.rs::sigmoid_inplace_f32",
+        "contains:apps/kimi-code/src/cli/commands.ts::registerEdgeCommand",
+        "contains:apps/kimi-code/src/tui/commands/registry.ts::name: 'edge'",
+        "contains:apps/kimi-code/src/tui/commands/dispatch.ts::case 'edge':",
+        "contains:packages/agent-core-v2/src/agent/guardian/guardianService.ts::tryEdgeReview",
+        "contains:packages/agent-core-v2/src/features/sessionTitle/sessionTitleService.ts::generateEdgeTitle",
+        "contains:packages/agent-core-v2/src/agent/knowledge/knowledgeLearner.ts::learnWithEdge",
+        "contains:packages/agent-core-v2/src/features/toolSelect/toolSelectService.ts::warmToolRerankCache",
+        "contains:packages/agent-core-v2/src/features/superAgent/execution/superAgentService.ts::edge-prefilter",
+        "contains:packages/kap-server/src/start.ts::activateEdgeRuntimeForHost",
+        "contains:packages/acp-server/src/start.ts::activateEdgeRuntimeForHost",
+        "contains:packages/node-sdk/src/sdk-rpc-client-v2.ts::activateEdgeRuntimeForHost",
+        "contains:apps/vscode/src/runtime/kimi-runtime.ts::activateEdgeRuntimeForHost",
+        "contains:apps/kimi-code/src/utils/edge-stack.ts::startBuiltInEdgeRuntimeForHost",
+        "contains:rust/memory-llm/native/src/lib.rs::ensure_gpu_engine_slot_free",
+        "contains:scripts/start-npu-memory.ps1::mode-a-4head-v8",
+        "contains:scripts/npu_memory_server.py::mode-a-4head-v8"
+      ],
+      "tests": [
+        "cd packages/agent-core-v2 && bun test test/features/edgeCoProcessor/edgeCoProcessor.test.ts test/features/edgeCoProcessor/visionDigest.test.ts",
+        "cd apps/kimi-code && bun test test/utils/edge-stack.test.ts",
+        "cargo test --manifest-path rust/memory-llm/Cargo.toml",
+        "cargo test --manifest-path rust/memory-llm/native/Cargo.toml"
+      ],
+      "conflictSurface": [
+        "apps/kimi-code/src/cli/main.ts",
+        "apps/kimi-code/src/cli/commands.ts",
+        "apps/kimi-code/src/tui/commands/registry.ts",
+        "apps/kimi-code/src/tui/commands/dispatch.ts",
+        "packages/agent-core-v2/src/agent/guardian/guardianService.ts",
+        "packages/agent-core-v2/src/features/sessionTitle/sessionTitleService.ts",
+        "packages/agent-core-v2/src/features/toolSelect/toolSelectService.ts",
+        "packages/agent-core-v2/src/agent/knowledge/knowledgeLearner.ts"
+      ],
+      "tags": [
+        "edge",
+        "npu",
+        "gpu",
+        "local-model",
+        "rust"
+      ],
+      "lastVerified": "2026-12-26",
+      "lastVerifiedCommit": "38be8e7f78"
+    },
+    {
       "id": "github-tools",
       "name": "内置 GitHub REST 工具套件（38 项工具）",
       "category": "tools-and-runtime",
@@ -1286,7 +1371,7 @@
         "contains:packages/agent-core-v2/src/index.ts::#/agent/tools/github/configSection",
         "contains:packages/agent-core-v2/src/index.ts::#/agent/tools/github/envOverlay",
         "contains:packages/agent-core-v2/src/app/config/allSections.ts::#/agent/tools/github/configSection",
-        "contains:packages/agent-core-v2/src/agent/permissionPolicy/policies/default-tool-approve.ts::GITHUB_READONLY_TOOL_NAMES"
+        "contains:packages/agent-core-v2/src/agent/tools/github/github-tools.ts::GITHUB_READONLY_TOOL_NAMES"
       ],
       "tests": [
         "cd packages/agent-core-v2 && bun test --isolate test/agent/tools/github/github-tools.test.ts",
@@ -1294,7 +1379,7 @@
         "cd packages/agent-core-v2 && bun test --isolate test/agent/tools/github/github-proxy.test.ts"
       ],
       "conflictSurface": [
-        "packages/agent-core-v2/src/agent/permissionPolicy/policies/default-tool-approve.ts",
+        "packages/agent-core-v2/src/agent/tools/github/github-tools.ts",
         "packages/agent-core-v2/src/session/agentLifecycle/profile/profiles.ts"
       ],
       "tags": [
@@ -2165,25 +2250,22 @@
     },
     {
       "id": "flag-system-deviations",
-      "name": "实验 Flag 系统四大有意偏离",
+      "name": "实验 Flag 系统三处有意偏离",
       "category": "behavioral-contracts",
       "risk": "critical",
       "status": "retained-deviation",
-      "summary": "保留 4 项与上游不同的 Flag 语义：wait_for 保持 ga 默认开、ga 尊重显式 config 值、KIMI_CODE_EXPERIMENTAL_FLAG 可开非 beta stage、legacy 扁平 key 双桶迁移（已修复 58326dcd80 回归）且 exposedIds() 保留 ga。",
+      "summary": "保留 3 项与上游不同的 Flag 语义：ga 尊重显式 config 值、KIMI_CODE_EXPERIMENTAL_FLAG 可开非 beta stage、legacy 扁平 key 双桶迁移（已修复 58326dcd80 回归）且 exposedIds() 保留 ga；wait_for 已随上游 2.11 退役为 legacy-only。",
       "guide": "guides/behavioral-contracts.md",
       "entryPoints": [
-        "env:KIMI_CODE_EXPERIMENTAL_FLAG",
-        "flag:wait_for"
+        "env:KIMI_CODE_EXPERIMENTAL_FLAG"
       ],
       "paths": [
         "packages/agent-core-v2/src/app/flag/flagService.ts",
-        "packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts"
+        "packages/agent-core-v2/src/app/flag/experimentalConfig.ts"
       ],
       "probes": [
         "contains:packages/agent-core-v2/src/app/flag/flagService.ts::source: 'master-env'",
         "contains:packages/agent-core-v2/src/app/flag/flagService.ts::exposedIds()",
-        "contains:packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts::WAIT_FOR_FLAG_ID = 'wait_for'",
-        "regex:packages/agent-core-v2/src/features/task/tools/task-wait/flag.ts::tui:\\s*'ga'",
         "contains:packages/agent-core-v2/src/app/flag/experimentalConfig.ts::for (const profile of EXPERIMENTAL_PROFILES)"
       ],
       "tests": [
@@ -2191,7 +2273,7 @@
       ],
       "conflictSurface": [
         "packages/agent-core-v2/src/app/flag/flagService.ts",
-        "上游已将 wait_for 改为 experimental 且 ga 忽略 configValue"
+        "上游 ga 忽略 configValue"
       ],
       "tags": [
         "flag",
@@ -2200,12 +2282,7 @@
       ],
       "lastVerified": "2026-12-24",
       "lastVerifiedCommit": "065ade2851",
-      "flag": {
-        "id": "wait_for",
-        "env": "KIMI_CODE_EXPERIMENTAL_WAIT_FOR",
-        "stage": "ga"
-      },
-      "notes": "已修复 58326dcd80 重新带回 LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS 导致桌面端丢失 legacy 扁平 notify_user 迁移的回归。"
+      "notes": "已修复 58326dcd80 重新带回 LEGACY_CLI_ONLY_EXPERIMENTAL_KEYS 导致桌面端丢失 legacy 扁平 notify_user 迁移的回归。wait_for flag 在 2.11 退役后不再注册，exposedIds 的 ga 保留逻辑仍适用于其他 ga flag。"
     },
     {
       "id": "loop-fork-semantics",
@@ -2217,18 +2294,18 @@
       "guide": "guides/behavioral-contracts.md",
       "entryPoints": [
         "agent/loop/loopService.ts",
-        "agent/fullCompaction/compactionUtils.ts"
+        "features/compaction/compactionUtils.ts"
       ],
       "paths": [
         "packages/agent-core-v2/src/agent/loop/loop.ts",
         "packages/agent-core-v2/src/agent/loop/loopService.ts",
-        "packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts"
+        "packages/agent-core-v2/src/features/compaction/compactionUtils.ts"
       ],
       "probes": [
         "contains:packages/agent-core-v2/src/agent/loop/loop.ts::turnScoped?: boolean",
         "contains:packages/agent-core-v2/src/agent/loop/loop.ts::bypassMaxSteps?: boolean",
         "contains:packages/agent-core-v2/src/agent/loop/loopService.ts::bypassMaxSteps",
-        "contains:packages/agent-core-v2/src/agent/fullCompaction/compactionUtils.ts::function historySafeToCompact"
+        "contains:packages/agent-core-v2/src/features/compaction/compactionUtils.ts::function historySafeToCompact"
       ],
       "tests": [
         "cd packages/agent-core-v2 && bun test --isolate test/agent/prompt/promptService.test.ts"

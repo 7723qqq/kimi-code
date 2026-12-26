@@ -408,7 +408,7 @@ export function classifyVitestProbeResult(exitCode, output, name) {
   if (exitCode === 0 && passedCount > 0 && leafPassed) {
     return { ok: true, detail: `${passedCount} pass (vitest)` };
   }
-  if (/^\s*FAIL\s+\S+\s+\[/m.test(clean)) {
+  if (/^\s*FAIL\s+.*\[[^\n]*\]\s*$/m.test(clean)) {
     return { ok: false, suiteLoadFailed: true, detail: 'suite failed to load under vitest' };
   }
   if (/^\s*[\u00d7\u2717]/m.test(clean) || /^\s*FAIL\s+\S+\s+>/m.test(clean)) {
@@ -432,7 +432,7 @@ function runVitestTestProbe(cwd, target, path, name) {
     '--reporter=verbose',
   ];
   if (environment !== undefined) args.push('--environment', environment);
-  args.push(target, '-t', name);
+  args.push(target, '-t', escapeTestNamePattern(name));
   const result = Bun.spawnSync(args, { cwd });
   const output = `${result.stdout.toString()}${result.stderr.toString()}`;
   const verdict = classifyVitestProbeResult(result.exitCode, output, name);
@@ -892,6 +892,7 @@ export const RELEASE_VERSIONS = [
   '2.10.0',
   '2.10.1',
   '2.10.2',
+  '2.11.0',
 ];
 
 /** The main ledger's columns, in its order, plus the release line's tag list. */

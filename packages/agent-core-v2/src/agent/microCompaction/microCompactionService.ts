@@ -91,6 +91,13 @@ export class AgentMicroCompactionService
   private manifestRootHash = '';
   private lastMutationEpoch = 0;
   private frozenFactCards: ReturnType<typeof buildFactCard>[] = [];
+  private lastManifestMeta:
+    | {
+        readonly rawPrefixHash: string;
+        readonly cutoff: number;
+        readonly foldedIndices: number[];
+      }
+    | undefined;
   private readonly frozenProjector = new FrozenReturnProjector();
   private readonly cacheHitTracker = new AdaptiveCacheHitTracker();
   private lastObservedUsageSig: string | undefined;
@@ -163,6 +170,7 @@ export class AgentMicroCompactionService
     this.lastProjectedCutoff = 0;
     this.lastFrozenCompactPrefix = [];
     this.frozenFactCards = [];
+    this.lastManifestMeta = undefined;
     this.pendingPiggybackFold = false;
     this.frozenProjector.restoreState({ epochRevision: 0, frozenWatermarkIndex: 0, prefixHashes: [] });
   }
@@ -248,6 +256,16 @@ export class AgentMicroCompactionService
     cutoff: number,
     foldedIndices: number[],
   ): void {
+    const rawPrefixHash = this.computeRawPrefixHash(rawMessages, cutoff);
+    this.lastManifestMeta = { rawPrefixHash, cutoff, foldedIndices: [...foldedIndices] };
+    this.writeManifestSnapshot(rawPrefixHash, cutoff, foldedIndices);
+  }
+
+  private writeManifestSnapshot(
+    rawPrefixHash: string,
+    cutoff: number,
+    foldedIndices: number[],
+  ): void {
     const path = this.resolveManifestPath();
     if (path === undefined) return;
     const snap = this.frozenProjector.exportState();
@@ -258,7 +276,7 @@ export class AgentMicroCompactionService
         updatedAt: new Date().toISOString(),
         sessionId: this.session.sessionId,
         conversationRootHash: this.manifestRootHash,
-        rawPrefixHash: this.computeRawPrefixHash(rawMessages, cutoff),
+        rawPrefixHash,
         epochRevision: snap.epochRevision,
         frozenWatermarkIndex: cutoff,
         workspaceMutationEpoch: this.lastMutationEpoch,
@@ -272,6 +290,24 @@ export class AgentMicroCompactionService
         this.log.warn('microCompaction.manifestSaveFailed', { path, error });
       },
     );
+  }
+
+  private carryForwardConstraints(
+    card: ReturnType<typeof buildFactCard>,
+  ): ReturnType<typeof buildFactCard> {
+    const merged = new Set<string>(card.establishedConstraints ?? []);
+    for (const previous of this.frozenFactCards) {
+      for (const constraint of previous.establishedConstraints ?? []) {
+        if (merged.size >= 8) break;
+        merged.add(constraint);
+      }
+      if (merged.size >= 8) break;
+    }
+    if (merged.size === (card.establishedConstraints?.length ?? 0)) return card;
+    return {
+      ...card,
+      establishedConstraints: [...merged].slice(0, 8),
+    };
   }
 
   get config(): MicroCompactionConfig {
@@ -527,7 +563,7 @@ export class AgentMicroCompactionService
         const unverifiedFiles = [...new Set(editedPaths)].filter(
           (path) => !verifiedPaths.has(path),
         );
-        const card =
+        const card = this.carryForwardConstraints(
           unverifiedFiles.length > 0
             ? buildFactCard({
                 epochId: `mc_${cutoff}`,
@@ -536,11 +572,13 @@ export class AgentMicroCompactionService
                 receipts,
                 openFacts: { unverifiedFiles, activeFails: [], quarantined: [] },
               })
-            : baseCard;
+            : baseCard,
+        );
         if (
           card.verifiedChanges.length > 0 ||
           card.eliminatedHypotheses.length > 0 ||
-          card.openFacts.unverifiedFiles.length > 0
+          card.openFacts.unverifiedFiles.length > 0 ||
+          (card.establishedConstraints?.length ?? 0) > 0
         ) {
           epochFactCardPrefix = formatFactCard(card);
           if (advanceEpoch) {
@@ -767,6 +805,13 @@ export class AgentMicroCompactionService
       const idx = this.frozenFactCards.findIndex((entry) => entry === card);
       if (idx !== -1) {
         this.frozenFactCards[idx] = enriched;
+        if (this.lastManifestMeta !== undefined) {
+          this.writeManifestSnapshot(
+            this.lastManifestMeta.rawPrefixHash,
+            this.lastManifestMeta.cutoff,
+            this.lastManifestMeta.foldedIndices,
+          );
+        }
       }
     } catch (error) {
       this.edgeClient = undefined;

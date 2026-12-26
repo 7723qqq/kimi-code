@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import {
+  activateEdgeRuntimeForHost,
   bootstrap,
+  stopBuiltInEdgeRuntimeForHost,
   drainQueryStoreDisposals,
   drainSessionMetadataWrites,
   drainSessionIndexMirror,
@@ -236,6 +238,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
             product: opts.hostIdentity.productName,
           });
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
+  const hostEnv = opts.env ?? process.env;
+  const edgeActivation = await activateEdgeRuntimeForHost(hostEnv);
   let boundPort = port;
   const localOriginHost = host.includes(':') ? `[${host}]` : host;
   const { app: core } = bootstrap(
@@ -244,9 +248,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       configPath,
       env:
         opts.pluginMarketplaceUrl === undefined
-          ? opts.env
+          ? hostEnv
           : {
-              ...(opts.env ?? process.env),
+              ...hostEnv,
               KIMI_CODE_PLUGIN_MARKETPLACE_URL: opts.pluginMarketplaceUrl,
             },
       clientIdentity: opts.hostIdentity,
@@ -469,6 +473,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
+      if (edgeActivation.builtInNativeActive) {
+        await stopBuiltInEdgeRuntimeForHost().catch(() => { return; });
+      }
     } finally {
       try {
         await registration.release();

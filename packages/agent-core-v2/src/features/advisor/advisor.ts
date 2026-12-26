@@ -1,5 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
-import type { AgentTool, ToolUpdate } from '#/tool/toolContract';
+import type { AgentTool } from '#/tool/toolContract';
+import type { AgentToolUpdate } from '#/agent/toolExecutor/toolPrepared';
 
 export const ADVISOR_TOOL_NAME = 'advisor' as const;
 
@@ -58,7 +59,7 @@ export interface AdvisorConsultInput {
   readonly toolCallId: string;
   readonly signal: AbortSignal;
   readonly steerSignal?: AbortSignal;
-  readonly onUpdate?: (update: ToolUpdate) => void;
+  readonly onUpdate?: (update: AgentToolUpdate) => void;
 }
 
 export interface IAdvisorService {

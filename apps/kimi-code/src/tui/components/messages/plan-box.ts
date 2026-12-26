@@ -95,8 +95,8 @@ export class PlanBoxComponent implements Component {
     const title = this.buildTitle(horzLen);
     const trailingDashLen = Math.max(0, horzLen - visibleWidth(title));
     const top =
-      indent + paint('╭') + this.paintTitleWithBorder(title, paint) + paint('─'.repeat(trailingDashLen)) + paint('╮');
-    const bottom = indent + paint('╰' + '─'.repeat(horzLen) + '╯');
+      indent + paint('┌') + this.paintTitleWithBorder(title, paint) + paint('─'.repeat(trailingDashLen)) + paint('┐');
+    const bottom = indent + paint('└' + '─'.repeat(horzLen) + '┘');
 
     const rawLines = this.markdown.render(contentWidth);
 

@@ -98,9 +98,6 @@ export default {
     notifyUser: 'Progress updates',
     notifyUserHint:
       'Let the agent post progress updates in the conversation. Only applies to sessions created afterwards.',
-    waitFor: 'Wait for background tasks',
-    waitForHint:
-      'Let the agent use WaitFor to wait for background tasks within the current turn instead of ending the turn first.',
     sessionMentions: 'Session mentions',
     sessionMentionsHint:
       "Search for and reference other sessions from the {'@'} menu. The agent reads the referenced session logs on its own.",
@@ -193,11 +190,6 @@ export default {
         title: 'Tower mode',
         description:
           'Enable tower mode: coordinate multiple agents on a shared objective, toggled with the /tower command.',
-      },
-      wait_for: {
-        title: 'WaitFor tool',
-        description:
-          'Give the model the WaitFor tool so it can wait for background tasks inside the current turn instead of ending the turn and being re-invoked.',
       },
       worktree: {
         title: 'Git worktrees',

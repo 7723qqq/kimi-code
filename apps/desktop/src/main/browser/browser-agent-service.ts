@@ -1,6 +1,8 @@
 import {
   type ContextInjectionContext,
   type ExecutableTool,
+  type AgentToolContext,
+  type AgentToolFields,
   IAgentEnvironmentService,
   IAgentLoopService,
   IAgentProfileService,
@@ -23,10 +25,12 @@ import {
   Service,
   type ToolDidExecuteContext,
   CoreLoopEvent,
+  didExecuteContextOf,
   environmentTempTarget,
-  mcpResultToExecutableOutput,
+  onCoreTurnLifecycle,
+  rejectedToolResult,
+  mcpResultToToolReturn,
 } from '@moonshot-ai/agent-core-v2';
-import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 
 import { BrowserMainTurns } from './browser-main-turn';
 import { ISessionHostBrowserService, type IAgentHostBrowserService, type IHostBrowser } from './browser-host-contract';
@@ -114,10 +118,11 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       const enabledReminder = this.loadsToolsOnDemand() ? host.messages.enabledReminder : host.messages.directReminder;
       return { content: enabled ? enabledReminder : host.messages.disabledReminder, disclosure: { enabled } };
     }));
-    this._register(executor.hooks.onDidExecuteTool.register('desktop-browser-guidance', async (context, next) => {
-      const guidance = blockedHostBrowserGuidance(host, context, session.available());
-      if (guidance !== undefined) context.result = { output: guidance, isError: true };
-      await next();
+    this._register(executor.registerHook({
+      afterExecute: (context) => {
+        const guidance = blockedHostBrowserGuidance(host, didExecuteContextOf(context), session.available());
+        return guidance === undefined ? undefined : rejectedToolResult(context, guidance);
+      },
     }));
     if (scope.agentId === MAIN_AGENT_ID) {
       this._register(reminders.register(HOST_BROWSER_DIALOGS_REMINDER_VARIANT, (context: ContextInjectionContext) => {
@@ -188,7 +193,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     return this.configService.get<McpSection | undefined>(MCP_SECTION)?.toolTimeoutMs ?? HOST_BROWSER_DEFAULT_TIMEOUT_MS;
   }
 
-  private createTool(host: IHostBrowser): ExecutableTool {
+  private createTool(host: IHostBrowser): ExecutableTool<Record<string, unknown>, { readonly approvalRule: string }, AgentToolContext, AgentToolFields> {
     const { name, description, parameters } = host.tool;
     const sessionId = this.sessionContext.sessionId;
     const { agentId, generation } = this.scope.agentContext;
@@ -197,28 +202,31 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       name,
       description,
       parameters,
-      resolveExecution: (args) => ({
-        approvalRule: name,
-        execute: async (context) => {
-          const imageMaxEdgePx = this.imageLimits.maxEdgePx();
-          const result = await withDeadline(this.toolTimeoutMs(), context.signal, (signal) => {
-            const base = { sessionId, args, signal, imageMaxEdgePx };
-            if (subagent) {
-              return host.run({ ...base, run: { agentId, generation, turnId: context.turnId } });
-            }
-            if (this.scope.agentId !== MAIN_AGENT_ID) return host.run(base);
-            return host.run({ ...base, ...this.mainTurns.bind(context.turnId, signal) });
-          });
-          return mcpResultToExecutableOutput(result, name, {
-            signal: context.signal,
-            attachmentStore: this.attachmentStore,
-            originals: environmentTempTarget(this.environment, 'original-images'),
-            telemetry: this.telemetry,
-            providerType: this.loop.getModelProviderType(),
-            maxImageEdgePx: imageMaxEdgePx,
-          });
-        },
+      prepare: () => ({
+        type: 'execute',
+        prepared: { approvalRule: name },
       }),
+      execute: async (context) => {
+        const { args, signal } = context;
+        const turnId = context.context.turnId;
+        const imageMaxEdgePx = this.imageLimits.maxEdgePx();
+        const result = await withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => {
+          const base = { sessionId, args, signal: deadlineSignal, imageMaxEdgePx };
+          if (subagent) {
+            return host.run({ ...base, run: { agentId, generation, turnId } });
+          }
+          if (this.scope.agentId !== MAIN_AGENT_ID) return host.run(base);
+          return host.run({ ...base, ...this.mainTurns.bind(turnId, deadlineSignal) });
+        });
+        return mcpResultToToolReturn(context, result, name, {
+          signal,
+          attachmentStore: this.attachmentStore,
+          originals: environmentTempTarget(this.environment, 'original-images'),
+          telemetry: this.telemetry,
+          providerType: this.loop.getModelProviderType(),
+          maxImageEdgePx: imageMaxEdgePx,
+        });
+      },
     };
   }
 }

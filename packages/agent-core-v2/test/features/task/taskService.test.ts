@@ -58,7 +58,6 @@ import { stubContextMemory, type StubContextMemory } from '../../agent/contextMe
 import { stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import type { TaskServiceTestManager } from './stubs';
 
-import { systemHostTimers } from '../../helpers/hostTimers';
 
 function fakeProcessTask(): AgentTask {
   return {
@@ -141,7 +140,7 @@ describe('AgentTaskService', () => {
       setClampedTimeout: (callback: () => void, timeoutMs: number) =>
         setTimeout(callback, Math.min(timeoutMs, 2_147_483_647)),
       setTimeout: (callback: () => void, timeoutMs: number) => setTimeout(callback, timeoutMs),
-      clearTimeout: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
+      clearTimeout: (handle: ReturnType<typeof setTimeout>) =>{  clearTimeout(handle); },
     });
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.stub(IConfigRegistry, { registerSection: () => {} });
@@ -189,7 +188,7 @@ describe('AgentTaskService', () => {
     ix.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
     ix.set(IAgentTaskService, new SyncDescriptor(AgentTaskService));
   });
-  afterEach(() => disposables.dispose());
+  afterEach(() =>{  disposables.dispose(); });
 
   it('registerTask / list / readOutput / stop', async () => {
     const svc = ix.get(IAgentTaskService);
@@ -507,18 +506,14 @@ describe('AgentTaskService', () => {
     const mainTool = new WaitForTool(
       mainSvc,
       noopTelemetryService,
-      stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
-      systemHostTimers,
     );
     const childTool = new WaitForTool(
       childSvc,
       noopTelemetryService,
-      stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'child-1', agentScope: 'child-1' }),
-      systemHostTimers,
     );
 
     const leaf = pendingSubagentTask('agent-grandchild', 'leaf work');
@@ -557,9 +552,11 @@ describe('AgentTaskService', () => {
     const childResult = waitResultString(await childWait);
     const mainResult = waitResultString(await mainWait);
     expect(childResult).toContain('wait_status: completed');
-    expect(childResult).toContain('leaf findings');
+    expect(childResult).toContain(`task_id: ${taskC}`);
+    expect(childResult).not.toContain('leaf findings');
     expect(mainResult).toContain('wait_status: completed');
-    expect(mainResult).toContain('parent done after child');
+    expect(mainResult).toContain(`task_id: ${taskM}`);
+    expect(mainResult).not.toContain('parent done after child');
     expect(order).toEqual(['childWait', 'taskM', 'mainWait']);
   });
 
@@ -571,18 +568,14 @@ describe('AgentTaskService', () => {
     const mainTool = new WaitForTool(
       mainSvc,
       noopTelemetryService,
-      stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
-      systemHostTimers,
     );
     const childTool = new WaitForTool(
       childSvc,
       noopTelemetryService,
-      stubFlag(true),
       stubGoal(),
       makeAgentScopeContext({ agentId: 'child-1', agentScope: 'child-1' }),
-      systemHostTimers,
     );
 
     const parent = pendingSubagentTask('agent-parent', 'parent work');
@@ -635,7 +628,7 @@ describe('AgentTaskService', () => {
           onAbort(signal.reason);
           return;
         }
-        signal.addEventListener('abort', () => onAbort(signal.reason));
+        signal.addEventListener('abort', () =>{  onAbort(signal.reason); });
       },
     };
   }
@@ -885,7 +878,7 @@ describe('AgentTaskService', () => {
       setClampedTimeout: (callback: () => void, timeoutMs: number) =>
         setTimeout(callback, Math.min(timeoutMs, 2_147_483_647)),
       setTimeout: (callback: () => void, timeoutMs: number) => setTimeout(callback, timeoutMs),
-      clearTimeout: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
+      clearTimeout: (handle: ReturnType<typeof setTimeout>) =>{  clearTimeout(handle); },
     });
     ix.stub(ILogService, stubLog());
     ix.stub(IAgentConversationUndoParticipantRegistry, {
@@ -950,7 +943,7 @@ describe('AgentTaskService', () => {
       setClampedTimeout: (callback: () => void, timeoutMs: number) =>
         setTimeout(callback, Math.min(timeoutMs, 2_147_483_647)),
       setTimeout: (callback: () => void, timeoutMs: number) => setTimeout(callback, timeoutMs),
-      clearTimeout: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
+      clearTimeout: (handle: ReturnType<typeof setTimeout>) =>{  clearTimeout(handle); },
     });
     ix.stub(ILogService, stubLog());
     ix.stub(IAgentConversationUndoParticipantRegistry, {
@@ -1172,15 +1165,17 @@ describe('AgentTaskService', () => {
     publishCompactionSplice();
 
     const reminder = await backgroundTaskReminder();
-    expect(reminder).toContain('The conversation was compacted');
+    expect(reminder).toContain('Background tasks are still running after context compaction:');
     expect(reminder).toContain(
-      'gone — but the tasks are still running from before. Do not start duplicates. Use TaskList to list them, TaskOutput for a non-blocking status/output snapshot',
+      'They remain running in the harness and each sends a <notification> when it completes.',
+    );
+    expect(reminder).toContain(
+      'Use TaskList to list them, or TaskOutput(task_id=..., timeout=0) for a non-blocking status and incremental-output snapshot; do not start duplicate tasks.',
     );
     expect(reminder).toContain('active_background_tasks: 1');
     expect(reminder).toContain(taskId);
     expect(reminder).toContain('TaskOutput');
     expect(reminder).toContain('TaskList');
-    expect(reminder).toContain('TaskStop');
     expect(await backgroundTaskReminder()).toBeUndefined();
 
     await svc.stop(taskId);

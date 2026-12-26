@@ -40,6 +40,7 @@ import { TodoUpdated, ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { APIRequestTooLargeError, APIStatusError } from '#/llm-adapter/contract/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
@@ -66,6 +67,7 @@ import {
   type TestAgentServiceOverride,
 } from '../../harness';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
+import { appendContext } from '../contextMemory/stubs';
 import { submitPromptTurn } from '../loop/stubs';
 
 describe('AgentConversationUndoService', () => {
@@ -901,64 +903,66 @@ describe('AgentConversationUndoService', () => {
     await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u2' });
   });
 
-  it.each([undefined, 'Save button · Rename it'])(
-    'uses the newest pending prompt as lastPrompt after undo (display=%s)',
-    async (displayText) => {
-      await setup();
-      const metadata = ctx.get(ISessionMetadata);
-      await metadata.ready;
-      ctx.appendTurnExchange('u1', 'a1');
-      ctx.appendTurnExchange('u2', 'a2');
-      ctx.appendTurnExchange('u3', 'a3');
-      const list = spyOn(ctx.get(IAgentLoopService), 'snapshot').mockReturnValue({
-        state: 'idle',
-        activeTurnId: undefined,
-        activePromptId: undefined,
-        queue: [
-          {
-            role: 'user',
-            content: [
-              userPromptSubmitHookPart(
-                '<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>',
-              ),
-              { type: 'text', text: 'queued prompt' },
-            ],
-            attributes: {
-              promptId: 'queued',
-              origin: {
-                kind: 'user',
-                clientMetadata:
-                  displayText === undefined ? undefined : [{ display_text: displayText }],
-              } as PromptOrigin,
-              tracked: true,
-            } as never,
+  it('rolls lastPrompt back to the newest consumed prompt and ignores queued prompts after undo', async () => {
+    await setup();
+    const metadata = ctx.get(ISessionMetadata);
+    await metadata.ready;
+    appendContext(ctx.get(IAgentLoopService), {
+      role: 'user',
+      content: [{ type: 'text', text: 'raw u1' }],
+      toolCalls: [],
+      origin: { kind: 'user', clientMetadata: [{ display_text: 'Save button · Rename it' }] } as PromptOrigin,
+    });
+    appendContext(ctx.get(IAgentLoopService), {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'a1' }],
+      toolCalls: [],
+    });
+    ctx.appendTurnExchange('u2', 'a2');
+    ctx.appendTurnExchange('u3', 'a3');
+    const list = spyOn(ctx.get(IAgentLoopService), 'snapshot').mockReturnValue({
+      state: 'idle',
+      activeTurnId: undefined,
+      activePromptId: undefined,
+      queue: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'queued prompt' }],
+          attributes: {
+            promptId: 'queued',
+            origin: { kind: 'user' } as PromptOrigin,
           },
-        ],
-        notificationCount: 0,
-        paused: false,
-        hasPendingRequests: true,
-        turn: undefined,
-        activeRequestId: undefined,
-      });
+        },
+      ],
+      notificationCount: 0,
+      paused: false,
+      hasPendingRequests: true,
+      turn: undefined,
+      activeRequestId: undefined,
+    });
 
-      try {
-        await ctx.get(IAgentConversationUndoService).undo(1);
-        await expect(metadata.read()).resolves.toMatchObject({
-          lastPrompt: displayText ?? 'queued prompt',
-        });
-      } finally {
-        list.mockRestore();
-      }
-    },
-  );
+    try {
+      await ctx.get(IAgentConversationUndoService).undo(1);
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u2' });
+      await ctx.get(IAgentConversationUndoService).undo(1);
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Save button · Rename it' });
+    } finally {
+      list.mockRestore();
+    }
+  });
 
-  it('treats metadata reconciliation failure as non-fatal after committing undo', async () => {
+  it('treats metadata persistence failure as non-fatal after committing undo', async () => {
     await setup();
     ctx.appendTurnExchange('u1', 'a1');
     ctx.appendTurnExchange('u2', 'a2');
-    const update = spyOn(ctx.get(ISessionMetadata), 'update').mockRejectedValueOnce(
-      new Error('metadata write failed'),
-    );
+    const metadata = ctx.get(ISessionMetadata);
+    await metadata.ready;
+    const store = ctx.get(IAtomicDocumentStore);
+    const set = store.set.bind(store);
+    const update = spyOn(store, 'set').mockImplementation(async (...args: Parameters<typeof store.set>) => {
+      if (args[1] === 'state.json') throw new Error('metadata write failed');
+      return set(...args);
+    });
     const undone: number[] = [];
     const subscription = ctx.get(IEventBus).subscribe(ContextUndone, ({ turns }) => {
       undone.push(turns);
@@ -969,6 +973,7 @@ describe('AgentConversationUndoService', () => {
 
       expect(ctx.context.get().map((message) => message.role)).toEqual(['user', 'assistant']);
       expect(undone).toEqual([1]);
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u1' });
       expect(records).toContainEqual({
         event: 'conversation_undo',
         properties: {

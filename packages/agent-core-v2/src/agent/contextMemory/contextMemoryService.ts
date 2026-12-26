@@ -27,7 +27,7 @@ import {
   type ContextCompactionResult,
 } from './contextMemory';
 import { contextMemoryKey } from './contextOps';
-import type { LoopRecordedEvent } from './loopEventFold';
+import { foldBeforeCompaction, type LoopRecordedEvent } from './loopEventFold';
 import type { ContextMessage } from './types';
 
 export class AgentContextMemoryService extends Disposable implements IAgentContextMemoryService {
@@ -118,7 +118,7 @@ export class AgentContextMemoryService extends Disposable implements IAgentConte
   ): ContextCompactionResult {
     const history = this.get();
     const result = buildContextCompactionShape(
-      history,
+      foldBeforeCompaction(history),
       input,
       this.tokenEstimateFns,
       retentionStrategy,

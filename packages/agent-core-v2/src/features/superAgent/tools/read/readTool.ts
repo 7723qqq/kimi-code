@@ -1,10 +1,12 @@
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import { ISuperAgentService } from '../../execution/superAgentService';
@@ -16,6 +18,7 @@ import {
   type SuperAgentReadInput,
 } from './read';
 import DESCRIPTION from './read.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export const SUPERAGENT_NO_TICKETS = 'No superagent tickets are open.';
 
@@ -32,31 +35,40 @@ export class SuperAgentReadTool implements ISuperAgentReadTool {
     @ISessionMetadata private readonly metadata: ISessionMetadata,
   ) {}
 
-  resolveExecution(args: SuperAgentReadInput): ToolExecution {
+  prepare({ args: _args }: ToolPrepareContext<SuperAgentReadInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: 'Reading the superagent ticket and policy state',
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        const ticketId = args.ticketId ?? (await boundTicketId(this.metadata));
-        if (ticketId !== undefined) {
-          const view = this.service.ticket(ticketId);
-          if (view === undefined) {
-            return { isError: true, output: `Unknown superagent ticket ${ticketId}.` };
-          }
-          const lines = [renderTicket(ticketId, view)];
-          const diff = await this.service.worktreeDiff(ticketId).catch(() => undefined);
-          if (diff !== undefined) {
-            lines.push(
-              `worktree diff: ${String(diff.files)} file(s), +${String(diff.insertions)} -${String(diff.deletions)}, ${String(diff.untracked)} untracked`,
-            );
-            if (diff.summary.length > 0) lines.push(diff.summary);
-          }
-          return { output: lines.join('\n') };
-        }
-        return { output: this.overview() };
+      type: 'execute',
+      prepared: {
+        description: 'Reading the superagent ticket and policy state',
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SuperAgentReadInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async (): Promise<AgentToolResultData> => {
+      const ticketId = args.ticketId ?? (await boundTicketId(this.metadata));
+      if (ticketId !== undefined) {
+        const view = this.service.ticket(ticketId);
+        if (view === undefined) {
+          return { isError: true, output: `Unknown superagent ticket ${ticketId}.` };
+        }
+        const lines = [renderTicket(ticketId, view)];
+        const diff = await this.service.worktreeDiff(ticketId).catch(() => undefined);
+        if (diff !== undefined) {
+          lines.push(
+            `worktree diff: ${String(diff.files)} file(s), +${String(diff.insertions)} -${String(diff.deletions)}, ${String(diff.untracked)} untracked`,
+          );
+          if (diff.summary.length > 0) lines.push(diff.summary);
+        }
+        return { output: lines.join('\n') };
+      }
+      return { output: this.overview() };
+    })();
+    return toolResultToReturn(result, this.name);
   }
 
   private overview(): string {

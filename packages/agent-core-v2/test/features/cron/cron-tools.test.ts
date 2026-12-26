@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import type { CronJobOrigin } from '#/agent/contextMemory/types';
@@ -19,12 +20,9 @@ import type { CronDeleteInput } from '#/features/cron/tools/cron-delete/cron-del
 import { CronDeleteTool } from '#/features/cron/tools/cron-delete/cronDeleteTool';
 import type { CronListInput } from '#/features/cron/tools/cron-list/cron-list';
 import { CronListTool } from '#/features/cron/tools/cron-list/cronListTool';
-import type {
-  ExecutableTool,
-  ExecutableToolResult,
-  RunnableToolExecution,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolResult, RunnableToolExecution, ToolExecution } from '#test/harness/legacyTypes';
+
 
 import { renderSnapshot } from '../../harness/snapshots';
 
@@ -157,7 +155,7 @@ async function runTool<Input>(
   tool: ExecutableTool<Input>,
   input: Input,
 ): Promise<ExecutableToolResult> {
-  const execution = await tool.resolveExecution(input);
+  const execution = await resolveExecutionForTest(tool, input);
   if (!isRunnableExecution(execution)) return execution;
   return execution.execute({
     turnId: 0,
@@ -339,12 +337,12 @@ describe('CronCreateTool', () => {
       );
     }
 
-    const first = tool.resolveExecution({
+    const first = resolveExecutionForTest(tool, {
       cron: '*/5 * * * *',
       prompt: 'first',
       recurring: true,
     });
-    const second = tool.resolveExecution({
+    const second = resolveExecutionForTest(tool, {
       cron: '*/5 * * * *',
       prompt: 'second',
       recurring: true,
@@ -408,7 +406,7 @@ describe('CronCreateTool', () => {
   it('uses the execution-time clock for createdAt', async () => {
     const harness = createToolHarness();
     const tool = new CronCreateTool(harness.cron, scopeContext);
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       cron: '*/5 * * * *',
       prompt: 'delayed approval',
       recurring: true,
@@ -431,17 +429,17 @@ describe('CronCreateTool', () => {
     const harness = createToolHarness();
     const tool = new CronCreateTool(harness.cron, scopeContext);
 
-    const a = tool.resolveExecution({
+    const a = resolveExecutionForTest(tool, {
       cron: '*/5\n* * * *',
       prompt: 'same',
       recurring: true,
     });
-    const b = tool.resolveExecution({
+    const b = resolveExecutionForTest(tool, {
       cron: '0 9 * * *',
       prompt: 'same',
       recurring: true,
     });
-    const c = tool.resolveExecution({
+    const c = resolveExecutionForTest(tool, {
       cron: '*/5 * * * *',
       prompt: 'different',
       recurring: true,

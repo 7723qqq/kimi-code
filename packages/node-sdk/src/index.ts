@@ -20,3 +20,10 @@ export {
 } from '#/config-rpc';
 export { KimiForCodingProvider } from '#/kimi-code-model-provider';
 export type { KimiForCodingProviderOptions } from '#/kimi-code-model-provider';
+export {
+  activateEdgeRuntimeForHost,
+  attachRunningEdgeStackEnvForHost,
+  hasExplicitNativeEdgeEnv,
+  startBuiltInEdgeRuntimeForHost,
+  stopBuiltInEdgeRuntimeForHost,
+} from '@moonshot-ai/agent-core-v2';

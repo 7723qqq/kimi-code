@@ -1,4 +1,4 @@
-import { resolveProjectDir } from '#/_base/utils/paths';
+import { canonicalProjectRoot, resolveProjectDir } from '#/_base/utils/paths';
 
 import { ErrorCodes, Error2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -41,7 +41,7 @@ export class McpRegistryService implements IMcpRegistryService {
     const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(resolveProjectDir(query.cwd));
 
     if (dir === undefined) {
-      const userServers: Record<string, McpServerConfig> = {};
+      const userServers: Record<string, McpServerConfig> = Object.create(null) as Record<string, McpServerConfig>;
       if (policy.allowManagedOnly !== true) {
         for (const server of await this.store.list()) {
           if (!isMcpServerAllowedByPolicy(policy, server.name, false)) continue;
@@ -49,7 +49,7 @@ export class McpRegistryService implements IMcpRegistryService {
           userServers[name] = config;
         }
       }
-      const origins: Record<string, string> = {};
+      const origins: Record<string, string> = Object.create(null) as Record<string, string>;
       for (const name of Object.keys(userServers)) origins[name] = this.store.path;
       const layers: Record<string, McpServerConfigEntry>[] = [userServers];
       if (managedPath !== undefined) {
@@ -126,11 +126,11 @@ export class McpRegistryService implements IMcpRegistryService {
   }
 
   private async trustedProjectDir(cwd: string): Promise<string | undefined> {
-    const own = this.trust.forRoot(cwd);
+    const own = this.trust.forRoot(canonicalProjectRoot(cwd));
     await own.refresh();
     if (own.isPersistedTrusted()) return cwd;
     const { root } = await this.projects.peekImplicit(cwd);
-    if (!(await this.trust.forRoot(root).refresh())) return undefined;
+    if (!(await this.trust.forRoot(canonicalProjectRoot(root)).refresh())) return undefined;
     return (await this.projects.projectDirAt({ root }, cwd)) ?? root;
   }
 }

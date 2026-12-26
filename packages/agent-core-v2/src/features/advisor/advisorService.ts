@@ -42,7 +42,7 @@ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/prov
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
-import type { ToolUpdate } from '#/tool/toolContract';
+import type { AgentToolUpdate } from '#/agent/toolExecutor/toolPrepared';
 import type { ThinkingEffort } from '#human/llm/thinking';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
@@ -487,7 +487,7 @@ export class AgentAdvisorService extends Disposable implements IAdvisorService {
     startedAtMs: number,
     timeoutMs: number,
     alias: string,
-    onUpdate?: (update: ToolUpdate) => void,
+    onUpdate?: (update: AgentToolUpdate) => void,
   ): () => void {
     if (onUpdate === undefined) return () => {};
     onUpdate({ kind: 'status', text: `Consulting advisor (${alias})...`, replace: true });

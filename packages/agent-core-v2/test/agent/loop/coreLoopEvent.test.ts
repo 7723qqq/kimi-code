@@ -326,13 +326,13 @@ describe('subscribeLegacyTurnEvents', () => {
       type: 'turn.started',
       turnId: 4,
       promptId: 'fallback-id',
-      prompt: 'earlier prompt', promptIds: [],
+      prompt: 'earlier prompt',
     });
     expect(projector.events[7]).toMatchObject({
       type: 'turn.started',
       turnId: 6,
       promptId: 'fallback-id',
-      prompt: 'earlier prompt', promptIds: [],
+      prompt: 'earlier prompt',
     });
   });
 

@@ -336,7 +336,9 @@ export class AgentPromptProjection {
       return true;
     }
     const steered = this.steer(entries) !== undefined;
-    if (steered) resolveLaunched();
+    if (steered && entries.some((entry) => (entry.attributes?.origin as { readonly kind?: string } | undefined)?.kind !== 'user')) {
+      resolveLaunched();
+    }
     return steered;
   }
 

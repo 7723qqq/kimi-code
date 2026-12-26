@@ -60,6 +60,7 @@ export type TurnPhase =
 export type TurnPendingItem = QueuedItem & {
   readonly blocked?: Cause;
   readonly failure?: HookFailure;
+  readonly injected?: true;
 };
 
 export interface LiveTurn extends LoopTurn {

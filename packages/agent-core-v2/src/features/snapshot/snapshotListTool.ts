@@ -1,7 +1,10 @@
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { RepoMutations } from '#/tool/toolContract';
-import { ToolAccesses, type ToolExecution } from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { ISnapshotService, type SnapshotRecord } from './snapshot';
 import DESCRIPTION from './snapshot-list.md?raw';
 import {
@@ -43,23 +46,32 @@ export class SnapshotListTool implements ISnapshotListTool {
 
   constructor(@ISnapshotService private readonly snapshot: ISnapshotService) {}
 
-  resolveExecution(args: SnapshotListInput): ToolExecution {
-    const path = args.path;
+  prepare({ args: _args }: ToolPrepareContext<SnapshotListInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      accesses: ToolAccesses.none(),
-      description: 'Listing the recorded versions of a file',
-      approvalRule: this.name,
-      execute: async () => {
-        const records = await this.snapshot.list(path);
-        if (records.length === 0) {
-          return { isError: true, output: `${SNAPSHOT_LIST_EMPTY_OUTPUT} ${path}.` };
-        }
-        const lines = [
-          `${records.length} recorded version(s) of ${path}, newest first`,
-          ...records.map(formatSnapshotVersion),
-        ];
-        return { output: lines.join('\n') };
+      type: 'execute',
+      prepared: {
+        description: 'Listing the recorded versions of a file',
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SnapshotListInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const path = args.path;
+    const result = await (async () => {
+      const records = await this.snapshot.list(path);
+      if (records.length === 0) {
+        return { isError: true, output: `${SNAPSHOT_LIST_EMPTY_OUTPUT} ${path}.` };
+      }
+      const lines = [
+        `${records.length} recorded version(s) of ${path}, newest first`,
+        ...records.map(formatSnapshotVersion),
+      ];
+      return { output: lines.join('\n') };
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }

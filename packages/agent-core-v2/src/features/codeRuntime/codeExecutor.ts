@@ -354,9 +354,13 @@ export async function runCodeInSubprocess(
       });
     };
 
-    void readStdout();
+    const stdoutRead = readStdout();
     void captureStderr(proc.stderr, stderrSink);
-    void proc.exited.then(onExited);
+    void (async () => {
+      const exitCode = await proc.exited;
+      await stdoutRead;
+      onExited(exitCode);
+    })();
 
     options.signal?.addEventListener('abort', onAbort);
     if (options.signal?.aborted) {

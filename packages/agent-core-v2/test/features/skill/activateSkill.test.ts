@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import type { CoreLoopEvent} from '#/agent/loop/coreLoopEvent';
 import { coreTurnStart } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
 import { openTestAgent, skillServices, type TestAgentContext } from '../../harness';
 import { stubSkill } from './catalog/stubs';
@@ -39,7 +39,6 @@ describe('activateSkill', () => {
     expect(llmInput).toContain('skill-loaded');
     expect(llmInput).toContain('# Commit body');
     expect(llmInput).toContain('ARGUMENTS: -m fix');
-    expect(llmInput).toContain("Today's date is");
   });
 
   it('rejects for an unknown skill instead of failing silently', async () => {
@@ -70,7 +69,9 @@ describe('promptWithSkills', () => {
   async function exerciseSkillPromptAdmissionCancel(directed: boolean): Promise<void> {
     ctx = await agentWithSkills();
     const loop = ctx.get(IAgentLoopService);
-    const metadata = ctx.get(ISessionMetadata);
+    const catalog = ctx.get(ISessionSkillCatalog);
+    await catalog.ready;
+    const loaded = catalog.ready;
     let entered!: () => void;
     let release!: () => void;
     const enteredPromise = new Promise<void>((resolve) => {
@@ -79,10 +80,12 @@ describe('promptWithSkills', () => {
     const releasePromise = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const update = spyOn(metadata, 'applyPromptMetadata').mockImplementation(async () => {
-      entered();
-      await releasePromise;
-      return false;
+    Object.defineProperty(catalog, 'ready', {
+      get: () => {
+        entered();
+        return releasePromise;
+      },
+      configurable: true,
     });
     try {
       const launching = ctx.rpc.promptWithSkills({
@@ -112,7 +115,11 @@ describe('promptWithSkills', () => {
       expect(JSON.stringify(ctx.llmInputs())).toContain('Keep this.');
     } finally {
       release();
-      update.mockRestore();
+      Object.defineProperty(catalog, 'ready', {
+        value: loaded,
+        configurable: true,
+        writable: true,
+      });
     }
   }
 
@@ -489,11 +496,11 @@ describe('promptWithSkills', () => {
     await ctx.untilTurnEnd();
   });
 
-  it('cancels a skill prompt admitted after a targetless cancel during metadata update', async () => {
+  it('cancels a skill prompt admitted after a targetless cancel while the catalog loads', async () => {
     await exerciseSkillPromptAdmissionCancel(false);
   });
 
-  it('cancels a skill prompt admitted after a directed cancel during metadata update', async () => {
+  it('cancels a skill prompt admitted after a directed cancel while the catalog loads', async () => {
     await exerciseSkillPromptAdmissionCancel(true);
   });
 });

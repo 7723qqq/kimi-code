@@ -59,6 +59,7 @@ describe('SessionPermissionModeCoordinator', () => {
     } as unknown as IAgentReminderService);
     agentIx.stub(IAgentLoopService, {
       data: () => ({ profileName: options.profileName }),
+      beforeStart: () => ({ dispose: () => {} }),
     } as unknown as IAgentLoopService);
     agentIx.set(IAgentPermissionModeService, new SyncDescriptor(AgentPermissionModeService));
     if (options.withTower === true) {

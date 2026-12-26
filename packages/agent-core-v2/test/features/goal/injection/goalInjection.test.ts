@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentGoalService } from '#/features/goal/goalService';
@@ -429,8 +430,7 @@ describe('GoalInjection tail anchor', () => {
     context.append({
       role: 'user',
       content: [{ type: 'text', text: 'x'.repeat(chars) }],
-      toolCalls: [],
-    });
+    } as unknown as ContextMessage);
   }
 
   it('stays quiet while the context is short', async () => {

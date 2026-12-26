@@ -1,4 +1,5 @@
 import type { ContentPart, ToolCall, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { ToolResultLimiter } from '@moonshot-ai/core/tool/result-limit';
 
 export type { ToolCall, ToolDescription };
 
@@ -175,7 +176,7 @@ export interface ToolDecisionContext<
   TPrepared = unknown,
 > extends ToolPrepareContext<TArgs, TContext> {
   readonly prepared: TPrepared;
-  defer?(release: () => void): void;
+  defer(release: () => void): void;
 }
 
 export type ToolAbandonHandler = (reason: unknown) =>
@@ -207,6 +208,7 @@ export interface ToolStoppingContext<
 > extends ToolView<TFields, TPrepared> {
   readonly reason: unknown;
   readonly abandon: (result?: ToolReturn, durationMs?: number) => void;
+  defer(release: () => void): void;
 }
 
 export interface AfterExecuteHookContext<
@@ -241,6 +243,7 @@ export interface ToolExecutionHandler<TFields extends object = object, TPrepared
   wait(timeoutMs?: number, signal?: AbortSignal): Promise<ToolResult>;
   stop(reason?: unknown): Promise<ToolResult>;
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
+  release(): void;
   observe(listener: (event: ToolHandlerEvent<TFields, TPrepared>) => void): () => void;
 }
 
@@ -290,8 +293,21 @@ export interface ToolPermitSkip {
 
 export type ToolStartingDecision = ToolDecision | ToolPermitSkip;
 
+export type ToolArgsRewriteHook<TContext = unknown> = (
+  context: ToolPrepareContext<unknown, TContext>,
+) => ToolDecision | void | Promise<ToolDecision | void>;
+
+export type ToolPermitHook<TContext = unknown, TPrepared = unknown> = (
+  context: ToolDecisionContext<unknown, TContext, TPrepared>,
+) => ToolDecision | void | Promise<ToolDecision | void>;
+
+export type ToolResultSettleHook<TContext = unknown, TPrepared = unknown> = (
+  context: AfterExecuteHookContext<unknown, TContext, TPrepared>,
+) => ToolResult | void | Promise<ToolResult | void>;
+
 export interface ToolExecutorPolicy<TContext = unknown, TPrepared = unknown> {
   readonly outputStore?: ToolOutputStore;
+  readonly stopGraceMs?: number;
   readonly hook?: ToolExecutorHook<TContext, TPrepared>;
   readonly preflight?: (call: ToolCall, context: TContext) => string | undefined;
   readonly wrapExecute?: (
@@ -325,6 +341,7 @@ export interface ExecutableTool<
   TFields extends object = object,
   TPrepared = undefined,
 > extends ToolDescription {
+  readonly resultLimiter?: ToolResultLimiter;
   prepare?(
     context: ToolPrepareContext<TArgs, TContext>,
   ): ToolPreparation<TPrepared> | Promise<ToolPreparation<TPrepared>>;

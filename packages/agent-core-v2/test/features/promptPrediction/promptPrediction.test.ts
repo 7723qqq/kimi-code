@@ -3,20 +3,6 @@ import { describe, expect, it, jest, mock } from 'bun:test';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
-
-async function waitFor(assert: () => void, timeoutMs = 2000): Promise<void> {
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      assert();
-      return;
-    } catch (error) {
-      if (Date.now() - startedAt > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-}
-
 import { Emitter } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -24,7 +10,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import type { TurnModelState } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IFlagService } from '#/app/flag/flag';
+import type { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { SessionPromptPredictionService } from '#/features/promptPrediction/promptPredictionService';
@@ -38,11 +24,26 @@ import {
   type LlmRequester,
 } from '@moonshot-ai/core/llm/requester';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import type { IAgentLifecycleService} from '#/session/agentLifecycle/agentLifecycle';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import type {
+  ISessionActivityView} from '#/session/sessionActivity/sessionActivity';
 import {
-  ISessionActivityView,
   type SessionActivityChangedEvent,
 } from '#/session/sessionActivity/sessionActivity';
+
+async function waitFor(assert: () => void, timeoutMs = 2000): Promise<void> {
+  const startedAt = Date.now();
+  for (;;) {
+    try {
+      assert();
+      return;
+    } catch (error) {
+      if (Date.now() - startedAt > timeoutMs) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
 
 type PredictionOutcome = Extract<LlmOutcome, { type: 'done' }>;
 
@@ -77,6 +78,18 @@ function finish(
 
 function structured(message: string | null): string {
   return JSON.stringify({ show: message === null ? 'no' : 'yes', message: message ?? '' });
+}
+
+function accessorForTest(
+  token: unknown,
+  services: { readonly loop: unknown; readonly lastEnded: unknown; readonly telemetry: unknown },
+): unknown {
+  if (token === IAgentLoopService) return services.loop;
+  if (token === IAgentStateService) return { get: () => ({ lastEnded: services.lastEnded }) };
+  if (token === IAgentPlanService) return { status: () => Promise.resolve(null) };
+  if (token === IAgentScopeContext) return { agentContext: { agentId: MAIN_AGENT_ID } };
+  if (token === ITelemetryService) return services.telemetry;
+  throw new Error('unexpected service');
 }
 
 describe('SessionPromptPredictionService', () => {
@@ -129,14 +142,7 @@ describe('SessionPromptPredictionService', () => {
     const handle = {
       id: MAIN_AGENT_ID,
       accessor: {
-        get: (token: unknown) => {
-          if (token === IAgentLoopService) return loop;
-          if (token === IAgentStateService) return { get: () => ({ lastEnded }) };
-          if (token === IAgentPlanService) return { status: async () => null };
-          if (token === IAgentScopeContext) return { agentContext: { agentId: MAIN_AGENT_ID } };
-          if (token === ITelemetryService) return telemetry;
-          throw new Error('unexpected service');
-        },
+        get: (token: unknown) => accessorForTest(token, { loop, lastEnded, telemetry }),
       },
     };
     const activityEmitter = new Emitter<SessionActivityChangedEvent>();
@@ -229,7 +235,7 @@ describe('SessionPromptPredictionService', () => {
     expect(generatedRequests()).toHaveLength(2);
 
     lastEnded = { turnId: 2, reason: 'completed' };
-    nextResult = () => Promise.resolve(finish(structured('run this\u001b[2J')));
+    nextResult = () => Promise.resolve(finish(structured('run this\u001B[2J')));
     await expect(service.predict({ predictionId: 'control', expectedTurnId: 2 })).resolves.toBeNull();
     expect(generatedRequests()).toHaveLength(3);
 
@@ -241,7 +247,7 @@ describe('SessionPromptPredictionService', () => {
     lastEnded = { turnId: 4, reason: 'completed' };
     nextResult = () => new Promise<PredictionOutcome>(() => {});
     const cancelled = service.predict({ predictionId: 'cancel-me', expectedTurnId: 4 });
-    await waitFor(() => expect(generatedRequests()).toHaveLength(5));
+    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(5); });
     expect(service.cancel('other')).toBe(false);
     expect(service.cancel('cancel-me', 'escape')).toBe(true);
     expect(service.cancel('cancel-me', 'escape')).toBe(false);
@@ -262,7 +268,7 @@ describe('SessionPromptPredictionService', () => {
       resolveStale = resolve;
     });
     const stale = service.predict({ predictionId: 'stale', expectedTurnId: 5 });
-    await waitFor(() => expect(generatedRequests()).toHaveLength(6));
+    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(6); });
     contextSnapshot = [];
     resolveStale(finish(structured('must not leak')));
     await expect(stale).resolves.toBeNull();
@@ -271,7 +277,7 @@ describe('SessionPromptPredictionService', () => {
     contextSnapshot = originalContext;
     nextResult = () => new Promise<PredictionOutcome>(() => {});
     const activityCancelled = service.predict({ predictionId: 'activity-cancelled', expectedTurnId: 6 });
-    await waitFor(() => expect(generatedRequests()).toHaveLength(7));
+    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(7); });
     activityEmitter.fire({
       state: {
         busy: true,
@@ -338,7 +344,7 @@ describe('SessionPromptPredictionService', () => {
     lastEnded = { turnId: 10, reason: 'completed' };
     nextResult = () => new Promise<PredictionOutcome>(() => {});
     const disposed = service.predict({ predictionId: 'dispose', expectedTurnId: 10 });
-    await waitFor(() => expect(generatedRequests()).toHaveLength(12));
+    await waitFor(() =>{  expect(generatedRequests()).toHaveLength(12); });
     service.dispose();
     await expect(disposed).resolves.toBeNull();
     expect(generatedRequests()[11]?.signal?.aborted).toBe(true);
@@ -447,5 +453,89 @@ describe('SessionPromptPredictionService', () => {
     });
     expect(goalResult).toBeNull();
     expect(requestCount).toBe(0);
+  });
+
+  it('uses local native edge runtime for prediction without calling main requester', async () => {
+    const g = globalThis as typeof globalThis & Record<string, unknown>;
+    const prev = g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
+    let gpuCalls = 0;
+    g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () => Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () => {
+        gpuCalls += 1;
+        return Promise.resolve({
+          text: '{"show":"yes","message":"run the tests"}',
+          tokens: 8,
+          elapsedMs: 12,
+        });
+      },
+      stop: () => Promise.resolve(),
+    };
+    try {
+      let mainCalls = 0;
+      const contextSnapshot: readonly ContextMessage[] = [
+        { role: 'user', content: [{ type: 'text', text: 'fix the bug and run tests' }], toolCalls: [] },
+      ];
+      const loop = {
+        requester: {
+          with: () => {
+            mainCalls += 1;
+            throw new Error('should not call main requester');
+          },
+        },
+        resolveMaxOutputTokens: () => 512,
+        history: () => contextSnapshot,
+        rawHistory: () => contextSnapshot,
+        snapshot: () => ({
+          state: 'idle',
+          queue: [],
+          notificationCount: 0,
+          paused: false,
+          hasPendingRequests: false,
+        }),
+      };
+      const handle = {
+        id: MAIN_AGENT_ID,
+        accessor: {
+          get: (token: unknown) =>
+            accessorForTest(token, {
+              loop,
+              lastEnded: { turnId: 0, reason: 'completed' },
+              telemetry: { track2: mock() },
+            }),
+        },
+      };
+      const svc = new SessionPromptPredictionService(
+        {
+          handleOf: (id: string) => (id === MAIN_AGENT_ID ? handle : undefined),
+          onWillClose: new Emitter<never>().event,
+          onDidCreateScope: new Emitter<never>().event,
+          onDidClose: new Emitter<never>().event,
+        } as unknown as IAgentLifecycleService,
+        {
+          state: () => ({
+            busy: false,
+            mainTurnActive: false,
+            pendingInteraction: 'none',
+            lastTurnReason: 'completed',
+          }),
+          onDidChange: new Emitter<SessionActivityChangedEvent>().event,
+        } as unknown as ISessionActivityView,
+        { enabled: () => true } as unknown as IFlagService,
+        { info: mock() } as unknown as ILogService,
+      );
+      const result = await svc.predict({ predictionId: 'edge-pred', expectedTurnId: 0 });
+      expect(result).toBe('run the tests');
+      expect(gpuCalls).toBe(1);
+      expect(mainCalls).toBe(0);
+    } finally {
+      if (prev === undefined) delete g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'];
+      else g['__KIMI_CODE_EDGE_NATIVE_RUNTIME__'] = prev;
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 
 import { PathSecurityError } from '#/tool/path-access';
@@ -8,11 +9,8 @@ import { type WriteInput, WriteInputSchema } from '#/agent/tools/os/write/write'
 import { WriteTool } from '#/agent/tools/os/write/writeTool';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 
 
 const signal = new AbortController().signal;
@@ -100,7 +98,7 @@ function isPromiseLike(
 async function execute(tool: WriteTool, args: WriteInput): Promise<ExecutableToolResult> {
   let execution: ToolExecution;
   try {
-    const resolved = tool.resolveExecution(args);
+    const resolved = resolveExecutionForTest(tool, args);
     execution = isPromiseLike(resolved) ? await resolved : resolved;
   } catch (error) {
     const output =
@@ -111,7 +109,7 @@ async function execute(tool: WriteTool, args: WriteInput): Promise<ExecutableToo
           }`;
     return { isError: true, output };
   }
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_write',
@@ -149,7 +147,7 @@ describe('WriteTool', () => {
 
   it('exposes the content on the file_io display so the approval panel can preview it', async () => {
     const { tool } = makeTool();
-    const execution = await tool.resolveExecution({
+    const execution = await resolveExecutionForTest(tool, {
       path: '/tmp/new.txt',
       content: 'hello\nworld',
     });
@@ -166,8 +164,8 @@ describe('WriteTool', () => {
 
   it('matches permission args with negated glob path semantics', async () => {
     const { tool } = makeTool({}, IProjectContext('/workspace'));
-    const insideSrc = await tool.resolveExecution({ path: './src/a.ts', content: 'x' });
-    const outsideSrc = await tool.resolveExecution({ path: './README.md', content: 'x' });
+    const insideSrc = await resolveExecutionForTest(tool, { path: './src/a.ts', content: 'x' });
+    const outsideSrc = await resolveExecutionForTest(tool, { path: './README.md', content: 'x' });
     if (insideSrc.isError === true || outsideSrc.isError === true) {
       throw new TypeError('expected runnable execution');
     }

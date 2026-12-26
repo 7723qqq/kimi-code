@@ -15,8 +15,8 @@ import { executeModelSkill } from '#/features/skill/tools/skillTool';
 import { type SkillCatalog, type SkillDefinition } from '#/features/skill/catalog/types';
 import type { ToolCall } from '#human/llm/message';
 
+import type { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { recordingTelemetry } from '../../../app/telemetry/stubs';
-import { stubToolResultTruncationService } from '../../../agent/toolResultTruncation/stubs';
 import {
   InMemoryWireRecordPersistence,
   openTestAgent,
@@ -238,7 +238,7 @@ describe('SkillTool nested variants', () => {
     const result = await executeModelSkill(
       sessionCatalog,
       skillService,
-      stubToolResultTruncationService(),
+      {} as IAgentTaskOutputService,
       { skill: 'parent.child' },
       'session-1',
       'call_skill',

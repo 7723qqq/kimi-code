@@ -1,20 +1,22 @@
 import * as posixPath from 'node:path/posix';
 import * as win32Path from 'node:path/win32';
 
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { GitWorkTree } from '#/app/git/workTree';
-import { isWithinDirectory, type PathClass } from '#/tool/path-access';
+import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import type { ToolFileAccess } from '#/tool/toolContract';
+import {
+  isWithinDirectory,
+  type PathClass,
+} from '#/tool/path-access';
 
-export function fileAccesses(context: ResolvedToolExecutionHookContext): ToolFileAccess[] {
+export function fileAccesses(context: PermissionPolicyContext): ToolFileAccess[] {
   return (
-    context.execution.accesses?.filter(
-      (access): access is ToolFileAccess => access.kind === 'file',
-    ) ?? []
+    context.execution.accesses?.filter((access): access is ToolFileAccess => access.kind === 'file') ??
+    []
   );
 }
 
-export function writeFileAccesses(context: ResolvedToolExecutionHookContext): ToolFileAccess[] {
+export function writeFileAccesses(context: PermissionPolicyContext): ToolFileAccess[] {
   return fileAccesses(context).filter(
     (access) => access.operation === 'write' || access.operation === 'readwrite',
   );

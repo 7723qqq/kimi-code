@@ -31,6 +31,7 @@ function makeHost() {
       clearNotifyPanel: mock(),
       markNotifyPanelEnded: mock(),
       finalizeTurn: mock(),
+      resumeContinuation: mock(),
       hasActiveTurn: mock(() => false),
       hasThinkingDraft: mock(() => false),
       flushThinkingToTranscript: mock(),

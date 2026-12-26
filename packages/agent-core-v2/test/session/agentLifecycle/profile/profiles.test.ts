@@ -52,14 +52,14 @@ describe('builtin agent profiles', () => {
   it('uses read-only prompts for explore and plan while preserving AGENTS.md', () => {
     const coderPrompt = profile('coder').renderSystemPrompt({ agentsMd: 'AGENTS' }).text;
     expect(coderPrompt).toContain('# Coding');
-    expect(coderPrompt).toContain('Before you call a change done');
+    expect(coderPrompt).toContain('verify in proportion to the change');
     expect(coderPrompt).toContain('# Project information');
     expect(coderPrompt).toContain('AGENTS');
 
     for (const name of ['explore', 'plan']) {
       const prompt = profile(name).renderSystemPrompt({ agentsMd: 'AGENTS' }).text;
       expect(prompt).not.toContain('# Coding');
-      expect(prompt).not.toContain('Before you call a change done');
+      expect(prompt).not.toContain('verify in proportion to the change');
       expect(prompt).toContain('distinguish confirmed findings from hypotheses');
       expect(prompt).toContain('# Project information');
       expect(prompt).toContain('AGENTS');

@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,8 +66,8 @@ import {
   normalizeAgentProfile,
   type ExecutableTool,
   type ResolvedAgentProfile,
-  type ToolExecution,
 } from '#/index';
+import type { ToolExecution } from '#test/harness/legacyTypes';
 import { UNKNOWN_CAPABILITY } from '#/llm-adapter/contract/capability';
 import {
   APIConnectionError,
@@ -4741,7 +4742,7 @@ describe('FullCompaction near-window recovery', () => {
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, max_context_tokens: maxContextTokens },
     });
     await ctx.rpc.setPermission({ mode: 'yolo' });
-    ctx.get(IAgentToolRegistryService).register({
+    ctx.get(IAgentToolRegistryService).register(legacyTool({
       name: 'ReadBig',
       description: 'Read a large test payload.',
       parameters: {
@@ -4754,7 +4755,7 @@ describe('FullCompaction near-window recovery', () => {
         approvalRule: 'ReadBig',
         execute: async () => ({ output: largeToolOutput }),
       }),
-    });
+    }));
 
     model().script(
       withUsage({ input: 60_000, output: 100 }, say('first reply')),
@@ -5161,7 +5162,7 @@ function mcpTool(
   name: string,
   parameters: Record<string, unknown>,
 ): ExecutableTool<Record<string, unknown>> {
-  return {
+  return legacyTool({
     name,
     description: `${name} desc`,
     parameters,
@@ -5171,7 +5172,7 @@ function mcpTool(
         execute: async () => ({ output: 'mcp ok' }),
       };
     },
-  };
+  });
 }
 
 function bashCall(): ToolCall {

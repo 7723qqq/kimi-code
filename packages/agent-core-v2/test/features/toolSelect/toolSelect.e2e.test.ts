@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { createControlledPromise } from '@antfu/utils';
@@ -20,7 +21,9 @@ import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
 import { MCP_SECTION } from '#/features/mcp/app/mcpConfig/configSection';
-import type { ExecutableTool, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ToolExecution } from '#test/harness/legacyTypes';
+
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
 import { startEchoHttpMcpServer } from '#test/mcpCore/stubs';
 import { advanceTimersByTimeAsync } from '#test/helpers/waitFor';
@@ -74,6 +77,17 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
       },
     };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 function wireEvents(ctx: TestAgentContext, eventName: string): readonly WireEvent[] {

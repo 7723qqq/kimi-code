@@ -3,7 +3,9 @@ import {
   type ManagedAccountProfile,
 } from "@moonshot-ai/kimi-code-account";
 import {
+  activateEdgeRuntimeForHost,
   createKimiHarness,
+  stopBuiltInEdgeRuntimeForHost,
   type ClientKind,
   type KimiHarness,
   type Session,
@@ -92,6 +94,10 @@ export class KimiRuntime {
   private lastRevokedWorkspaceName: string | undefined;
   private _authGeneration = 0;
   private readonly sessionChains = new Map<string, Promise<void>>();
+  private readonly manageEdgeRuntime: boolean;
+  private edgeActivation:
+    | Promise<{ readonly builtInNativeActive: boolean; readonly attachedSidecar: boolean }>
+    | undefined;
   private closed = false;
 
   constructor(options: KimiRuntimeOptions) {
@@ -99,6 +105,7 @@ export class KimiRuntime {
     this.captureBaseline = options.captureBaseline;
     this.log = options.log;
     this.onAuthChanged = options.onAuthChanged;
+    this.manageEdgeRuntime = options.harness === undefined && options.createHarness === undefined;
     this.harness =
       options.harness ??
       (options.createHarness ?? createKimiHarness)({
@@ -110,6 +117,7 @@ export class KimiRuntime {
         },
         uiMode: 'vscode',
         clientKind: VSCODE_CLIENT_KIND,
+        edgeRuntime: false,
         telemetry: {
           track,
           withContext: withTelemetryContext,
@@ -142,8 +150,20 @@ export class KimiRuntime {
     return options.sessionId === undefined ? run() : this.serializeSession(options.sessionId, run);
   }
 
+  private ensureEdgeActivated(): Promise<void> {
+    if (!this.manageEdgeRuntime || process.platform !== 'win32') {
+      return Promise.resolve();
+    }
+    this.edgeActivation ??= activateEdgeRuntimeForHost(process.env).catch(() => ({
+      builtInNativeActive: false,
+      attachedSidecar: false,
+    }));
+    return this.edgeActivation.then(() => undefined);
+  }
+
   private async openSessionInner(options: OpenSessionOptions): Promise<SessionRuntime> {
     this.ensureOpen();
+    await this.ensureEdgeActivated();
     const current = this.getSessionForView(options.webviewId);
     const requestedId = options.sessionId ?? current?.id;
 
@@ -217,6 +237,7 @@ export class KimiRuntime {
     session: Session,
     defaultYoloMode: boolean,
   ): Promise<SessionRuntime> {
+    await this.ensureEdgeActivated();
     const existing = this.sessions.get(session.id);
     if (existing !== undefined && this.sessionByView.get(webviewId) === session.id) {
       existing.subscribe(webviewId);
@@ -594,6 +615,14 @@ export class KimiRuntime {
     this.sessions.clear();
     this.sessionByView.clear();
     await this.harness.close();
+    if (this.edgeActivation !== undefined) {
+      const edgeState = await this.edgeActivation;
+      if (edgeState.builtInNativeActive) {
+        await stopBuiltInEdgeRuntimeForHost().catch((error: unknown) => {
+          this.log('Failed to stop built-in edge runtime', error);
+        });
+      }
+    }
   }
 
   private wrapSession(session: Session, legacyApproval: LegacyApprovalFlags): SessionRuntime {

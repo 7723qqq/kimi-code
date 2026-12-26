@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { TODO_LIST_TOOL_NAME, type TodoItem } from '#/features/todo/todoItem';
@@ -196,9 +197,9 @@ describe('TodoListTool', () => {
 
   it('resolveExecution description reflects the mode', async () => {
     const tool = ctx.get(ITodoListTool);
-    const readExecution = await tool.resolveExecution({});
-    const clearExecution = await tool.resolveExecution({ todos: [] });
-    const updateExecution = await tool.resolveExecution({
+    const readExecution = await resolveExecutionForTest(tool, {});
+    const clearExecution = await resolveExecutionForTest(tool, { todos: [] });
+    const updateExecution = await resolveExecutionForTest(tool, {
       todos: [{ id: 'x', parentId: null, kind: 'task', title: 'x', status: 'pending' }],
     });
 

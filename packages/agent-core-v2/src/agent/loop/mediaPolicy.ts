@@ -141,26 +141,30 @@ export function registerAgentMediaTools(
   hiddenCallIds: Set<string> = new Set<string>(),
   options: AgentMediaToolsOptions = {},
 ): () => void {
+  let mediaToolsHidden = false;
   return policy.addResolver({
     id: 'agent-media-tools',
     recoveryRequest: 'resolved',
     resolve: async (current) => {
       const capability = current.model.spec.capability;
       const vision = capability?.image_in === true || capability?.video_in === true;
+      if (!vision) mediaToolsHidden = true;
       const sticky =
         options.getHiddenCallIds === undefined
           ? hiddenCallIds
           : new Set(options.getHiddenCallIds());
-      if (vision && sticky.size === 0) return current;
-      const messages = hideReadMediaResults(current.content.messages, {
-        sticky,
-        recordNew: !vision,
-        onHide: options.onHide,
-      });
-      const profile = vision
-        ? current.profile
-        : current.profile === undefined
-          ? undefined
+      if (vision && sticky.size === 0 && !mediaToolsHidden) return current;
+      const messages =
+        vision && sticky.size === 0
+          ? current.content.messages
+          : hideReadMediaResults(current.content.messages, {
+              sticky,
+              recordNew: !vision,
+              onHide: options.onHide,
+            });
+      const profile =
+        !mediaToolsHidden || current.profile === undefined
+          ? current.profile
           : {
               ...current.profile,
               tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),

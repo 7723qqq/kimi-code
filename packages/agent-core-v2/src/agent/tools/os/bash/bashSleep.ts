@@ -1,6 +1,6 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import type { BashCommandExecutedEvent } from '#/app/telemetry/events';
 
 const MAX_OUTPUT_CONTENT_CHARS = 8_000;

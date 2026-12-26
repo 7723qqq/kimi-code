@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import type { SkillActivationOrigin } from '#/agent/contextMemory/types';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { defaultToolResultLimiter, preserveInTaskOutputs } from '#/agent/toolExecutor/toolResultLimit';
 import { isInlineSkillType, normalizeSkillName } from '#/features/skill/catalog/types';
 import { renderModelToolSkillPrompt } from '#/features/skill/prompt';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -12,9 +16,7 @@ import { matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   RepoMutations,
   ToolSideEffects,
-  type ExecutableToolResult,
   type ToolDeliveryMessage,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import {
@@ -23,6 +25,11 @@ import {
   type SkillToolInput,
 } from './skill';
 import skillDescription from './skill.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+
+export interface SkillPrepared extends AgentToolPrepared {
+  readonly workspaceDir?: string | undefined;
+}
 
 export class SkillTool implements ISkillTool {
   declare readonly _serviceBrand: undefined;
@@ -36,40 +43,52 @@ export class SkillTool implements ISkillTool {
     @ISessionSkillCatalog private readonly catalog: ISessionSkillCatalog,
     @IAgentSkillService private readonly skill: IAgentSkillService,
     @ISessionContext private readonly sessionContext: ISessionContext,
-    @IAgentToolResultTruncationService
-    private readonly truncation: IAgentToolResultTruncationService,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
   ) {}
 
-  resolveExecution(args: SkillToolInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SkillToolInput>): ToolPreparation<SkillPrepared> {
     const context = this.skill.modelToolContext();
     return {
-      description: `Invoke skill ${args.skill}`,
-      display: { kind: 'skill_call', skill_name: args.skill, args: args.args },
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.skill),
-      execute: (executionContext) =>
-        executeModelSkill(
-          this.catalog,
-          this.skill,
-          this.truncation,
-          args,
-          this.sessionContext.sessionId,
-          executionContext.toolCallId,
-          context.workspaceDir,
-        ),
+      type: 'execute',
+      prepared: {
+        description: `Invoke skill ${args.skill}`,
+        display: { kind: 'skill_call', skill_name: args.skill, args: args.args },
+        approvalRule: this.name,
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.skill),
+        workspaceDir: context.workspaceDir,
+      },
     };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<SkillToolInput, AgentToolContext, AgentToolFields, SkillPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, prepared } = ctx;
+    const result = await executeModelSkill(
+      this.catalog,
+      this.skill,
+      this.taskOutputs,
+      args,
+      this.sessionContext.sessionId,
+      call.id,
+      prepared.workspaceDir,
+    );
+    if (result.delivery !== undefined) {
+      ctx.set({ delivery: result.delivery });
+    }
+    return toolResultToReturn(result, this.name);
   }
 }
 
 export async function executeModelSkill(
   catalog: ISessionSkillCatalog,
   skillService: IAgentSkillService,
-  truncation: IAgentToolResultTruncationService,
+  taskOutputs: IAgentTaskOutputService,
   args: SkillToolInput,
   sessionId: string,
   toolCallId: string,
   parentWorkspaceDir?: string,
-): Promise<ExecutableToolResult> {
+): Promise<AgentToolResultData> {
   await catalog.ready;
   const skill =
     args.path === undefined && parentWorkspaceDir !== undefined
@@ -108,11 +127,11 @@ export async function executeModelSkill(
     skillSource: skill.source,
   };
   const skillContent = catalog.catalog.renderSkillPrompt(skill, skillArgs, { sessionId });
-  const truncated = await truncation.truncateForModel({
-    toolName: 'Skill',
-    toolCallId,
-    result: { output: skillContent },
+  const limited = await defaultToolResultLimiter.limit(skillContent, {
+    call: { id: toolCallId, name: 'Skill' },
+    preserve: preserveInTaskOutputs(taskOutputs, 'Skill'),
   });
+  const limitedContent = typeof limited.body === 'string' ? limited.body : skillContent;
   const message: ToolDeliveryMessage = {
     role: 'user',
     content: [
@@ -121,7 +140,7 @@ export async function executeModelSkill(
         text: renderModelToolSkillPrompt({
           skillName: skill.name,
           skillArgs,
-          skillContent: truncated.output,
+          skillContent: limitedContent,
           skillSource: skill.source,
           skillDir: skill.dir,
         }),
@@ -137,6 +156,6 @@ export async function executeModelSkill(
   };
 }
 
-function errorResult(message: string): ExecutableToolResult {
+function errorResult(message: string): AgentToolResultData {
   return { isError: true, output: message };
 }

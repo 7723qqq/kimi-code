@@ -34,6 +34,7 @@ import {
   requestJson,
   runDecodeFixtures,
   runEncodeFixtures,
+  runGenerate,
   runTransportFixtures,
   sseResponse,
   testModule,
@@ -893,5 +894,103 @@ describe('OpenAI Responses tool output validation at the SDK boundary', () => {
         headers: null,
       }),
     ).toBe(false);
+  });
+});
+
+describe('OpenAI Responses plaintext reasoning roundtrip', () => {
+  it('merges streamed plaintext reasoning into one part and replays it as reasoning_text content', async () => {
+    const events = [
+      {
+        type: 'response.output_item.added',
+        output_index: 0,
+        item: { type: 'reasoning', id: 'rs-1', summary: [], content: [] },
+      },
+      {
+        type: 'response.content_part.added',
+        output_index: 0,
+        item_id: 'rs-1',
+        content_index: 0,
+        part: { type: 'reasoning_text', text: '' },
+      },
+      {
+        type: 'response.reasoning_text.delta',
+        output_index: 0,
+        item_id: 'rs-1',
+        content_index: 0,
+        delta: 'plain ',
+      },
+      {
+        type: 'response.reasoning_text.delta',
+        output_index: 0,
+        item_id: 'rs-1',
+        content_index: 0,
+        delta: 'reasoning',
+      },
+      {
+        type: 'response.reasoning_text.done',
+        output_index: 0,
+        item_id: 'rs-1',
+        content_index: 0,
+        text: 'plain reasoning',
+      },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          type: 'reasoning',
+          id: 'rs-1',
+          summary: [],
+          content: [{ type: 'reasoning_text', text: 'plain reasoning' }],
+        },
+      },
+      {
+        type: 'response.output_text.delta',
+        output_index: 1,
+        item_id: 'msg-1',
+        content_index: 0,
+        delta: 'Hello',
+      },
+      {
+        type: 'response.completed',
+        response: { id: 'resp-1', status: 'completed', usage: { input_tokens: 5, output_tokens: 4 } },
+      },
+    ];
+    const first = await runGenerate(openAIResponsesProtocol, {
+      module: testModule(),
+      endpoint: { baseUrl: 'https://example.test/v1', fetch: () => Promise.resolve(sseResponse(events)) },
+      stream: true,
+    });
+    const settled = doneOutcome(first.outcome).message;
+    expect(settled.content).toHaveLength(2);
+    expect(settled.content).toMatchObject([
+      { type: 'think', think: 'plain reasoning', reasoningKey: 'reasoning_text' },
+      { type: 'text', text: 'Hello' },
+    ]);
+
+    const next = openAIResponsesProtocol.encode(testModule({
+      messages: [
+        ...testModule().content.messages,
+        { role: 'assistant', content: settled.content, toolCalls: [] },
+        { role: 'user', content: [{ type: 'text', text: 'Next' }] },
+      ],
+    }));
+    expect(next.params.input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+      {
+        type: 'reasoning',
+        id: 'rs-1',
+        content: [{ type: 'reasoning_text', text: 'plain reasoning' }],
+        summary: [],
+        encrypted_content: undefined,
+      },
+      {
+        type: 'message',
+        role: 'assistant',
+        id: 'msg-1',
+        status: 'completed',
+        content: [{ type: 'output_text', text: 'Hello', annotations: [] }],
+      },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Next' }] },
+    ]);
   });
 });

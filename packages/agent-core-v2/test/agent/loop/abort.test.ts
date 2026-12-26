@@ -1,10 +1,13 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
-import type { ExecutableTool, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 
 import {
   permissionModeServices,
@@ -38,7 +41,7 @@ function makeAbortAwareTool(
   name: string,
   onStarted?: () => void,
 ): ExecutableTool<Record<string, never>> {
-  return {
+  return legacyTool({
     name,
     description: 'Hangs until aborted.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -54,7 +57,7 @@ function makeAbortAwareTool(
         return { output: 'never reached' };
       },
     }),
-  };
+  });
 }
 
 describe('Agent loop — abort handling', () => {

@@ -9,7 +9,7 @@ import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissi
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import type { PermissionDecisionReason, PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import {
   IBashParserService,
   normalizeBashCommandName,
@@ -17,6 +17,8 @@ import {
   type BashSyntaxNode,
 } from '#/app/bashParser/bashParser';
 import { IFlagService } from '#/app/flag/flag';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -36,6 +38,18 @@ import {
 } from './autoReviewEvents';
 import { createAutoReviewReviewer } from './autoReviewGate';
 import { AUTO_REVIEW_FLAG_ID } from './flag';
+import {
+  AUTO_REVIEW_SECTION,
+  resolveAutoReviewReviewer,
+  type AutoReviewConfig,
+  type AutoReviewReviewer,
+} from './configSection';
+import {
+  edgeReviewerEnvironmentEnabled,
+  edgeReviewerModelAlias,
+  readEdgeReviewerRuntime,
+  reviewWithEdgeRuntime,
+} from './edgeReview';
 import {
   buildReviewMessages,
   extractAuthorization,
@@ -98,6 +112,8 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ILogService private readonly log: ILogService,
     @IBashParserService private readonly bashParser: IBashParserService,
+    @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
+    @ref(IConfigService) private readonly configRef?: LiveRef<IConfigService>,
   ) {
     super();
     this._register(this.states.contributeState(autoReviewCallDecisionsKey));
@@ -135,14 +151,34 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     return { ...this.ancestry().callDecisions, ...this.states.get(autoReviewCallDecisionsKey) };
   }
 
+  reviewerMode(): AutoReviewReviewer {
+    return resolveAutoReviewReviewer(
+      this.configRef?.current?.get<AutoReviewConfig | undefined>(AUTO_REVIEW_SECTION),
+      this.bootstrap?.current,
+    );
+  }
+
   async review(
     context: PermissionPolicyContext,
     trigger: string,
+    triggerReason?: PermissionDecisionReason,
   ): Promise<AutoReviewOutcome> {
     const startedAt = Date.now();
     let modelAlias = '';
     let result: SessionReviewResult;
     try {
+      if (this.reviewerMode() === 'edge_necessary') {
+        modelAlias = edgeReviewerModelAlias();
+        context.signal.throwIfAborted();
+        const environmentEnabled = edgeReviewerEnvironmentEnabled(this.bootstrap?.current);
+        result = await reviewWithEdgeRuntime(
+          environmentEnabled ? readEdgeReviewerRuntime() : undefined,
+          context,
+          trigger,
+          triggerReason,
+        );
+        context.signal.throwIfAborted();
+      } else {
       this.sessionReview.assertConfigValid();
       modelAlias = this.loop.resolveModelContext().modelAlias;
       const binding = await this.sessionReview.resolveBinding(modelAlias, context.signal);
@@ -157,6 +193,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
         messages,
       });
       context.signal.throwIfAborted();
+      }
     } catch (error) {
       context.signal.throwIfAborted();
       const config = error instanceof Error2 && error.code === ErrorCodes.CONFIG_INVALID;

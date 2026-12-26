@@ -18,7 +18,7 @@ import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
 } from '#/agent/toolApproval/toolApprovalService';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 import { IBootstrapService, type HostArgs } from '#/app/bootstrap/bootstrap';
 import type { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
@@ -75,7 +75,7 @@ function makeContext(
 function ask(
   overrides: Partial<Extract<PermissionPolicyResult, { kind: 'ask' }>> = {},
 ): Extract<PermissionPolicyResult, { kind: 'ask' }> {
-  return { kind: 'ask', ...overrides };
+  return { kind: 'ask', reviewable: 'always', ...overrides };
 }
 
 describe('AgentToolApprovalService', () => {
@@ -211,7 +211,7 @@ describe('AgentToolApprovalService', () => {
           makeContext('Bash'),
           'p',
         ),
-      ).resolves.toEqual({ executionMetadata });
+      ).resolves.toEqual({ kind: 'approve', executionMetadata });
     });
 
     it('maps a deny to a block with the policy message', async () => {
@@ -222,7 +222,7 @@ describe('AgentToolApprovalService', () => {
           makeContext('Bash'),
           'p',
         ),
-      ).resolves.toEqual({ veto: { output: 'nope', isError: true } });
+      ).resolves.toEqual({ kind: 'deny', result: { output: 'nope', isError: true } });
     });
 
     it('uses a default reason when a deny has no message', async () => {
@@ -230,7 +230,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.resolvePermissionResolution({ kind: 'deny' }, makeContext('Bash'), 'p'),
       ).resolves.toEqual({
-        veto: { output: 'Tool "Bash" was denied by permission policy.', isError: true },
+        kind: 'deny',
+        result: { output: 'Tool "Bash" was denied by permission policy.', isError: true },
       });
     });
 
@@ -244,7 +245,8 @@ describe('AgentToolApprovalService', () => {
           'p',
         ),
       ).resolves.toEqual({
-        veto: { output: `nope ${RETRY_GUIDANCE}`, isError: true },
+        kind: 'deny',
+        result: { output: `nope ${RETRY_GUIDANCE}`, isError: true },
       });
     });
 
@@ -260,7 +262,8 @@ describe('AgentToolApprovalService', () => {
           'p',
         ),
       ).resolves.toEqual({
-        veto: { output: 'Plan review handled.' },
+        kind: 'deny',
+        result: { output: 'Plan review handled.' },
       });
     });
   });
@@ -424,7 +427,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toEqual({
-        veto: {
+        kind: 'deny',
+        result: {
           output: 'Tool "Bash" was not run because the user rejected the approval request.',
           isError: true,
         },
@@ -439,7 +443,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toEqual({
-        veto: {
+        kind: 'deny',
+        result: {
           output:
             'Tool "Bash" was not run because the user rejected the approval request.' +
             ` Reason: too broad ${RETRY_GUIDANCE}`,
@@ -455,7 +460,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toMatchObject({
-        veto: {
+        kind: 'deny',
+        result: {
           output: expect.stringContaining('approval request was cancelled'),
           isError: true,
         },
@@ -506,7 +512,8 @@ describe('AgentToolApprovalService', () => {
             'exit-plan-mode-review-ask',
           ),
         ).resolves.toEqual({
-          veto: { output: 'Plan review handled.' },
+          kind: 'deny',
+          result: { output: 'Plan review handled.' },
         });
 
         expect(records).toContainEqual({
@@ -536,7 +543,8 @@ describe('AgentToolApprovalService', () => {
         'fallback-ask',
       );
       expect(result).toMatchObject({
-        veto: { isError: true, output: expect.stringContaining('approval failed') },
+        kind: 'deny',
+        result: { isError: true, output: expect.stringContaining('approval failed') },
       });
       expect(resolveApproval).not.toHaveBeenCalled();
       expect(recorded).toEqual([]);
@@ -618,7 +626,8 @@ describe('AgentToolApprovalService', () => {
       controller.abort(new Error('approval transport closed'));
 
       await expect(promise).resolves.toEqual({
-        veto: { output: 'review unavailable', isError: true },
+        kind: 'deny',
+        result: { output: 'review unavailable', isError: true },
       });
     });
 
@@ -655,7 +664,8 @@ describe('AgentToolApprovalService', () => {
       await expect(
         svc.requestToolApproval(makeContext('Bash'), ask(), 'fallback-ask'),
       ).resolves.toEqual({
-        veto: {
+        kind: 'deny',
+        result: {
           output: 'Tool "Bash" needs approval, but nobody can approve it in a non-interactive run.',
           isError: true,
         },
@@ -689,7 +699,8 @@ describe('AgentToolApprovalService', () => {
           'exit-plan-mode-review-ask',
         ),
       ).resolves.toEqual({
-        veto: { output: `review unavailable ${RETRY_GUIDANCE}`, isError: true },
+        kind: 'deny',
+        result: { output: `review unavailable ${RETRY_GUIDANCE}`, isError: true },
       });
       expect(broker).not.toHaveBeenCalled();
     });

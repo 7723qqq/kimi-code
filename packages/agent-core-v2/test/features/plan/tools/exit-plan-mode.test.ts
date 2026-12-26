@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { createHash } from 'node:crypto';
 
 import { describe, expect, it, jest, mock } from 'bun:test';
@@ -42,7 +43,7 @@ async function reviewDisplay(
   service: IAgentPlanService,
   args: ExitPlanModeInput,
 ): Promise<ToolInputDisplay | undefined> {
-  const execution = await new ExitPlanModeTool(service, draftReviewStub()).resolveExecution(args);
+  const execution = await resolveExecutionForTest(new ExitPlanModeTool(service, draftReviewStub()), args);
   if ('isError' in execution && execution.isError === true) {
     throw new Error('expected a runnable ExitPlanMode execution');
   }

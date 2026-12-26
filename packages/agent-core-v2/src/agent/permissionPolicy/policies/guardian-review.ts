@@ -1,7 +1,6 @@
 import { IAgentGuardianService } from '#/agent/guardian/guardianService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import type { PermissionPolicy, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { PermissionPolicy, PermissionPolicyContext, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 
 export class GuardianReviewPermissionPolicyService implements PermissionPolicy {
   readonly name = 'guardian-review';
@@ -12,7 +11,7 @@ export class GuardianReviewPermissionPolicyService implements PermissionPolicy {
   ) {}
 
   async evaluate(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
   ): Promise<PermissionPolicyResult | undefined> {
     if (this.modeService.mode !== 'yolo') return undefined;
     if (!this.guardian.enabled) return undefined;
@@ -26,6 +25,7 @@ export class GuardianReviewPermissionPolicyService implements PermissionPolicy {
         }
         return {
           kind: 'ask',
+          reviewable: 'always',
           reason: {
             guardian: `guardian allowed but risk=${verdict.riskLevel}, authorization=${verdict.userAuthorization}: ${verdict.rationale}`,
           },
@@ -33,18 +33,20 @@ export class GuardianReviewPermissionPolicyService implements PermissionPolicy {
       case 'deny':
         return {
           kind: 'ask',
+          reviewable: 'always',
           reason: { guardian: `denied (${verdict.riskLevel}): ${verdict.rationale}` },
         };
       case 'bypass':
         return {
           kind: 'ask',
+          reviewable: 'always',
           reason: { guardian: `review unavailable (${verdict.reason})` },
         };
     }
   }
 }
 
-function isHighRisk(context: ResolvedToolExecutionHookContext): boolean {
+function isHighRisk(context: PermissionPolicyContext): boolean {
   if (context.toolCall.name === 'Bash' || context.toolCall.name === 'PowerShell') return true;
   for (const access of context.execution.accesses ?? []) {
     if (

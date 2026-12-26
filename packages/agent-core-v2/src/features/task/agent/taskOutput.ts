@@ -16,7 +16,7 @@ import { LifecycleScope } from '#/app/scopes';
 import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { ToolOutput, ToolOutputStore } from '#/tool/executor/types';
+import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
 import { renderNotificationXml } from './notificationXml';
 import { AgentTaskPersistence } from './persist';
@@ -49,6 +49,7 @@ export interface IAgentTaskOutputService extends ToolOutputStore {
     listener: (chunk: string, offset: number) => void,
   ): () => void;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
+  writeTaskOutput(taskId: string, text: string): Promise<string>;
   readTaskOutputSnapshot(
     taskId: string,
     maxPreviewBytes: number,
@@ -100,6 +101,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
 
   taskOutputPhysicalPath(taskId: string): string {
     return this.persistence.taskOutputPhysicalPath(taskId);
+  }
+
+  writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.persistence.writeTaskOutput(taskId, text);
   }
 
   followTaskOutput(
@@ -277,7 +282,16 @@ function agentTaskNotificationChildren(
     return blocks;
   }
   if (output.preview.length > 0 && !output.truncated && output.previewBytes <= INLINE_OUTPUT_BYTES) {
-    return [renderInlineOutputBlock(output)];
+    const blocks = [renderInlineOutputBlock(output)];
+    if (
+      info.kind === 'process' &&
+      (info.status === 'timed_out' || info.status === 'failed') &&
+      output.fullOutputAvailable &&
+      output.outputPath !== undefined
+    ) {
+      blocks.push(renderOutputFileBlock(output.outputPath, output.outputSizeBytes));
+    }
+    return blocks;
   }
   if (output.fullOutputAvailable && output.outputPath !== undefined) {
     return [renderOutputFileBlock(output.outputPath, output.outputSizeBytes)];

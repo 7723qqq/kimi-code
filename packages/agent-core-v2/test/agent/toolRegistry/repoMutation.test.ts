@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IFlagService } from '#/app/flag/flag';
 import { ASSOCIATIVE_MEMORY_FLAG_ID } from '#/features/associativeMemory/flag';
 import { GIT_MEMORY_FLAG_ID } from '#/features/gitMemory/flag';
@@ -25,7 +24,7 @@ async function inventoryContext(associativeMemory: boolean): Promise<TestAgentCo
       IFlagService,
       stubFlag((id) => {
         if (id === ASSOCIATIVE_MEMORY_FLAG_ID) return associativeMemory;
-        return [GIT_MEMORY_FLAG_ID, LSP_FLAG_ID, NOTIFY_USER_FLAG_ID, TOWER_FLAG_ID, WAIT_FOR_FLAG_ID].includes(
+        return [GIT_MEMORY_FLAG_ID, LSP_FLAG_ID, NOTIFY_USER_FLAG_ID, TOWER_FLAG_ID].includes(
           id,
         );
       }),
@@ -45,7 +44,7 @@ function readOnlyTools(ctx: TestAgentContext): readonly string[] {
   return registry
     .listReferences()
     .map((reference) => reference.name)
-    .filter((name) => registry.resolve(name)?.repoMutation === 'none')
+    .filter((name) => (registry.resolve(name) as { readonly repoMutation?: string } | undefined)?.repoMutation === 'none')
     .toSorted();
 }
 
@@ -79,6 +78,7 @@ describe('repoMutation declarations', () => {
         'MemoryGraph',
         'NotifyUser',
         'Read',
+        'ReadMediaFile',
         'RepoMap',
         'select_tools',
         'session_query',
@@ -91,7 +91,6 @@ describe('repoMutation declarations', () => {
         'TaskStop',
         'TodoList',
         'UpdateGoal',
-        'WaitFor',
         'WebSearch',
       ].toSorted(),
     );
@@ -102,7 +101,7 @@ describe('repoMutation declarations', () => {
     const registry = ctx.get(IAgentToolRegistryService);
     const writers = ['Edit', 'Write', 'Bash', 'PowerShell', 'Workflow', 'run_code'];
     for (const name of writers) {
-      expect(registry.resolve(name)?.repoMutation ?? 'possible').toBe('possible');
+      expect((registry.resolve(name) as { readonly repoMutation?: string } | undefined)?.repoMutation ?? 'possible').toBe('possible');
     }
   });
 });

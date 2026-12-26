@@ -191,7 +191,9 @@ export class AgentContextProjectorService implements IAgentContextProjectorServi
     const boot = this.bootstrap?.current;
     if (boot === undefined) return;
     const options = resolveEdgeCoProcessorOptions(boot);
-    if (options === undefined || options.mode !== 'sidecar') return;
+    if (options === undefined || (options.mode !== 'sidecar' && options.mode !== 'native')) {
+      return;
+    }
     for (const url of urls) {
       if (this.digestedImageUrls.has(url)) continue;
       this.digestedImageUrls.add(url);

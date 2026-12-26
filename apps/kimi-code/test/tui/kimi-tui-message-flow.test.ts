@@ -25,7 +25,13 @@ import {
   type Component,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
-import { call, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
+import {
+  call,
+  held,
+  say,
+  startFakeModel,
+  type LaneMatcher,
+} from '@moonshot-ai/testkit/model';
 import chalk from 'chalk';
 
 import { kimiCodePluginMarketplaceUrl } from '#/constant/region-urls';
@@ -139,6 +145,15 @@ function stripSgr(text: string): string {
   return text
     .replaceAll(/\u001B\[[0-9;]*m/g, '')
     .replaceAll(new RegExp(`${ESC}\\]8;;[^${BEL}]*${BEL}`, 'g'), '');
+}
+
+function isMainGoalCheckinJudge(request: Parameters<LaneMatcher>[0]): boolean {
+  return request.metadata?.agentRole === 'main' && request.metadata.stepReason === undefined;
+}
+
+function isMainAgentEvent(event: Event): boolean {
+  const agentId = (event as { agentId?: string }).agentId;
+  return agentId === undefined || agentId === 'main';
 }
 
 interface MessageDriver {
@@ -8050,7 +8065,7 @@ command = "vim"
   ): Event {
     const base = { agentId: 'main', sessionId: 'ses-1', turnId: 1, toolCallId: 'call_wait' };
     if (type === 'tool.call.started') {
-      return { type, ...base, name: 'WaitFor', args: { timeout: 60 }, ...extra } as Event;
+      return { type, ...base, name: 'TaskOutput', args: { timeout: 60 }, ...extra } as Event;
     }
     if (type === 'tool.progress') {
       return {
@@ -9124,8 +9139,20 @@ capabilities = ["image_in", "video_in"]
     const homeDir = await makeTempHome();
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-code-tui-goal-resume-'));
     tempDirs.push(workDir);
-    const model = await startFakeModel();
-    model.lane('subagent').unscripted({ reply: say('{"ok": false, "reason": "The goal is blocked waiting for the API token."}') });
+    const model = await startFakeModel({ checkPromptCache: false });
+    const blockedVerdict = () =>
+      say('{"ok": false, "impossible": true, "reason": "The goal is blocked waiting for the API token."}');
+    model.lane('subagent').script(
+      blockedVerdict(),
+      blockedVerdict(),
+      blockedVerdict(),
+      blockedVerdict(),
+      blockedVerdict(),
+      say('{"ok": true, "reason": "The goal is complete."}'),
+    );
+    model.route('goal-checkin-judge', isMainGoalCheckinJudge).unscripted({
+      reply: say('{"ok": false, "reason": "The goal is still in progress."}'),
+    });
     model.script(
       call('UpdateGoal', { status: 'blocked' }),
       say('Blocked: waiting for an API token.'),
@@ -9185,8 +9212,8 @@ max_context_size = 262144
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
       let shellStarts = 0;
       session.onEvent((event) => {
-        if (event.type === 'turn.started') { startedTurns.set(event.turnId, event); console.error('[turn] start', (event as any).agentId, event.turnId, JSON.stringify(event.origin)); }
-        if (event.type === 'turn.ended') console.error('[turn] end', (event as any).agentId, event.turnId, event.reason, event.continuation, JSON.stringify(event.error?.code));
+        if (!isMainAgentEvent(event)) return;
+        if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
         if (event.type === 'shell.started') shellStarts += 1;
       });
       const continuationTurns = () =>
@@ -9202,7 +9229,6 @@ max_context_size = 262144
 
       driver.handleUserInput('/goal Ship feature X');
       await waitForAssertion(() => {
-        console.error('[check]', driver!.state.appState.streamingPhase, driver!.state.appState.goal?.status);
         expect(driver!.state.appState.streamingPhase).toBe('idle');
         expect(driver!.state.appState.goal?.status).toBe('blocked');
         expect(transcriptText()).toContain('Blocked: waiting for an API token.');

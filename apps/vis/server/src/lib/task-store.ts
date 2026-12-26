@@ -6,7 +6,7 @@
 // legacy session root as a fallback.
 //
 // The visualizer never writes these files; it mirrors the engine's on-disk
-// layout (`packages/agent-core-v2/src/agent/task/persist.ts`) for reading only:
+// layout (`packages/agent-core-v2/src/features/task/agent/persist.ts`) for reading only:
 //   - the same `VALID_TASK_ID` guard, so a corrupt / hand-edited filename
 //     cannot turn a log path into a traversal primitive;
 //   - the same legacy snake_case → current camelCase normalization, so old
@@ -19,7 +19,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { BackgroundTaskInfo, BackgroundTaskStatus } from './agent-record-types';
 
 /** Task id format: `{prefix}-{8 chars of [0-9a-z]}`. Mirror of the engine's
- *  `VALID_TASK_ID` (`agent/task/persist.ts`). Enforced before deriving any
+ *  `VALID_TASK_ID` (`features/task/agent/persist.ts`). Enforced before deriving any
  *  output path so neither `../` nor a legacy `bg_<hex>` id can escape. */
 const VALID_TASK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-z]{8}$/;
 
@@ -245,7 +245,7 @@ function isMissingPath(error: unknown): boolean {
   );
 }
 
-// ── normalization (ported from agent-core-v2/agent/task/persist.ts) ────────
+// ── normalization (ported from agent-core-v2/features/task/agent/persist.ts) ─
 
 type ReadablePersistedTask = Record<string, unknown>;
 

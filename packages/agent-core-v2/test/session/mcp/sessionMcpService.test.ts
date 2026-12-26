@@ -1040,6 +1040,8 @@ describe('MergedMcpConnectionView', () => {
   });
 
   it('routes reconnect to the name owner and aggregates initial-load readiness', async () => {
+    base = new McpConnectionManager({ trackPerConnectInitialLoad: true });
+    overlay = new McpConnectionManager({ trackPerConnectInitialLoad: true });
     await base.connect('shared', disabledStdio('base-cmd'));
     await overlay.connect('shared', { transport: 'http', url: 'http://127.0.0.1:1/mcp' });
     expect(overlay.get('shared')?.status).toBe('failed');

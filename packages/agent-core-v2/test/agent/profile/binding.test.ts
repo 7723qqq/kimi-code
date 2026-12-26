@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,7 +41,9 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
-import type { ExecutableTool, ToolExecution, ToolResult, ToolSource } from '#/tool/toolContract';
+import type { ExecutableTool, ToolSource } from '#/tool/toolContract';
+import type { ToolExecution, ToolResult } from '#test/harness/legacyTypes';
+
 import { IWireService } from '#/wire/wire';
 import type { ToolCall } from '#human/llm/message';
 import type { WatchChange } from '#human/utils/watch';
@@ -1613,6 +1616,17 @@ class PolicyProbeTool implements ExecutableTool<Record<string, never>> {
       },
     };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 describe('agentsMdReminder seeding', () => {
@@ -1649,6 +1663,7 @@ describe('agentsMdReminder seeding', () => {
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
+        settled: () => Promise.resolve(),
       }),
     );
     return ctx.get(IAgentProfileService);

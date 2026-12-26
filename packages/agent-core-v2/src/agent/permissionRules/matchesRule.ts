@@ -1,7 +1,6 @@
 import picomatch from 'picomatch';
 
 import { Error2, ErrorCodes } from '#/errors';
-import type { RunnableToolExecution } from '#/tool/toolContract';
 
 import type { PermissionRule } from './permissionRules';
 
@@ -13,7 +12,7 @@ export interface ParsedPattern {
 export type ParsedPermissionPattern = ParsedPattern;
 
 export interface PermissionRuleMatchExecution {
-  readonly matchesRule?: RunnableToolExecution['matchesRule'];
+  readonly matchesRule?: (ruleArgs: string) => boolean;
 }
 
 export type PermissionRuleMatchStrategy = 'tool_name_only' | 'matches_rule';

@@ -3316,7 +3316,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     });
   });
 
-  it('queues a normal send instead of steering while the main agent waits in WaitFor', async () => {
+  it('queues a normal send instead of steering while the main agent waits in TaskOutput', async () => {
     const state = createState();
     promptStore().inFlightBySession = { sess_1: true };
     const ws = createWorkspaceRig(state, promptDeps({ isMainWaitForWaiting: () => true }));
@@ -3441,7 +3441,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     expect(await first).toBe('ok');
   });
 
-  it('queues a normal send while busy when no WaitFor is waiting', async () => {
+  it('queues a normal send while busy when no TaskOutput is waiting', async () => {
     const state = createState();
     promptStore().inFlightBySession = { sess_1: true };
     const ws = createWorkspaceRig(state, promptDeps({ isMainWaitForWaiting: () => false }));

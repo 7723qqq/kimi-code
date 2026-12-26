@@ -33,6 +33,12 @@ function openerPromptId(turn: ConversationTurn | undefined): string | undefined 
     : undefined;
 }
 
+function isBlockingTaskOutput(input: unknown): boolean {
+  if (typeof input !== 'object' || input === null) return false;
+  const timeout = (input as { timeout?: unknown }).timeout;
+  return typeof timeout === 'number' && timeout > 0;
+}
+
 export function useMainConversation() {
   const { mainConversations, auxiliaryConversations } = useConversations();
 
@@ -136,9 +142,9 @@ export function useMainConversation() {
     const wait = tail.items.findLast(
       (item) =>
         item.type === 'tool_call' &&
-        item.name === 'WaitFor' &&
         item.status === 'running' &&
-        item.input !== undefined,
+        item.input !== undefined &&
+        (item.name === 'WaitFor' || (item.name === 'TaskOutput' && isBlockingTaskOutput(item.input))),
     );
     return wait?.item_id;
   }

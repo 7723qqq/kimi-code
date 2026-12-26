@@ -1,4 +1,5 @@
-import { cp, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { cp, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -226,7 +227,7 @@ export class PluginManager {
           { details: { path: descriptor.manifestPath } },
         );
       }
-      const stats = await stat(descriptor.manifestPath).catch(() => {});
+      const stats = await stat(descriptor.manifestPath).catch(() => { return; });
       const record = await recordFrom({
         id: descriptor.id,
         root: descriptor.root,
@@ -348,9 +349,10 @@ export class PluginManager {
       this.userRecords = next;
       persisted = true;
       if (managedCopy.previousRoot !== undefined) {
-        await rm(managedCopy.previousRoot, { recursive: true, force: true }).catch(() => undefined);
+        await rm(managedCopy.previousRoot, { recursive: true, force: true }).catch(() => { return; });
       }
       managedCopy = undefined;
+      await removeUnusedManagedCopies(normalizedRoot, id);
       return record;
     } catch (error) {
       const restorationErrors: unknown[] = [];
@@ -473,9 +475,18 @@ export class PluginManager {
     await assertManagedPluginRoot(record.root, this.kimiHomeDir);
     const next = new Map(this.userRecords);
     next.delete(key);
-    await rm(record.root, { recursive: true, force: true });
     await this.persist(next);
     this.userRecords = next;
+    const managedRoot = path.join(this.kimiHomeDir, 'plugins', 'managed', key);
+    if (
+      record.root === managedRoot ||
+      record.root.startsWith(`${managedRoot}${path.sep}`) ||
+      record.root.startsWith(`${managedRoot}${MANAGED_COPY_SEPARATOR}`)
+    ) {
+      for (const root of await listManagedCopies(path.dirname(managedRoot), key)) {
+        await rm(root, { recursive: true, force: true }).catch(() => { return; });
+      }
+    }
   }
 
   async checkUpdates(): Promise<readonly PluginUpdateStatus[]> {
@@ -1282,6 +1293,38 @@ async function normalizeInstallRoot(rootPath: string): Promise<string> {
   return resolved;
 }
 
+const MANAGED_COPY_SEPARATOR = '~';
+
+function isFolderInUse(error: unknown): boolean {
+  if (process.platform !== 'win32') return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+}
+
+async function listManagedCopies(managedDir: string, id: string): Promise<string[]> {
+  const names = await readdir(managedDir).catch(() => []);
+  return names
+    .filter((name) => name === id || name.startsWith(`${id}${MANAGED_COPY_SEPARATOR}`))
+    .map((name) => path.join(managedDir, name));
+}
+
+async function removeUnusedManagedCopies(currentRoot: string, id: string): Promise<void> {
+  const managedDir = path.dirname(currentRoot);
+  for (const root of await listManagedCopies(managedDir, id)) {
+    if (root === currentRoot) continue;
+    const discarded = path.join(
+      managedDir,
+      `${id}${MANAGED_COPY_SEPARATOR}unused-${randomUUID().slice(0, 8)}`,
+    );
+    try {
+      await rename(root, discarded);
+    } catch {
+      continue;
+    }
+    await rm(discarded, { recursive: true, force: true }).catch(() => { return; });
+  }
+}
+
 async function copyPluginToManagedRoot(
   kimiHomeDir: string,
   id: string,
@@ -1292,6 +1335,7 @@ async function copyPluginToManagedRoot(
   await mkdir(managedDir, { recursive: true });
   const stagingRoot = await mkdtemp(path.join(managedDir, `${id}-`));
   const previousRoot = `${stagingRoot}-previous`;
+  let publishedRoot = managedRoot;
   let movedPreviousRoot = false;
   let published = false;
   try {
@@ -1300,17 +1344,21 @@ async function copyPluginToManagedRoot(
       await rename(managedRoot, previousRoot);
       movedPreviousRoot = true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (isFolderInUse(error)) {
+        publishedRoot = `${managedRoot}${MANAGED_COPY_SEPARATOR}${randomUUID().slice(0, 8)}`;
+      } else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
     }
     if (movedPreviousRoot) await preservePluginData(previousRoot, stagingRoot);
-    await rename(stagingRoot, managedRoot);
+    await rename(stagingRoot, publishedRoot);
     published = true;
     return {
-      root: await realpath(managedRoot),
+      root: await realpath(publishedRoot),
       previousRoot: movedPreviousRoot ? previousRoot : undefined,
     };
   } catch (error) {
-    await rm(published ? managedRoot : stagingRoot, { recursive: true, force: true });
+    await rm(published ? publishedRoot : stagingRoot, { recursive: true, force: true });
     if (movedPreviousRoot) await rename(previousRoot, managedRoot);
     throw error;
   }

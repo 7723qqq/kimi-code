@@ -1,6 +1,9 @@
 import { t } from '@moonshot-ai/kimi-i18n';
 import { z } from 'zod';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { createDecorator } from '#/_base/di/instantiation';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IFlagService } from '#/app/flag/flag';
@@ -8,7 +11,6 @@ import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   RepoMutations,
   type AgentTool,
-  type ToolExecution,
   ToolSideEffects,
 } from '#/tool/toolContract';
 
@@ -76,50 +78,59 @@ export class MemoryGraphTool implements IMemoryGraphTool {
     @IAssociativeMemoryService private readonly memory: IAssociativeMemoryService,
   ) {}
 
-  resolveExecution(args: MemoryGraphInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<MemoryGraphInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: t('toolsV2.memoryGraph.action', { action: args.action }),
-      approvalRule: this.name,
-      execute: async () => {
-        switch (args.action) {
-          case 'write':
-            return this.handleWrite(args);
-          case 'recall':
-            return this.handleRecall(args);
-          case 'pin':
-            return this.handlePin(args);
-          case 'forget':
-            return this.handleForget(args);
-          case 'list':
-            return this.handleList(args);
-          case 'export':
-            return this.handleExport(args);
-          case 'replay':
-            return this.handleReplay(args);
-          case 'propose':
-            return this.handlePropose(args);
-          case 'approve':
-            return this.handleApprove(args);
-          case 'label':
-            return this.handleLabel(args);
-          case 'reconsolidate':
-            return this.handleReconsolidate(args);
-          case 'audit':
-            return this.handleAudit(args);
-          case 'stats':
-            return this.handleStats(args);
-          case 'explain':
-            return this.handleExplain(args);
-          case 'rebuild':
-            return this.handleRebuild(args);
-          default:
-            return {
-              output: t('toolsV2.memoryGraph.unknownAction', { action: args.action }),
-              isError: true,
-            };
-        }
+      type: 'execute',
+      prepared: {
+        description: t('toolsV2.memoryGraph.action', { action: args.action }),
+        approvalRule: this.name
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<MemoryGraphInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async () => {
+      switch (args.action) {
+        case 'write':
+          return this.handleWrite(args);
+        case 'recall':
+          return this.handleRecall(args);
+        case 'pin':
+          return this.handlePin(args);
+        case 'forget':
+          return this.handleForget(args);
+        case 'list':
+          return this.handleList(args);
+        case 'export':
+          return this.handleExport(args);
+        case 'replay':
+          return this.handleReplay(args);
+        case 'propose':
+          return this.handlePropose(args);
+        case 'approve':
+          return this.handleApprove(args);
+        case 'label':
+          return this.handleLabel(args);
+        case 'reconsolidate':
+          return this.handleReconsolidate(args);
+        case 'audit':
+          return this.handleAudit(args);
+        case 'stats':
+          return this.handleStats(args);
+        case 'explain':
+          return this.handleExplain(args);
+        case 'rebuild':
+          return this.handleRebuild(args);
+        default:
+          return {
+            output: t('toolsV2.memoryGraph.unknownAction', { action: args.action }),
+            isError: true,
+          };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 
   private async handleWrite(args: MemoryGraphInput) {

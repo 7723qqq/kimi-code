@@ -8,6 +8,7 @@ import { ToolsResetActiveTools, ToolsSetActiveTools } from '#/agent/profile/prof
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -54,6 +55,7 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
   constructor(
     @IInstantiationService private readonly instantiationService: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IAgentStateService private readonly states: IAgentStateService,
@@ -106,9 +108,15 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
     const workspaceVeto = { disallowedTools: this.toolPolicyGate.disabledTools };
     this.instantiationService.invokeFunction((accessor) => {
       for (const record of records) {
+        if (this.registrations.has(record)) continue;
         const { id, options } = record;
         const source = options.source ?? 'builtin';
         if (this.toolRegistry.resolve(options.name) !== undefined) continue;
+        if (options.deprecated === true) {
+          const tool = accessor.get(id);
+          this.registrations.set(record, this.toolExecutor.registerRetiredTool(tool));
+          continue;
+        }
         if (!isToolActive(workspaceVeto, options.name, source)) continue;
         const activeByProfile =
           options.name === SELECT_TOOLS_TOOL_NAME

@@ -1,4 +1,12 @@
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { formatTaskWallTime } from '#/features/task/agent/wallTime';
+
+export function terminalReason(info: AgentTaskInfo): 'timed_out' | 'stopped' | 'failed' | undefined {
+  if (info.status === 'timed_out') return 'timed_out';
+  if (info.status === 'killed' && info.stopReason !== undefined) return 'stopped';
+  if (info.status === 'failed' && info.stopReason !== undefined) return 'failed';
+  return undefined;
+}
 
 const INTERNAL_TASK_FIELDS = new Set([
   'durationMs',

@@ -1,11 +1,11 @@
 import { IGitMemoryService } from '#/features/gitMemory/gitMemoryService';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export async function withFileMemory(
-  result: ExecutableToolResult,
+  result: AgentToolResultData,
   path: string,
   service: IGitMemoryService | undefined,
-): Promise<ExecutableToolResult> {
+): Promise<AgentToolResultData> {
   if (result.isError === true || service === undefined) return result;
   let block: string;
   try {

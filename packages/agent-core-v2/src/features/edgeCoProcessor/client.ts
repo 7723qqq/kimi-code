@@ -3,6 +3,16 @@ import {
   createNativeEdgeCoProcessorClient,
   getInProcessEdgeNativeRuntime,
 } from './nativeRuntime';
+import {
+  constrainSourceRefsSchema,
+  createEdgeCircuitBreaker,
+  DEFAULT_EDGE_COOLDOWN_MS,
+  DEFAULT_EDGE_FAILURE_THRESHOLD,
+  DEFAULT_EDGE_MAX_TOKENS,
+  formatSparkNoThink,
+  OPTION_LETTERS,
+  readSourceRefsFromValue,
+} from './protocol';
 import type {
   EdgeChoiceQuestion,
   EdgeCoProcessorOptions,
@@ -15,13 +25,6 @@ import type {
   EdgeTaskSlot,
   IEdgeCoProcessorClient,
 } from './types';
-
-const SPARK_BOS = '<｜start▁of▁sentence｜>';
-const SPARK_EOS = '<｜end▁of▁sentence｜>';
-const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
-const DEFAULT_FAILURE_THRESHOLD = 3;
-const DEFAULT_COOLDOWN_MS = 30_000;
-const DEFAULT_MAX_TOKENS = 256;
 
 export interface EdgeClientDeps {
   readonly fetchImpl?: typeof fetch;
@@ -45,14 +48,6 @@ interface ChatCompletionResponse {
       readonly content?: string;
     };
   }[];
-}
-
-function formatSparkNoThink(system: string, user: string): string {
-  return (
-    `${SPARK_BOS}<|System|>\nyou are a helpful assistant.\n\n${sanitizeBoundaryTags(system)}${SPARK_EOS}` +
-    `${SPARK_BOS}<|User|>${sanitizeBoundaryTags(user)}${SPARK_EOS}` +
-    `${SPARK_BOS}<|Bot|></think>`
-  );
 }
 
 function softmaxScaled(logits: readonly number[], temperatureScale: number): readonly number[] {
@@ -102,75 +97,32 @@ function buildHeaders(apiKey: string): Record<string, string> {
   return headers;
 }
 
-function readSourceRefsFromValue(raw: unknown): readonly string[] {
-  if (typeof raw !== 'object' || raw === null) return [];
-  const record = raw as Record<string, unknown>;
-  const value = record['sourceRefs'];
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string');
-}
-
-function constrainSourceRefsSchema(
-  schema: Readonly<Record<string, unknown>>,
-  allowedSourceRefs: readonly string[] | undefined,
-): Readonly<Record<string, unknown>> {
-  if (allowedSourceRefs === undefined || allowedSourceRefs.length === 0) return schema;
-  const props = schema['properties'];
-  if (typeof props !== 'object' || props === null) return schema;
-  const propRecord = props as Record<string, unknown>;
-  if (!('sourceRefs' in propRecord)) return schema;
-  return {
-    ...schema,
-    properties: {
-      ...propRecord,
-      sourceRefs: {
-        type: 'array',
-        items: { type: 'string', enum: [...allowedSourceRefs] },
-        minItems: 1,
-      },
-    },
-  };
-}
-
 export function createHttpEdgeCoProcessorClient(
   options: EdgeCoProcessorOptions,
   deps: EdgeClientDeps = {},
 ): IEdgeCoProcessorClient {
+  const now = deps.now ?? (() => Date.now());
+  const breaker = createEdgeCircuitBreaker(
+    options.circuitFailureThreshold ?? DEFAULT_EDGE_FAILURE_THRESHOLD,
+    options.circuitCooldownMs ?? DEFAULT_EDGE_COOLDOWN_MS,
+    now,
+  );
   if (options.mode === 'native') {
     const nativeRuntime = getInProcessEdgeNativeRuntime();
     if (nativeRuntime !== undefined) {
-      return createNativeEdgeCoProcessorClient(nativeRuntime, options);
+      const nativeClient = createNativeEdgeCoProcessorClient(nativeRuntime, options);
+      return {
+        decide: (slot, state, questions) => breaker.run(() => nativeClient.decide(slot, state, questions)),
+        editShort: (slot, request, validate) =>
+          breaker.run(() => nativeClient.editShort(slot, request, validate)),
+      };
     }
   }
   const fetchFn = deps.fetchImpl ?? globalThis.fetch;
-  const now = deps.now ?? (() => Date.now());
   const headers = buildHeaders(options.apiKey);
-  const failureThreshold = options.circuitFailureThreshold ?? DEFAULT_FAILURE_THRESHOLD;
-  const cooldownMs = options.circuitCooldownMs ?? DEFAULT_COOLDOWN_MS;
-  let consecutiveFailures = 0;
-  let circuitOpenUntil = 0;
-
-  function ensureCircuitClosed(): void {
-    if (now() < circuitOpenUntil) {
-      throw new Error('edge coprocessor circuit breaker is open');
-    }
-  }
-
-  function recordSuccess(): void {
-    consecutiveFailures = 0;
-    circuitOpenUntil = 0;
-  }
-
-  function recordFailure(): void {
-    consecutiveFailures += 1;
-    if (consecutiveFailures >= failureThreshold) {
-      circuitOpenUntil = now() + cooldownMs;
-    }
-  }
 
   async function postJson<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
-    ensureCircuitClosed();
-    try {
+    return breaker.run(async () => {
       const response = await fetchFn(`${options.baseUrl}${path}`, {
         method: 'POST',
         headers,
@@ -180,13 +132,8 @@ export function createHttpEdgeCoProcessorClient(
       if (!response.ok) {
         throw new Error(`edge coprocessor request failed with status ${String(response.status)}`);
       }
-      const data = (await response.json()) as T;
-      recordSuccess();
-      return data;
-    } catch (error) {
-      recordFailure();
-      throw error;
-    }
+      return (await response.json()) as T;
+    });
   }
 
   async function runCompletionLogits(
@@ -216,14 +163,14 @@ export function createHttpEdgeCoProcessorClient(
     const falseToken = question.falseLabel ?? 'No';
     const trueToken = question.trueLabel ?? 'Yes';
     const fwdLogits = await runCompletionLogits(
-      `Binary classifier. Output ${trueToken} or ${falseToken} only.`,
+      'Binary classifier. Output exactly one label from the final line.',
       `${state}\n${question.prompt}\nAnswer ${trueToken} or ${falseToken}.`,
       [falseToken, trueToken],
     );
     let combined = fwdLogits;
     if (options.debiasNoul) {
       const revLogits = await runCompletionLogits(
-        `Binary classifier. Output ${falseToken} or ${trueToken} only.`,
+        'Binary classifier. Output exactly one label from the final line.',
         `${state}\n${question.prompt}\nAnswer ${falseToken} or ${trueToken}.`,
         [falseToken, trueToken],
       );
@@ -341,7 +288,11 @@ export function createHttpEdgeCoProcessorClient(
           state: sanitizeBoundaryTags(request.state),
           prompt: sanitizeBoundaryTags(request.prompt),
           schema: effectiveSchema,
-          maxTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+          ...(request.schemaName === undefined ? {} : { schemaName: request.schemaName }),
+          ...(request.allowedSourceRefs === undefined
+            ? {}
+            : { allowedSourceRefs: request.allowedSourceRefs }),
+          maxTokens: request.maxTokens ?? DEFAULT_EDGE_MAX_TOKENS,
           temperature: request.temperature ?? 0,
         },
         options.editTimeoutMs,
@@ -360,7 +311,7 @@ export function createHttpEdgeCoProcessorClient(
             },
           ],
           temperature: request.temperature ?? 0,
-          max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+          max_tokens: request.maxTokens ?? DEFAULT_EDGE_MAX_TOKENS,
           chat_template_kwargs: { enable_thinking: false },
           response_format: {
             type: 'json_schema',

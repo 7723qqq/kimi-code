@@ -5,8 +5,11 @@ import { IGitMemoryService } from '#/features/gitMemory/gitMemoryService';
 import { GIT_MEMORY_TREE_DEPTH } from '#/features/gitMemory/types';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { RepoMutations } from '#/tool/toolContract';
-import { ToolAccesses, type ToolExecution } from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   IRepoMapTool,
   REPO_MAP_TOOL_NAME,
@@ -27,21 +30,30 @@ export class RepoMapTool implements IRepoMapTool {
 
   constructor(@IGitMemoryService private readonly gitMemory: IGitMemoryService) {}
 
-  resolveExecution(args: RepoMapInput): ToolExecution {
-    const path = args.path;
-    const depth = args.depth ?? GIT_MEMORY_TREE_DEPTH;
+  prepare({ args: _args }: ToolPrepareContext<RepoMapInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      accesses: ToolAccesses.none(),
-      description: 'Reading the repository map',
-      approvalRule: this.name,
-      execute: async () => {
-        const output = await this.gitMemory.repoMap(path, depth);
-        if (output.length === 0) {
-          return { isError: true, output: REPO_MAP_EMPTY_OUTPUT };
-        }
-        return { output };
+      type: 'execute',
+      prepared: {
+        description: 'Reading the repository map',
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<RepoMapInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const path = args.path;
+    const depth = args.depth ?? GIT_MEMORY_TREE_DEPTH;
+    const result = await (async () => {
+      const output = await this.gitMemory.repoMap(path, depth);
+      if (output.length === 0) {
+        return { isError: true, output: REPO_MAP_EMPTY_OUTPUT };
+      }
+      return { output };
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }
 

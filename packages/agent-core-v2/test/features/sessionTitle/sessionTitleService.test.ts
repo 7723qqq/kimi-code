@@ -12,6 +12,7 @@ import { IOAuthService } from '#/features/auth/auth';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IHostRequestHeaders } from '#/llm-adapter/model/host-request-headers';
 import {
   IProviderService,
@@ -37,7 +38,7 @@ import {
   type SessionMetadataChangedEvent,
 } from '#/session/sessionMetadata/sessionMetadata';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
-import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
+import type { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 
 import { registerLogServices } from '../../_base/log/stubs';
 import { stubProviderService } from '../../app/provider/stubs';
@@ -96,13 +97,14 @@ class FakeSessionMetadata implements ISessionMetadata {
     return Promise.resolve();
   }
 
-  async applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean> {
-    const applyTitle = this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);
+  applyPromptMetadata(lastPrompt: string | undefined): SessionMetaPatch {
+    const applyTitle =
+      lastPrompt !== undefined && this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);
     const patch: SessionMetaPatch = applyTitle
-      ? { lastPrompt, title, titleKind: 'replaceable' }
+      ? { lastPrompt, title: lastPrompt, titleKind: 'replaceable' }
       : { lastPrompt };
-    await this.update(patch);
-    return applyTitle;
+    void this.update(patch);
+    return patch;
   }
 
   addVisibleClients(): Promise<undefined> {
@@ -150,6 +152,12 @@ function restoreStubs(): void {
     else process.env[name] = value;
   }
   originalEnv.clear();
+}
+
+function edgeEnvironmentValue(name: string): string | undefined {
+  if (name === 'KIMI_CODE_EDGE_LLM_ENABLED') return 'true';
+  if (name === 'KIMI_CODE_EDGE_LLM_MODE') return 'native';
+  return undefined;
 }
 
 describe('SessionTitleService', () => {
@@ -693,5 +701,160 @@ describe('SessionTitleService', () => {
   it('returns unavailable without calling the backend when no prompt was seen', async () => {
     await expect(ix.get(ISessionTitleService).generateTitle()).resolves.toBeUndefined();
     expect(services.requests()).toEqual([]);
+  });
+
+  it('uses the edge coprocessor for local titles before falling back to the main model', async () => {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    let mainCalls = 0;
+    let edgeTitleText = '{"title":"边缘本地标题"}';
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () => Promise.resolve({ text: edgeTitleText, tokens: 6, elapsedMs: 5 }),
+      stop: () => Promise.resolve(),
+    };
+    const localMetadata = new FakeSessionMetadata();
+    const localEvents = new FakeEventService();
+    const svc = new SessionTitleService(
+      makeSessionContext({
+        sessionId: SESSION_ID,
+        workspaceId: 'ws-1',
+        sessionDir: '/tmp/sess-1',
+        sessionScope: 'sessions/sess-1',
+        cwd: '/tmp',
+      }),
+      localMetadata,
+      {
+        handleOf: () => ({
+          accessor: {
+            get: (token: unknown) => {
+              if (token === IAgentTitlePromptSource) {
+                return {
+                  firstUserPrompts: () => Promise.resolve(['优化本地小模型接线']),
+                };
+              }
+              return {
+                requester: {
+                  with: function withSelf() {
+                    return this;
+                  },
+                  generate: () => {
+                    mainCalls += 1;
+                    return Promise.resolve({
+                      type: 'done',
+                      message: {
+                        role: 'assistant',
+                        content: [{ type: 'text', text: '主模型回退标题' }],
+                        toolCalls: [],
+                      },
+                    });
+                  },
+                },
+              };
+            },
+          },
+        }),
+      } as unknown as IAgentLifecycleService,
+      localEvents,
+      stubProviderService({}),
+      {
+        resolveTokenProvider: () => undefined,
+      } as unknown as IOAuthService,
+      {
+        headers: {},
+        thirdPartyHeaders: {},
+      } as unknown as IHostRequestHeaders,
+      recordingTelemetry([]),
+      { info: () => {}, warn: () => {}, debug: () => {}, error: () => {} } as never,
+      {
+        current: {
+          getEnv: edgeEnvironmentValue,
+        },
+      } as never,
+    );
+    try {
+      await expect(svc.generateTitle({ force: true })).resolves.toBe('边缘本地标题');
+      expect(mainCalls).toBe(0);
+
+      edgeTitleText = 'not-json';
+      await expect(svc.generateTitle({ force: true })).resolves.toBe('主模型回退标题');
+      expect(mainCalls).toBe(1);
+    } finally {
+      if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+    }
+  });
+
+  it('prefers the edge coprocessor over hosted OAuth title generation when edge is enabled', async () => {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    let oauthTokenCalls = 0;
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () =>
+        Promise.resolve({ text: '{"title":"本地优先标题"}', tokens: 6, elapsedMs: 5 }),
+      stop: () => Promise.resolve(),
+    };
+    const svc = new SessionTitleService(
+      makeSessionContext({
+        sessionId: SESSION_ID,
+        workspaceId: 'ws-1',
+        sessionDir: '/tmp/sess-1',
+        sessionScope: 'sessions/sess-1',
+        cwd: '/tmp',
+      }),
+      new FakeSessionMetadata(),
+      {
+        handleOf: () => ({
+          accessor: {
+            get: (token: unknown) =>
+              token === IAgentTitlePromptSource
+                ? { firstUserPrompts: () => Promise.resolve(['测试 OAuth 优先级']) }
+                : undefined,
+          },
+        }),
+      } as unknown as IAgentLifecycleService,
+      new FakeEventService(),
+      stubProviderService({
+        'kimi-code': {
+          type: 'kimi',
+          baseUrl: 'https://example.invalid',
+          oauth: MANAGED_OAUTH,
+        } as ProviderConfig,
+      }),
+      {
+        resolveTokenProvider: () => {
+          oauthTokenCalls += 1;
+          return undefined;
+        },
+      } as unknown as IOAuthService,
+      { headers: {}, thirdPartyHeaders: {} } as unknown as IHostRequestHeaders,
+      recordingTelemetry([]),
+      { info: () => {}, warn: () => {}, debug: () => {}, error: () => {} } as never,
+      {
+        current: {
+          getEnv: edgeEnvironmentValue,
+        },
+      } as never,
+    );
+    try {
+      await expect(svc.generateTitle({ force: true })).resolves.toBe('本地优先标题');
+      expect(oauthTokenCalls).toBe(0);
+    } finally {
+      if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+    }
   });
 });

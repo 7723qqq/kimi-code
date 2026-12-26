@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -37,9 +38,11 @@ describe('NotifyUserTool', () => {
   beforeEach(async () => {
     telemetry = [];
     ctx = createTestAgent({ telemetry: recordingTelemetry(telemetry) });
-    await ctx.open();
     ctx.get(IFlagService).setConfigOverrides({ notify_user: true });
-    Object.assign(ctx.get(IBootstrapService).args, { uiCapabilities: [NOTIFY_USER_UI_CAPABILITY] });
+    Object.assign(ctx.get(IBootstrapService).args, {
+      uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
+      surface: 'desktop',
+    });
     await ctx.restorePersisted();
   });
 
@@ -112,7 +115,7 @@ describe('NotifyUserTool', () => {
 
   it('acknowledges the update without touching any resource', async () => {
     const tool = ctx.get(INotifyUserTool);
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       title: 'Login module is clean',
       message: 'The bug is in session expiry.',
     });
@@ -255,9 +258,9 @@ describe('NotifyUserTool', () => {
 
   it('acknowledges without displaying after the feature is disabled', async () => {
     const tool = ctx.get(INotifyUserTool);
-    const execution = tool.resolveExecution({ title: 'Starting', message: 'Starting the checks.' });
+    const execution = resolveExecutionForTest(tool, { title: 'Starting', message: 'Starting the checks.' });
     ctx.get(IFlagService).setConfigOverrides({ notify_user: false });
-    const disabled = tool.resolveExecution({ title: 'Hidden', message: 'Should not appear.' });
+    const disabled = resolveExecutionForTest(tool, { title: 'Hidden', message: 'Should not appear.' });
     if (!('execute' in disabled)) throw new Error('Expected executable tool');
     expect(await disabled.execute({ signal } as never)).toEqual({
       isError: false,
@@ -272,9 +275,8 @@ describe('NotifyUserTool', () => {
 
   it('acknowledges without displaying in a host without the panel', async () => {
     Object.assign(ctx.get(IBootstrapService).args, { uiCapabilities: [] });
-    const execution = ctx
-      .get(INotifyUserTool)
-      .resolveExecution({ title: 'Hidden', message: 'Should not appear.' });
+    const execution = resolveExecutionForTest(ctx
+      .get(INotifyUserTool), { title: 'Hidden', message: 'Should not appear.' });
     if (!('execute' in execution)) throw new Error('Expected executable tool');
     expect(await execution.execute({ signal } as never)).toEqual({
       isError: false,

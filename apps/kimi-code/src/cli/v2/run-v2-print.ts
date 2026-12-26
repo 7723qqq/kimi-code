@@ -83,7 +83,7 @@ import type {
 import {
   loadMcpServersDetailed,
   resolveMcpJsonPaths,
-} from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
 import {

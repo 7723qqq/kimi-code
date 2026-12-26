@@ -1,11 +1,7 @@
 import type { LoopToolContext, LoopToolExecutor } from '@moonshot-ai/core/loop/create-loop';
-import {
-  textToolContent,
-  ToolExecutor,
-  type ToolExecuteContext,
-  type ToolExecutorHook,
-  type ToolReturn,
-} from '#/tool/executor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 export function executorFrom(
   names: readonly string[],

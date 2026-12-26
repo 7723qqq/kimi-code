@@ -26,6 +26,7 @@ export interface OAuthTokenTransactionOptions<T extends object> {
   readonly normalize?: (tokens: T) => T;
   readonly afterCommit?: (tokens: T | undefined) => Promise<void>;
   readonly track?: (operation: Promise<unknown>) => void;
+  readonly acquireLock?: () => Promise<() => Promise<void>>;
 }
 
 export class OAuthTokenTransaction<T extends object> {
@@ -43,7 +44,7 @@ export class OAuthTokenTransaction<T extends object> {
       ) {
         return fetchFn(input, init);
       }
-      const request = transactionLock.runExclusive(this.options.key, () =>
+      const request = this.runExclusive(() =>
         this.runTokenRequest(fetchFn, input, init, params, grantType),
       );
       const operation = request.then((response) =>
@@ -59,7 +60,7 @@ export class OAuthTokenTransaction<T extends object> {
 
   async save(tokens: T): Promise<T | undefined> {
     let persisted: T | undefined;
-    const operation = transactionLock.runExclusive(this.options.key, async () => {
+    const operation = this.runExclusive(async () => {
       const pending = this.consumeSave(tokens);
       if (pending !== undefined) {
         persisted = await this.options.read();
@@ -78,7 +79,7 @@ export class OAuthTokenTransaction<T extends object> {
   }
 
   async invalidateFromSdk(scope: 'tokens' | 'all'): Promise<boolean> {
-    const operation = transactionLock.runExclusive(this.options.key, async () => {
+    const operation = this.runExclusive(async () => {
       const effect = this.takeInvalidate(scope);
       if (effect === undefined) return false;
       const current = await this.options.read();
@@ -105,7 +106,7 @@ export class OAuthTokenTransaction<T extends object> {
   }
 
   async clear(): Promise<void> {
-    await transactionLock.runExclusive(this.options.key, async () => {
+    await this.runExclusive(async () => {
       await this.options.remove();
       this.adopt(undefined);
       await this.options.afterCommit?.(undefined);
@@ -113,7 +114,7 @@ export class OAuthTokenTransaction<T extends object> {
   }
 
   async clearIfCurrent(expected: T): Promise<boolean> {
-    const operation = transactionLock.runExclusive(this.options.key, async () => {
+    const operation = this.runExclusive(async () => {
       const current = await this.options.read();
       if (!isDeepStrictEqual(current, expected)) {
         this.adopt(current);
@@ -126,6 +127,17 @@ export class OAuthTokenTransaction<T extends object> {
     });
     this.options.track?.(operation);
     return operation;
+  }
+
+  private runExclusive<R>(operation: () => Promise<R>): Promise<R> {
+    return transactionLock.runExclusive(this.options.key, async () => {
+      const release = await this.options.acquireLock?.();
+      try {
+        return await operation();
+      } finally {
+        await release?.();
+      }
+    });
   }
 
   private async runTokenRequest(

@@ -487,23 +487,29 @@ describe('SnapshotService', () => {
     const root = await tempRoot();
     const target = join(root, 'edited.ts');
     let current = body;
-    let willSubscribed = false;
-    let executeHandler:
-      | ((
-          context: {
-            turnId: number;
-            toolCall: { type: 'function'; id: string; name: string; arguments: null };
-            execution: { display: { kind: 'file_io'; operation: 'write'; path: string } };
-            args: { mode: 'overwrite'; content?: string };
-          },
-          next: () => Promise<void>,
-        ) => Promise<void>)
+    const willSubscribed = false;
+    let beforeHandler:
+      | ((context: {
+          call: { type: 'function'; id: string; name: string; arguments?: string };
+          taskId: string;
+          args: { mode: 'overwrite'; content?: string };
+          prepared: { display: { kind: 'file_io'; operation: 'write'; path: string } };
+          context: { turnId: number; origin: { kind: string } };
+          signal: AbortSignal;
+        }) => Promise<void>)
       | undefined;
-    let didHandler:
-      | ((
-          context: { toolCall: { id: string }; outcome: string; result: { isError?: boolean } },
-          next: () => Promise<void>,
-        ) => Promise<void>)
+    let afterHandler:
+      | ((context: {
+          call: { type: 'function'; id: string; name: string; arguments?: string };
+          taskId: string;
+          args: { mode: 'overwrite'; content?: string };
+          prepared: { display: { kind: 'file_io'; operation: 'write'; path: string } };
+          context: { turnId: number; origin: { kind: string } };
+          signal: AbortSignal;
+          fields: Record<string, unknown>;
+          set: (fields: Record<string, unknown>) => void;
+          result: unknown;
+        }) => Promise<unknown>)
       | undefined;
 
     const service = new SnapshotService(
@@ -539,40 +545,13 @@ describe('SnapshotService', () => {
       IProjectContext(root),
       { now: () => new Date(5_000), timeZone: () => 'UTC' } as unknown as IHostClock,
       {
-        onWillExecuteTool: () => {
-          willSubscribed = true;
+        registerHook: (hook: {
+          beforeExecute?: typeof beforeHandler;
+          afterExecute?: typeof afterHandler;
+        }) => {
+          if (hook.beforeExecute !== undefined) beforeHandler = hook.beforeExecute;
+          if (hook.afterExecute !== undefined) afterHandler = hook.afterExecute;
           return { dispose: () => {} };
-        },
-        hooks: {
-          onExecuteTool: {
-            register: (
-              _id: string,
-              next: (
-                context: {
-                  turnId: number;
-                  toolCall: { type: 'function'; id: string; name: string; arguments: null };
-                  execution: { display: { kind: 'file_io'; operation: 'write'; path: string } };
-                  args: { mode: 'overwrite'; content?: string };
-                },
-                proceed: () => Promise<void>,
-              ) => Promise<void>,
-            ) => {
-              executeHandler = next;
-              return { dispose: () => {} };
-            },
-          },
-          onDidExecuteTool: {
-            register: (
-              _id: string,
-              next: (
-                context: { toolCall: { id: string }; outcome: string },
-                proceed: () => Promise<void>,
-              ) => Promise<void>,
-            ) => {
-              didHandler = next;
-              return { dispose: () => {} };
-            },
-          },
         },
       } as unknown as IAgentToolExecutorService,
       { subscribe: () => ({ dispose: () => {} }) } as unknown as IEventBus,
@@ -582,20 +561,57 @@ describe('SnapshotService', () => {
       service,
       target,
       async fire(callId: string, content?: string): Promise<void> {
-        await executeHandler!(
-          {
-            turnId: 1,
-            toolCall: { type: 'function', id: callId, name: 'Write', arguments: null },
-            execution: { display: { kind: 'file_io', operation: 'write', path: target } },
-            args: content === undefined ? { mode: 'overwrite' } : { mode: 'overwrite', content },
-          },
-          () => Promise.resolve(),
-        );
+        await beforeHandler!({
+          call: { type: 'function', id: callId, name: 'Write' },
+          taskId: callId,
+          args: content === undefined ? { mode: 'overwrite' } : { mode: 'overwrite', content },
+          prepared: { display: { kind: 'file_io', operation: 'write', path: target } },
+          context: { turnId: 1, origin: { kind: 'user' } },
+          signal: new AbortController().signal,
+        });
       },
       async didExecute(callId: string, outcome: string, failed = false): Promise<void> {
-        await didHandler!({ toolCall: { id: callId }, outcome, result: { isError: failed } }, () =>
-          Promise.resolve(),
-        );
+        const result =
+          outcome === 'vetoed'
+            ? {
+                toolCallId: callId,
+                content: [],
+                outcome: {
+                  type: 'failed',
+                  error: {
+                    outcome: 'failed',
+                    type: 'rejected',
+                    phase: 'starting',
+                    reason: 'vetoed',
+                  },
+                },
+              }
+            : failed
+              ? {
+                  toolCallId: callId,
+                  content: [],
+                  outcome: {
+                    type: 'failed',
+                    error: {
+                      outcome: 'failed',
+                      type: 'error',
+                      phase: 'execute',
+                      reason: 'failed',
+                    },
+                  },
+                }
+              : { toolCallId: callId, content: [], outcome: { type: 'success' } };
+        await afterHandler!({
+          call: { type: 'function', id: callId, name: 'Write' },
+          taskId: callId,
+          args: { mode: 'overwrite' },
+          prepared: { display: { kind: 'file_io', operation: 'write', path: target } },
+          context: { turnId: 1, origin: { kind: 'user' } },
+          signal: new AbortController().signal,
+          fields: {},
+          set: () => {},
+          result,
+        });
       },
       write(next: string): void {
         current = bytesOf(next);

@@ -70,15 +70,15 @@ packages/agent-core-v2/src/agent/media/mediaResolverService.ts  1
 packages/agent-core-v2/src/agent/media/registerMediaTools.ts  1
 packages/agent-core-v2/src/agent/modeMutex/modeMutexService.ts  1
 packages/agent-core-v2/src/agent/profile/profileService.ts  1
-packages/agent-core-v2/src/agent/task/taskService.ts  3
-packages/agent-core-v2/src/agent/tools/agent/agentTool.ts  1
+packages/agent-core-v2/src/features/task/agent/taskService.ts  3
+packages/agent-core-v2/src/features/subagent/tools/agent/agentTool.ts  1
 packages/agent-core-v2/src/agent/tools/os/bash/process-task.ts  3
 packages/agent-core-v2/src/agent/tools/os/glob/globTool.ts  2
 packages/agent-core-v2/src/agent/tools/os/grep/grepTool.ts  3
 packages/agent-core-v2/src/features/usage/agent/cacheProbeService.ts  1
 packages/agent-core-v2/src/features/web/app/webSearch/engines/bing/parser.ts  1
 packages/agent-core-v2/src/features/web/app/webSearch/engines/duckduckgo/parser.ts  1
-packages/agent-core-v2/src/app/mcpConfig/oauthStore.ts  2
+packages/agent-core-v2/src/features/mcp/app/mcpConfig/oauthStore.ts  2
 # The realpath retry is best effort; the not-a-directory error below it is the answer.
 packages/agent-core-v2/src/app/project/projectService.ts  1
 packages/agent-core-v2/src/features/sessionExport/sessionExportService.ts  1
@@ -125,8 +125,8 @@ packages/agent-core-v2/src/remote/client/execBridge.ts  3
 packages/agent-core-v2/src/remote/server/processManager.ts  1
 packages/agent-core-v2/src/session/agentLifecycle/agentLifecycleService.ts  2
 packages/agent-core-v2/src/session/agentLifecycle/profile/gitContext.ts  3
-packages/agent-core-v2/src/session/subagent/backend/acpBackend.ts  1
-packages/agent-core-v2/src/session/subagent/backend/codexBackend.ts  1
+packages/agent-core-v2/src/features/subagent/session/backend/acpBackend.ts  1
+packages/agent-core-v2/src/features/subagent/session/backend/codexBackend.ts  1
 packages/agent-core-v2/src/workspace/workspaceFs/fsService.ts  2
 # The three atomic-write helpers unlink their temp file best effort when the rename did not happen.
 packages/core/src/utils/fs.ts  3

@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { IConfigService } from '#/app/config/config';
@@ -6,6 +7,7 @@ import { buildMediaPathTag } from '#/agent/media/mediaRef';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import type { ExecutableTool } from '#/tool/toolContract';
+
 
 import {
   MOCK_PROVIDER,
@@ -38,7 +40,7 @@ async function newAgent(...inputs: readonly TestAgentInput[]): Promise<TestAgent
 }
 
 function deferredEchoTool(name: string, output: string): ExecutableTool<Record<string, unknown>> {
-  return {
+  return legacyTool({
     name,
     description: `${name} deferred tool for cache catalog verification.`,
     parameters: { type: 'object', properties: {} },
@@ -46,7 +48,7 @@ function deferredEchoTool(name: string, output: string): ExecutableTool<Record<s
       approvalRule: name,
       execute: async () => ({ output }),
     }),
-  };
+  });
 }
 
 async function runTurn(agent: TestAgentContext, text: string): Promise<void> {

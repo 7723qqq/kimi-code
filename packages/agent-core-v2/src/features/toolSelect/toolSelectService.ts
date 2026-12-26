@@ -1,13 +1,20 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { abortable } from '#/_base/utils/abort';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   CompactionCancelled,
   CompactionCompleted,
   FullCompactionBegin,
 } from '#/features/compaction/compactionOps';
+import {
+  createHttpEmbeddingsClient,
+  resolveEmbeddingsOptions,
+} from '#/features/associativeMemory/embeddings';
+import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -76,6 +83,7 @@ export const toolSelectPendingLoadedKey = defineState<Set<string>>(
 const STOP_RETRY_THRESHOLD = 2;
 const RETRIEVAL_MIN_TOOLS = 20;
 const RETRIEVAL_TOP_K = 10;
+const RETRIEVAL_RERANK_POOL = 30;
 const EMPTY_TOOL_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {},
@@ -89,6 +97,13 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   private pinnedModelKey: string | undefined;
   private pinnedDisclosure: boolean | undefined;
   private pinnedRetrievalMode: boolean | undefined;
+  private cachedRerank:
+    | {
+        readonly query: string;
+        readonly candidateKey: string;
+        readonly scores: ReadonlyMap<string, number>;
+      }
+    | undefined;
   private readonly notifiedUpdates = new Map<string, string>();
   private readonly preCompactionLoadedTools = new Set<string>();
 
@@ -107,6 +122,7 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     @IConfigService private readonly configService: IConfigService,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
     @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
+    @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
   ) {
     super();
     this.states.contributeState(toolSelectKey);
@@ -232,10 +248,64 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
         await this.awaitInitialMcp(signal);
         this.initialMcpWaitFinished = true;
       }
-      return this.reconcile(signal);
+      await this.reconcile(signal);
+      await this.warmToolRerankCache(signal);
     });
     this.reconcileTail = work.catch(() => {});
     await (signal === undefined ? work : abortable(work, signal));
+  }
+
+  private async warmToolRerankCache(signal?: AbortSignal): Promise<void> {
+    if (!this.enabled()) return;
+    signal?.throwIfAborted();
+    const entries = this.loadableEntries();
+    if (entries.length < RETRIEVAL_MIN_TOOLS) return;
+    const loaded = this.activeLoadedToolNames();
+    const candidates = entries.filter((entry) => !loaded.has(entry.name));
+    if (candidates.length === 0) return;
+    const query = (latestUserQuery(this.context.get()) ?? '').trim();
+    if (query.length === 0) return;
+    const pool = rankToolsByQuery(candidates, query, RETRIEVAL_RERANK_POOL);
+    const orderedPool =
+      pool.length > 0
+        ? pool
+        : candidates.slice(0, RETRIEVAL_RERANK_POOL).map((entry) => ({
+            name: entry.name,
+            description: entry.description,
+            score: 0,
+          }));
+    const candidateKey = orderedPool.map((item) => item.name).join('\0');
+    if (this.cachedRerank?.query === query && this.cachedRerank.candidateKey === candidateKey) {
+      return;
+    }
+    const runtime = getInProcessEdgeNativeRuntime();
+    const boot = this.bootstrap?.current;
+    const embOpts =
+      runtime === undefined && boot !== undefined ? resolveEmbeddingsOptions(boot) : undefined;
+    const embClient = embOpts !== undefined ? createHttpEmbeddingsClient(embOpts) : undefined;
+    const rerankFn =
+      runtime !== undefined
+        ? (q: string, docs: readonly string[]) => runtime.rerank(q, docs)
+        : embClient !== undefined && typeof embClient.rerank === 'function'
+          ? (q: string, docs: readonly string[]) => embClient.rerank!(q, docs)
+          : undefined;
+    if (rerankFn === undefined) return;
+    try {
+      const docs = orderedPool.map((entry) => `${entry.name}: ${entry.description.slice(0, 200)}`);
+      const rawScores = await rerankFn(query, docs);
+      if (rawScores.length !== orderedPool.length) return;
+      const scores = new Map<string, number>();
+      for (let i = 0; i < orderedPool.length; i += 1) {
+        const item = orderedPool[i];
+        const score = rawScores[i];
+        if (item !== undefined && score !== undefined && Number.isFinite(score)) {
+          scores.set(item.name, score);
+        }
+      }
+      this.cachedRerank = { query, candidateKey, scores };
+    } catch {
+      return;
+    }
   }
 
   private async awaitInitialMcp(signal?: AbortSignal): Promise<void> {
@@ -524,15 +594,29 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const candidates = entries.filter((entry) => !loaded.has(entry.name));
     if (candidates.length === 0) return undefined;
     const query = latestUserQuery(history) ?? '';
-    const ranked = rankToolsByQuery(candidates, query, RETRIEVAL_TOP_K);
-    const selected =
+    const ranked = rankToolsByQuery(candidates, query, RETRIEVAL_RERANK_POOL);
+    const pool =
       ranked.length > 0
         ? ranked
-        : candidates.slice(0, RETRIEVAL_TOP_K).map((entry) => ({
+        : candidates.slice(0, RETRIEVAL_RERANK_POOL).map((entry) => ({
             name: entry.name,
             description: entry.description,
             score: 0,
           }));
+    const candidateKey = pool.map((item) => item.name).join('\0');
+    const cached =
+      this.cachedRerank?.query === query.trim() && this.cachedRerank.candidateKey === candidateKey
+        ? this.cachedRerank.scores
+        : undefined;
+    const selected = (
+      cached === undefined
+        ? pool
+        : pool.toSorted((left, right) => {
+            const diff = (cached.get(right.name) ?? 0) - (cached.get(left.name) ?? 0);
+            if (diff !== 0) return diff;
+            return right.score - left.score || left.name.localeCompare(right.name, 'en');
+          })
+    ).slice(0, RETRIEVAL_TOP_K);
     const announcement = renderRetrievedToolsAnnouncement(selected, candidates.length);
     if (announcement === lastRetrievedAnnouncementText(history)) return undefined;
     this.telemetry.track2('tool_retrieval', {
@@ -647,6 +731,12 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       .filter((entry) => entry.status === 'pending')
       .map((entry) => `mcp__${sanitizeMcpNamePart(entry.name)}__`);
     const removed = current.filter((tool) => {
+      if (
+        this.toolPolicy.isToolRetired(tool.name, tool.source) &&
+        this.toolPolicy.isToolActive(tool.name, tool.source)
+      ) {
+        return false;
+      }
       const next = activeByName.get(tool.name);
       if (next !== undefined && !(tool.origin === 'runtime' && tool.disclosure !== next.disclosure)) {
         return false;

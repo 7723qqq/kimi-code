@@ -1,10 +1,12 @@
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import type { SuperAgentAssessmentResult } from '../../engine/ports';
@@ -16,6 +18,7 @@ import {
   type SuperAgentRouteInput,
 } from './route';
 import DESCRIPTION from './route.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export function describeAssessment(result: SuperAgentAssessmentResult): string {
   if (result.status === 'ignored') {
@@ -49,29 +52,38 @@ export class SuperAgentRouteTool implements ISuperAgentRouteTool {
     @ISessionContext private readonly sessionContext: ISessionContext,
   ) {}
 
-  resolveExecution(args: SuperAgentRouteInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SuperAgentRouteInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Routing superagent candidate ${args.evaluationId}`,
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        const sessionId = this.sessionContext.sessionId;
-        if (!this.service.runtime.canRouteEvaluation(sessionId, args.evaluationId)) {
-          return {
-            isError: true,
-            output: `Evaluation ${args.evaluationId} was not delivered to this router session, so it cannot be routed. Route only the evaluation id from a candidate message this session received.`,
-          };
-        }
-        try {
-          const result = await this.service.runtime.engine.submitAssessment(
-            args.evaluationId,
-            args.assessment,
-          );
-          return { output: describeAssessment(result) };
-        } catch (error) {
-          return { isError: true, output: describeSuperAgentError(error) };
-        }
+      type: 'execute',
+      prepared: {
+        description: `Routing superagent candidate ${args.evaluationId}`,
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SuperAgentRouteInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async (): Promise<AgentToolResultData> => {
+      const sessionId = this.sessionContext.sessionId;
+      if (!this.service.runtime.canRouteEvaluation(sessionId, args.evaluationId)) {
+        return {
+          isError: true,
+          output: `Evaluation ${args.evaluationId} was not delivered to this router session, so it cannot be routed. Route only the evaluation id from a candidate message this session received.`,
+        };
+      }
+      try {
+        const result = await this.service.runtime.engine.submitAssessment(
+          args.evaluationId,
+          args.assessment,
+        );
+        return { output: describeAssessment(result) };
+      } catch (error) {
+        return { isError: true, output: describeSuperAgentError(error) };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }

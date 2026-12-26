@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -13,11 +14,12 @@ import { NOTIFY_USER_NUDGE_VARIANT } from '#/features/notify/notifyUserNudge';
 import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
 import type { ExecutableTool } from '#/tool/toolContract';
 
+
 import { runWillBeginStepHooks } from '../../agent/loop/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { createTestAgent, type TestAgentContext } from '../../harness';
 
-const notifyToolStub: ExecutableTool = {
+const notifyToolStub: ExecutableTool = legacyTool({
   name: NOTIFY_USER_TOOL_NAME,
   description: 'stub',
   parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -25,7 +27,7 @@ const notifyToolStub: ExecutableTool = {
     approvalRule: NOTIFY_USER_TOOL_NAME,
     execute: async () => ({ output: 'ok' }),
   }),
-};
+});
 
 function messageText(message: ContextMessage): string {
   return message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');

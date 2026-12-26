@@ -375,7 +375,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       try {
         await bridge.abortChat();
       } catch (error) {
-        console.warn('[chat.store] abortChat failed while switching session:', error);
+        void error;
       }
       if (epoch !== sessionEpoch) return;
     }
@@ -420,7 +420,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       try {
         await bridge.abortChat();
       } catch (error) {
-        console.warn('[chat.store] abortChat failed while starting new conversation:', error);
+        void error;
       }
       if (epoch !== sessionEpoch) return;
     }

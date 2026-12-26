@@ -1,16 +1,17 @@
 import { z } from 'zod';
 
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { applyToolUpdate, toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolSideEffects,
   type AgentTool,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import { ADVISOR_TOOL_DESCRIPTION, ADVISOR_TOOL_NAME, IAdvisorService } from './advisor';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const AdvisorToolInputSchema = z.object({});
 
@@ -33,24 +34,31 @@ export class AdvisorTool implements AgentTool<Record<string, never>> {
 
   constructor(@IAdvisorService private readonly advisorService: IAdvisorService) {}
 
-  resolveExecution(_args: Record<string, never>): ToolExecution {
+  prepare(context: ToolPrepareContext<Record<string, never>>): ToolPreparation<AgentToolPrepared> {
+    void context;
     const alias = this.advisorService.currentModelAlias();
     return {
-      description: alias === undefined ? 'Consulting advisor' : `Consulting advisor (${alias})`,
-      approvalRule: this.name,
-      execute: (ctx) => this.execute(ctx),
+      type: 'execute',
+      prepared: {
+        description: alias === undefined ? 'Consulting advisor' : `Consulting advisor (${alias})`,
+        approvalRule: this.name,
+      },
     };
   }
 
-  private async execute(ctx: ExecutableToolContext): Promise<ExecutableToolResult> {
+  async execute(
+    ctx: ToolExecuteContext<Record<string, never>, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
     const result = await this.advisorService.consult({
-      turnId: ctx.turnId,
-      toolCallId: ctx.toolCallId,
+      turnId: ctx.context.turnId,
+      toolCallId: ctx.call.id,
       signal: ctx.signal,
-      steerSignal: ctx.steerSignal,
-      onUpdate: ctx.onUpdate,
+      steerSignal: ctx.context.steerSignal,
+      onUpdate: (update) => {
+        applyToolUpdate(ctx, update);
+      },
     });
-    ctx.set?.({
+    ctx.set({
       advisor: {
         outcome: result.outcome,
         modelAlias: result.modelAlias,
@@ -64,16 +72,10 @@ export class AdvisorTool implements AgentTool<Record<string, never>> {
       result.omittedMessages !== undefined && result.omittedMessages > 0
         ? `${result.omittedMessages} earlier message${result.omittedMessages === 1 ? '' : 's'} omitted from advisor context`
         : undefined;
-    if (FAILURE_OUTCOMES.has(result.outcome)) {
-      return {
-        isError: true,
-        output: result.text,
-        note,
-      };
-    }
-    return {
-      output: result.text,
-      note,
-    };
+    if (note !== undefined) ctx.set({ note });
+    const legacy: AgentToolResultData = FAILURE_OUTCOMES.has(result.outcome)
+      ? { isError: true, output: result.text }
+      : { output: result.text };
+    return toolResultToReturn(legacy, this.name);
   }
 }

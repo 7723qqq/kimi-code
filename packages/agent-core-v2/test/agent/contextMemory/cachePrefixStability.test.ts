@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -12,6 +13,7 @@ import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
 import { IAgentToolSelectSchemasService } from '#/features/toolSelect/toolSelectSchemas';
 import { type ExecutableTool } from '#/tool/toolContract';
+
 import { type ToolCall } from '#human/llm/message';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
@@ -49,7 +51,7 @@ const lookupCall = (n: number): ToolCall => ({
   arguments: `{"query":"moon-${n}"}`,
 });
 
-const lookupTool: ExecutableTool<{ query: string }> = {
+const lookupTool: ExecutableTool<{ query: string }> = legacyTool({
   name: 'Lookup',
   description: 'Look up a short test value.',
   parameters: {
@@ -64,7 +66,7 @@ const lookupTool: ExecutableTool<{ query: string }> = {
     approvalRule: 'Lookup',
     execute: () => Promise.resolve({ output: 'lookup-result' }),
   }),
-};
+});
 
 describe('cache prefix stability', () => {
   it('keeps the prefix stable across plain multi-turn dialogue', async () => {
@@ -161,7 +163,7 @@ describe('cache prefix stability', () => {
       const registry = ctx.get(IAgentToolRegistryService);
       for (let index = 0; index < 18; index += 1) {
         registry.register(
-          {
+          legacyTool({
             name: `mcp__srv__utility_${index}`,
             description: `Utility ${index} for unrelated tasks`,
             parameters: { type: 'object', properties: {} },
@@ -169,12 +171,12 @@ describe('cache prefix stability', () => {
               approvalRule: `mcp__srv__utility_${index}`,
               execute: () => Promise.resolve({ output: 'ok' }),
             }),
-          },
+          }),
           { source: 'mcp', disclosure: 'deferred' },
         );
       }
       registry.register(
-        {
+        legacyTool({
           name: 'mcp__db__query',
           description: 'Run SQL queries against the analytics database',
           parameters: { type: 'object', properties: {} },
@@ -182,11 +184,11 @@ describe('cache prefix stability', () => {
             approvalRule: 'mcp__db__query',
             execute: () => Promise.resolve({ output: 'db-ok' }),
           }),
-        },
+        }),
         { source: 'mcp', disclosure: 'deferred' },
       );
       registry.register(
-        {
+        legacyTool({
           name: 'mcp__mail__send',
           description: 'Compose and send outgoing email notifications',
           parameters: { type: 'object', properties: {} },
@@ -194,7 +196,7 @@ describe('cache prefix stability', () => {
             approvalRule: 'mcp__mail__send',
             execute: () => Promise.resolve({ output: 'mail-ok' }),
           }),
-        },
+        }),
         { source: 'mcp', disclosure: 'deferred' },
       );
 
@@ -242,7 +244,7 @@ describe('cache prefix stability', () => {
         description: string,
       ) =>
         targetRegistry.register(
-          {
+          legacyTool({
             name,
             description,
             parameters: { type: 'object', properties: {} },
@@ -250,7 +252,7 @@ describe('cache prefix stability', () => {
               approvalRule: name,
               execute: () => Promise.resolve({ output: name }),
             }),
-          },
+          }),
           { source: 'mcp', disclosure: 'deferred' },
         );
 
@@ -263,7 +265,7 @@ describe('cache prefix stability', () => {
 
       const registerLateRuntimeTools = (targetRegistry: IAgentToolRegistryService): void => {
         targetRegistry.register(
-          {
+          legacyTool({
             name: 'AaaRuntimeInline',
             description: 'Runtime inline tool added mid-session',
             parameters: { type: 'object', properties: {} },
@@ -271,7 +273,7 @@ describe('cache prefix stability', () => {
               approvalRule: 'AaaRuntimeInline',
               execute: () => Promise.resolve({ output: 'runtime' }),
             }),
-          },
+          }),
           { source: 'builtin', disclosure: 'inline' },
         );
         registerDeferredMcp(targetRegistry, 'mcp__late__aaa_beta', 'Late deferred MCP tool');

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { Service } from '#/_base/di/service';
 import { defineState } from '#/state/state';
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -5,17 +7,18 @@ import { escapeXml } from '#/_base/utils/xml-escape';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/agent/tools/os/bash/bash';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { ToolUpdate } from '#/tool/toolContract';
+import type { AgentToolUpdate } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { createTaskCompletionEntry } from '#/features/task/agent/taskOutput';
 import { agentTaskInfo } from '#/features/task/agent/handler';
 import { TaskStarted, TaskTerminated } from '#/features/task/agent/taskOps';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { isToolDetachAck } from '#/tool/executor';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -32,7 +35,7 @@ import {
 export interface ShellOutputPayload {
   readonly agentId: string;
   readonly commandId: string;
-  readonly update: ToolUpdate;
+  readonly update: AgentToolUpdate;
   readonly taskId?: string;
 }
 
@@ -40,7 +43,7 @@ export class ShellOutput extends AgentEvent2<ShellOutputPayload> {
   static override readonly type = 'shell.output';
   static override readonly observable = true;
   declare readonly commandId: string;
-  declare readonly update: ToolUpdate;
+  declare readonly update: AgentToolUpdate;
   declare readonly taskId?: string;
 }
 
@@ -88,6 +91,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
+    @IAgentPermissionGate permissionGate: IAgentPermissionGate,
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -95,9 +99,11 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {
     super();
-    this._register(toolExecutor.registerHook({
-      starting: (context) => context.context.turnId === -1 ? { skipPermitting: true } : undefined,
-    }));
+    this._register(
+      permissionGate.registerAuthorization((context) =>
+        context.context.origin === 'shellCommand' ? { kind: 'approve', final: true } : undefined,
+      ),
+    );
     this.states.contributeState(shellCommandTasksKey);
   }
 
@@ -115,7 +121,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
     let backgrounded = false;
     const call: ToolCall = {
       type: 'function',
-      id: input.commandId ?? 'shell-command',
+      id: input.commandId ?? `shell-command-${randomUUID()}`,
       name: 'Bash',
       arguments: JSON.stringify({ command: input.command, timeout: SHELL_FOREGROUND_TIMEOUT_S }),
     };

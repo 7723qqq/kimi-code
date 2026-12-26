@@ -1,10 +1,11 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import type { PermissionPolicyContext } from '#/agent/permissionPolicy/types';
+import type { PermissionDecisionReason, PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import type { ApiErrorKind } from '#/features/providerCatalog/catalog/errors';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
+import type { AutoReviewReviewer } from './autoReviewConfig';
 import type { ReviewCallDecisions, ReviewText } from './context';
 
 export type AutoReviewFailureKind = 'unavailable' | 'config';
@@ -65,9 +66,11 @@ export interface IAutoReviewService {
   inheritedAuthorization(): readonly ReviewText[];
   humanAuthorization(): readonly ReviewText[];
   callDecisions(): ReviewCallDecisions;
+  reviewerMode?(): AutoReviewReviewer;
   review(
     context: PermissionPolicyContext,
     trigger: string,
+    triggerReason?: PermissionDecisionReason,
   ): Promise<AutoReviewOutcome>;
 }
 

@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 import * as posixPath from 'node:path/posix';
 import { Readable } from 'node:stream';
@@ -35,16 +36,14 @@ import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { Environment } from '#/environment/environment';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
-import {
-  ToolAccesses,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-} from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult } from '#test/harness/legacyTypes';
+
 import type { ContentPart } from '#human/llm/message';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
+import { stubBootstrap } from '../../../app/bootstrap/stubs';
 import { stubConfigService } from '../../../app/config/stubs';
-import { stubToolResultTruncationService } from '../../toolResultTruncation/stubs';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 
@@ -292,7 +291,7 @@ function makeReadTool(fs: IHostFileSystem, mediaCtx: MediaReadContext): ReadTool
     } as ISessionWorkspaceContext,
     { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
     { getMediaReadContext: () => mediaCtx } as IMediaReadContext,
-    stubToolResultTruncationService(),
+    stubBootstrap(),
     stubConfigService(),
     {
       getModelCapabilities: () => capabilities({ image_in: true, video_in: true }),
@@ -326,7 +325,7 @@ function makeTool(
 }
 
 async function execute(tool: ReadTool, args: ReadInput): Promise<ExecutableToolResult> {
-  const execution = await tool.resolveExecution(args);
+  const execution = await resolveExecutionForTest(tool, args);
   if (!('execute' in execution)) {
     return execution;
   }
@@ -383,7 +382,7 @@ describe('Read tool media reads', () => {
     expect(tool.description).toContain('pdf_in');
     expect(tool.description).not.toContain('ReadMediaFile');
 
-    const execution = await tool.resolveExecution({ path: '/workspace/sample.png' });
+    const execution = await resolveExecutionForTest(tool, { path: '/workspace/sample.png' });
     if (!('accesses' in execution)) {
       throw new Error('expected executable execution');
     }
@@ -488,7 +487,6 @@ describe('Read tool media reads', () => {
 
     expect(result).toEqual({
       isError: true,
-      spillExempt: true,
       output:
         'Image is too large to send safely after compression (4194328 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
@@ -505,7 +503,6 @@ describe('Read tool media reads', () => {
 
     expect(result).toEqual({
       isError: true,
-      spillExempt: true,
       output:
         'Image is too large to send safely after compression (24 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
@@ -524,7 +521,6 @@ describe('Read tool media reads', () => {
 
     expect(result).toEqual({
       isError: true,
-      spillExempt: true,
       output:
         'Image is too large to send safely after compression (67108865 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
@@ -564,7 +560,6 @@ describe('Read tool media reads', () => {
 
     expect(result).toEqual({
       isError: true,
-      spillExempt: true,
       output:
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
@@ -710,7 +705,6 @@ describe('Read tool media reads', () => {
     });
     expect(result).toEqual({
       isError: true,
-      spillExempt: true,
       output:
         '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 3932160-byte (3.8 MB) ' +
         'per-image limit, so full_resolution cannot be honored. ' +
@@ -733,7 +727,6 @@ describe('Read tool media reads', () => {
 
     expect(result).toEqual({
       isError: true,
-      spillExempt: true,
       output:
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
@@ -981,7 +974,7 @@ describe('Read tool media reads', () => {
       capabilities(),
       videoUploader,
     );
-    const execution = await tool.resolveExecution({ path: '/workspace/clip.mp4' });
+    const execution = await resolveExecutionForTest(tool, { path: '/workspace/clip.mp4' });
     if (!('execute' in execution)) throw new Error('Expected an executable tool call');
 
     const pending = execution.execute({

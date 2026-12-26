@@ -2,11 +2,30 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import type { EdgeCoProcessorOptions } from '#/features/edgeCoProcessor/types';
 
 import { IAgentKnowledgeService } from './knowledge';
 
 export const LEARNED_CONFIDENCE = 0.4;
+const EDGE_LEARN_MIN_CONFIDENCE = 0.7;
+const MAX_IN_FLIGHT_LEARN = 16;
+
+const KNOWLEDGE_EXTRACT_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    category: { type: 'string', enum: ['coding-style', 'pitfall', 'architecture', 'workflow'] },
+    content: { type: 'string' },
+    tags: { type: 'array', items: { type: 'string' } },
+    sourceRefs: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['title', 'category', 'content', 'tags', 'sourceRefs'],
+  additionalProperties: false,
+};
 
 const CORRECTION_PATTERNS = [
   /不对[，,]?应该/,
@@ -22,11 +41,14 @@ const CORRECTION_PATTERNS = [
 ];
 
 export class KnowledgeLearner extends Disposable {
+  private readonly inFlightTexts = new Set<string>();
+
   constructor(
     @IAgentKnowledgeService private readonly knowledge: IAgentKnowledgeService,
     @IEventBus private readonly eventBus: IEventBus,
     @IAgentContextMemoryService private readonly contextMemory: IAgentContextMemoryService,
     @ILogService private readonly log: ILogService,
+    private readonly bootstrap?: IBootstrapService,
   ) {
     super();
     this._register(onCoreTurnLifecycle(this.eventBus, { onEnded: () => this.onTurnEnded() }));
@@ -38,6 +60,7 @@ export class KnowledgeLearner extends Disposable {
     for (let i = history.length - 1; i >= Math.max(0, history.length - 5); i--) {
       const msg = history[i];
       if (msg?.role !== 'user') continue;
+      if (msg.origin !== undefined && msg.origin.kind !== 'user') continue;
 
       for (const part of msg.content ?? []) {
         if (!('text' in part) || !part.text) continue;
@@ -45,11 +68,100 @@ export class KnowledgeLearner extends Disposable {
 
         for (const pattern of CORRECTION_PATTERNS) {
           if (pattern.test(text)) {
-            this.learnFromCorrection(text);
+            const edgeOpts =
+              this.bootstrap === undefined
+                ? undefined
+                : resolveEdgeCoProcessorOptions(this.bootstrap);
+            if (edgeOpts !== undefined) {
+              void this.learnWithEdge(edgeOpts, text);
+            } else {
+              this.learnFromCorrection(text);
+            }
             return;
           }
         }
       }
+    }
+  }
+
+  private async learnWithEdge(edgeOpts: EdgeCoProcessorOptions, text: string): Promise<void> {
+    if (this.inFlightTexts.has(text) || this.inFlightTexts.size >= MAX_IN_FLIGHT_LEARN) return;
+    this.inFlightTexts.add(text);
+    try {
+      const client = createHttpEdgeCoProcessorClient(edgeOpts);
+      const [gate] = await client.decide('memory', text.slice(0, 1200), [
+        {
+          kind: 'noul',
+          id: 'durable_correction',
+          prompt:
+            'Is this message a durable engineering rule, coding convention, or explicit technical correction worth remembering across sessions?',
+        },
+      ]);
+      if (gate !== undefined && gate.selected === 0 && gate.confidence >= EDGE_LEARN_MIN_CONFIDENCE) {
+        return;
+      }
+      const extracted = await client.editShort<{
+        readonly title?: unknown;
+        readonly category?: unknown;
+        readonly content?: unknown;
+        readonly tags?: unknown;
+      }>(
+        'memory',
+        {
+          system:
+            'Extract one durable engineering knowledge rule from the user correction. Keep it concise, grounded in the message, and return JSON only.',
+          state: text.slice(0, 1200),
+          prompt: 'Allowed sourceRefs: ["user_turn"]. Return JSON only.',
+          schema: KNOWLEDGE_EXTRACT_SCHEMA,
+          schemaName: 'knowledge_entry',
+          allowedSourceRefs: ['user_turn'],
+          maxTokens: 160,
+          temperature: 0,
+        },
+        (raw) => (typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}),
+      );
+      if (extracted.verifiedSourceRefs.length === 0) return;
+      const title =
+        typeof extracted.value.title === 'string'
+          ? extracted.value.title.replaceAll(/[\n\r]/g, ' ').trim().slice(0, 60)
+          : '';
+      const content =
+        typeof extracted.value.content === 'string' ? extracted.value.content.trim() : '';
+      const rawCat = extracted.value.category;
+      const category: 'coding-style' | 'pitfall' | 'architecture' | 'workflow' =
+        rawCat === 'coding-style' ||
+        rawCat === 'architecture' ||
+        rawCat === 'workflow' ||
+        rawCat === 'pitfall'
+          ? rawCat
+          : 'pitfall';
+      const tags = Array.isArray(extracted.value.tags)
+        ? extracted.value.tags.filter((item): item is string => typeof item === 'string').slice(0, 6)
+        : [];
+      if (title.length < 5 || content.length < 5) {
+        this.learnFromCorrection(text);
+        return;
+      }
+      const entry = this.knowledge.add({
+        title,
+        category,
+        content,
+        tags,
+        source: 'ai-learned',
+        confidence: LEARNED_CONFIDENCE,
+      });
+      if (entry) {
+        this.log.info('knowledge learned from a user correction via edge', {
+          id: entry.id,
+          category: entry.category,
+          title: entry.title,
+        });
+      }
+    } catch (error) {
+      this.log.warn('knowledge edge extraction failed; falling back to regex learner', { error });
+      this.learnFromCorrection(text);
+    } finally {
+      this.inFlightTexts.delete(text);
     }
   }
 

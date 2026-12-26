@@ -1,3 +1,4 @@
+import { registerLegacyBeforeExecute } from '#test/harness/legacyHookCompat';
 import { afterEach, beforeEach, describe, expect, it, jest, type Mock } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -29,7 +30,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
   ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AnyAgentTool } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -80,6 +81,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { ToolAccesses } from '#/tool/toolContract';
+
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 import type { ToolCall } from '#human/llm/message';
 import { waitForAssertion, waitUntil } from '#test/helpers/waitFor';
@@ -310,7 +312,7 @@ describe('AgentTowerService', () => {
     ctx: ResolvedToolExecutionHookContext,
   ): Promise<BeforeExecuteDecision | undefined> {
     disposables.add(
-      executorEvents.executor.onBeforeExecuteTool(() => {
+      registerLegacyBeforeExecute(executorEvents.executor, () => {
         permissionGateRan = true;
       }),
     );

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 
 // Read a local plugin directory's declared version from its manifest, mirroring
-// the plugin loader's precedence (packages/agent-core-v2/src/app/plugin/manifest.ts):
+// the plugin loader's precedence (packages/agent-core-v2/src/features/plugin/app/manifest.ts):
 // `kimi.plugin.json` is authoritative once it exists, and `.kimi-plugin/plugin.json`
 // is only consulted when the root manifest is absent. Returns undefined when no
 // manifest is present or the chosen manifest has no version — callers then leave

@@ -54,12 +54,15 @@ export function arbitrateMcpSources(
 ): Map<string, Record<string, McpServerConfig>> {
   const activeSources = [...sources].toSorted((a, b) => a.priority - b.priority);
   const winnersBySource = new Map<string, Record<string, McpServerConfig>>();
-  const vetoPriorities = new Map<string, number>();
+  const vetoedAt = new Map<string, number>();
   for (const source of activeSources) {
     for (const [name, entry] of Object.entries(entriesOf(source))) {
       if (!isMcpServerConfig(entry)) {
         if (entry.enabled === false) {
-          vetoPriorities.set(name, source.priority);
+          vetoedAt.set(
+            name,
+            Math.max(vetoedAt.get(name) ?? Number.NEGATIVE_INFINITY, source.priority),
+          );
           for (const configs of winnersBySource.values()) delete configs[name];
         }
         continue;
@@ -67,10 +70,9 @@ export function arbitrateMcpSources(
       for (const [otherId, configs] of winnersBySource) {
         if (otherId !== source.id) delete configs[name];
       }
-      if (entry.enabled === false) continue;
-      const vetoPriority = vetoPriorities.get(name);
-      if (vetoPriority !== undefined && source.priority <= vetoPriority) continue;
-      vetoPriorities.delete(name);
+      if (entry.enabled === false || (vetoedAt.get(name) ?? Number.NEGATIVE_INFINITY) >= source.priority) {
+        continue;
+      }
       const configs = winnersBySource.get(source.id) ?? {};
       configs[name] = entry;
       winnersBySource.set(source.id, configs);

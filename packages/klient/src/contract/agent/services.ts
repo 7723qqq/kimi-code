@@ -26,6 +26,7 @@ import {
   setModelResultSchema,
   shellCommandResultSchema,
   steerPayloadSchema,
+  steerEntrySchema,
   steerResultSchema,
   usageStatusSchema,
 } from './schemas.js';
@@ -50,6 +51,10 @@ export const agentSkillContract = {
 } satisfies ServiceContract;
 
 export const agentLoopContract = {
+  notifyClient: {
+    input: z.tuple([steerEntrySchema]),
+    output: steerResultSchema,
+  },
   cancelFromUser: { input: z.tuple([z.number().optional()]), output: noResult },
   cancelPrompt: { input: z.tuple([z.string()]), output: noResult },
 } satisfies ServiceContract;
@@ -117,7 +122,7 @@ export const agentMcpContract = {
   list: { input: z.tuple([]), output: z.array(mcpServerEntrySchema) },
 } satisfies ServiceContract;
 
-/** `FullCompactionInput` from the engine's `agent/fullCompaction`. */
+/** `FullCompactionInput` from the engine's `features/compaction`. */
 export const fullCompactionInputSchema = z.object({
   source: z.enum(['manual', 'auto']),
   instruction: z.string().optional(),

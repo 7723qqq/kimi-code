@@ -246,6 +246,7 @@ export class SessionMcpService extends Disposable implements ISessionMcpService 
       environmentId: 'local',
       requireStdioEnvironmentId: true,
       reconnectRetryEnabled: true,
+      trackPerConnectInitialLoad: true,
       sessionId: this.context.sessionId,
       resolveDefaults: () =>
         mcpTunablesFromSection(this.config.get<McpSection | undefined>(MCP_SECTION)),

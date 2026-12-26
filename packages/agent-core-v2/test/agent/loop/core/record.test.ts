@@ -11,7 +11,8 @@ import {
 } from '@moonshot-ai/core/loop/index';
 import { createMockProviderRequester, type MockProviderResponse } from '../../../harness/scripted-generate';
 import { createTestLoop as createLoop } from './factory';
-import { textToolContent, type ToolReturn } from '#/tool/executor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom, successfulExecutor } from './executor';
 
 function requester(responses: MockProviderResponse[]): LoopLlmRequester {

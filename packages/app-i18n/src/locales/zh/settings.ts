@@ -96,8 +96,6 @@ export default {
     sidebarTabsHint: '侧边栏显示「进行中 / 已完成 / 项目」三个标签页',
     notifyUser: '进展更新',
     notifyUserHint: '让 agent 在对话中发布进展更新，仅对之后新建的会话生效',
-    waitFor: '等待后台任务',
-    waitForHint: '让 agent 通过 WaitFor 在当前回合内等待后台任务完成，无需先结束回合',
     sessionMentions: '引用会话',
     sessionMentionsHint: "在 {'@'} 菜单中搜索并引用其他会话，agent 会自行读取被引用会话的记录",
     contextInspector: '上下文用量',
@@ -181,11 +179,6 @@ export default {
       tower: {
         title: 'Tower 模式',
         description: '启用 tower 模式：让多个 agent 围绕同一目标协同工作，通过 /tower 命令切换。',
-      },
-      wait_for: {
-        title: 'WaitFor 工具',
-        description:
-          '向模型提供 WaitFor 工具，使其能在当前轮内等待后台任务，而不必结束本轮后被重新调用。',
       },
       worktree: {
         title: 'Git worktree 工作树',

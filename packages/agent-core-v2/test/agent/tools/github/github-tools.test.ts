@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import {
   sandboxToolVeto,
   type SandboxExecutionPolicy,
@@ -22,7 +23,9 @@ import {
 import type { IConfigService } from '#/app/config/config';
 import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
 import { getContributedFlags } from '#/app/flag/flagRegistry';
-import { ToolAccesses, type ExecutableToolContext } from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#test/harness/legacyTypes';
+
 import { setGlobal, restoreGlobals } from '#test/helpers/stubs';
 
 const EXPECTED_TOOL_COUNT = 38;
@@ -177,7 +180,7 @@ describe('GitHub tool table', () => {
 describe('GitHub tool execution', () => {
   it('rejects invalid arguments with the v1 error format', () => {
     const tool = makeTool('GitHubGetRepo');
-    const execution = tool.resolveExecution({ owner: '' });
+    const execution = resolveExecutionForTest(tool, { owner: '' });
 
     expect(execution.isError).toBe(true);
     if (execution.isError !== true) return;
@@ -186,7 +189,7 @@ describe('GitHub tool execution', () => {
 
   it('builds the approval rule from the repo subject', () => {
     const tool = makeTool('GitHubGetRepo');
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello' });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello' });
 
     if (execution.isError === true) throw new Error('expected runnable execution');
     expect(execution.approvalRule).toBe('GitHubGetRepo(octo/hello)');
@@ -197,7 +200,7 @@ describe('GitHub tool execution', () => {
 
   it('uses the search query as the subject for search tools', () => {
     const tool = makeTool('GitHubSearchCode');
-    const execution = tool.resolveExecution({ q: 'repo:octo/hello language:ts' });
+    const execution = resolveExecutionForTest(tool, { q: 'repo:octo/hello language:ts' });
 
     if (execution.isError === true) throw new Error('expected runnable execution');
     expect(execution.approvalRule).toBe('GitHubSearchCode(repo:octo/hello language:ts)');
@@ -213,7 +216,7 @@ describe('GitHub tool execution', () => {
       token: 'ghp_t',
     });
 
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello' });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello' });
     if (execution.isError === true) throw new Error('expected runnable execution');
     const result = await execution.execute(ctx());
 
@@ -231,7 +234,7 @@ describe('GitHub tool execution', () => {
       token: 'ghp_t',
     });
 
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'missing' });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'missing' });
     if (execution.isError === true) throw new Error('expected runnable execution');
     const result = await execution.execute(ctx());
 
@@ -243,7 +246,7 @@ describe('GitHub tool execution', () => {
     const fetchImpl = mockFetch(jsonResponse({}));
     const tool = makeTool('GitHubGetRepo');
 
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello' });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello' });
     if (execution.isError === true) throw new Error('expected runnable execution');
     const result = await execution.execute(ctx());
 
@@ -259,7 +262,7 @@ describe('GitHub tool execution', () => {
       baseUrl: 'https://ghe.example.com/api/v3',
     });
 
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello' });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello' });
     if (execution.isError === true) throw new Error('expected runnable execution');
     await execution.execute(ctx());
 
@@ -274,7 +277,7 @@ describe('GitHub tool execution', () => {
       token: 'ghp_t',
     });
 
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       owner: 'octo',
       repo: 'hello',
       path: 'README.md',
@@ -301,7 +304,7 @@ describe('GitHub tool execution', () => {
       token: 'ghp_t',
     });
 
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello', ref: 'heads/main' });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello', ref: 'heads/main' });
     if (execution.isError === true) throw new Error('expected runnable execution');
     await execution.execute(ctx());
 
@@ -315,7 +318,7 @@ describe('GitHub tool execution', () => {
     const env = { token: 'ghp_t' };
 
     const tree = makeTool('GitHubCreateTree', env);
-    const treeExecution = tree.resolveExecution({
+    const treeExecution = resolveExecutionForTest(tree, {
       owner: 'octo',
       repo: 'hello',
       baseTree: 'base_sha',
@@ -332,7 +335,7 @@ describe('GitHub tool execution', () => {
     });
 
     const commit = makeTool('GitHubCreateCommit', env);
-    const commitExecution = commit.resolveExecution({
+    const commitExecution = resolveExecutionForTest(commit, {
       owner: 'octo',
       repo: 'hello',
       message: 'add readme',
@@ -355,7 +358,7 @@ describe('GitHub tool execution', () => {
     const env = { token: 'ghp_t' };
 
     const update = makeTool('GitHubUpdateRef', env);
-    const updateExecution = update.resolveExecution({
+    const updateExecution = resolveExecutionForTest(update, {
       owner: 'octo',
       repo: 'hello',
       ref: 'heads/main',
@@ -371,7 +374,7 @@ describe('GitHub tool execution', () => {
     expect(JSON.parse(updateInit.body as string)).toEqual({ sha: 'new_sha', force: true });
 
     const branch = makeTool('GitHubCreateBranch', env);
-    const branchExecution = branch.resolveExecution({
+    const branchExecution = resolveExecutionForTest(branch, {
       owner: 'octo',
       repo: 'hello',
       branch: 'feature',
@@ -395,7 +398,7 @@ describe('GitHub tool execution', () => {
       token: 'ghp_t',
     });
 
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello', pullNumber: 1 });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello', pullNumber: 1 });
     if (execution.isError === true) throw new Error('expected runnable execution');
     await execution.execute(ctx());
 
@@ -410,7 +413,7 @@ describe('GitHub tool execution', () => {
       token: 'ghp_t',
     });
 
-    const execution = tool.resolveExecution({});
+    const execution = resolveExecutionForTest(tool, {});
     if (execution.isError === true) throw new Error('expected runnable execution');
     const result = await execution.execute(ctx());
 
@@ -447,7 +450,7 @@ describe('GitHub response shaping', () => {
     args: Record<string, unknown>,
   ): Promise<{ output: string; isError: boolean | undefined }> {
     const tool = makeTool(name, { token: 'ghp_t' });
-    const execution = tool.resolveExecution({ owner: 'octo', repo: 'hello', ...args });
+    const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'hello', ...args });
     if (execution.isError === true) throw new Error(`unexpected args error for ${name}`);
     const result = await execution.execute(ctx());
     const output = typeof result.output === 'string' ? result.output : JSON.stringify(result.output);
@@ -675,7 +678,7 @@ describe('GitHub response shaping', () => {
     );
 
     const tool = makeTool('GitHubSearchCode', { token: 'ghp_t' });
-    const execution = tool.resolveExecution({ q: 'repo:octo/hello main' });
+    const execution = resolveExecutionForTest(tool, { q: 'repo:octo/hello main' });
     if (execution.isError === true) throw new Error('unexpected args error');
     const result = await execution.execute(ctx());
 
@@ -710,7 +713,7 @@ describe('GitHub response shaping', () => {
       }),
     );
     const meTool = makeTool('GitHubGetMe', { token: 'ghp_t' });
-    const meExec = meTool.resolveExecution({});
+    const meExec = resolveExecutionForTest(meTool, {});
     if (meExec.isError === true) throw new Error('unexpected args error');
     const meResult = await meExec.execute(ctx());
     expect(meResult.output).toContain('"login":"octocat"');
@@ -722,7 +725,7 @@ describe('GitHub response shaping', () => {
     expect(fileTool.description).not.toContain('base64-encoded');
 
     const fetchImpl = mockFetch(jsonResponse({ path: 'docs/my file#1.md', type: 'file' }));
-    const fileExec = fileTool.resolveExecution({
+    const fileExec = resolveExecutionForTest(fileTool, {
       owner: 'octo org',
       repo: 'hello world',
       path: '/docs/my file#1.md',
@@ -735,7 +738,7 @@ describe('GitHub response shaping', () => {
 
     const checkRunsFetch = mockFetch(jsonResponse({ total_count: 0, check_runs: [] }));
     const checkTool = makeTool('GitHubGetCheckRuns', { token: 'ghp_t' });
-    const checkExec = checkTool.resolveExecution({
+    const checkExec = resolveExecutionForTest(checkTool, {
       owner: 'octo',
       repo: 'hello',
       ref: 'feat/a b',
@@ -770,7 +773,7 @@ describe('GitHub response shaping', () => {
           fallback: false,
         },
       });
-      const execution = tool.resolveExecution({ owner: 'octo', repo: 'proxied' });
+      const execution = resolveExecutionForTest(tool, { owner: 'octo', repo: 'proxied' });
       if (execution.isError === true) throw new Error('unexpected args error');
       const result = await execution.execute(ctx());
 
@@ -803,7 +806,7 @@ describe('GitHub response shaping', () => {
       jsonResponse([{ name: 'README.md', path: 'README.md', type: 'file', size: 10, sha: 's1' }]),
     );
     const fileTool = makeTool('GitHubGetFileContents', { token: 'ghp_t' });
-    const rootExec = fileTool.resolveExecution({ owner: 'octo', repo: 'hello' });
+    const rootExec = resolveExecutionForTest(fileTool, { owner: 'octo', repo: 'hello' });
     if (rootExec.isError === true) throw new Error('unexpected args error');
     const rootRes = await rootExec.execute(ctx());
     expect(rootRes.output).toContain('"name":"README.md"');
@@ -811,7 +814,7 @@ describe('GitHub response shaping', () => {
       'https://api.github.com/repos/octo/hello/contents',
     );
 
-    const slashExec = fileTool.resolveExecution({ owner: 'octo', repo: 'hello', path: '/' });
+    const slashExec = resolveExecutionForTest(fileTool, { owner: 'octo', repo: 'hello', path: '/' });
     if (slashExec.isError === true) throw new Error('unexpected args error');
     await slashExec.execute(ctx());
     expect((rootFetch.mock.calls[1] as [string])[0]).toBe(
@@ -820,7 +823,7 @@ describe('GitHub response shaping', () => {
 
     const refFetch = mockFetch(jsonResponse({ ref: 'refs/heads/main', object: { sha: 'abc' } }));
     const getRef = makeTool('GitHubGetRef', { token: 'ghp_t' });
-    const refExec = getRef.resolveExecution({
+    const refExec = resolveExecutionForTest(getRef, {
       owner: 'octo',
       repo: 'hello',
       ref: 'refs/heads/main',
@@ -833,7 +836,7 @@ describe('GitHub response shaping', () => {
 
     const branchFetch = mockFetch(jsonResponse({ ref: 'refs/heads/feat' }));
     const createBranch = makeTool('GitHubCreateBranch', { token: 'ghp_t' });
-    const branchExec = createBranch.resolveExecution({
+    const branchExec = resolveExecutionForTest(createBranch, {
       owner: 'octo',
       repo: 'hello',
       branch: 'refs/heads/feat',
@@ -869,7 +872,7 @@ describe('GitHub response shaping', () => {
     );
 
     const tool = makeTool('GitHubSearchIssues', { token: 'ghp_t' });
-    const exec = tool.resolveExecution({ q: 'repo:octo/hello' });
+    const exec = resolveExecutionForTest(tool, { q: 'repo:octo/hello' });
     if (exec.isError === true) throw new Error('unexpected args error');
     const res = await exec.execute(ctx());
     const output = res.output;

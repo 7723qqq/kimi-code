@@ -10,6 +10,7 @@ import { IGitService } from '#/app/git/git';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -78,24 +79,26 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
       throw new Error(`Spec verifier agent "${spawned.agentId}" was not created`);
     }
     handle.accessor.get(IAgentPermissionModeService).setMode('auto');
-    const commandGuard = handle.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      const name = event.toolCall.name;
-      if (name !== 'Bash' && name !== 'PowerShell') return;
-      const command = shellCommandOf(event.args);
-      if (command === undefined) {
-        event.veto({
-          isError: true,
-          output: 'Verifier shell command could not be verified against the allowlist.',
-        });
+    const commandGuard = handle.accessor.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => {
+        const name = context.call.name;
+        if (name !== 'Bash' && name !== 'PowerShell') return;
+        const command = shellCommandOf(context.args);
+        if (command === undefined) {
+          return rejectToolCall(context, {
+            isError: true,
+            output: 'Verifier shell command could not be verified against the allowlist.',
+          });
+        }
+        const decision = isSpecVerifierCommandAllowed(command, this.workspace.workDir);
+        if (!decision.allowed) {
+          return rejectToolCall(context, {
+            isError: true,
+            output: `Verifier command rejected: ${decision.reason ?? 'not allowed'}`,
+          });
+        }
         return;
-      }
-      const decision = isSpecVerifierCommandAllowed(command, this.workspace.workDir);
-      if (!decision.allowed) {
-        event.veto({
-          isError: true,
-          output: `Verifier command rejected: ${decision.reason ?? 'not allowed'}`,
-        });
-      }
+      },
     });
     const controller = new AbortController();
     const timeoutMs = resolveSpecRunConfig(this.config).verifierTimeoutMs;

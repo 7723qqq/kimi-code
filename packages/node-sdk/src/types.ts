@@ -371,6 +371,7 @@ export interface KimiHarnessOptions {
    */
   readonly sshPassword?: KimiSshPasswordOptions;
   readonly sessionStartedProperties?: TelemetryProperties;
+  readonly edgeRuntime?: boolean;
 }
 
 export interface KimiSshPasswordOptions {

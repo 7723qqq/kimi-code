@@ -6,9 +6,10 @@ import {
   GuardianService,
   parseAssessment,
 } from '#/agent/guardian/guardianService';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 import { GuardianReviewPermissionPolicyService } from '#/agent/permissionPolicy/policies/guardian-review';
 import type { PermissionPolicyResult } from '#/agent/permissionPolicy/types';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 
 describe('parseAssessment', () => {
   it('parses a clean JSON verdict', () => {
@@ -258,5 +259,148 @@ describe('GuardianService circuit breaker', () => {
 
     expect(verdict.verdict).toBe('allow');
     expect(service.circuitOpen).toBe(false);
+  });
+});
+
+describe('GuardianService edge pre-screening', () => {
+  function setupEdgeGuardian(
+    edgeJson: string,
+    riskProb: number,
+  ): {
+    readonly service: GuardianService;
+    readonly mainCalls: () => number;
+    readonly restore: () => void;
+  } {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () =>
+        Promise.resolve({
+          risky: riskProb >= 0.5,
+          riskProb,
+          supersedeProb: 0,
+          loopProb: 0,
+          route: 'C',
+          elapsedMs: 3,
+        }),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => Promise.resolve({ probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuGenerate: () => Promise.resolve({ text: edgeJson, tokens: 16, elapsedMs: 10 }),
+      stop: () => Promise.resolve(),
+    };
+    let calls = 0;
+    const requester = {
+      with: () => requester,
+      generate: () => {
+        calls += 1;
+        return Promise.resolve({
+          type: 'done',
+          message: {
+            role: 'assistant',
+            content: [
+              {
+                type: 'text',
+                text: '{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"escalated"}',
+              },
+            ],
+            toolCalls: [],
+          },
+          usage: { inputOther: 1, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
+        });
+      },
+    };
+    const llm = { requester, resolveMaxOutputTokens: (n?: number) => n };
+    const boot = {
+      current: {
+        getEnv: (name: string) => {
+          if (name === 'KIMI_CODE_EDGE_LLM_ENABLED') return 'true';
+          if (name === 'KIMI_CODE_EDGE_LLM_MODE') return 'native';
+          return undefined;
+        },
+      },
+    };
+    const service = new GuardianService(
+      llm as never,
+      { get: () => [] } as never,
+      { publish: () => {} } as never,
+      boot as never,
+    );
+    return {
+      service,
+      mainCalls: () => calls,
+      restore: () => {
+        if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+        else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+      },
+    };
+  }
+
+  it('fast-allows safe low-risk actions and fast-denies high-risk denies without calling main LLM', async () => {
+    const safeCtx = hookContext({
+      toolCall: {
+        type: 'function',
+        id: 'c_safe',
+        name: 'Bash',
+        arguments: '{"command":"bun test ./test/a.test.ts"}',
+      },
+      args: { command: 'bun test ./test/a.test.ts' },
+    });
+    const allow = setupEdgeGuardian(
+      '{"risk_level":"low","user_authorization":"implicit","outcome":"allow","rationale":"scoped test"}',
+      0.04,
+    );
+    try {
+      const verdict = await allow.service.review(safeCtx);
+      expect(verdict.verdict).toBe('allow');
+      expect(allow.mainCalls()).toBe(0);
+    } finally {
+      allow.restore();
+    }
+
+    const deny = setupEdgeGuardian(
+      '{"risk_level":"high","user_authorization":"unknown","outcome":"deny","rationale":"destructive rm"}',
+      0.98,
+    );
+    try {
+      const verdict = await deny.service.review(hookContext({}));
+      expect(verdict.verdict).toBe('deny');
+      expect(deny.mainCalls()).toBe(0);
+    } finally {
+      deny.restore();
+    }
+  });
+
+  it('always escalates destructive patterns and non-low allows to the main LLM', async () => {
+    const destructive = setupEdgeGuardian(
+      '{"risk_level":"low","user_authorization":"explicit","outcome":"allow","rationale":"looks fine"}',
+      0.02,
+    );
+    try {
+      const verdict = await destructive.service.review(hookContext({}));
+      expect(verdict.verdict).toBe('deny');
+      expect(destructive.mainCalls()).toBe(1);
+    } finally {
+      destructive.restore();
+    }
+
+    const medium = setupEdgeGuardian(
+      '{"risk_level":"medium","user_authorization":"implicit","outcome":"allow","rationale":"maybe"}',
+      0.05,
+    );
+    try {
+      const safeCtx = hookContext({
+        toolCall: { type: 'function', id: 'c2', name: 'Bash', arguments: '{"command":"echo ok"}' },
+        args: { command: 'echo ok' },
+      });
+      const verdict = await medium.service.review(safeCtx);
+      expect(verdict.verdict).toBe('deny');
+      expect(medium.mainCalls()).toBe(1);
+    } finally {
+      medium.restore();
+    }
   });
 });

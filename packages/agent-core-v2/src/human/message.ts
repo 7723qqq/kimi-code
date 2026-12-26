@@ -27,6 +27,7 @@ export interface TextPart {
   type: 'text';
   text: string;
   meta?: TextPartMeta;
+  blockIndex?: number;
   passthrough?: PassthroughFields;
 }
 
@@ -38,6 +39,8 @@ export interface ThinkPart {
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
+  meta?: TextPartMeta;
+  blockIndex?: number;
   passthrough?: PassthroughFields;
 }
 
@@ -344,6 +347,11 @@ function preservePassthrough<T extends object>(
 }
 
 export function toCorePart(part: ContentPart): CoreContentPart {
+  const kind = (part as { readonly type?: unknown }).type;
+  if (kind !== 'text' && kind !== 'think' && kind !== 'image_url' && kind !== 'audio_url'
+    && kind !== 'video_url' && kind !== 'document_url') {
+    return { ...(part as unknown as CoreContentPart) };
+  }
   const converted = ((): CoreContentPart => {
     switch (part.type) {
       case 'text':
@@ -351,6 +359,7 @@ export function toCorePart(part: ContentPart): CoreContentPart {
           type: 'text',
           text: part.text,
           ...(part.meta === undefined ? {} : { meta: part.meta }),
+          ...(part.blockIndex === undefined ? {} : { blockIndex: part.blockIndex }),
         };
       case 'think':
         return {
@@ -361,6 +370,8 @@ export function toCorePart(part: ContentPart): CoreContentPart {
           detailsIndex: part.detailsIndex,
           hidden: part.hidden,
           reasoningKey: part.reasoningKey,
+          ...(part.meta === undefined ? {} : { meta: part.meta }),
+          ...(part.blockIndex === undefined ? {} : { blockIndex: part.blockIndex }),
         };
       case 'image_url':
         return { type: 'image_url', imageUrl: { ...part.imageUrl } };

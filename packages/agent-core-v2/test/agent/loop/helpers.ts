@@ -1,9 +1,12 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import type { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import type { IAgentLoopService, Turn } from '#/agent/loop/loop';
 import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentProfileService } from '#/index';
-import type { ExecutableTool, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 import type { UserMessage } from '#human/llm/message';
 
 import {
@@ -53,7 +56,7 @@ export interface EchoTool extends ExecutableTool<{ readonly text: string }> {
 
 export function makeEchoTool(): EchoTool {
   const calls: EchoCall[] = [];
-  const tool: ExecutableTool<{ readonly text: string }> = {
+  const tool: ExecutableTool<{ readonly text: string }> = legacyTool({
     name: 'echo',
     description: 'Echo back the input text.',
     parameters: {
@@ -65,11 +68,11 @@ export function makeEchoTool(): EchoTool {
     resolveExecution: (input): ToolExecution => ({
       approvalRule: 'echo',
       execute: async (ctx): Promise<ExecutableToolResult> => {
-        calls.push({ id: ctx.toolCallId, turnId: ctx.turnId, args: input });
+        calls.push({ id: ctx.toolCallId ?? '', turnId: ctx.turnId ?? 0, args: input });
         return { output: input.text };
       },
     }),
-  };
+  });
   return Object.assign(tool, { calls });
 }
 
@@ -86,20 +89,20 @@ export function makeGatedTool(): GatedTool {
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const tool: ExecutableTool<Record<string, never>> = {
+  const tool: ExecutableTool<Record<string, never>> = legacyTool({
     name: 'gated',
     description: 'Blocks until the test releases it.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     resolveExecution: (): ToolExecution => ({
       approvalRule: 'gated',
       execute: async (ctx): Promise<ExecutableToolResult> => {
-        calls.push({ id: ctx.toolCallId, turnId: ctx.turnId });
+        calls.push({ id: ctx.toolCallId ?? '', turnId: ctx.turnId ?? 0 });
         started.resolve();
         await gate;
         return { output: 'gated done' };
       },
     }),
-  };
+  });
   return Object.assign(tool, { started, calls, release: () =>{  release(); } });
 }
 

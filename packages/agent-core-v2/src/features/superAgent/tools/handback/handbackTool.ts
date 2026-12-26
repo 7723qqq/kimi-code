@@ -1,11 +1,13 @@
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import { describeSuperAgentError, ISuperAgentService } from '../../execution/superAgentService';
@@ -17,6 +19,7 @@ import {
   type SuperAgentHandbackInput,
 } from './handback';
 import DESCRIPTION from './handback.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export class SuperAgentHandbackTool implements ISuperAgentHandbackTool {
   declare readonly _serviceBrand: undefined;
@@ -32,36 +35,45 @@ export class SuperAgentHandbackTool implements ISuperAgentHandbackTool {
     @ISessionContext private readonly sessionContext: ISessionContext,
   ) {}
 
-  resolveExecution(args: SuperAgentHandbackInput): ToolExecution {
+  prepare({ args: _args }: ToolPrepareContext<SuperAgentHandbackInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: 'Handing the bound superagent ticket back',
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        const ticketId = await boundTicketId(this.metadata);
-        if (ticketId === undefined) return { isError: true, output: SUPERAGENT_NO_TICKET_BINDING };
-        const assignmentId = await boundAssignmentId(this.metadata);
-        try {
-          const accepted = await this.service.runtime.engine.closeTicket(
-            ticketId,
-            {
-              outcome: 'dropped',
-              reason: args.reason,
-            },
-            assignmentId,
-            this.sessionContext.sessionId,
-          );
-          if (!accepted) {
-            return {
-              isError: true,
-              output: `Ticket ${ticketId} is already ended; the handback was ignored.`,
-            };
-          }
-          return { output: `Ticket ${ticketId} handed back and closed; the thread will hear why.` };
-        } catch (error) {
-          return { isError: true, output: describeSuperAgentError(error) };
-        }
+      type: 'execute',
+      prepared: {
+        description: 'Handing the bound superagent ticket back',
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SuperAgentHandbackInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async (): Promise<AgentToolResultData> => {
+      const ticketId = await boundTicketId(this.metadata);
+      if (ticketId === undefined) return { isError: true, output: SUPERAGENT_NO_TICKET_BINDING };
+      const assignmentId = await boundAssignmentId(this.metadata);
+      try {
+        const accepted = await this.service.runtime.engine.closeTicket(
+          ticketId,
+          {
+            outcome: 'dropped',
+            reason: args.reason,
+          },
+          assignmentId,
+          this.sessionContext.sessionId,
+        );
+        if (!accepted) {
+          return {
+            isError: true,
+            output: `Ticket ${ticketId} is already ended; the handback was ignored.`,
+          };
+        }
+        return { output: `Ticket ${ticketId} handed back and closed; the thread will hear why.` };
+      } catch (error) {
+        return { isError: true, output: describeSuperAgentError(error) };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }

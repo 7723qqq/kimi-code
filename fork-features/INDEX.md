@@ -7,10 +7,10 @@
 
 | 指标 | 数值 |
 | --- | ---: |
-| 登记独有功能总数 | 67 |
-| 可执行验证探针总数 | 344 |
-| 风险分级（critical / high / medium / low） | 14 / 37 / 14 / 2 |
-| 状态分布 | active: 52 · experimental: 9 · retained-deviation: 6 |
+| 登记独有功能总数 | 68 |
+| 可执行验证探针总数 | 372 |
+| 风险分级（critical / high / medium / low） | 14 / 38 / 14 / 2 |
+| 状态分布 | active: 52 · experimental: 10 · retained-deviation: 6 |
 | 权威数据源 | `fork-features/catalog.json` |
 
 ## 分类导航
@@ -20,7 +20,7 @@
 | [`agent-modes`](#agent-modes) Agent 模式与编排 | 10 | [guides/agent-modes.md](guides/agent-modes.md) | 独立于上游的多阶段流程、常驻编排、顾问咨询、外部子 Agent 与 Goal 验证模式。 |
 | [`memory-and-context`](#memory-and-context) 记忆、知识与上下文工程 | 9 | [guides/memory-and-context.md](guides/memory-and-context.md) | 联想记忆、Git 确定性记忆、项目记忆、知识库、微压缩、媒体投影与返回塑形系统。 |
 | [`safety-and-guards`](#safety-and-guards) 安全、守卫与质量门 | 11 | [guides/safety-and-guards.md](guides/safety-and-guards.md) | 完成度守卫、工具前评审、测试范围守卫、进展跟踪、文件快照、检查点与 jj 风格操作日志。 |
-| [`tools-and-runtime`](#tools-and-runtime) 工具、沙箱与运行时 | 13 | [guides/tools-and-runtime.md](guides/tools-and-runtime.md) | 隔离代码执行、LSP、会话检索、沙箱工作流、Shell 按需供给、Prompt 优化器、Bun 工具链与 Windows 启动器。 |
+| [`tools-and-runtime`](#tools-and-runtime) 工具、沙箱与运行时 | 14 | [guides/tools-and-runtime.md](guides/tools-and-runtime.md) | 隔离代码执行、LSP、会话检索、沙箱工作流、Shell 按需供给、Prompt 优化器、Bun 工具链与 Windows 启动器。 |
 | [`ui-and-i18n`](#ui-and-i18n) 多语言、CLI/TUI/KAP 与桌面独有面 | 11 | [guides/ui-and-i18n.md](guides/ui-and-i18n.md) | 中英双语 i18n、独有 Slash/CLI/KAP 接口、内置工具可配置清单、Transcript 包与桌面端保留能力。 |
 | [`behavioral-contracts`](#behavioral-contracts) 核心行为偏离与模型适配 | 5 | [guides/behavioral-contracts.md](guides/behavioral-contracts.md) | 实验 Flag 系统有意偏离、DeepSeek/MiniMax 精编适配、六条核心契约与 Loop 执行语义保留。 |
 | [`repo-infrastructure`](#repo-infrastructure) 仓库治理与自研工具链 | 8 | [guides/repo-infrastructure.md](guides/repo-infrastructure.md) | 上游对齐台账、Zig 结构审查器、Bun 迁移审计、零注释/反空壳门禁、CI 与专家提示词库。 |
@@ -39,7 +39,6 @@
 | `lsp` | `KIMI_CODE_EXPERIMENTAL_LSP` | experimental | `lsp-tool` |
 | `openai_responses_beta` | `KIMI_CODE_EXPERIMENTAL_OPENAI_RESPONSES_BETA` | experimental | `openai-responses-beta` |
 | `prompt_optimizer` | `KIMI_CODE_EXPERIMENTAL_PROMPT_OPTIMIZER` | experimental | `prompt-optimizer` |
-| `wait_for` | `KIMI_CODE_EXPERIMENTAL_WAIT_FOR` | ga | `flag-system-deviations` |
 
 ## agent-modes
 
@@ -94,13 +93,14 @@
 
 ## tools-and-runtime
 
-**工具、沙箱与运行时** · 共 13 项 · 详见 [guides/tools-and-runtime.md](guides/tools-and-runtime.md)
+**工具、沙箱与运行时** · 共 14 项 · 详见 [guides/tools-and-runtime.md](guides/tools-and-runtime.md)
 
 | ID | 功能 | 风险 | 状态 | 入口 / Flag | 探针数 | 摘要 |
 | --- | --- | --- | --- | --- | ---: | --- |
 | `bun-toolchain` | Bun ≥ 1.5 唯一工具链与单文件打包引擎 | P0 critical | active | `bun.lock`, `bunfig.toml`, `apps/kimi-code/scripts/native/build-bun.mjs` | 7 | 全仓使用 Bun 作为包管理、运行时、测试 runner 与原生单文件打包引擎（build-bun.mjs），彻底退役 pnpm、Node SEA 与 vitest 根配置。 |
 | `cli-auto-update-optout` | 自动更新环境变量全局禁用开关 | P2 medium | active | `env:KIMI_CODE_NO_AUTO_UPDATE`, `env:KIMI_CLI_NO_AUTO_UPDATE` | 5 | 通过 KIMI_CODE_NO_AUTO_UPDATE（或旧别名 KIMI_CLI_NO_AUTO_UPDATE）完全关闭自动检查、后台下载、提示与启动时换包（迁自 kimi-cli）。 |
 | `code-runtime` | Code Runtime 隔离代码执行沙箱（run_code） | P1 high | active | `tool:run_code`, `cli-hidden:code-shim` | 4 | 通过内存受限子进程（含 Windows Job Object 守卫）与隐藏 code-shim 子命令执行 run_code 工具，替代存在 resourceLimits 退化问题的 Worker 路径。 |
+| `edge-coprocessor` | Edge Co-Processor 本地小模型异构协处理器（NPU/GPU/CUDA） | P1 high | experimental | `cli:kimi edge start\|stop\|status`, `tui:/edge`, `env:KIMI_CODE_EDGE_LLM_ENABLED` | 30 | 基于 Intel NPU（bge-small-zh / bge-reranker-base / mode-a-4head-v6）与 Spark-X2.6-4B GPU（HTTP Sidecar、进程内 N-API kimi_edge_native.node 与独立 rust/spark-cuda）提供 Mode A 校准决策、Mode B 有界短生成、WinRT OCR VisionDigest 与空闲显存回收，并接入 associativeMemory、microCompaction、contextProjector、completionGuard、draftReview、promptOptimizer、guardian、sessionTitle、toolSelect 与 knowledgeLearner。 |
 | `github-tools` | 内置 GitHub REST 工具套件（38 项工具） | P1 high | active | `tool:GitHubGetRepo`, `tool:GitHubCreatePR`, `tool:GitHubMergePR` | 5 | 内置 38 个 GitHub 操作工具（仓库、分支、提交、树、Issue、PR、Review、Actions 工作流、Check Runs、Release、代码搜索等），支持代理与 configSection。 |
 | `lsp-tool` | LSP 语言服务器查询工具 | P1 high | experimental | flag:`lsp`, `flag:lsp`, `tool:lsp` | 4 | 通过 [lsp] 配置连接 stdio 语言服务器，为模型提供 go-to-definition、find-references、implementation 与 hover 查询（lsp 工具）。 |
 | `openai-responses-beta` | OpenAI Responses API Beta 开关与家族前缀角色匹配 | P2 medium | experimental | flag:`openai_responses_beta`, `flag:openai_responses_beta` | 4 | 实验性启用 OpenAI Responses 后台请求与轮询；同时 fork 使用家族前缀（gpt-4.1/gpt-5/gpt-6/o1/o3/o4-mini）将内联 system 转为 developer。 |
@@ -137,8 +137,8 @@
 | ID | 功能 | 风险 | 状态 | 入口 / Flag | 探针数 | 摘要 |
 | --- | --- | --- | --- | --- | ---: | --- |
 | `core-behavior-contract` | 六条核心行为契约与 Prompt 所有权门禁 | P0 critical | active | `gate:bun run check:prompt-ownership` | 5 | 在单一系统提示内通过 behaviorContract.ts 维护六条核心行为条款（含 hardest_first，所有模型家族共享），并由 check:prompt-ownership 校验文档与代码归属。 |
-| `flag-system-deviations` | 实验 Flag 系统四大有意偏离 | P0 critical | retained-deviation | flag:`wait_for`, `env:KIMI_CODE_EXPERIMENTAL_FLAG`, `flag:wait_for` | 5 | 保留 4 项与上游不同的 Flag 语义：wait_for 保持 ga 默认开、ga 尊重显式 config 值、KIMI_CODE_EXPERIMENTAL_FLAG 可开非 beta stage、legacy 扁平 key 双桶迁移（已修复 58326dcd80 回归）且 exposedIds() 保留 ga。 |
-| `loop-fork-semantics` | Loop 与执行生命周期 Fork 语义保留 | P0 critical | retained-deviation | `agent/loop/loopService.ts`, `agent/fullCompaction/compactionUtils.ts` | 4 | 在采纳上游 core loop 基础上保留关键契约：同 turn 内 steer、turnScoped + bypassMaxSteps 通知、afterExecute 全 outcome 触发、结构化 historySafeToCompact、provider-visible token 测量等。 |
+| `flag-system-deviations` | 实验 Flag 系统三处有意偏离 | P0 critical | retained-deviation | `env:KIMI_CODE_EXPERIMENTAL_FLAG` | 3 | 保留 3 项与上游不同的 Flag 语义：ga 尊重显式 config 值、KIMI_CODE_EXPERIMENTAL_FLAG 可开非 beta stage、legacy 扁平 key 双桶迁移（已修复 58326dcd80 回归）且 exposedIds() 保留 ga；wait_for 已随上游 2.11 退役为 legacy-only。 |
+| `loop-fork-semantics` | Loop 与执行生命周期 Fork 语义保留 | P0 critical | retained-deviation | `agent/loop/loopService.ts`, `features/compaction/compactionUtils.ts` | 4 | 在采纳上游 core loop 基础上保留关键契约：同 turn 内 steer、turnScoped + bypassMaxSteps 通知、afterExecute 全 outcome 触发、结构化 historySafeToCompact、provider-visible token 测量等。 |
 | `model-adaptations-curated` | 内置模型家族精编适配（DeepSeek / MiniMax） | P0 critical | active | `module:modelAdaptations.ts` | 4 | 在同一系统提示内通过 ${model_adaptation_section} 按家族前缀注入 curated/deepseek.md 与 curated/minimax.md 指导。 |
 | `security-and-compat-deviations` | 安全与跨平台兼容有意偏离集 | P1 high | retained-deviation | `isSensitivePath`, `appendAdditionalDir`, `TRUNCATION_NOTICE` | 6 | 集中守护多项易被上游覆盖的修复：isSensitivePath 大小写折叠、add-dir 双写 local.toml、ACP 终端 4 MiB 截断提示 TRUNCATION_NOTICE、Windows resolveSshExecutable、local-embedding-server.py。 |
 

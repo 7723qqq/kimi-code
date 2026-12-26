@@ -18,6 +18,6 @@ export function toPermissionPolicyContext(
     trace: context.context.trace,
     toolCall: { ...context.call, arguments: JSON.stringify(context.args) },
     args: context.args,
-    execution: execution as unknown as PermissionPolicyContext['execution'],
-  } as unknown as PermissionPolicyContext;;
+    execution,
+  };
 }

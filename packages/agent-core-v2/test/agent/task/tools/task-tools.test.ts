@@ -1,3 +1,4 @@
+import { registerLegacyWillExecute } from '#test/harness/legacyHookCompat';
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
@@ -11,6 +12,7 @@ import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   IAgentTaskService,
   type AgentTask,
+  type AgentTaskIncrementalOutput,
   type AgentTaskInfo,
   type AgentTaskOutputSnapshot,
   type AgentTaskTrackOptions,
@@ -21,23 +23,27 @@ import {
 } from '#/features/task/agent/task';
 import { type AgentTaskStatus, TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { ToolProgress } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { SubagentTask } from '#/features/subagent/tools/agent/subagent-task';
 import type { SubagentTaskInfo } from '#/features/subagent/tools/agent/subagent-task';
 import { ProcessTask, type ProcessTaskInfo } from '#/agent/tools/os/bash/process-task';
 import { TaskListInputSchema } from '#/features/task/tools/task-list/task-list';
 import { TaskListTool } from '#/features/task/tools/task-list/taskListTool';
-import { TaskOutputInputSchema } from '#/features/task/tools/task-output/task-output';
-import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
+import { ITaskOutputTool, TaskOutputInputSchema } from '#/features/task/tools/task-output/task-output';
+import {
+  TaskOutputTool,
+  startTaskOutputProgress,
+  taskOutputProgressUpdate,
+} from '#/features/task/tools/task-output/taskOutputTool';
 import { TaskStopInputSchema } from '#/features/task/tools/task-stop/task-stop';
 import { TaskStopTool } from '#/features/task/tools/task-stop/taskStopTool';
 import { IWaitForTool, WaitForInputSchema } from '#/features/task/tools/task-wait/task-wait';
-import {
-  WaitForTool,
-  startWaitProgress,
-  waitForProgressUpdate,
-} from '#/features/task/tools/task-wait/taskWaitTool';
+import { startWaitProgress, waitProgressUpdate } from '#/features/task/tools/taskWaitSupport';
+import { WaitForTool } from '#/features/task/tools/task-wait/taskWaitTool';
 import { IEventBus } from '#/app/event/eventBus';
 import type { ITaskHandle } from '#/app/task/task';
 import type { IHostProcess } from '#/os/interface/hostProcess';
@@ -45,14 +51,11 @@ import { IHostTimers } from '#/os/interface/hostTimers';
 import { compileToolArgsValidator, validateToolArgs } from '#/tool/args-validator';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
-import { stubFlag } from '../../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubGoal } from '../../../features/goal/stubs';
-import { agentService, appService, createTestAgent, openTestAgent, telemetryServices } from '../../../harness';
+import { appService, createTestAgent, InMemoryWireRecordPersistence, openTestAgent, telemetryServices } from '../../../harness';
 import { executeTool } from '../../../tools/fixtures/execute-tool';
-import { stubLoopWithHooks } from '../../../agent/loop/stubs';
-
-import { shortTimeoutHostTimers, systemHostTimers } from '../../../helpers/hostTimers';
+import { shortTimeoutHostTimers } from '../../../helpers/hostTimers';
 
 const signal = new AbortController().signal;
 
@@ -69,6 +72,24 @@ function context<Input>(toolCallId: string, args: Input, executionSignal: AbortS
 
 function agentScope(agentId = 'main') {
   return makeAgentScopeContext({ agentId, agentScope: agentId });
+}
+
+function taskOutputTool(
+  tasks: IAgentTaskService,
+  telemetry = recordingTelemetry([]),
+  goals = stubGoal(),
+  scope = agentScope(),
+): TaskOutputTool {
+  return new TaskOutputTool(tasks, telemetry, goals, scope);
+}
+
+function waitForTool(
+  tasks: IAgentTaskService,
+  telemetry = recordingTelemetry([]),
+  goals = stubGoal(),
+  scope = agentScope(),
+): WaitForTool {
+  return new WaitForTool(tasks, telemetry, goals, scope);
 }
 
 function outputString(result: { readonly output: string | readonly unknown[] }): string {
@@ -137,12 +158,80 @@ class FakeTaskService implements IAgentTaskService {
 
   refresh(): void {}
 
-  async reconcile(): Promise<readonly AgentTaskInfo[]> {
-    return [];
+  reconcile(): Promise<readonly AgentTaskInfo[]> {
+    return Promise.resolve([]);
   }
 
-  async readOutputTail(): Promise<{ readonly offset: number; readonly data: Uint8Array }> {
-    return { offset: 0, data: new Uint8Array() };
+  private readonly cursors = new Map<string, number>();
+
+  setOutput(taskId: string, text: string, overrides: Partial<AgentTaskOutputSnapshot> = {}): void {
+    const entry = this.entries.get(taskId);
+    if (entry === undefined) return;
+    entry.output = {
+      ...entry.output,
+      ...outputSnapshot(text),
+      ...overrides,
+    };
+  }
+
+  readOutputTail(
+    taskId: string,
+    maxBytes: number,
+  ): Promise<{ readonly offset: number; readonly data: Uint8Array }> {
+    const preview = Buffer.from(this.entries.get(taskId)?.output.preview ?? '', 'utf8');
+    const size = this.entries.get(taskId)?.output.outputSizeBytes ?? preview.byteLength;
+    const start = Math.max(0, size - Math.max(0, Math.trunc(maxBytes)));
+    return Promise.resolve({ offset: start, data: preview.subarray(start) });
+  }
+
+  async readIncrementalOutput(
+    taskId: string,
+    maxNewBytes = 32 * 1024,
+    oldLines = 20,
+  ): Promise<AgentTaskIncrementalOutput | undefined> {
+    const entry = this.entries.get(taskId);
+    if (entry === undefined) return undefined;
+    if (this.failSnapshotTaskIds.has(taskId)) return undefined;
+    const data = Buffer.from(entry.output.preview, 'utf8');
+    const safeTotal = entry.output.outputSizeBytes;
+    const baseOffset = Math.max(0, safeTotal - data.byteLength);
+    const previous = this.cursors.get(taskId);
+    const hasCursor = previous !== undefined && previous >= baseOffset && previous <= safeTotal;
+    const anchor = hasCursor ? previous : safeTotal;
+    const newStart = hasCursor
+      ? Math.max(baseOffset, anchor, safeTotal - maxNewBytes)
+      : Math.max(baseOffset, safeTotal - maxNewBytes);
+    const omittedBytes = hasCursor
+      ? newStart - anchor
+      : entry.output.truncated
+        ? newStart
+        : Math.max(0, safeTotal - baseOffset - maxNewBytes);
+    const oldStart = Math.max(baseOffset, anchor - 4096);
+    const oldText = hasCursor
+      ? data
+          .subarray(oldStart - baseOffset, anchor - baseOffset)
+          .toString('utf8')
+          .split('\n')
+          .filter(Boolean)
+          .slice(-oldLines)
+          .join('\n')
+      : '';
+    const newText = data.subarray(newStart - baseOffset, safeTotal - baseOffset).toString('utf8');
+    this.cursors.set(taskId, safeTotal);
+    return {
+      outputPath: entry.output.outputPath,
+      outputSizeBytes: safeTotal,
+      previousCursorBytes: hasCursor ? previous : undefined,
+      oldEndBytes: anchor,
+      newStartBytes: newStart,
+      cursorBytes: safeTotal,
+      oldOutput: oldText,
+      newOutput: newText,
+      newOutputBytes: Buffer.byteLength(newText),
+      omittedBytes,
+      truncated: omittedBytes > 0 || entry.output.truncated,
+      fullOutputAvailable: entry.output.fullOutputAvailable,
+    };
   }
 
   readonly stopCalls: Array<{ taskId: string; reason: string | undefined }> = [];
@@ -214,10 +303,10 @@ class FakeTaskService implements IAgentTaskService {
     return this.entries.get(taskId)?.output ?? outputSnapshot();
   }
 
-  async readOutput(taskId: string, tail?: number): Promise<string> {
+  readOutput(taskId: string, tail?: number): Promise<string> {
     const preview = this.entries.get(taskId)?.output.preview ?? '';
-    if (tail === undefined) return preview;
-    return preview.slice(-Math.max(0, Math.trunc(tail)));
+    if (tail === undefined) return Promise.resolve(preview);
+    return Promise.resolve(preview.slice(-Math.max(0, Math.trunc(tail))));
   }
 
   async suppressTerminalNotification(taskId: string): Promise<void> {
@@ -280,7 +369,7 @@ class FakeTaskService implements IAgentTaskService {
   }
 
   async drainWrites(): Promise<void> {
-    return Promise.resolve();
+    return;
   }
 
   async wait(
@@ -298,6 +387,39 @@ class FakeTaskService implements IAgentTaskService {
   async waitForForegroundRelease(taskId: string): Promise<ForegroundTaskReleaseReason | undefined> {
     return this.entries.has(taskId) ? 'detached' : undefined;
   }
+}
+
+function isErrorResult(result: { readonly isError?: boolean }): boolean {
+  return result.isError === true;
+}
+
+function patchWaitForToolRecords<T extends { type: string }>(
+  records: readonly T[],
+  descriptor: { readonly name: string; readonly description: string; readonly parameters: Record<string, unknown> },
+): T[] {
+  const result: T[] = [];
+  for (const record of records) {
+    const raw = record as Record<string, unknown>;
+    if (raw['agentId'] !== 'main') {
+      result.push(record);
+      continue;
+    }
+    if (record.type === 'tool_select.initialized') {
+      const tools = [
+        ...((raw['tools'] as readonly unknown[] | undefined) ?? []),
+        { ...descriptor, source: 'builtin', disclosure: 'inline', origin: 'initial' },
+      ];
+      result.push({ ...record, tools } as T);
+      continue;
+    }
+    if (record.type === 'tools.settled') {
+      const tools = [...((raw['tools'] as readonly unknown[] | undefined) ?? []), { ...descriptor }];
+      result.push({ ...record, tools } as T);
+      continue;
+    }
+    result.push(record);
+  }
+  return result;
 }
 
 describe('TaskListTool', () => {
@@ -324,7 +446,7 @@ describe('TaskListTool', () => {
       context('task_list_empty', { active_only: true }),
     );
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(outputString(result)).toContain(
       'active_background_tasks: 0\nNo background tasks found.',
     );
@@ -442,61 +564,158 @@ describe('TaskListTool', () => {
 });
 
 describe('TaskOutputTool', () => {
-  it('has name and accepts the current schema', () => {
-    const tool = new TaskOutputTool(new FakeTaskService());
+  function waitTelemetry(): {
+    records: TelemetryRecord[];
+    telemetry: ReturnType<typeof recordingTelemetry>;
+  } {
+    const records: TelemetryRecord[] = [];
+    return { records, telemetry: recordingTelemetry(records) };
+  }
+
+  function lastEvent(records: TelemetryRecord[]): TelemetryRecord | undefined {
+    return records.findLast((record) => record.event === 'task_output_completed');
+  }
+
+  it('exposes an optional 0..1500s timeout schema without block or required fields', () => {
+    const tool = taskOutputTool(new FakeTaskService());
 
     expect(tool.name).toBe('TaskOutput');
+    expect(TaskOutputInputSchema.safeParse({}).success).toBe(true);
     expect(TaskOutputInputSchema.safeParse({ task_id: 'bash-1' }).success).toBe(true);
+    expect(TaskOutputInputSchema.safeParse({ timeout: 0, task_id: 'bash-1' }).success).toBe(true);
+    expect(TaskOutputInputSchema.safeParse({ timeout: 1500 }).success).toBe(true);
+    expect(TaskOutputInputSchema.safeParse({ timeout: -1 }).success).toBe(false);
+    expect(TaskOutputInputSchema.safeParse({ timeout: 1501 }).success).toBe(false);
+    expect(TaskOutputInputSchema.safeParse({ timeout: 1.5 }).success).toBe(false);
     expect(tool.parameters).toMatchObject({
       type: 'object',
       additionalProperties: false,
-      required: ['task_id'],
       properties: {
         task_id: { type: 'string' },
+        timeout: { type: 'integer', minimum: 0, maximum: 1500, default: 0 },
       },
     });
+    expect(tool.parameters).not.toHaveProperty('required');
     expect(JSON.stringify(tool.parameters)).not.toContain('"block"');
-    expect(JSON.stringify(tool.parameters)).not.toContain('"timeout"');
   });
 
-  it('returns error for unknown task', async () => {
-    const result = await executeTool(
-      new TaskOutputTool(new FakeTaskService()),
-      context('task_output_unknown', { task_id: 'bash-unknown0' }),
+  it('rejects block, timeout=1501, and negative timeout at the args validator', () => {
+    const validator = compileToolArgsValidator(
+      taskOutputTool(new FakeTaskService()).parameters,
     );
 
-    expect(result.isError).toBe(true);
-    expect(outputString(result)).toContain('Task not found: bash-unknown0');
+    expect(validateToolArgs(validator, { task_id: 'bash-1' })).toBeNull();
+    expect(validateToolArgs(validator, { task_id: 'bash-1', timeout: 1500 })).toBeNull();
+    expect(validateToolArgs(validator, { task_id: 'bash-1', block: true })).toContain(
+      "must NOT have additional property 'block'",
+    );
+    expect(validateToolArgs(validator, { task_id: 'bash-1', timeout: 1501 })).toContain(
+      'must be <= 1500',
+    );
+    expect(validateToolArgs(validator, { task_id: 'bash-1', timeout: -1 })).toContain(
+      'must be >= 0',
+    );
   });
 
-  it('returns live output when no persisted log is available', async () => {
+  it('requires task_id when timeout is 0 or omitted', async () => {
     const tasks = new FakeTaskService();
-    const payload = 'DETACHED-PAYLOAD-LINE\n';
+    tasks.add(processTask({ taskId: 'bash-running0' }));
+
+    for (const args of [{}, { timeout: 0 }]) {
+      const result = await executeTool(
+        taskOutputTool(tasks),
+        context('task_output_no_id', args),
+      );
+      expect(result.isError).toBe(true);
+      expect(outputString(result)).toContain('task_id is required when timeout is 0');
+    }
+    expect(tasks.waitCalls).toEqual([]);
+  });
+
+  it('returns error and tracks task_not_found for an unknown task_id in snapshot and blocking modes', async () => {
+    const { records, telemetry } = waitTelemetry();
+    for (const args of [
+      { task_id: 'bash-unknown0' },
+      { task_id: 'bash-unknown0', timeout: 10 },
+    ]) {
+      const result = await executeTool(
+        taskOutputTool(new FakeTaskService(), telemetry),
+        context('task_output_unknown', args),
+      );
+      expect(result.isError).toBe(true);
+      expect(outputString(result)).toContain('Task not found: bash-unknown0');
+    }
+    expect(lastEvent(records)?.properties).toMatchObject({
+      outcome: 'task_not_found',
+      timeout_ms: 10_000,
+      has_task_id: true,
+      extra_completed_count: 0,
+    });
+  });
+
+  it('returns a non-blocking snapshot with not_ready retrieval status for a running task', async () => {
+    const { records, telemetry } = waitTelemetry();
+    const tasks = new FakeTaskService();
     const taskId = tasks.add(
-      processTask({
-        taskId: 'bash-live0001',
-        status: 'completed',
-        endedAt: 1_700_000_001_000,
-        exitCode: 0,
-      }),
-      outputSnapshot(payload),
+      processTask({ taskId: 'bash-running3', description: 'running task' }),
+      outputSnapshot('PARTIAL\n'),
     );
 
     const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_live', { task_id: taskId }),
+      taskOutputTool(tasks, telemetry),
+      context('task_output_not_ready', { task_id: taskId }),
     );
     const output = outputString(result);
 
-    expect(result).toMatchObject({ isError: false });
-    expect(output).toContain('retrieval_status: success');
-    expect(output).toContain('status: completed');
-    expect(output).toContain('[output]\nDETACHED-PAYLOAD-LINE');
-    expect(output).toContain(`output_size_bytes: ${Buffer.byteLength(payload).toString()}`);
-    expect(output).not.toContain('output_path:');
+    expect(isErrorResult(result)).toBe(false);
+    expect(output).toContain('output_status: snapshot');
+    expect(output).toContain('retrieval_status: not_ready');
+    expect(output).toContain('[task]');
+    expect(output).toContain('status: running');
+    expect(output).toContain('[new_output]');
+    expect(output).toContain('PARTIAL');
+    expect(output).not.toContain('next_step');
+    expect(tasks.waitCalls).toEqual([]);
+    expect(lastEvent(records)?.properties).toMatchObject({
+      outcome: 'snapshot',
+      timeout_ms: 0,
+      has_task_id: true,
+    });
   });
 
-  it('returns persisted output path and guidance when a log is available', async () => {
+  it('returns live output and human-readable metadata for a completed agent task without leaking internal fields', async () => {
+    const tasks = new FakeTaskService();
+    const taskId = tasks.add(agentTaskInfo(), outputSnapshot('SUBAGENT-FINAL-SUMMARY\n'));
+
+    const result = await executeTool(
+      taskOutputTool(tasks),
+      context('task_output_agent', { task_id: taskId }),
+    );
+    const output = outputString(result);
+
+    expect(isErrorResult(result)).toBe(false);
+    expect(output).toContain('output_status: completed');
+    expect(output).toContain('retrieval_status: success');
+    expect(output).toContain('kind: agent');
+    expect(output).toContain('agent_id: agent-child');
+    expect(output).toContain('subagent_type: coder');
+    expect(output).toContain('Wall time: 1.0s');
+    expect(output.indexOf('Wall time:')).toBeLessThan(output.indexOf('\nstatus: completed'));
+    expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).toMatch(/^ended_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).not.toMatch(/^detached:/m);
+    expect(output).not.toMatch(/^parent_tool_call_id:/m);
+    expect(output).not.toMatch(/^tool_call_id:/m);
+    expect(output).not.toMatch(/^duration_ms:/m);
+    expect(output).toContain('[finished]');
+    expect(output).toContain('[new_output]');
+    expect(output).toContain('SUBAGENT-FINAL-SUMMARY');
+    expect(output).not.toMatch(/^pid:/m);
+    expect(output).not.toMatch(/^command:/m);
+    expect(output).not.toMatch(/^exit_code:/m);
+  });
+
+  it('returns persisted output path and paging guidance when a log is available', async () => {
     const tasks = new FakeTaskService();
     const taskId = tasks.add(
       processTask({
@@ -512,140 +731,52 @@ describe('TaskOutputTool', () => {
     );
 
     const result = await executeTool(
-      new TaskOutputTool(tasks),
+      taskOutputTool(tasks),
       context('task_output_persisted', { task_id: taskId }),
     );
     const output = outputString(result);
 
     expect(output).toContain('status: completed');
     expect(output).toContain('output_path: /tmp/session/tasks/bash-persist1/output.log');
-    expect(output).toContain('full_output_available: true');
-    expect(output).toContain('full_output_tool: Read');
     expect(output).toContain('full_output_hint:');
-    expect(output).toContain('[output]\nSTDOUT-PAYLOAD-LINE');
-  });
-
-  it('returns agent metadata and final summary without process fields', async () => {
-    const tasks = new FakeTaskService();
-    const taskId = tasks.add(agentTaskInfo(), outputSnapshot('SUBAGENT-FINAL-SUMMARY\n'));
-
-    const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_agent', { task_id: taskId }),
+    expect(output).toContain(
+      'The next TaskOutput call on this task returns only output after byte 20.',
     );
-    const output = outputString(result);
-
-    expect(output).toContain('kind: agent');
-    expect(output).toContain('agent_id: agent-child');
-    expect(output).toContain('subagent_type: coder');
-    expect(output).toContain('Wall time: 1.0s');
-    expect(output.indexOf('Wall time:')).toBeLessThan(output.indexOf('status: completed'));
-    expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
-    expect(output).toMatch(/^ended_at: \d{4}-\d{2}-\d{2}T/m);
-    expect(output).not.toMatch(/^detached:/m);
-    expect(output).not.toMatch(/^parent_tool_call_id:/m);
-    expect(output).not.toMatch(/^tool_call_id:/m);
-    expect(output).not.toMatch(/^duration_ms:/m);
-    expect(output).toContain('[output]\nSUBAGENT-FINAL-SUMMARY');
-    expect(output).not.toMatch(/^pid:/m);
-    expect(output).not.toMatch(/^command:/m);
-    expect(output).not.toMatch(/^exit_code:/m);
+    expect(output).toContain('[new_output]');
+    expect(output).toContain('STDOUT-PAYLOAD-LINE');
   });
 
-  it('returns not_ready for non-blocking running tasks', async () => {
+  it('returns old_output context and only new bytes on subsequent reads without repeating history', async () => {
     const tasks = new FakeTaskService();
-    const taskId = tasks.add(processTask({ taskId: 'bash-running3' }));
-
-    const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_not_ready', { task_id: taskId }),
-    );
-    const output = outputString(result);
-
-    expect(output).toContain('retrieval_status: not_ready');
-    expect(output).toContain('status: running');
-    expect(output).not.toContain('next_step');
-    expect(tasks.waitCalls).toEqual([]);
-  });
-
-  it('rejects stale block/timeout args at the validator instead of waiting', () => {
-    const validator = compileToolArgsValidator(
-      new TaskOutputTool(new FakeTaskService()).parameters,
-    );
-
-    expect(validateToolArgs(validator, { task_id: 'bash-1' })).toBeNull();
-    const stale = validateToolArgs(validator, { task_id: 'bash-1', block: true, timeout: 1 });
-    expect(stale).toContain("must NOT have additional property 'block'");
-    expect(stale).toContain("must NOT have additional property 'timeout'");
-  });
-
-  it('surfaces timeout terminal metadata', async () => {
-    const tasks = new FakeTaskService();
+    const lines = ['first-line', ...Array.from({ length: 25 }, (_, i) => `old-${String(i)}`)].join('\n');
     const taskId = tasks.add(
-      processTask({
-        taskId: 'bash-timeout1',
-        status: 'timed_out',
-        endedAt: 1_700_000_001_000,
-      }),
+      processTask({ taskId: 'bash-incr001', description: 'incremental' }),
+      outputSnapshot(`${lines}\n`, { outputPath: '/tmp/incr.log', fullOutputAvailable: true }),
     );
+    const tool = taskOutputTool(tasks);
 
-    const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_timed_out', { task_id: taskId }),
-    );
-    const output = outputString(result);
+    const first = outputString(await executeTool(tool, context('incr-1', { task_id: taskId })));
+    expect(first).toContain('[new_output]');
+    expect(first).toContain('first-line');
+    expect(first).not.toContain('[old_output]');
 
-    expect(output).toContain('status: timed_out');
-    expect(output).not.toContain('stop_reason:');
-    expect(output).toContain('terminal_reason: timed_out');
+    tasks.setOutput(taskId, `${lines}\nsecond-line\n`);
+    const second = outputString(await executeTool(tool, context('incr-2', { task_id: taskId })));
+    expect(second).toContain('[old_output]');
+    expect(second).toContain('[new_output]');
+    const newSection = second.split('[new_output]')[1]!;
+    expect(newSection).toContain('second-line');
+    expect(newSection).not.toContain('first-line');
+    expect(newSection).not.toContain('old-0');
+    const oldSection = second.split('[old_output]')[1]!.split('[new_output]')[0]!;
+    expect(oldSection).toContain('old-24');
+    expect(oldSection.split('\n').filter((line) => line.startsWith('old-')).length).toBeLessThanOrEqual(20);
+
+    const third = outputString(await executeTool(tool, context('incr-3', { task_id: taskId })));
+    expect(third).toContain('[new_output] (no new output since last check)');
   });
 
-  it('surfaces stopped terminal metadata', async () => {
-    const tasks = new FakeTaskService();
-    const taskId = tasks.add(
-      processTask({
-        taskId: 'bash-stopped2',
-        status: 'killed',
-        endedAt: 1_700_000_001_000,
-        stopReason: 'operator cancelled',
-      }),
-    );
-
-    const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_stopped', { task_id: taskId }),
-    );
-    const output = outputString(result);
-
-    expect(output).toContain('status: killed');
-    expect(output).toContain('stop_reason: operator cancelled');
-    expect(output).toContain('terminal_reason: stopped');
-  });
-
-  it('does not advertise output_path when the persisted log file does not exist', async () => {
-    const tasks = new FakeTaskService();
-    const taskId = tasks.add(
-      processTask({
-        taskId: 'bash-silent01',
-        status: 'completed',
-        endedAt: 1_700_000_001_000,
-        exitCode: 0,
-      }),
-    );
-
-    const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_silent', { task_id: taskId }),
-    );
-    const output = outputString(result);
-
-    expect(output).not.toContain('output_path:');
-    expect(output).toContain('output_size_bytes: 0');
-    expect(output).toContain('full_output_available: false');
-    expect(output).toContain('[output]\n[no output available]');
-  });
-
-  it('renders a truncation banner and tail preview when the snapshot is truncated', async () => {
+  it('reports omitted bytes when a task produced more than the preview window', async () => {
     const tasks = new FakeTaskService();
     const taskId = tasks.add(
       processTask({
@@ -663,20 +794,320 @@ describe('TaskOutputTool', () => {
       }),
     );
 
+    const output = outputString(
+      await executeTool(
+        taskOutputTool(tasks),
+        context('task_output_truncated', { task_id: taskId }),
+      ),
+    );
+
+    expect(output).toContain('output_size_bytes: 204800');
+    expect(output).toContain('bytes omitted before new_output');
+    expect(output).toContain('full log: /tmp/session/tasks/bash-trunc001/output.log');
+    expect(output).toContain('TAIL-MARKER');
+  });
+
+  it('reports empty incremental output without output_path for a silent task and falls back cleanly on read failure', async () => {
+    const tasks = new FakeTaskService();
+    const silent = tasks.add(
+      processTask({
+        taskId: 'bash-silent01',
+        status: 'completed',
+        endedAt: 1_700_000_001_000,
+        exitCode: 0,
+      }),
+    );
+    const output = outputString(
+      await executeTool(taskOutputTool(tasks), context('task_output_silent', { task_id: silent })),
+    );
+    expect(output).not.toContain('output_path:');
+    expect(output).toContain('output_size_bytes: 0');
+    expect(output).toContain('[new_output] (no new output since last check)');
+
+    const failing = tasks.add(
+      processTask({
+        taskId: 'bash-fmtfail1',
+        status: 'completed',
+        endedAt: 1_700_000_001_000,
+        exitCode: 0,
+      }),
+    );
+    tasks.failSnapshotTaskIds.add(failing);
+    const failedRead = outputString(
+      await executeTool(
+        taskOutputTool(tasks),
+        context('wait_fmt_fail', { task_id: failing, timeout: 10 }),
+      ),
+    );
+    expect(failedRead).toContain('output_status: completed');
+    expect(failedRead).toContain('[no output available]');
+  });
+
+  it('surfaces timeout and stopped terminal reasons', async () => {
+    const tasks = new FakeTaskService();
+    const timedOut = tasks.add(
+      processTask({
+        taskId: 'bash-timeout1',
+        status: 'timed_out',
+        endedAt: 1_700_000_001_000,
+      }),
+    );
+    const stopped = tasks.add(
+      processTask({
+        taskId: 'bash-stopped2',
+        status: 'killed',
+        endedAt: 1_700_000_001_000,
+        stopReason: 'operator cancelled',
+      }),
+    );
+    const tool = taskOutputTool(tasks);
+
+    const timedOutput = outputString(
+      await executeTool(tool, context('task_output_timed_out', { task_id: timedOut })),
+    );
+    expect(timedOutput).toContain('status: timed_out');
+    expect(timedOutput).not.toContain('stop_reason:');
+    expect(timedOutput).toContain('terminal_reason: timed_out');
+
+    const stoppedOutput = outputString(
+      await executeTool(tool, context('task_output_stopped', { task_id: stopped })),
+    );
+    expect(stoppedOutput).toContain('status: killed');
+    expect(stoppedOutput).toContain('stop_reason: operator cancelled');
+    expect(stoppedOutput).toContain('terminal_reason: stopped');
+  });
+
+  it('returns immediately without waiting when no background tasks are running', async () => {
+    const tasks = new FakeTaskService();
+    const result = await executeTool(taskOutputTool(tasks), context('wait_none', { timeout: 10 }));
+
+    expect(isErrorResult(result)).toBe(false);
+    expect(outputString(result)).toContain('output_status: no_tasks');
+    expect(tasks.waitCalls).toEqual([]);
+  });
+
+  it('returns completed output for an already terminal task in blocking mode without marking it delivered', async () => {
+    const tasks = new FakeTaskService();
+    const taskId = tasks.add(
+      processTask({
+        taskId: 'bash-done0003',
+        status: 'completed',
+        endedAt: 1_700_000_001_000,
+        exitCode: 0,
+      }),
+      outputSnapshot('DONE\n'),
+    );
+    const { records, telemetry } = waitTelemetry();
+
     const result = await executeTool(
-      new TaskOutputTool(tasks),
-      context('task_output_truncated', { task_id: taskId }),
+      taskOutputTool(tasks, telemetry),
+      context('wait_done_at_once', { timeout: 10, task_id: taskId }),
     );
     const output = outputString(result);
 
-    expect(output).toContain('output_truncated: true');
-    expect(output).toContain('output_size_bytes: 204800');
-    expect(output).toContain('full_output_available: true');
-    expect(output).toContain('full_output_tool: Read');
-    expect(output).toContain(
-      '[Truncated. Full output: /tmp/session/tasks/bash-trunc001/output.log]',
+    expect(isErrorResult(result)).toBe(false);
+    expect(output).toContain('output_status: completed');
+    expect(output).toContain('DONE');
+    expect(tasks.waitDeliveries).toEqual([]);
+    expect(lastEvent(records)?.properties).toMatchObject({
+      outcome: 'completed',
+      timeout_ms: 10_000,
+    });
+  });
+
+  it('reports tasks that finished during a blocking wait without marking them delivered', async () => {
+    const tasks = new FakeTaskService();
+    tasks.add(processTask({ taskId: 'bash-wait001', description: 'main wait' }), outputSnapshot('WAITED-OUT\n'));
+    tasks.add(processTask({ taskId: 'bash-extra001', description: 'side task' }));
+    tasks.waitDelegate = async (taskId) => {
+      tasks.settle('bash-wait001');
+      tasks.settle('bash-extra001', 'failed');
+      return tasks.getTask(taskId);
+    };
+
+    const { records, telemetry } = waitTelemetry();
+    const result = await executeTool(
+      taskOutputTool(tasks, telemetry),
+      context('wait_extras', { timeout: 10, task_id: 'bash-wait001' }),
     );
-    expect(output).toContain('TAIL-MARKER');
+    const output = outputString(result);
+
+    expect(isErrorResult(result)).toBe(false);
+    expect(output).toContain('output_status: completed');
+    expect(output).toContain('WAITED-OUT');
+    expect(output).toContain('[completed_during_wait]');
+    expect(output).toContain('task_id: bash-extra001');
+    expect(output).toContain('status: failed');
+    expect(tasks.waitDeliveries).toEqual([]);
+    expect(lastEvent(records)?.properties).toMatchObject({
+      outcome: 'completed',
+      extra_completed_count: 1,
+    });
+  });
+
+  it('waits for any running task when task_id is omitted and aborts losing waits once the race resolves', async () => {
+    const tasks = new FakeTaskService();
+    tasks.add(processTask({ taskId: 'bash-win0001' }), outputSnapshot('WIN-OUT\n'));
+    tasks.add(processTask({ taskId: 'bash-lose001' }));
+    const signals = new Map<string, AbortSignal>();
+    tasks.waitDelegate = (taskId, _timeoutMs, waitSignal) => {
+      signals.set(taskId, waitSignal!);
+      if (taskId === 'bash-win0001') {
+        tasks.settle('bash-win0001');
+        return Promise.resolve(tasks.getTask(taskId));
+      }
+      return new Promise<AgentTaskInfo | undefined>(() => {});
+    };
+
+    const { records, telemetry } = waitTelemetry();
+    const result = await executeTool(
+      taskOutputTool(tasks, telemetry),
+      context('wait_any', { timeout: 10 }),
+    );
+    const output = outputString(result);
+
+    expect(isErrorResult(result)).toBe(false);
+    expect(output).toContain('output_status: completed');
+    expect(output).toContain('task_id: bash-win0001');
+    expect(output).toContain('WIN-OUT');
+    expect(output).toContain('[still_running]');
+    expect(output).toContain('task_id: bash-lose001');
+    expect(signals.get('bash-lose001')?.aborted).toBe(true);
+    expect(lastEvent(records)?.properties).toMatchObject({
+      outcome: 'completed',
+      has_task_id: false,
+    });
+  });
+
+  it('returns incremental output and the still-running list on blocking timeout', async () => {
+    const tasks = new FakeTaskService();
+    tasks.add(
+      processTask({ taskId: 'bash-running9', description: 'slow task' }),
+      outputSnapshot('SLOW-TICK\n'),
+    );
+
+    const { records, telemetry } = waitTelemetry();
+    const result = await executeTool(
+      taskOutputTool(tasks, telemetry),
+      context('wait_timeout', { timeout: 10, task_id: 'bash-running9' }),
+    );
+    const output = outputString(result);
+
+    expect(isErrorResult(result)).toBe(false);
+    expect(output).toContain('output_status: timed_out');
+    expect(output).toContain('[task]');
+    expect(output).toContain('SLOW-TICK');
+    expect(output).toContain('[still_running]');
+    expect(output).toContain('bash-running9');
+    expect(lastEvent(records)?.properties).toMatchObject({
+      outcome: 'timed_out',
+      timeout_ms: 10_000,
+      has_task_id: true,
+    });
+  });
+
+  it('propagates an abort of the execution signal and leaves tasks running', async () => {
+    const tasks = new FakeTaskService();
+    tasks.add(processTask({ taskId: 'bash-abort01' }));
+    tasks.add(processTask({ taskId: 'bash-abort02' }));
+    tasks.waitDelegate = (_taskId, _timeoutMs, waitSignal) =>
+      new Promise<never>((_resolve, reject) => {
+        waitSignal?.addEventListener('abort', () =>{  reject(abortError()); }, { once: true });
+      });
+
+    const { records, telemetry } = waitTelemetry();
+    const controller = new AbortController();
+    const pending = executeTool(
+      taskOutputTool(tasks, telemetry),
+      context('wait_abort_any', { timeout: 90 }, controller.signal),
+    );
+    controller.abort();
+
+    await expect(pending).rejects.toThrow('Aborted');
+    expect(tasks.getTask('bash-abort01')?.status).toBe('running');
+    expect(tasks.getTask('bash-abort02')?.status).toBe('running');
+    expect(lastEvent(records)?.properties).toMatchObject({ outcome: 'aborted' });
+  });
+
+  it('warns on repeated blocking TaskOutput calls in the same turn', async () => {
+    const tasks = new FakeTaskService();
+    const taskId = tasks.add(
+      processTask({ taskId: 'bash-repeat01' }),
+      outputSnapshot('TICK\n'),
+    );
+    const tool = taskOutputTool(tasks);
+
+    const first = outputString(
+      await executeTool(tool, context('task_output_repeat1', { timeout: 10, task_id: taskId })),
+    );
+    expect(first).not.toContain('[wait_warning]');
+
+    const second = outputString(
+      await executeTool(tool, context('task_output_repeat2', { timeout: 10, task_id: taskId })),
+    );
+    expect(second).toContain('[wait_warning]');
+    expect(second).toContain('This is blocking TaskOutput call 2 in this turn');
+    expect(second).toContain('Stop blocking on TaskOutput.');
+  });
+
+  it('emits status progress updates while a blocking call is pending', () => {
+    const update = taskOutputProgressUpdate({ timeout: 600 }, 2, 1_000, 31_000);
+    expect(update).toMatchObject({
+      kind: 'status',
+      replace: true,
+      text: 'Waiting 30s / 10m · 2 background tasks still running',
+      fields: { wait: { elapsedS: 30, timeoutS: 600, runningCount: 2 } },
+    });
+    expect(taskOutputProgressUpdate({ timeout: 600 }, 1, 1_000, 31_000).text).toContain(
+      '1 background task still running',
+    );
+    expect(taskOutputProgressUpdate({ timeout: 600 }, 0, 1_000, 31_000).text).toContain(
+      '0 background tasks still running',
+    );
+    expect(taskOutputProgressUpdate({ timeout: 600 }, 1, 1_000, 76_000).text).toContain(
+      'Waiting 1m 15s / 10m',
+    );
+    expect(taskOutputProgressUpdate({ timeout: 180 }, 1, 1_000, 61_000).text).toContain(
+      'Waiting 1m / 3m',
+    );
+  });
+
+  it('routes the composed progress update through onUpdate on a manual tick', () => {
+    const tasks = new FakeTaskService();
+    tasks.add(processTask({ taskId: 'bash-prog002' }));
+    const onUpdate = mock();
+
+    const progress = startTaskOutputProgress(
+      { timeout: 600 },
+      tasks,
+      onUpdate,
+      Date.now() - 30_000,
+    );
+    progress.tick();
+    progress.stop();
+
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'status',
+        replace: true,
+        text: expect.stringMatching(/^Waiting 3\ds \/ 10m · 1 background task still running$/),
+        fields: { wait: expect.objectContaining({ timeoutS: 600, runningCount: 1 }) },
+      }),
+    );
+  });
+
+  it('stays silent for snapshot mode progress handles', () => {
+    const tasks = new FakeTaskService();
+    const onUpdate = mock();
+    const progress = startTaskOutputProgress(
+      { timeout: 0, task_id: 'bash-1' },
+      tasks,
+      onUpdate,
+      Date.now(),
+    );
+    progress.tick();
+    progress.stop();
+    expect(onUpdate).not.toHaveBeenCalled();
   });
 });
 
@@ -719,7 +1150,7 @@ describe('TaskStopTool', () => {
     );
     const output = outputString(result);
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(output.split('\n')[0]).toBe('Wall time: 2.0s');
     expect(output).toContain('task_id: bash-stop0001');
     expect(output).toContain('status: killed');
@@ -746,7 +1177,7 @@ describe('TaskStopTool', () => {
       context('task_stop_default_reason', { task_id: taskId, reason }),
     );
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(outputString(result)).toContain('reason: Stopped by TaskStop');
     expect(tasks.stopCalls).toEqual([{ taskId, reason: 'Stopped by TaskStop' }]);
     expect(tasks.getTask(taskId)?.stopReason).toBe('Stopped by TaskStop');
@@ -768,7 +1199,7 @@ describe('TaskStopTool', () => {
       context('task_stop_terminal', { task_id: taskId }),
     );
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(outputString(result).trim().split('\n')).toEqual([
       'Wall time: 1.0s',
       `task_id: ${taskId}`,
@@ -795,7 +1226,7 @@ describe('TaskStopTool', () => {
       context('task_stop_blank_stored_reason', { task_id: 'bash-blank001' }),
     );
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(outputString(result).trim().split('\n')[3]).toBe(
       'reason: Task already in terminal state',
     );
@@ -816,14 +1247,7 @@ describe('WaitForTool', () => {
   }
 
   it('has name and accepts the current schema', () => {
-    const tool = new WaitForTool(
-      new FakeTaskService(),
-      recordingTelemetry([]),
-      stubFlag(true),
-      stubGoal(),
-      agentScope(),
-      systemHostTimers,
-    );
+    const tool = waitForTool(new FakeTaskService());
 
     expect(tool.name).toBe('WaitFor');
     expect(WaitForInputSchema.safeParse({ timeout: 60 }).success).toBe(true);
@@ -848,7 +1272,7 @@ describe('WaitForTool', () => {
   it('returns error and tracks task_not_found for an unknown task_id', async () => {
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(new FakeTaskService(), telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(new FakeTaskService(), telemetry),
       context('wait_unknown', { timeout: 10, task_id: 'bash-unknown0' }),
     );
 
@@ -865,18 +1289,18 @@ describe('WaitForTool', () => {
   it('returns immediately without waiting when no background tasks are running', async () => {
     const tasks = new FakeTaskService();
     const result = await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks),
       context('wait_none', { timeout: 10 }),
     );
     const output = outputString(result);
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(output).toContain('wait_status: no_tasks');
     expect(tasks.waitCalls).toEqual([]);
     expect(tasks.waitDeliveries).toEqual([]);
   });
 
-  it('returns a finished task immediately and marks it delivered via wait', async () => {
+  it('returns a finished task immediately without marking it delivered', async () => {
     const tasks = new FakeTaskService();
     const taskId = tasks.add(
       processTask({
@@ -890,17 +1314,17 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks, telemetry),
       context('wait_done', { timeout: 10, task_id: taskId }),
     );
     const output = outputString(result);
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(output).toContain('wait_status: completed');
     expect(output).toContain('status: completed');
     expect(output).toContain('[finished]');
-    expect(output).toContain('[output]\nDONE-OUTPUT');
-    expect(tasks.waitDeliveries).toEqual([[{ taskId, status: 'completed' }]]);
+    expect(output).not.toContain('[output]');
+    expect(tasks.waitDeliveries).toEqual([]);
     expect(lastEvent(records)?.properties).toMatchObject({
       outcome: 'completed',
       has_task_id: true,
@@ -922,7 +1346,7 @@ describe('WaitForTool', () => {
     const onUpdate = mock();
 
     await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks),
       {
         ...context('wait_done_at_once', { timeout: 10, task_id: taskId }),
         onUpdate,
@@ -932,7 +1356,7 @@ describe('WaitForTool', () => {
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it('reports tasks that finished during the wait and marks all of them delivered', async () => {
+  it('reports tasks that finished during the wait without marking them delivered', async () => {
     const tasks = new FakeTaskService();
     tasks.add(
       processTask({ taskId: 'bash-wait001', description: 'main wait' }),
@@ -947,22 +1371,17 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks, telemetry),
       context('wait_extras', { timeout: 10, task_id: 'bash-wait001' }),
     );
     const output = outputString(result);
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(output).toContain('wait_status: completed');
     expect(output).toContain('[completed_during_wait]');
     expect(output).toContain('task_id: bash-extra001');
     expect(output).toContain('status: failed');
-    expect(tasks.waitDeliveries).toEqual([
-      [
-        { taskId: 'bash-wait001', status: 'completed' },
-        { taskId: 'bash-extra001', status: 'failed' },
-      ],
-    ]);
+    expect(tasks.waitDeliveries).toEqual([]);
     expect(lastEvent(records)?.properties).toMatchObject({
       outcome: 'completed',
       extra_completed_count: 1,
@@ -980,19 +1399,19 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks, telemetry),
       context('wait_any', { timeout: 10 }),
     );
     const output = outputString(result);
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(output).toContain('wait_status: completed');
     expect(output).toContain('task_id: bash-a1');
-    expect(output).toContain('[output]\nA-OUT');
+    expect(output).not.toContain('[output]');
     expect(output).toContain('[still_running]');
     expect(output).toContain('task_id: bash-b1');
     expect(tasks.waitCalls).toHaveLength(2);
-    expect(tasks.waitDeliveries).toEqual([[{ taskId: 'bash-a1', status: 'completed' }]]);
+    expect(tasks.waitDeliveries).toEqual([]);
     expect(lastEvent(records)?.properties).toMatchObject({
       outcome: 'completed',
       has_task_id: false,
@@ -1006,12 +1425,12 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const result = await executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks, telemetry),
       context('wait_timeout', { timeout: 10, task_id: 'bash-running9' }),
     );
     const output = outputString(result);
 
-    expect(result.isError ?? false).toBe(false);
+    expect(isErrorResult(result)).toBe(false);
     expect(output).toContain('wait_status: timed_out');
     expect(output).toContain('[still_running]');
     expect(output).toContain('bash-running9');
@@ -1023,25 +1442,28 @@ describe('WaitForTool', () => {
     });
   });
 
-  it('tells active goal runs to prefer WaitFor over ending the turn on timeout', async () => {
+  it('advises active goal runs against repeatedly waiting', async () => {
     const tasks = new FakeTaskService();
     tasks.add(processTask({ taskId: 'bash-goal9', description: 'long build' }));
+    const tool = waitForTool(tasks, recordingTelemetry([]), stubGoal('active'));
 
+    await executeTool(
+      tool,
+      context('wait_goal_timeout1', { timeout: 10, task_id: 'bash-goal9' }),
+    );
     const result = await executeTool(
-      new WaitForTool(
-        tasks,
-        recordingTelemetry([]),
-        stubFlag(true),
-        stubGoal('active'),
-        agentScope(),
-        systemHostTimers,
-      ),
-      context('wait_goal_timeout', { timeout: 10, task_id: 'bash-goal9' }),
+      tool,
+      context('wait_goal_timeout2', { timeout: 10, task_id: 'bash-goal9' }),
     );
     const output = outputString(result);
 
     expect(output).toContain('wait_status: timed_out');
-    expect(output).toContain('call WaitFor again instead of ending the turn');
+    expect(output).toContain('[wait_warning]');
+    expect(output).toContain('This is WaitFor call 2 in this turn');
+    expect(output).toContain('Stop waiting by reflex: repeated waits stall the goal.');
+    expect(output).toContain(
+      'WaitFor beats polling with Bash sleep or ending the turn only to be continued again.',
+    );
   });
 
   it('propagates an abort of the execution signal and tracks the aborted outcome', async () => {
@@ -1049,13 +1471,13 @@ describe('WaitForTool', () => {
     tasks.add(processTask({ taskId: 'bash-abort01' }));
     tasks.waitDelegate = (_taskId, _timeoutMs, waitSignal) =>
       new Promise<never>((_resolve, reject) => {
-        waitSignal?.addEventListener('abort', () => reject(abortError()), { once: true });
+        waitSignal?.addEventListener('abort', () =>{  reject(abortError()); }, { once: true });
       });
 
     const { records, telemetry } = waitTelemetry();
     const controller = new AbortController();
     const pending = executeTool(
-      new WaitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks, telemetry),
       context('wait_abort', { timeout: 90, task_id: 'bash-abort01' }, controller.signal),
     );
     controller.abort();
@@ -1071,12 +1493,12 @@ describe('WaitForTool', () => {
     tasks.add(processTask({ taskId: 'bash-abort03' }));
     tasks.waitDelegate = (_taskId, _timeoutMs, waitSignal) =>
       new Promise<never>((_resolve, reject) => {
-        waitSignal?.addEventListener('abort', () => reject(abortError()), { once: true });
+        waitSignal?.addEventListener('abort', () =>{  reject(abortError()); }, { once: true });
       });
 
     const controller = new AbortController();
     const pending = executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks),
       context('wait_abort_any', { timeout: 90 }, controller.signal),
     );
     controller.abort();
@@ -1084,27 +1506,6 @@ describe('WaitForTool', () => {
     await expect(pending).rejects.toThrow('Aborted');
     expect(tasks.getTask('bash-abort02')?.status).toBe('running');
     expect(tasks.getTask('bash-abort03')?.status).toBe('running');
-    expect(tasks.waitDeliveries).toEqual([]);
-  });
-
-  it('does not mark tasks delivered when formatting the result fails', async () => {
-    const tasks = new FakeTaskService();
-    const taskId = tasks.add(
-      processTask({
-        taskId: 'bash-fmtfail1',
-        status: 'completed',
-        endedAt: 1_700_000_001_000,
-        exitCode: 0,
-      }),
-    );
-    tasks.failSnapshotTaskIds.add(taskId);
-
-    await expect(
-      executeTool(
-        new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
-        context('wait_fmt_fail', { timeout: 10, task_id: taskId }),
-      ),
-    ).rejects.toThrow('snapshot read failed');
     expect(tasks.waitDeliveries).toEqual([]);
   });
 
@@ -1123,7 +1524,7 @@ describe('WaitForTool', () => {
     };
 
     const result = await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope(), systemHostTimers),
+      waitForTool(tasks),
       context('wait_losers', { timeout: 90 }),
     );
 
@@ -1131,37 +1532,24 @@ describe('WaitForTool', () => {
     expect(signals.get('bash-lose001')?.aborted).toBe(true);
   });
 
-  it('rejects execution when the wait_for flag is off', async () => {
-    const tasks = new FakeTaskService();
-    tasks.add(processTask({ taskId: 'bash-flagoff1' }));
-
-    const result = await executeTool(
-      new WaitForTool(tasks, recordingTelemetry([]), stubFlag(false), stubGoal(), agentScope(), systemHostTimers),
-      context('wait_flag_off', { timeout: 10, task_id: 'bash-flagoff1' }),
-    );
-
-    expect(result.isError).toBe(true);
-    expect(outputString(result)).toContain('wait_for experimental flag is off');
-    expect(tasks.waitCalls).toEqual([]);
-  });
-
   it('emits status progress updates while the wait is pending', async () => {
-    const update = waitForProgressUpdate({ timeout: 600 }, 2, 1_000, 31_000);
+    const update = waitProgressUpdate(600, 2, 1_000, 31_000);
     expect(update).toMatchObject({
       kind: 'status',
       replace: true,
       text: 'Waiting 30s / 10m · 2 background tasks still running',
+      fields: { wait: { elapsedS: 30, timeoutS: 600, runningCount: 2 } },
     });
-    expect(waitForProgressUpdate({ timeout: 600 }, 1, 1_000, 31_000).text).toContain(
+    expect(waitProgressUpdate(600, 1, 1_000, 31_000).text).toContain(
       '1 background task still running',
     );
-    expect(waitForProgressUpdate({ timeout: 600 }, 0, 1_000, 31_000).text).toContain(
+    expect(waitProgressUpdate(600, 0, 1_000, 31_000).text).toContain(
       '0 background tasks still running',
     );
-    expect(waitForProgressUpdate({ timeout: 600 }, 1, 1_000, 76_000).text).toContain(
+    expect(waitProgressUpdate(600, 1, 1_000, 76_000).text).toContain(
       'Waiting 1m 15s / 10m',
     );
-    expect(waitForProgressUpdate({ timeout: 180 }, 1, 1_000, 61_000).text).toContain(
+    expect(waitProgressUpdate(180, 1, 1_000, 61_000).text).toContain(
       'Waiting 1m / 3m',
     );
   });
@@ -1171,7 +1559,7 @@ describe('WaitForTool', () => {
     tasks.add(processTask({ taskId: 'bash-prog002' }));
     const onUpdate = mock();
 
-    const progress = startWaitProgress({ timeout: 600 }, tasks, onUpdate, Date.now() - 30_000);
+    const progress = startWaitProgress(600, tasks, onUpdate, Date.now() - 30_000);
     progress.tick();
     progress.stop();
 
@@ -1185,21 +1573,7 @@ describe('WaitForTool', () => {
   });
 });
 
-describe('WaitForTool (harness)', () => {
-  function immediateProcess(exitCode: number, stdoutText = ''): IHostProcess {
-    return {
-      _serviceBrand: undefined,
-      stdin: { write: mock(), end: mock() } as unknown as Writable,
-      stdout: Readable.from(stdoutText ? [stdoutText] : []),
-      stderr: Readable.from([]),
-      pid: 10000 + exitCode,
-      exitCode,
-      wait: mock().mockResolvedValue(exitCode) as IHostProcess['wait'],
-      kill: mock().mockResolvedValue(undefined) as IHostProcess['kill'],
-      dispose: mock().mockResolvedValue(undefined) as IHostProcess['dispose'],
-    };
-  }
-
+describe('TaskOutputTool (harness)', () => {
   function controllableProcess(): {
     proc: IHostProcess;
     pushOutput: (text: string) => void;
@@ -1246,6 +1620,30 @@ describe('WaitForTool (harness)', () => {
     throw new Error(`Timed out waiting for task to terminate: ${taskId}`);
   }
 
+  async function legacyWaitForPersistence(): Promise<InMemoryWireRecordPersistence> {
+    const seed = await openTestAgent();
+    try {
+      await seed.restorePersisted();
+      await seed.get(IAgentProfileService).bind({
+        profile: DEFAULT_AGENT_PROFILE_NAME,
+        model: 'mock-model',
+      });
+      const waitFor = seed.get(IWaitForTool);
+      const descriptor = {
+        name: waitFor.name,
+        description: waitFor.description,
+        parameters: waitFor.parameters,
+      };
+      seed.mockNextResponse({ type: 'text', text: 'ready' });
+      await seed.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      await seed.untilTurnEnd();
+      const records = patchWaitForToolRecords(await seed.persistedWireRecords(), descriptor);
+      return new InMemoryWireRecordPersistence(records);
+    } finally {
+      await seed.dispose();
+    }
+  }
+
   it.each(['specific', 'any'] as const)(
     'steers out of a running %s wait without losing tool history or stopping the background task',
     async (target) => {
@@ -1253,7 +1651,7 @@ describe('WaitForTool (harness)', () => {
       const slow = controllableProcess();
       try {
         await ctx.restorePersisted();
-        ctx.get(IAgentProfileService).update({ activeToolNames: ['TaskList', 'WaitFor'] });
+        ctx.get(IAgentProfileService).update({ activeToolNames: ['TaskList', 'TaskOutput'] });
         const tasks = ctx.get(IAgentTaskService);
         const taskId = tasks.registerTask(
           new ProcessTask(slow.proc, 'sleep 60', 'background work'),
@@ -1263,7 +1661,7 @@ describe('WaitForTool (harness)', () => {
           {
             type: 'function',
             id: 'wait-for-task',
-            name: 'WaitFor',
+            name: 'TaskOutput',
             arguments: JSON.stringify({
               timeout: 90,
               task_id: target === 'specific' ? taskId : undefined,
@@ -1291,7 +1689,7 @@ describe('WaitForTool (harness)', () => {
           },
           {
             toolCallId: 'wait-for-task',
-            content: [{ type: 'text', text: expect.stringContaining('wait_status: interrupted') }],
+            content: [{ type: 'text', text: expect.stringContaining('output_status: interrupted') }],
           },
         ]);
         expect(history.at(-1)).toMatchObject({
@@ -1329,7 +1727,7 @@ describe('WaitForTool (harness)', () => {
       const slow = controllableProcess();
       try {
         await ctx.restorePersisted();
-        ctx.get(IAgentProfileService).update({ activeToolNames: ['WaitFor'] });
+        ctx.get(IAgentProfileService).update({ activeToolNames: ['TaskOutput'] });
         const tasks = ctx.get(IAgentTaskService);
         const taskId = tasks.registerTask(
           new ProcessTask(slow.proc, 'sleep 60', 'background work'),
@@ -1338,15 +1736,15 @@ describe('WaitForTool (harness)', () => {
           {
             type: 'function',
             id: 'wait-specific',
-            name: 'WaitFor',
+            name: 'TaskOutput',
             arguments: JSON.stringify({ timeout: 90, task_id: taskId }),
           },
-          { type: 'function', id: 'wait-any', name: 'WaitFor', arguments: '{"timeout":90}' },
+          { type: 'function', id: 'wait-any', name: 'TaskOutput', arguments: '{"timeout":90}' },
         );
         ctx.mockNextResponse({
           type: 'function',
           id: 'wait-again',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           arguments: JSON.stringify({ timeout: 90, task_id: taskId }),
         });
         ctx.mockNextResponse({ type: 'text', text: 'The background work has finished.' });
@@ -1384,7 +1782,7 @@ describe('WaitForTool (harness)', () => {
               await next();
             });
         } else {
-          ctx.get(IAgentToolExecutorService).onWillExecuteTool((event) => {
+          registerLegacyWillExecute(ctx.get(IAgentToolExecutorService), (event) => {
             if (event.toolCall.id === 'wait-specific') {
               const steering = steer();
               steerPromises.push(steering);
@@ -1429,11 +1827,11 @@ describe('WaitForTool (harness)', () => {
           [
             {
               toolCallId: 'wait-specific',
-              content: [{ text: expect.stringContaining(`wait_status: ${firstWaitStatus}`) }],
+              content: [{ text: expect.stringContaining(`output_status: ${firstWaitStatus}`) }],
             },
             {
               toolCallId: 'wait-any',
-              content: [{ text: expect.stringContaining(`wait_status: ${anyWaitStatus}`) }],
+              content: [{ text: expect.stringContaining(`output_status: ${anyWaitStatus}`) }],
             },
           ],
         );
@@ -1453,9 +1851,9 @@ describe('WaitForTool (harness)', () => {
             (message) => message.role === 'tool' && message.toolCallId === 'wait-again',
           ),
         ).toMatchObject({
-          content: [{ text: expect.stringContaining('wait_status: completed') }],
+          content: [{ text: expect.stringContaining('output_status: completed') }],
         });
-        expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(0);
+        expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(1);
         await ctx.expectResumeMatches();
       } finally {
         slow.resolveWait(0);
@@ -1471,7 +1869,7 @@ describe('WaitForTool (harness)', () => {
       const slow = controllableProcess();
       try {
         await ctx.restorePersisted();
-        ctx.get(IAgentProfileService).update({ activeToolNames: ['WaitFor'] });
+        ctx.get(IAgentProfileService).update({ activeToolNames: ['TaskOutput'] });
         const tasks = ctx.get(IAgentTaskService);
         const taskId = tasks.registerTask(
           new ProcessTask(slow.proc, 'sleep 60', 'background work'),
@@ -1479,7 +1877,7 @@ describe('WaitForTool (harness)', () => {
         ctx.mockNextResponse({
           type: 'function',
           id: 'racing-wait',
-          name: 'WaitFor',
+          name: 'TaskOutput',
           arguments: JSON.stringify({ timeout: 90, task_id: taskId }),
         });
         ctx.mockNextResponse({ type: 'text', text: 'Handling the new request.' });
@@ -1497,21 +1895,17 @@ describe('WaitForTool (harness)', () => {
         await steered;
         await waitForTerminal(tasks, taskId);
         await waitForAssertion(() => {
-          const deliveries = ctx.context
+          const notifications = ctx.context
             .get()
             .filter(
-              (message) =>
-                (message.origin?.kind === 'task' && message.origin.taskId === taskId) ||
-                (message.toolCallId === 'racing-wait' &&
-                  message.content.some(
-                    (part) => part.type === 'text' && part.text.includes('wait_status: completed'),
-                  )),
+              (message) => message.origin?.kind === 'task' && message.origin.taskId === taskId,
             );
-          expect(deliveries).toHaveLength(1);
+          expect(notifications).toHaveLength(1);
         });
         await ctx.get(IAgentLoopService).settled();
 
         const history = ctx.context.get();
+        expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(1);
         expect(await tasks.readOutput(taskId)).toBe('BACKGROUND-RESULT');
         expect(
           history.filter((message) =>
@@ -1538,7 +1932,7 @@ describe('WaitForTool (harness)', () => {
       const taskId = tasks.registerTask(new ProcessTask(slow.proc, 'sleep 60', 'background work'));
       const cancelled = new AbortController();
       const steered = new AbortController();
-      const pending = executeTool(ctx.get(IWaitForTool), {
+      const pending = executeTool(ctx.get(ITaskOutputTool), {
         ...context('cancelled-wait', { timeout: 90, task_id: taskId }, cancelled.signal),
         steerSignal: steered.signal,
       });
@@ -1553,45 +1947,44 @@ describe('WaitForTool (harness)', () => {
     }
   });
 
-  it('waits for a real registered task end-to-end and suppresses its notification', async () => {
+  it('waits for a real registered task end-to-end without suppressing its notification', async () => {
     const records: TelemetryRecord[] = [];
-    const loop = stubLoopWithHooks();
-    const ctx = await openTestAgent(
-      telemetryServices(recordingTelemetry(records)),
-      agentService(IAgentLoopService, loop),
-    );
+    const ctx = await openTestAgent(telemetryServices(recordingTelemetry(records)));
+    const slow = controllableProcess();
     try {
       const tasks = ctx.get(IAgentTaskService);
-      const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
+      const tool = ctx.get(IAgentToolRegistryService).resolve('TaskOutput');
       expect(tool).toBeDefined();
 
-      const slow = controllableProcess();
       const taskId = tasks.registerTask(new ProcessTask(slow.proc, 'echo done', 'wait target'));
       const pending = executeTool(tool!, context('wait_e2e', { timeout: 30, task_id: taskId }));
       await new Promise((resolve) => setTimeout(resolve, 10));
 
+      ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
       slow.pushOutput('DONE-OUTPUT\n');
       slow.resolveWait(0);
       const result = await pending;
       const output = outputString(result);
 
-      expect(result.isError ?? false).toBe(false);
-      expect(output).toContain('wait_status: completed');
+      expect(isErrorResult(result)).toBe(false);
+      expect(output).toContain('output_status: completed');
       expect(output).toContain(`task_id: ${taskId}`);
       expect(output).toContain('[finished]');
-      expect(output).toContain('[output]\nDONE-OUTPUT');
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(ctx.allEvents.some((event) => event.event === 'task.waitDelivered')).toBe(true);
+      expect(output).toContain('[new_output]');
+      expect(output).toContain('DONE-OUTPUT');
+      expect(ctx.allEvents.some((event) => event.event === 'task.waitDelivered')).toBe(false);
 
-      expect(loop.snapshot().hasPendingRequests).toBe(false);
-      loop.drainNextBatch(ctx.context);
-      expect(ctx.context.get().some((message) => message.origin?.kind === 'task')).toBe(false);
-      expect(ctx.allEvents.some((event) => event.event === 'task.notified')).toBe(false);
-      expect(ctx.llmCalls).toHaveLength(0);
+      await waitForAssertion(() => {
+        expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(1);
+      });
+      await ctx.get(IAgentLoopService).settled();
+      expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(1);
+      expect(await tasks.readOutput(taskId)).toBe('DONE-OUTPUT\n');
       expect(
-        records.findLast((record) => record.event === 'wait_for_completed')?.properties,
+        records.findLast((record) => record.event === 'task_output_completed')?.properties,
       ).toMatchObject({ outcome: 'completed', has_task_id: true, extra_completed_count: 0 });
     } finally {
+      slow.resolveWait(0);
       await ctx.dispose();
     }
   });
@@ -1600,7 +1993,7 @@ describe('WaitForTool (harness)', () => {
     const ctx = await openTestAgent();
     try {
       const tasks = ctx.get(IAgentTaskService);
-      const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
+      const tool = ctx.get(IAgentToolRegistryService).resolve('TaskOutput');
       expect(tool).toBeDefined();
 
       const slow = controllableProcess();
@@ -1617,23 +2010,196 @@ describe('WaitForTool (harness)', () => {
       const race = await Promise.race([
         pending.then(() => 'resolved' as const),
         new Promise<'pending'>((resolve) => {
-          setTimeout(() => resolve('pending'), 50);
+          setTimeout(() =>{  resolve('pending'); }, 50);
         }),
       ]);
       expect(race).toBe('pending');
 
+      ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
       slow.pushOutput('A-OUT\n');
       slow.resolveWait(0);
       const result = await pending;
       const output = outputString(result);
 
-      expect(result.isError ?? false).toBe(false);
-      expect(output).toContain('wait_status: completed');
+      expect(isErrorResult(result)).toBe(false);
+      expect(output).toContain('output_status: completed');
       expect(output).toContain(`task_id: ${taskA}`);
       expect(output).not.toContain(taskB);
       expect(output).not.toContain('[completed_during_wait]');
+      await waitForAssertion(() => {
+        expect(ctx.allEvents.filter((event) => event.event === 'task.notified')).toHaveLength(1);
+      });
+      await ctx.get(IAgentLoopService).settled();
       await ctx.persistedWireRecords();
-      expect(ctx.allEvents.filter((event) => event.event === 'task.waitDelivered')).toHaveLength(1);
+      expect(ctx.allEvents.some((event) => event.event === 'task.waitDelivered')).toBe(false);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('keeps TaskOutput registered and active by default while removing WaitFor and honoring session-disabled tools', async () => {
+    const ctx = await openTestAgent();
+    try {
+      await ctx.restorePersisted();
+      await ctx.get(IAgentProfileService).bind({
+        profile: DEFAULT_AGENT_PROFILE_NAME,
+        model: 'mock-model',
+      });
+      const registry = ctx.get(IAgentToolRegistryService);
+      const policy = ctx.get(IAgentToolPolicyService);
+      const taskOutput = registry.resolve('TaskOutput');
+      expect(taskOutput).toBeDefined();
+      expect(registry.resolve('WaitFor')).toBeUndefined();
+      expect(policy.isToolSupported('TaskOutput')).toBe(true);
+      expect(policy.isToolActive('TaskOutput')).toBe(true);
+
+      await policy.setSessionDisabledTools(['TaskOutput']);
+      expect(registry.resolve('TaskOutput')).toBe(taskOutput);
+      expect(policy.isToolSupported('TaskOutput')).toBe(true);
+      expect(policy.isToolActive('TaskOutput')).toBe(false);
+
+      await policy.setSessionDisabledTools([]);
+      expect(registry.resolve('TaskOutput')).toBe(taskOutput);
+      expect(policy.isToolActive('TaskOutput')).toBe(true);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('keeps WaitFor executable in a resumed legacy session without registering it in the tool registry', async () => {
+    const persistence = await legacyWaitForPersistence();
+    const records: TelemetryRecord[] = [];
+    const ctx = await openTestAgent({ persistence }, telemetryServices(recordingTelemetry(records)));
+    const slow = controllableProcess();
+    try {
+      await ctx.restorePersisted();
+      const tasks = ctx.get(IAgentTaskService);
+      const taskId = tasks.registerTask(
+        new ProcessTask(slow.proc, 'echo LEGACY_DONE', 'legacy wait target'),
+      );
+      await tasks.suppressTerminalNotification(taskId);
+      slow.pushOutput('LEGACY_DONE\n');
+      slow.resolveWait(0);
+      await waitForTerminal(tasks, taskId);
+
+      const registry = ctx.get(IAgentToolRegistryService);
+      const policy = ctx.get(IAgentToolPolicyService);
+      expect(registry.resolve('WaitFor')).toBeUndefined();
+      expect(policy.isToolRetired('WaitFor')).toBe(true);
+      expect(policy.isToolActive('WaitFor')).toBe(true);
+      expect(
+        ctx.get(IAgentToolActivationService).activeToolDescriptions().map((tool) => tool.name),
+      ).toContain('WaitFor');
+
+      ctx.mockNextResponse({
+        type: 'function',
+        id: 'legacy-wait-call',
+        name: 'WaitFor',
+        arguments: JSON.stringify({ timeout: 5, task_id: taskId }),
+      });
+      ctx.mockNextResponse({ type: 'text', text: 'legacy wait finished' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'wait for the background task' }] });
+      await ctx.untilTurnEnd();
+
+      const waitMessage = ctx.llmCalls
+        .at(-1)
+        ?.history.find(
+          (message) => message.role === 'tool' && message.toolCallId === 'legacy-wait-call',
+        );
+      const waitText =
+        waitMessage?.content
+          .map((part) => (part.type === 'text' ? part.text : ''))
+          .join('') ?? '';
+      expect(waitText).toContain('wait_status: completed');
+      expect(waitText).toContain('[finished]');
+      expect(
+        records
+          .filter((record) => record.event === 'deprecated_tool_called')
+          .map((record) => record.properties),
+      ).toEqual([
+        expect.objectContaining({ tool_name: 'WaitFor', tool_call_id: 'legacy-wait-call' }),
+      ]);
+      expect(
+        records.findLast((record) => record.event === 'wait_for_completed')?.properties,
+      ).toMatchObject({ outcome: 'completed', has_task_id: true });
+    } finally {
+      slow.resolveWait(0);
+      await ctx.dispose();
+    }
+  });
+
+  it('hides and rejects WaitFor in a new session without recording deprecated_tool_called', async () => {
+    const records: TelemetryRecord[] = [];
+    const ctx = await openTestAgent(telemetryServices(recordingTelemetry(records)));
+    try {
+      await ctx.restorePersisted();
+      const policy = ctx.get(IAgentToolPolicyService);
+      expect(policy.isToolRetired('WaitFor')).toBe(true);
+      expect(policy.isToolActive('WaitFor')).toBe(false);
+      expect(
+        ctx.get(IAgentToolActivationService).activeToolDescriptions().map((tool) => tool.name),
+      ).not.toContain('WaitFor');
+
+      ctx.mockNextResponse({
+        type: 'function',
+        id: 'new-session-wait',
+        name: 'WaitFor',
+        arguments: '{"timeout":5}',
+      });
+      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'wait' }] });
+      await ctx.untilTurnEnd();
+
+      const waitMessage = ctx.llmCalls
+        .at(-1)
+        ?.history.find(
+          (message) => message.role === 'tool' && message.toolCallId === 'new-session-wait',
+        );
+      const waitText =
+        waitMessage?.content
+          .map((part) => (part.type === 'text' ? part.text : ''))
+          .join('') ?? '';
+      expect(waitText).toContain('Tool "WaitFor" is disabled by the active tool policy');
+      expect(records.filter((record) => record.event === 'deprecated_tool_called')).toHaveLength(0);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('still honors an explicit user disable of WaitFor in a resumed legacy session', async () => {
+    const persistence = await legacyWaitForPersistence();
+    const records: TelemetryRecord[] = [];
+    const ctx = await openTestAgent({ persistence }, telemetryServices(recordingTelemetry(records)));
+    try {
+      await ctx.restorePersisted();
+      const policy = ctx.get(IAgentToolPolicyService);
+      await policy.setSessionDisabledTools(['WaitFor']);
+      expect(policy.isToolActive('WaitFor')).toBe(false);
+      expect(
+        ctx.get(IAgentToolActivationService).activeToolDescriptions().map((tool) => tool.name),
+      ).not.toContain('WaitFor');
+
+      ctx.mockNextResponse({
+        type: 'function',
+        id: 'disabled-legacy-wait',
+        name: 'WaitFor',
+        arguments: '{"timeout":5}',
+      });
+      ctx.mockNextResponse({ type: 'text', text: 'done' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'wait' }] });
+      await ctx.untilTurnEnd();
+
+      const waitMessage = ctx.llmCalls
+        .at(-1)
+        ?.history.find(
+          (message) => message.role === 'tool' && message.toolCallId === 'disabled-legacy-wait',
+        );
+      const waitText =
+        waitMessage?.content
+          .map((part) => (part.type === 'text' ? part.text : ''))
+          .join('') ?? '';
+      expect(waitText).toContain('Tool "WaitFor" is disabled by the active tool policy');
+      expect(records.filter((record) => record.event === 'deprecated_tool_called')).toHaveLength(0);
     } finally {
       await ctx.dispose();
     }
@@ -1643,7 +2209,7 @@ describe('WaitForTool (harness)', () => {
     const ctx = await openTestAgent(appService(IHostTimers, fastTimers));
     try {
       const tasks = ctx.get(IAgentTaskService);
-      const tool = ctx.get(IWaitForTool);
+      const tool = ctx.get(ITaskOutputTool);
       const taskId = tasks.registerTask(
         new SubagentTask(
           {
@@ -1659,8 +2225,8 @@ describe('WaitForTool (harness)', () => {
       const result = await executeTool(tool, context('wait_hang', { timeout: 1, task_id: taskId }));
       const output = outputString(result);
 
-      expect(result.isError ?? false).toBe(false);
-      expect(output).toContain('wait_status: timed_out');
+      expect(isErrorResult(result)).toBe(false);
+      expect(output).toContain('output_status: timed_out');
       expect(output).toContain('[still_running]');
       expect(output).toContain(taskId);
     } finally {

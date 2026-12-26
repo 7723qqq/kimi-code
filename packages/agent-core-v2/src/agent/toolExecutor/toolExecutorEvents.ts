@@ -11,8 +11,8 @@ import type {
 } from '#/agent/shellCommand/shellCommandService';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { ToolExecutionOrigin } from '#/tool/toolContract';
-import type { ToolExecutionStatus } from '#/tool/executor';
-import type { ToolUpdate } from '#/tool/toolContract';
+import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';
+import type { AgentToolUpdate } from './toolPrepared';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export interface ToolCallStartedPayload {
@@ -102,7 +102,7 @@ export interface ToolProgressPayload {
   readonly agentId: string;
   readonly turnId: number;
   readonly toolCallId: string;
-  readonly update: ToolUpdate;
+  readonly update: AgentToolUpdate;
 }
 
 export class ToolProgress extends AgentEvent2<ToolProgressPayload> {

@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
-import type { ILogService } from '#/_base/log/log';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentPromptChannel } from '#/agent/loop/promptChannel';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IEventService } from '#/app/event/event';
-import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
@@ -15,10 +13,8 @@ function createHarness(options: {
   readonly ready?: () => Promise<void>;
 }): {
   readonly channel: AgentPromptChannel;
-  readonly metadataTexts: string[];
   readonly submitted: unknown[];
 } {
-  const metadataTexts: string[] = [];
   const submitted: unknown[] = [];
   const loop = {
     ready: options.ready ?? (() => Promise.resolve()),
@@ -53,23 +49,16 @@ function createHarness(options: {
     beginPromptAdmission: () => ({ cancellation: undefined, dispose: () => {} }),
     cancel: () => true,
   } as unknown as IAgentLoopService;
-  const metadata = {
-    applyPromptMetadata: (lastPrompt: string) => {
-      metadataTexts.push(lastPrompt);
-      return Promise.resolve(false);
-    },
-  } as unknown as ISessionMetadata;
+  const metadata = {} as unknown as ISessionMetadata;
   const channel = new AgentPromptChannel(
     loop,
     { agentId: 'main' } as IAgentScopeContext,
     metadata,
     { publish: () => {} } as unknown as IEventService,
     { sessionId: 'session-test' } as ISessionContext,
-    { track2: () => {} } as unknown as ITelemetryService,
-    { warn: () => {} } as unknown as ILogService,
     { clientKind: undefined } as unknown as IBootstrapService,
   );
-  return { channel, metadataTexts, submitted };
+  return { channel, submitted };
 }
 
 describe('Agent prompt channel', () => {
@@ -110,7 +99,7 @@ describe('Agent prompt channel', () => {
   });
 
   it('rejects an opt-out prompt before admission while the agent is busy', async () => {
-    const { channel, metadataTexts, submitted } = createHarness({ busy: true });
+    const { channel, submitted } = createHarness({ busy: true });
     let failure: unknown;
     try {
       await channel.submit({
@@ -121,12 +110,11 @@ describe('Agent prompt channel', () => {
       failure = error;
     }
     expect(failure).toMatchObject({ code: 'turn.agent_busy' });
-    expect(metadataTexts).toEqual([]);
     expect(submitted).toEqual([]);
   });
 
-  it('accepts an opt-out prompt on an idle agent and updates metadata after admission', async () => {
-    const { channel, metadataTexts, submitted } = createHarness({ busy: false });
+  it('accepts an opt-out prompt on an idle agent', async () => {
+    const { channel, submitted } = createHarness({ busy: false });
     expect(
       await channel.submit({
         input: [{ type: 'text', text: 'Run this prompt.' }],
@@ -134,7 +122,6 @@ describe('Agent prompt channel', () => {
         rejectIfBusy: true,
       }),
     ).toEqual({ turn_id: 7 });
-    expect(metadataTexts).toEqual(['Run this prompt.']);
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toMatchObject({
       role: 'user',
@@ -177,12 +164,11 @@ describe('Agent prompt channel', () => {
     expect(submitted).toHaveLength(1);
   });
 
-  it('updates metadata before admission for a prompt that allows queueing', async () => {
-    const { channel, metadataTexts, submitted } = createHarness({ busy: true });
+  it('accepts a prompt that allows queueing while busy', async () => {
+    const { channel, submitted } = createHarness({ busy: true });
     expect(
       await channel.submit({ input: [{ type: 'text', text: 'Queue this prompt.' }] }),
     ).toBeUndefined();
-    expect(metadataTexts).toEqual(['Queue this prompt.']);
     expect(submitted).toHaveLength(1);
   });
 });

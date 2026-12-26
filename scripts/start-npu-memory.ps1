@@ -5,7 +5,7 @@ param(
   [int]$SeqLen = 128,
   [string]$EmbedDir = "D:\kimi\spark-bench\npu-models\bge-small-zh",
   [string]$RerankDir = "D:\kimi\spark-bench\npu-models\bge-reranker-base",
-  [string]$RiskGateDir = "D:\kimi\spark-bench\npu-models\mode-a-4head-v5",
+  [string]$RiskGateDir = "D:\kimi\spark-bench\npu-models\mode-a-4head-v8",
   [int]$RiskGateSeqLen = 256,
   [string]$CacheDir = "D:\kimi\spark-bench\npu-cache",
   [double]$InterferenceThreshold = 0.02,

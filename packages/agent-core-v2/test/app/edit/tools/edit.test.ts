@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,11 +21,8 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { Environment } from '#/environment/environment';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 import { HostFsError } from '#/os/interface/hostFsErrors';
 import { OsFsErrors } from '#/os/interface/hostFsErrors';
 
@@ -102,7 +100,7 @@ function isPromiseLike(
 async function execute(tool: EditTool, args: EditInput): Promise<ExecutableToolResult> {
   let execution: ToolExecution;
   try {
-    const resolved = tool.resolveExecution(args);
+    const resolved = resolveExecutionForTest(tool, args);
     execution = isPromiseLike(resolved) ? await resolved : resolved;
   } catch (error) {
     const output =
@@ -113,7 +111,7 @@ async function execute(tool: EditTool, args: EditInput): Promise<ExecutableToolR
           }`;
     return { isError: true, output };
   }
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   const ctx: ExecutableToolContext = {
     turnId: 0,
     toolCallId: 'call_edit',
@@ -132,7 +130,7 @@ describe('EditTool', () => {
 
   it('exposes before/after on the file_io display so the approval panel can render a diff', async () => {
     const tool = buildTool(createSpiedEditFs().fs, createTestEnv(), PERMISSIVE_WORKSPACE);
-    const execution = await tool.resolveExecution({
+    const execution = await resolveExecutionForTest(tool, {
       path: '/tmp/foo.ts',
       old_string: 'a\nb\nc',
       new_string: 'a\nB\nc',
@@ -151,7 +149,7 @@ describe('EditTool', () => {
 
   it('declares readWriteFile access for the edited path', async () => {
     const tool = buildTool(createSpiedEditFs().fs, createTestEnv(), PERMISSIVE_WORKSPACE);
-    const execution = await tool.resolveExecution({
+    const execution = await resolveExecutionForTest(tool, {
       path: '/tmp/foo.ts',
       old_string: 'a',
       new_string: 'b',

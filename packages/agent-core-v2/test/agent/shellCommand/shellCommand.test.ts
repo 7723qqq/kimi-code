@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -131,7 +132,7 @@ describe('AgentShellCommandService', () => {
   });
 
   it('carries the foreground task id on shell events for mid-attach consumers', async () => {
-    const fakeBash = {
+    const fakeBash = legacyTool({
       name: 'Bash',
       description: 'fake bash',
       parameters: { type: 'object', properties: {} },
@@ -139,16 +140,13 @@ describe('AgentShellCommandService', () => {
         isError: false as const,
         description: 'run',
         approvalRule: 'Bash',
-        execute: async (ctx: {
-          onForegroundTaskStart?: (taskId: string) => void;
-          onUpdate?: (update: { kind: string; text: string }) => void;
-        }) => {
+        execute: async (ctx) => {
           ctx.onForegroundTaskStart?.('task-9');
           ctx.onUpdate?.({ kind: 'stdout', text: 'hi' });
           return { isError: false, output: 'hi' };
         },
       }),
-    };
+    });
     const registry = {
       _serviceBrand: undefined,
       revision: 0,

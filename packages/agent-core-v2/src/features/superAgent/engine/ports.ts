@@ -7,8 +7,10 @@ import type {
   Policy,
   ReportState,
   Space,
+  Strength,
   Ticket,
   TicketOutcome,
+  Trigger,
   WorkingStateKind,
   WorkingStateScope,
 } from '../core/model';
@@ -124,6 +126,13 @@ export interface SuperAgentEngineOptions {
   readonly maxAttentions?: number;
   readonly maxHealthEntries?: number;
   readonly healthRetentionMs?: number;
+  readonly preAssess?: (input: {
+    readonly evaluationId: string;
+    readonly source: string;
+    readonly strength: Strength;
+    readonly policy: Policy;
+    readonly triggers: readonly Trigger[];
+  }) => Promise<{ readonly kind: 'ignore'; readonly reason: string } | undefined>;
 }
 
 export interface SuperAgentSettings {

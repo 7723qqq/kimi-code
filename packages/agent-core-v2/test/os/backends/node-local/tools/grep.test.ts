@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock, type Mock } from 'bun:test';
 import { Readable, type Writable } from 'node:stream';
 
@@ -18,6 +19,8 @@ import {
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { stubToolExecutorEvents } from '../../../../agent/toolExecutor/stubs';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -42,9 +45,13 @@ import { IProjectContext } from '../../../../session/workspaceContext/stub-works
 import { stubAgentEnvironment } from '../../../../environment/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../../../app/telemetry/stubs';
 import { registerStateServices } from '../../../../state/stubs';
-import { type ExecutableTool, type ExecutableToolContext } from '#/tool/toolContract';
-import { type ExecutableToolResult } from '#/tool/toolContract';
-import { type ToolExecution } from '#/tool/toolContract';
+import { type ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#test/harness/legacyTypes';
+
+import type { ExecutableToolResult } from '#test/harness/legacyTypes';
+
+import type { ToolExecution } from '#test/harness/legacyTypes';
+
 
 void mock.module('#/os/backends/node-local/tools/rgLocator', () => ({
   ensureRgPath: mock(async () => ({ path: '/mock/rg', source: 'system-path' })),
@@ -373,7 +380,7 @@ async function executeTool<Input>(
   const { args, ...executionContext } = testContext;
   let execution: ToolExecution;
   try {
-    const resolved = tool.resolveExecution(args);
+    const resolved = resolveExecutionForTest(tool, args);
     execution = isPromiseLike(resolved) ? await resolved : resolved;
   } catch (error) {
     const output =
@@ -384,7 +391,7 @@ async function executeTool<Input>(
           }`;
     return { isError: true, output };
   }
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   return execution.execute(executionContext);
 }
 
@@ -450,6 +457,7 @@ describe('GrepTool', () => {
             isToolActiveForDisclosure: () => true,
           });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+          reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
             _serviceBrand: undefined,

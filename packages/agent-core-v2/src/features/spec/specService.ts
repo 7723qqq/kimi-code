@@ -11,10 +11,15 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { defaultPathClass } from '#/agent/permissionPolicy/policies/path-utils';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
+import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
+import { IAgentToolApprovalService, denyToolExecution } from '#/agent/toolApproval/toolApproval';
+import {
+  IAgentToolExecutorService,
+  type AgentToolDecisionContext,
+} from '#/agent/toolExecutor/toolExecutor';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
+import type { ToolStartingDecision } from '@moonshot-ai/core/tool/types';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IConfigService } from '#/app/config/config';
@@ -128,7 +133,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
           .catch(onUnexpectedError);
       }),
     );
-    this._register(toolExecutor.onBeforeExecuteTool((event) => this.guardToolExecution(event)));
+    this._register(toolExecutor.registerHook({ starting: (context) => this.guardToolExecution(context) }));
     this._register(new SpecModeInjection(reminder, this, this.context, this.agentState));
   }
 
@@ -488,76 +493,84 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     }
   }
 
-  private guardToolExecution(event: BeforeToolExecuteEvent): void {
+  private async guardToolExecution(
+    context: AgentToolDecisionContext,
+  ): Promise<ToolStartingDecision | void> {
     const dir = this.activeSpecDir();
-    if (dir === null) return;
+    if (dir === null) return undefined;
 
     const run = this.agentState.get(specRunKey);
     if (run.phase === 'implementing' || run.phase === 'verifying') {
-      this.guardRunToolExecution(event, dir);
-      return;
+      return this.guardRunToolExecution(context, dir);
     }
 
-    const toolName = event.toolCall.name;
+    const toolName = context.call.name;
     if (toolName === 'ExitSpecMode') {
-      event.waitUntil(async () => {
-        const format = await this.resolveFormat(dir);
-        if (!specExitNeedsApproval(format, this.modeService.mode)) return;
-        const decision = await this.review.requestApproval(event);
-        if (decision !== undefined) return decision;
-        if (format === 'ledger-v1') {
-          return {
-            veto: denyToolExecution(
-              this.toolApproval.formatDenyMessage(
-                'Spec approval is required for ledger-v1, even in auto mode.',
-              ),
+      const format = await this.resolveFormat(dir);
+      if (!specExitNeedsApproval(format, this.modeService.mode)) return undefined;
+      const decision = await this.review.requestApproval(toPermissionPolicyContext(context));
+      if (decision?.kind === 'deny') return rejectToolCall(context, decision.result);
+      if (decision?.kind === 'approve') return undefined;
+      if (format === 'ledger-v1') {
+        return rejectToolCall(
+          context,
+          denyToolExecution(
+            this.toolApproval.formatDenyMessage(
+              'Spec approval is required for ledger-v1, even in auto mode.',
             ),
-          };
-        }
-        return;
-      });
-      return;
+          ),
+        );
+      }
+      return undefined;
     }
 
     if (SPEC_SHELL_TOOLS.has(toolName)) {
-      event.veto(
+      return rejectToolCall(
+        context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
             'Shell tools are not available in spec mode. Use the dedicated Read/Write/Edit tools inside the spec directory, or exit spec mode first.',
           ),
         ),
       );
-      return;
     }
 
     if (toolName === 'Agent' || toolName === 'AgentSwarm') {
-      const denial = delegatedProfileDenial(event.args, SPEC_READ_ONLY_PROFILES, false);
+      const denial = delegatedProfileDenial(context.args, SPEC_READ_ONLY_PROFILES, false);
       if (denial !== undefined) {
-        event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(denial)));
+        return rejectToolCall(
+          context,
+          denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
+        );
       }
-      return;
+      return undefined;
     }
 
     if (toolName === 'TaskStop' || toolName === 'CronCreate' || toolName === 'CronDelete') {
-      event.veto(
+      return rejectToolCall(
+        context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
             `${toolName} is not available in spec mode because it would mutate work that outlives the spec. Call ExitSpecMode first.`,
           ),
         ),
       );
-      return;
     }
 
-    const accesses = event.execution.accesses ?? [];
-    if (SPEC_WRITE_TOOLS.has(toolName) && event.execution.accesses === undefined) {
-      event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)));
-      return;
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    const accesses = execution?.accesses ?? [];
+    if (SPEC_WRITE_TOOLS.has(toolName) && execution?.accesses === undefined) {
+      return rejectToolCall(
+        context,
+        denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)),
+      );
     }
     const unidentified = accesses.filter((access) => access.kind !== 'file');
     if (unidentified.length > 0) {
-      event.veto(denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)));
-      return;
+      return rejectToolCall(
+        context,
+        denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)),
+      );
     }
 
     const writes = accesses.filter(
@@ -565,125 +578,119 @@ export class AgentSpecService extends Service implements IAgentSpecService {
         access.kind === 'file' &&
         (access.operation === 'write' || access.operation === 'readwrite'),
     );
-    if (writes.length === 0) return;
-
-    event.waitUntil(async () => {
-      for (const access of writes) {
-        const contained = await isWithinDirectoryResolved(
-          access.path,
-          dir,
-          this.hostFs,
-          pathClassFor(),
+    for (const access of writes) {
+      const contained = await isWithinDirectoryResolved(
+        access.path,
+        dir,
+        this.hostFs,
+        pathClassFor(),
+      );
+      if (contained !== true) {
+        return rejectToolCall(
+          context,
+          denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)),
         );
-        if (contained !== true) {
-          return { veto: denyToolExecution(this.toolApproval.formatDenyMessage(this.writeDenied)) };
-        }
       }
-      return { executionMetadata: undefined };
-    });
+    }
+    return undefined;
   }
 
-  private guardRunToolExecution(event: BeforeToolExecuteEvent, dir: string): void {
-    const toolName = event.toolCall.name;
+  private async guardRunToolExecution(
+    context: AgentToolDecisionContext,
+    dir: string,
+  ): Promise<ToolStartingDecision | void> {
+    const toolName = context.call.name;
     if (toolName === 'ExitSpecMode') {
-      event.veto(
+      return rejectToolCall(
+        context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
             'This spec is already approved. The run ends when independent verification passes, or when the user cancels it.',
           ),
         ),
       );
-      return;
     }
 
     if (toolName === 'CronCreate' || toolName === 'CronDelete') {
-      event.veto(
+      return rejectToolCall(
+        context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
             `${toolName} is not available during a spec-goal run.`,
           ),
         ),
       );
-      return;
     }
 
-    if (toolName === 'TaskStop') return;
+    if (toolName === 'TaskStop') return undefined;
 
     if (SPEC_SHELL_TOOLS.has(toolName) || toolName === 'Agent' || toolName === 'AgentSwarm') {
-      event.waitUntil(async () => {
-        const format = await this.resolveFormat(dir);
-        if (SPEC_SHELL_TOOLS.has(toolName) && format === 'ledger-v1') {
-          return {
-            veto: denyToolExecution(
-              this.toolApproval.formatDenyMessage(
-                'Shell tools are not available on the main agent during a ledger-v1 spec-goal run. Delegate test execution to the verifier.',
-              ),
+      const format = await this.resolveFormat(dir);
+      if (SPEC_SHELL_TOOLS.has(toolName) && format === 'ledger-v1') {
+        return rejectToolCall(
+          context,
+          denyToolExecution(
+            this.toolApproval.formatDenyMessage(
+              'Shell tools are not available on the main agent during a ledger-v1 spec-goal run. Delegate test execution to the verifier.',
             ),
-          };
-        }
-        if (toolName === 'Agent' || toolName === 'AgentSwarm') {
-          const allowed =
-            format === 'ledger-v1' ? SPEC_LEDGER_RUN_PROFILES : SPEC_LEGACY_RUN_PROFILES;
-          const denial = delegatedProfileDenial(
-            event.args,
-            allowed,
-            format !== 'ledger-v1',
+          ),
+        );
+      }
+      if (toolName === 'Agent' || toolName === 'AgentSwarm') {
+        const allowed =
+          format === 'ledger-v1' ? SPEC_LEDGER_RUN_PROFILES : SPEC_LEGACY_RUN_PROFILES;
+        const denial = delegatedProfileDenial(context.args, allowed, format !== 'ledger-v1');
+        if (denial !== undefined) {
+          return rejectToolCall(
+            context,
+            denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
           );
-          if (denial !== undefined) {
-            return {
-              veto: denyToolExecution(this.toolApproval.formatDenyMessage(denial)),
-            };
-          }
         }
-        return;
-      });
-      return;
+      }
+      return undefined;
     }
 
-    const accesses = event.execution.accesses ?? [];
-    if (SPEC_WRITE_TOOLS.has(toolName) && event.execution.accesses === undefined) {
-      event.veto(
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    const accesses = execution?.accesses ?? [];
+    if (SPEC_WRITE_TOOLS.has(toolName) && execution?.accesses === undefined) {
+      return rejectToolCall(
+        context,
         denyToolExecution(
           this.toolApproval.formatDenyMessage(
             'Cannot verify this write against the frozen spec files. Write only progress.md, or cancel the run with /spec off.',
           ),
         ),
       );
-      return;
     }
     const writes = accesses.filter(
       (access): access is ToolFileAccess =>
         access.kind === 'file' &&
         (access.operation === 'write' || access.operation === 'readwrite'),
     );
-    if (writes.length === 0) return;
-
     const frozen = [...SPEC_REQUIRED_FILES, ...SPEC_GENERATED_FILES];
-    event.waitUntil(async () => {
-      for (const access of writes) {
-        for (const name of frozen) {
-          const resolved = await isWithinDirectoryResolved(
-            access.path,
-            join(dir, name),
-            this.hostFs,
-            pathClassFor(),
-          );
-          const unresolvedName =
-            resolved === undefined &&
-            basename(access.path).toLowerCase() === name.toLowerCase();
-          if (resolved === true || unresolvedName) {
-            return {
-              veto: denyToolExecution(
-                this.toolApproval.formatDenyMessage(
-                  `${name} is frozen after spec approval. Write only progress.md, or cancel the run with /spec off.`,
-                ),
+    for (const access of writes) {
+      for (const name of frozen) {
+        const resolved = await isWithinDirectoryResolved(
+          access.path,
+          join(dir, name),
+          this.hostFs,
+          pathClassFor(),
+        );
+        const unresolvedName =
+          resolved === undefined && basename(access.path).toLowerCase() === name.toLowerCase();
+        if (resolved === true || unresolvedName) {
+          return rejectToolCall(
+            context,
+            denyToolExecution(
+              this.toolApproval.formatDenyMessage(
+                `${name} is frozen after spec approval. Write only progress.md, or cancel the run with /spec off.`,
               ),
-            };
-          }
+            ),
+          );
         }
       }
-      return { executionMetadata: undefined };
-    });
+    }
+    return undefined;
   }
 
   private async resolveFormat(dir: string): Promise<SpecFormat> {

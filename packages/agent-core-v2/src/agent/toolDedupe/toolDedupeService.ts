@@ -6,7 +6,15 @@ import { parseBooleanEnv } from '#/_base/utils/env';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolExecutorService, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolDecisionContext, type ToolCallDupType } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, writeSettledOpenFields } from '#/agent/toolExecutor/toolPrepared';
+import {
+  openFieldsFromResultData,
+  toolResultDataToToolResult,
+  toolResultDataOf,
+  type AgentToolResultData,
+} from '#/agent/toolExecutor/toolResult';
+import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { LifecycleScope } from '#/app/scopes';
@@ -230,7 +238,9 @@ export const toolDedupeAbabStateKey = defineState<AbabOscillationState>(
 export class AgentToolDedupeService extends Service implements IAgentToolDedupeService {
   declare readonly _serviceBrand: undefined;
   private readonly stepDeferreds = new Map<string, Deferred<ToolDedupeResult>>();
+  private readonly settledResults = new Map<string, Promise<ToolDedupeResult>>();
   private readonly handoffVetoedCallIds = new Set<string>();
+  private resultPipelineActive = false;
   private forceStoppedInStep = false;
   private ababRemindedInStep = false;
   private readonly repeatBreakerEnabled: boolean;
@@ -257,7 +267,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
     this.states.contributeState(toolDedupeHandoffPhaseKey);
     this.states.contributeState(toolDedupeAbabStateKey);
-    this._register(onCoreTurnLifecycle(eventBus, { onEnded: () => this.clearTurnRecords() }));
+    this._register(onCoreTurnLifecycle(eventBus, { onEnded: () =>{  this.clearTurnRecords(); } }));
     loop.hooks.onWillBeginStep.register('toolDedupe', async (ctx, next) => {
       this.beginStep(ctx.turnId, ctx.step);
       await next();
@@ -267,50 +277,52 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       this.settleHandoff(ctx.turnId);
       await next();
     });
-    toolExecutor.onBeforeExecuteTool((event) => {
-      if (this.handoffPhase === 'active') {
-        this.handoffVetoedCallIds.add(event.toolCall.id);
-        event.veto(HANDOFF_VETO_RESULT);
+    toolExecutor.registerHook({
+      starting: (context) => {
+        if (this.handoffPhase === 'active') {
+          this.handoffVetoedCallIds.add(context.call.id);
+          return rejectToolDedupeResult(context, HANDOFF_VETO_RESULT);
+        }
+        const checked = this.checkToolCall(
+          context.call.id,
+          context.call.name,
+          context.args,
+          context.context.trace,
+        );
+        if (checked.syntheticResult !== null) {
+          return rejectToolDedupeResult(context, checked.syntheticResult);
+        }
         return;
-      }
-      const checked = this.checkToolCall(
-        event.toolCall.id,
-        event.toolCall.name,
-        event.args,
-        event.trace,
-      );
-      if (checked.syntheticResult !== null) {
-        event.veto(checked.syntheticResult);
-      }
+      },
     });
-    toolExecutor.hooks.onDidExecuteTool.register('toolDedupe', async (ctx, next) => {
-      if (this.handoffPhase === 'active') {
-        this.handoffVetoedCallIds.add(ctx.toolCall.id);
-        ctx.result = HANDOFF_VETO_RESULT;
-        ctx.stopTurn = true;
-        ctx.stopTurnReason = REPEAT_BREAKER_STOP_REASON;
-        await next();
-        return;
-      }
-      this.registerSkipped(
-        ctx.toolCall.id,
-        ctx.toolCall.name,
-        ctx.args,
-        ctx.toolCall.arguments,
-        ctx.trace,
-      );
-      ctx.result = await this.finalizeResult(
-        ctx.toolCall.id,
-        ctx.toolCall.name,
-        ctx.args,
-        ctx.result,
-        ctx.trace,
-      );
-      if (ctx.result.stopTurn === true) {
-        ctx.stopTurn = true;
-        if (ctx.result.stopTurnReason !== undefined) ctx.stopTurnReason = ctx.result.stopTurnReason;
-      }
-      await next();
+    toolExecutor.registerHook({
+      afterExecute: async (context) => {
+        if (this.handoffPhase === 'active') {
+          this.handoffVetoedCallIds.add(context.call.id);
+          return toolResultDataToToolResult(context, toolDedupeResultData(HANDOFF_VETO_RESULT));
+        }
+        if (this.resultPipelineActive) return;
+        const result = await this.settleOnce(context.call.id, () => {
+          this.registerSkipped(
+            context.call.id,
+            context.call.name,
+            context.args,
+            context.call.arguments,
+            context.context.trace,
+          );
+          const current = toolResultDataOf(context, true) as ToolDedupeResult;
+          return this.finalizeResult(
+            context.call.id,
+            context.call.name,
+            context.args,
+            current,
+            context.context.trace,
+          );
+        });
+        const fieldData = toolDedupeResultData(result);
+        writeSettledOpenFields(context, openFieldsFromResultData(fieldData));
+        return toolResultDataToToolResult(context, fieldData);
+      },
     });
   }
 
@@ -422,6 +434,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       });
     }
     this.stepDeferreds.clear();
+    this.settledResults.clear();
     this.stepCalls = [];
     this.originalCallIndex.clear();
     this.syntheticCallIds.clear();
@@ -561,7 +574,36 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.telemetry.track2('tool_call_dedup_detected', properties);
   }
 
-  private async finalizeResult(
+  markResultPipelineActive(): void {
+    this.resultPipelineActive = true;
+  }
+
+  settleResult(
+    toolCallId: string,
+    toolName: string,
+    args: unknown,
+    result: ToolDedupeResult,
+    trace: LLMRequestTrace | undefined,
+  ): Promise<ToolDedupeResult> {
+    if (this.handoffVetoedCallIds.has(toolCallId)) return Promise.resolve(result);
+    return this.settleOnce(toolCallId, () => {
+      this.registerSkipped(toolCallId, toolName, args, undefined, trace);
+      return this.finalizeResult(toolCallId, toolName, args, result, trace);
+    });
+  }
+
+  private settleOnce(
+    toolCallId: string,
+    run: () => Promise<ToolDedupeResult>,
+  ): Promise<ToolDedupeResult> {
+    const existing = this.settledResults.get(toolCallId);
+    if (existing !== undefined) return existing;
+    const pending = run();
+    this.settledResults.set(toolCallId, pending);
+    return pending;
+  }
+
+  private finalizeResult(
     toolCallId: string,
     toolName: string,
     args: unknown,
@@ -569,16 +611,16 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     trace: LLMRequestTrace | undefined,
   ): Promise<ToolDedupeResult> {
     const key = this.callKeyByCallId.get(toolCallId);
-    if (key === undefined) return result;
+    if (key === undefined) return Promise.resolve(result);
     this.callKeyByCallId.delete(toolCallId);
 
     if (this.syntheticCallIds.delete(toolCallId)) {
       const deferred = this.stepDeferreds.get(key);
-      if (deferred === undefined) return result;
+      if (deferred === undefined) return Promise.resolve(result);
       return deferred.promise;
     }
     const index = this.originalCallIndex.get(toolCallId);
-    if (index === undefined) return result;
+    if (index === undefined) return Promise.resolve(result);
     this.originalCallIndex.delete(toolCallId);
 
     let lastKey = this.consecutiveKey;
@@ -637,8 +679,37 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     }
 
     this.stepDeferreds.get(key)?.resolve(finalResult);
-    return finalResult;
+    return Promise.resolve(finalResult);
   }
+}
+
+
+function toolDedupeResultData(result: ToolDedupeResult): AgentToolResultData {
+  return {
+    output: result.output,
+    ...(result.isError === true ? { isError: true as const } : {}),
+    ...(result.stopTurn === true ? { stopTurn: true as const } : {}),
+    ...(result.stopTurnReason === undefined ? {} : { stopTurnReason: result.stopTurnReason }),
+    ...(result.note === undefined ? {} : { note: result.note }),
+    ...((result as ToolDedupeResult & { readonly brief?: string }).brief === undefined
+      ? {}
+      : { brief: (result as ToolDedupeResult & { readonly brief?: string }).brief }),
+    ...(result.spill === undefined ? {} : { spill: result.spill }),
+    ...(result.truncated === undefined ? {} : { truncated: result.truncated }),
+  };
+}
+
+function rejectToolDedupeResult(
+  context: AgentToolDecisionContext,
+  result: ToolDedupeResult,
+): ToolCallRejection {
+  const output =
+    typeof result.output === 'string'
+      ? result.output
+      : result.output
+          .map((part) => (part.type === 'text' ? part.text : ''))
+          .join('');
+  return { reject: output, result: toolResultToReturn(result, context.call.name) };
 }
 
 export const __testing = {

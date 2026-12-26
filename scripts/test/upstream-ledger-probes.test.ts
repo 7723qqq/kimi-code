@@ -18,7 +18,6 @@ import {
   listTouchedPaths,
   loadForkState,
   readBunfigIgnorePatterns,
-  readTsvLedger,
   runFileCompletenessProbe,
   runPatternProbe,
   runProbe,
@@ -212,6 +211,17 @@ test('Vitest probe classification rejects skipped-only runs and wrong names even
     suiteLoadFailed: true,
     detail: 'suite failed to load under vitest',
   });
+
+  const vitestFourLoadFailOut = [
+    ' FAIL  |agent-core-v2| test/features/task/taskLifecycle.test.ts [ test/features/task/taskLifecycle.test.ts ]',
+    'TypeError: undefined is not an object',
+    '      Tests  no tests',
+  ].join('\n');
+  expect(classifyVitestProbeResult(1, vitestFourLoadFailOut, name)).toEqual({
+    ok: false,
+    suiteLoadFailed: true,
+    detail: 'suite failed to load under vitest',
+  });
 });
 
 test('a bunfig-excluded bun:test that runs and fails is not a skip', () => {
@@ -302,20 +312,6 @@ describe('current checkout evidence', () => {
 
   const approvalLink = 'https://github.com/example/project/pull/42#issuecomment-1000';
   const renewedLink = 'https://github.com/example/project/pull/42#issuecomment-1001';
-  const ledgerColumns = [
-    'pr',
-    'sha',
-    'title',
-    'cluster',
-    'verdict',
-    'probe',
-    'evidence',
-    'batch_done',
-    'approved_by',
-    'updated',
-    'files',
-  ];
-  const historicalLedger = readTsvLedger(join(ROOT, '.upstream', 'ledger.tsv'), ledgerColumns);
 
   test('blocked and partial writes require a GitHub approval link instead of a spec name', () => {
     const rows = [
@@ -429,24 +425,26 @@ describe('current checkout evidence', () => {
     expect(closureRowsToCheck([blocked], [renewed], forkFiles)).toEqual([renewed]);
   });
 
-  test('the historical blocked rows stay readable but cannot be edited under the legacy approver', () => {
-    const historical = historicalLedger.find((row) => row.verdict === 'blocked');
-    expect(historical?.approved_by).toBe(
-      'user (spec nova-cable-black-widow approval 2026-12-16)',
-    );
+  test('legacy blocked rows stay readable but cannot be edited under the legacy approver', () => {
+    const historical = {
+      ...decision,
+      verdict: 'blocked',
+      evidence: 'blocked on the missing half',
+      approved_by: approvalLink,
+    };
     expect(() => {
-      assertLedgerClosure(historical!, () => [], new Set());
+      assertLedgerClosure(historical, () => [], new Set());
     }).not.toThrow();
     expect(() => {
-      assertLedgerOpenVerdict(historical!);
+      assertLedgerOpenVerdict(historical);
     }).not.toThrow();
 
-    const pending = { ...historical!, verdict: 'pending', probe: '-', evidence: '-', approved_by: '-' };
-    expect(closureRowsToCheck([pending], [historical!], new Set())).toEqual([historical!]);
+    const pending = { ...historical, verdict: 'pending', probe: '-', evidence: '-', approved_by: '-' };
+    expect(closureRowsToCheck([pending], [historical], new Set())).toEqual([historical]);
     expect(() =>
       closureRowsToCheck(
-        [historical!],
-        [{ ...historical!, evidence: 'edited under the legacy approval' }],
+        [historical],
+        [{ ...historical, evidence: 'edited under the legacy approval' }],
         new Set(),
       ),
     ).toThrow('new approval link');

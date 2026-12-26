@@ -269,6 +269,36 @@ describe('OAuthTokenTransaction', () => {
     await expect(rejected.clearIfCurrent(snapshot)).resolves.toBe(false);
     expect(stored).toEqual(tokens('access-1', 'refresh-1'));
   });
+
+  it('holds and releases the injected cross-process lock around token writes', async () => {
+    let stored: TestTokens | undefined = tokens('access-0', 'refresh-0');
+    const events: string[] = [];
+    const subject = new OAuthTokenTransaction<TestTokens>({
+      key: 'locked-server',
+      read: () => Promise.resolve(stored),
+      write: (value) => {
+        stored = value;
+        return Promise.resolve();
+      },
+      remove: () => {
+        stored = undefined;
+        return Promise.resolve();
+      },
+      parse: parseTokens,
+      acquireLock: () => {
+        events.push('acquire');
+        return Promise.resolve(() => {
+          events.push('release');
+          return Promise.resolve();
+        });
+      },
+    });
+
+    await subject.save(tokens('access-1', 'refresh-1'));
+
+    expect(events).toEqual(['acquire', 'release']);
+    expect(stored).toEqual(tokens('access-1', 'refresh-1'));
+  });
 });
 
 function transaction(

@@ -1,9 +1,13 @@
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
-import type { ExecutableToolResult, ToolExecutionOrigin } from '#/tool/toolContract';
-import type { ApprovalReviewDetail } from '#/features/interaction/approval';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolExecutionOrigin } from '#/tool/toolContract';
+import type { ApprovalReviewDetail } from '#/features/interaction/approval';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
+export type { ApprovalReviewDetail };
 export type PermissionMode = 'manual' | 'yolo' | 'auto' | 'unrestricted';
 
 export interface ApprovalRequest {
@@ -33,13 +37,23 @@ export type PermissionReasonValue = string | number | boolean | null;
 
 export type PermissionDecisionReason = Readonly<Record<string, PermissionReasonValue>>;
 
+export interface PermissionPolicyContext {
+  readonly origin?: ToolExecutionOrigin;
+  readonly turnId: number;
+  readonly signal: AbortSignal;
+  readonly trace?: LLMRequestTrace;
+  readonly toolCall: ToolCall;
+  readonly args: unknown;
+  readonly execution: AgentToolExecutionMetadata;
+}
+
+export type ToolAuthorizationDecision =
+  | { readonly kind: 'approve'; readonly final?: boolean; readonly executionMetadata?: unknown }
+  | { readonly kind: 'deny'; readonly result: AgentToolResultData };
+
 export type PermissionPolicyResolution =
   | PermissionPolicyResult
-  | { readonly kind: 'result'; readonly result: ExecutableToolResult };
-
-export interface PermissionPolicyContext extends ResolvedToolExecutionHookContext {
-  readonly origin?: ToolExecutionOrigin;
-}
+  | { readonly kind: 'result'; readonly result: AgentToolResultData };
 
 export type AskReviewable = 'never' | 'auto' | 'always';
 
@@ -57,13 +71,13 @@ export type PermissionPolicyResult =
     }
   | {
       readonly kind: 'ask';
-      readonly reason?: PermissionDecisionReason;
       readonly reviewable?: AskReviewable;
+      readonly reason?: PermissionDecisionReason;
       readonly approvalDetail?: ApprovalReviewDetail;
       readonly resolveApproval?: (
         result: ApprovalResponse,
       ) => PermissionPolicyResolution | undefined;
-      readonly resolveApprovalError?: () => ExecutableToolResult;
+      readonly resolveApprovalError?: () => AgentToolResultData;
       readonly resolveError?: (error: unknown) => PermissionPolicyResolution | undefined;
       readonly resolveNonInteractive?: () => Exclude<
         PermissionPolicyResolution,
@@ -71,9 +85,22 @@ export type PermissionPolicyResult =
       >;
     };
 
+export interface PermissionPolicyPass {
+  readonly kind: 'pass';
+  readonly fallbackReason?: PermissionDecisionReason;
+}
+
+export type PermissionPolicyDecision = PermissionPolicyResult | PermissionPolicyPass;
+
+export interface PermissionPolicyEvaluationState {
+  readonly fallbackReason?: PermissionDecisionReason;
+  readonly mode?: PermissionMode;
+}
+
 export interface PermissionPolicy {
   readonly name: string;
   evaluate(
     context: PermissionPolicyContext,
-  ): PermissionPolicyResult | undefined | Promise<PermissionPolicyResult | undefined>;
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyDecision | undefined | Promise<PermissionPolicyDecision | undefined>;
 }

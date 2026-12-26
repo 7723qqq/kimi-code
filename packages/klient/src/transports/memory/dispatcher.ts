@@ -220,6 +220,7 @@ function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown
 function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const loop = agent.accessor.get(IAgentLoopService);
   return {
+    notifyClient: (input: Parameters<IAgentLoopService['notifyClient']>[0]) => loop.notifyClient(input),
     cancelFromUser: (turnId?: number) => {
       const snapshot = loop.snapshot();
       if (snapshot.state === 'running') {

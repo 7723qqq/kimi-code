@@ -5,12 +5,11 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IConfigService } from '#/app/config/config';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolResult, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolOutput,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 import { resolveSandboxPolicy } from '#/workspace/sandbox/sandbox';
 import type { ToolCall } from '#human/llm/message';
@@ -23,6 +22,7 @@ import type {
 } from './codeRuntime';
 import { RunCodeInputSchema, type RunCodeInput } from './codeRuntime';
 import DESCRIPTION from './tools/run_code/run_code.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export class RunCodeTool implements IRunCodeTool {
   declare readonly _serviceBrand: undefined;
@@ -40,12 +40,29 @@ export class RunCodeTool implements IRunCodeTool {
     this.parameters = toInputJsonSchema(RunCodeInputSchema);
   }
 
-  resolveExecution(args: RunCodeInput): ToolExecution {
+  prepare(context: ToolPrepareContext<RunCodeInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
     return {
-      description: 'Running code in an isolated subprocess',
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        description: 'Running code in an isolated subprocess',
+        approvalRule: this.name,
+      },
     };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<RunCodeInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, signal, context } = ctx;
+    const result = await this.execution(args, {
+      signal,
+      turnId: context.turnId,
+      origin: context.origin,
+      trace: context.trace,
+    });
+    ctx.set({ isError: result.isError });
+    return toolResultToReturn(result, this.name);
   }
 
   private inputSchema(): typeof RunCodeInputSchema {
@@ -54,8 +71,13 @@ export class RunCodeTool implements IRunCodeTool {
 
   private async execution(
     args: RunCodeInput,
-    ctx: Pick<ExecutableToolContext, 'signal' | 'turnId' | 'origin' | 'trace'>,
-  ): Promise<ExecutableToolResult> {
+    ctx: {
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+      readonly origin?: AgentToolContext['origin'];
+      readonly trace?: AgentToolContext['trace'];
+    },
+  ): Promise<AgentToolResultData> {
     const cwd = this.sessionContext?.cwd ?? process.cwd();
     const policy = resolveSandboxPolicy(this.config, cwd);
     if (policy.mode !== 'off') {
@@ -100,7 +122,11 @@ export class RunCodeTool implements IRunCodeTool {
 async function executeChildToolCall(
   toolExecutor: IAgentToolExecutorService,
   request: CodeToolCallRequest,
-  parentCtx: Pick<ExecutableToolContext, 'turnId' | 'origin' | 'trace'>,
+  parentCtx: {
+    readonly turnId: number;
+    readonly origin?: AgentToolContext['origin'];
+    readonly trace?: AgentToolContext['trace'];
+  },
 ): Promise<CodeToolCallResult> {
   const childCall: ToolCall = {
     type: 'function',
@@ -108,7 +134,7 @@ async function executeChildToolCall(
     name: request.name,
     arguments: encodeChildArguments(request.args),
   };
-  let lastResult: ExecutableToolResult | undefined;
+  let lastResult: ToolResult | undefined;
   for await (const entry of toolExecutor.execute([childCall], {
     signal: request.signal,
     turnId: parentCtx.turnId ?? 0,
@@ -120,8 +146,8 @@ async function executeChildToolCall(
   if (lastResult === undefined) {
     return { ok: false, error: `Tool "${request.name}" produced no result` };
   }
-  const text = extractToolOutputText(lastResult.output);
-  if (lastResult.isError === true) {
+  const text = extractToolOutputText(lastResult.content);
+  if (lastResult.outcome.type !== 'success') {
     return { ok: false, error: text.length > 0 ? text : `Tool "${request.name}" failed` };
   }
   return { ok: true, output: text };
@@ -133,8 +159,7 @@ function encodeChildArguments(args: unknown): string {
   return JSON.stringify(args);
 }
 
-function extractToolOutputText(output: ExecutableToolOutput): string {
-  if (typeof output === 'string') return output;
+function extractToolOutputText(output: ToolResult['content']): string {
   const parts: string[] = [];
   for (const part of output) {
     if (part.type === 'text') {

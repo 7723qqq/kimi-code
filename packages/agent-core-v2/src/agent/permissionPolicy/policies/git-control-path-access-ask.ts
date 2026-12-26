@@ -1,11 +1,14 @@
-import type { PermissionPolicy, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
-import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { IConfigService } from '#/app/config/config';
 import { findGitWorkTree } from '#/app/git/workTree';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { isDangerousCommandGuardEnabled } from '#/agent/permissionRules/configSection';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { ISessionWorkspaceContext as WorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import type {
+  PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
 import {
   fileAccesses,
   hasGitPathComponent,
@@ -23,7 +26,7 @@ export class GitControlPathAccessAskPermissionPolicyService implements Permissio
   ) {}
 
   async evaluate(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
   ): Promise<PermissionPolicyResult | undefined> {
     if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
     const cwd = this.workspace.workDir;
@@ -41,7 +44,7 @@ export class GitControlPathAccessAskPermissionPolicyService implements Permissio
         hasGitPathComponent(fileAccess.path, cwd, pathClass),
       );
       if (directGitAccess !== undefined) {
-        return { kind: 'ask', reason: { git_control_path: directGitAccess.path } };
+        return { kind: 'ask', reviewable: 'always', reason: { git_control_path: directGitAccess.path } };
       }
 
       if (fs === undefined) return undefined;
@@ -52,7 +55,7 @@ export class GitControlPathAccessAskPermissionPolicyService implements Permissio
       );
       return access === undefined
         ? undefined
-        : { kind: 'ask', reason: { git_control_path: access.path } };
+        : { kind: 'ask', reviewable: 'always', reason: { git_control_path: access.path } };
     } finally {
       lease.dispose();
     }

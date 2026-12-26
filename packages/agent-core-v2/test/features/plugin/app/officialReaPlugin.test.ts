@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { parseManifest } from '../../../../src/app/plugin/manifest';
+import { parseManifest } from '../../../../src/features/plugin/app/manifest';
 import { discoverFileSkills } from '../../../../src/features/skill/catalog/fileSkillDiscovery';
 import { qualifyMcpToolName } from '../../../../src/mcpCore/tool-naming';
 

@@ -33,6 +33,12 @@ import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
 import type { HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import {
+  toolResultToReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
 import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
@@ -40,9 +46,6 @@ import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ExecutableTool,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 import { providerImagePolicy } from '#human/llm/media/image-formats';
 import type { ContentPart } from '#human/llm/message';
@@ -56,6 +59,8 @@ import {
   type VideoUploader,
 } from './read-media-file';
 import readMediaDescriptionHead from './read-media.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export interface MediaReadRegion {
   readonly x: number;
@@ -210,7 +215,7 @@ export async function executeMediaRead(
   header: Uint8Array,
   signal?: AbortSignal,
   fallbackAttachmentStore?: ISessionMediaStore,
-): Promise<ExecutableToolResult> {
+): Promise<AgentToolResultData> {
   const telemetry = ctx.telemetry;
   const telemetrySource = 'read_media';
   const safePath = source.name;
@@ -503,7 +508,23 @@ function buildDescription(): string {
   ].join('\n');
 }
 
-export class ReadMediaFileTool implements ExecutableTool<ReadMediaFileInput> {
+type ToolExecution =
+  | AgentToolResultData
+  | {
+      readonly accesses?: ToolAccesses;
+      readonly description?: string;
+      readonly display?: ToolInputDisplay;
+      readonly approvalRule: string;
+      readonly matchesRule?: (ruleArgs: string) => boolean;
+      readonly execute: (ctx: { readonly signal: AbortSignal }) => Promise<AgentToolResultData>;
+    };
+
+export interface ReadMediaFilePrepared extends AgentToolPrepared {
+  readonly run: (signal: AbortSignal) => Promise<AgentToolResultData>;
+}
+
+export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, ReadMediaFilePrepared> {
+  declare readonly _serviceBrand: undefined;
   readonly name = READ_MEDIA_FILE_TOOL_NAME;
   readonly sideEffect = ToolSideEffects.read;
   readonly repoMutation = RepoMutations.none;
@@ -522,7 +543,48 @@ export class ReadMediaFileTool implements ExecutableTool<ReadMediaFileInput> {
     return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
   }
 
-  async resolveExecution(args: ReadMediaFileInput): Promise<ToolExecution> {
+  async prepare({ args }: ToolPrepareContext<ReadMediaFileInput>): Promise<ToolPreparation<ReadMediaFilePrepared>> {
+    const execution = await this.buildExecution(args);
+    if ('execute' in execution) {
+      return {
+        type: 'execute',
+        prepared: {
+          accesses: execution.accesses,
+          description: execution.description,
+          display: execution.display,
+          approvalRule: execution.approvalRule,
+          matchesRule: execution.matchesRule,
+          run: (signal) =>
+            execution.execute({
+              signal,
+              turnId: 0,
+              toolCallId: '',
+            } as { readonly signal: AbortSignal }),
+        },
+      };
+    }
+    return {
+      type: 'synthetic',
+      prepared: { approvalRule: this.name, run: () => Promise.resolve(execution) },
+      result: toolResultToReturn(execution, this.name),
+    };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<ReadMediaFileInput, AgentToolContext, AgentToolFields, ReadMediaFilePrepared>,
+  ): Promise<ToolReturn> {
+    const result = await ctx.prepared.run(ctx.signal);
+    const brief = (result as AgentToolResultData & { readonly brief?: string }).brief;
+    if (brief !== undefined) ctx.set({ brief });
+    if (result.note !== undefined) ctx.set({ note: result.note });
+    if (result.truncated !== undefined) ctx.set({ truncated: result.truncated });
+    if (result.spill !== undefined) ctx.set({ spill: result.spill });
+    if (result.isError !== undefined) ctx.set({ isError: result.isError });
+    if (result.delivery !== undefined) ctx.set({ delivery: result.delivery });
+    return toolResultToReturn(result, this.name);
+  }
+
+  private async buildExecution(args: ReadMediaFileInput): Promise<ToolExecution> {
     if (!args.path) {
       return { isError: true, output: 'File path cannot be empty.' };
     }
@@ -613,7 +675,7 @@ export class ReadMediaFileTool implements ExecutableTool<ReadMediaFileInput> {
     source: FileReadSource,
     env: HostEnvironmentInfo | undefined,
     signal?: AbortSignal,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const mediaCtx = this.mediaRead.getMediaReadContext();
     if (mediaCtx === undefined) {
       return { isError: true, output: 'Media reading is unavailable in the current runtime.' };

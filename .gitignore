@@ -110,6 +110,7 @@ apps/desktop/build/backend/
 # Rust build output for the standalone edge AI sidecar and native addon
 /rust/memory-llm/target/
 /rust/memory-llm/native/target/
+/rust/spark-cuda/target/
 
 # Python bytecode and leftover patch reject files
 **/__pycache__/

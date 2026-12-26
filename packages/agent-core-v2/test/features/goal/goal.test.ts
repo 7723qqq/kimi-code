@@ -1,3 +1,6 @@
+import { registerLegacyBeforeExecute } from '#test/harness/legacyHookCompat';
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import {
   afterAll,
   afterEach,
@@ -42,12 +45,11 @@ import {
   IAgentToolExecutorService,
   type ToolExecutionResult,
 } from '#/agent/toolExecutor/toolExecutor';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type { ResolvedToolExecutionHookContext } from '#test/harness/legacyTypes';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { SubagentTask } from '#/features/subagent/tools/agent/subagent-task';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
 import { IEventBus } from '#/app/event/eventBus';
-import { IFlagService } from '#/app/flag/flag';
 import { ErrorCodes, Error2, errorInfo, toKimiErrorPayload } from '#/errors';
 import { GoalErrors } from '#/features/goal/errors';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
@@ -65,7 +67,9 @@ import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProce
 import { IHostTimers } from '#/os/interface/hostTimers';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ExecutableTool, RunnableToolExecution } from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { RunnableToolExecution } from '#test/harness/legacyTypes';
+
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { WireRecord } from '#/wire/record';
 import type { ToolCall } from '#human/llm/message';
@@ -78,7 +82,6 @@ import {
   stubToolExecutorEvents,
   type ToolExecutorEventStubs,
 } from '../../agent/toolExecutor/stubs';
-import { stubFlag } from '../../app/flag/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
   InMemoryWireRecordPersistence,
@@ -281,9 +284,11 @@ async function recordStepUsage(
 
 async function runTerminalUpdateGoalResult(
   toolExecutor: IAgentToolExecutorService,
+  registry: IAgentToolRegistryService,
   turn: StubTurn,
   status: 'complete' | 'blocked',
   output: string,
+  onExecute?: () => Promise<unknown>,
 ): Promise<void> {
   const toolCall: ToolCall = {
     type: 'function',
@@ -291,15 +296,34 @@ async function runTerminalUpdateGoalResult(
     name: 'UpdateGoal',
     arguments: JSON.stringify({ status }),
   };
-  await toolExecutor.hooks.onDidExecuteTool.run({
-    turnId: turn.id,
-    signal: turn.signal,
-    toolCall,
-    toolCalls: [toolCall],
-    args: { status },
-    outcome: 'executed',
-    result: { output, stopTurn: true },
-  });
+  const original = registry.resolve('UpdateGoal');
+  const reservation = registry.reserve('UpdateGoal');
+  const registration = registry.register(
+    legacyTool({
+      name: 'UpdateGoal',
+      description: 'Test UpdateGoal result.',
+      parameters: {
+        type: 'object',
+        properties: { status: { type: 'string' } },
+        additionalProperties: true,
+      },
+      resolveExecution: () => ({
+        approvalRule: 'UpdateGoal',
+        accesses: [],
+        execute: async () => {
+          await onExecute?.();
+          return { output, isError: false, stopTurn: true };
+        },
+      }),
+    }),
+  );
+  try {
+    await executeToolCall(toolExecutor, turn, toolCall);
+  } finally {
+    registration.dispose();
+    reservation.dispose();
+    if (original !== undefined) registry.register(original);
+  }
 }
 
 async function executeToolCall(
@@ -715,7 +739,7 @@ describe('AgentGoalService', () => {
         expect(UpdateGoalToolInputSchema.safeParse({ status }).success).toBe(false);
       }
 
-      const execution = tool.resolveExecution({ status: 'paused' } as never);
+      const execution = resolveExecutionForTest(tool, { status: 'paused' } as never);
       expect(execution).toMatchObject({
         isError: true,
         output: 'Invalid goal status. Use `active`, `complete`, or `blocked`.',
@@ -1259,7 +1283,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const created = await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(74);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    const listener = toolExecutor.onBeforeExecuteTool((event) => {
+    const listener = registerLegacyBeforeExecute(toolExecutor, (event) => {
       event.waitUntil(async () => {
         await goals.editGoalObjective({ objective: 'new task' });
         return;
@@ -1418,7 +1442,13 @@ describe('AgentGoalService core workflow hooks', () => {
     publishCoreTurnStarted(eventBus, oldTurn.id, USER_PROMPT_ORIGIN);
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
-    await runTerminalUpdateGoalResult(toolExecutor, oldTurn, 'complete', 'old outcome');
+    await runTerminalUpdateGoalResult(
+      toolExecutor,
+      ctx!.get(IAgentToolRegistryService),
+      oldTurn,
+      'complete',
+      'old outcome',
+    );
     await loopService.hooks.onDidFinishStep.run({
       turnId: oldTurn.id,
       step: 1,
@@ -1755,7 +1785,13 @@ describe('AgentGoalService core workflow hooks', () => {
       signal: turn.signal,
     });
     await goals.markBlocked({}, 'model');
-    await runTerminalUpdateGoalResult(toolExecutor, turn, 'blocked', 'outcome prompt');
+    await runTerminalUpdateGoalResult(
+      toolExecutor,
+      ctx!.get(IAgentToolRegistryService),
+      turn,
+      'blocked',
+      'outcome prompt',
+    );
 
     const afterStep: AfterStepContext = {
       turnId: turn.id,
@@ -1942,8 +1978,14 @@ describe('AgentGoalService core workflow hooks', () => {
     };
     await loopService.hooks.onWillBeginStep.run(step);
 
-    await goals.markComplete({}, 'model');
-    await runTerminalUpdateGoalResult(toolExecutor, turn, 'complete', 'outcome prompt');
+    await runTerminalUpdateGoalResult(
+      toolExecutor,
+      ctx!.get(IAgentToolRegistryService),
+      turn,
+      'complete',
+      'outcome prompt',
+      () => goals.markComplete({}, 'model'),
+    );
     await loopService.hooks.onDidFinishStep.run(afterStep);
 
     expect(loopService.snapshot().hasPendingRequests).toBe(true);
@@ -2384,7 +2426,7 @@ describe('AgentGoalService hard wall-clock deadline', () => {
     const clock = new ManualGoalDeadlineScheduler();
     const toolStarted = deferred();
     let toolSignal: AbortSignal | undefined;
-    const tool: ExecutableTool = {
+    const tool: ExecutableTool = legacyTool({
       name: 'SlowWork',
       description: 'Wait for cancellation.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -2397,7 +2439,7 @@ describe('AgentGoalService hard wall-clock deadline', () => {
           return waitForAbort(signal);
         },
       }),
-    };
+    });
     const ctx = createTestAgent(
       appService(IGoalDeadlineScheduler, clock),
       permissionModeServices('yolo'),
@@ -2885,11 +2927,11 @@ describe('AgentGoalService fork boundaries', () => {
   });
 });
 
-describe('AgentGoalService WaitFor regression', () => {
-  it('does not launch a goal continuation while WaitFor is pending', async () => {
+describe('AgentGoalService TaskOutput regression', () => {
+  it('does not launch a goal continuation while TaskOutput is pending', async () => {
     const ctx = createTestAgent();
     try {
-      ctx.configure({ tools: ['WaitFor', 'UpdateGoal'] });
+      ctx.configure({ tools: ['TaskOutput', 'UpdateGoal'] });
       await ctx.restorePersisted();
       const tasks = ctx.get(IAgentTaskService);
 
@@ -2930,7 +2972,7 @@ describe('AgentGoalService WaitFor regression', () => {
       ctx.mockNextResponse({
         type: 'function',
         id: 'wait_1',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 30 }),
       });
       ctx.mockNextResponse({ type: 'text', text: 'slice done' });
@@ -2961,7 +3003,7 @@ describe('AgentGoalService WaitFor regression', () => {
 
 const fastTimers = shortTimeoutHostTimers();
 
-describe('AgentGoalService WaitFor background scenarios', () => {
+describe('AgentGoalService TaskOutput background scenarios', () => {
   let knowledgeHome: string | undefined;
   let previousKnowledgeDb: string | undefined;
 
@@ -3061,7 +3103,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({
         type: 'function',
         id: 'wait_1',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 30 }),
       });
       ctx.mockNextResponse({
@@ -3084,10 +3126,10 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(4); });
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(ctx.llmCalls[2]?.history);
-      expect(history).toContain('wait_status: completed');
+      expect(history).toContain('output_status: completed');
       expect(history).toContain('BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
-      expect(endedReasons).toEqual(['completed']);
+      expect(endedReasons).toEqual(['completed', 'completed']);
     } finally {
       await ctx.dispose();
     }
@@ -3116,7 +3158,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({
         type: 'function',
         id: 'wait_1',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 30 }),
       });
       ctx.mockNextResponse({
@@ -3138,17 +3180,17 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); });
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(ctx.llmCalls[1]?.history);
-      expect(history).toContain('wait_status: completed');
+      expect(history).toContain('output_status: completed');
       expect(history).toContain('kind: agent');
       expect(history).toContain('SUBAGENT-FINDINGS');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
-      expect(endedReasons).toEqual(['completed']);
+      expect(endedReasons).toEqual(['completed', 'completed']);
     } finally {
       await ctx.dispose();
     }
   });
 
-  it('waits again after a WaitFor timeout and still completes the goal without continuations', async () => {
+  it('waits again after a TaskOutput timeout and still completes the goal without continuations', async () => {
     const sh = controllableSpawn();
     const ctx = createTestAgent(
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
@@ -3174,13 +3216,13 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({
         type: 'function',
         id: 'wait_1',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 1 }),
       });
       ctx.mockNextResponse({
         type: 'function',
         id: 'wait_2',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 30 }),
       });
       ctx.mockNextResponse({
@@ -3196,7 +3238,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
 
       expect(continuationTurnIds).toEqual([]);
       const timedOutHistory = JSON.stringify(ctx.llmCalls[2]?.history);
-      expect(timedOutHistory).toContain('wait_status: timed_out');
+      expect(timedOutHistory).toContain('output_status: timed_out');
       expect(timedOutHistory).toContain('[still_running]');
 
       sh.pushOutput('BG-OUTPUT\n');
@@ -3205,16 +3247,16 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(5); });
       expect(continuationTurnIds).toEqual([]);
       const completedHistory = JSON.stringify(ctx.llmCalls[3]?.history);
-      expect(completedHistory).toContain('wait_status: completed');
+      expect(completedHistory).toContain('output_status: completed');
       expect(completedHistory).toContain('BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
-      expect(endedReasons).toEqual(['completed']);
+      expect(endedReasons).toEqual(['completed', 'completed']);
     } finally {
       await ctx.dispose();
     }
   });
 
-  it('runs a ten-turn goal chain with WaitFor in a continuation turn', async () => {
+  it('runs a ten-turn goal chain with TaskOutput in a continuation turn', async () => {
     const sh = controllableSpawn();
     const ctx = createTestAgent(
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
@@ -3240,7 +3282,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       ctx.mockNextResponse({
         type: 'function',
         id: 'wait_1',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 30 }),
       });
       for (let round = 2; round <= 9; round++) {
@@ -3263,9 +3305,9 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(13); }, { timeout: 5000 });
 
       expect(continuationTurnIds).toHaveLength(9);
-      expect(endedReasons).toEqual(Array<string>(10).fill('completed'));
+      expect(endedReasons).toEqual(Array<string>(11).fill('completed'));
       const waitResultHistory = JSON.stringify(ctx.llmCalls[3]?.history);
-      expect(waitResultHistory).toContain('wait_status: completed');
+      expect(waitResultHistory).toContain('output_status: completed');
       expect(waitResultHistory).toContain('BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
     } finally {
@@ -3274,9 +3316,9 @@ describe('AgentGoalService WaitFor background scenarios', () => {
   });
 });
 
-describe('AgentGoalService WaitFor flag', () => {
-  it('does not offer WaitFor when the flag is off', async () => {
-    const ctx = createTestAgent(appService(IFlagService, stubFlag(false)));
+describe('AgentGoalService TaskOutput availability', () => {
+  it('offers TaskOutput by default without exposing WaitFor', async () => {
+    const ctx = createTestAgent();
     try {
       ctx.configure();
       await ctx.restorePersisted();
@@ -3295,8 +3337,9 @@ describe('AgentGoalService WaitFor flag', () => {
       await waitForAssertion(() =>{  expect(ctx.llmCalls).toHaveLength(3); });
 
       for (const call of ctx.llmCalls) {
-        expect(call.tools.map((tool) => tool.name)).not.toContain('WaitFor');
-        expect(JSON.stringify(call.history)).not.toContain('WaitFor');
+        const names = call.tools.map((tool) => tool.name);
+        expect(names).toContain('TaskOutput');
+        expect(names).not.toContain('WaitFor');
       }
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
     } finally {

@@ -135,6 +135,7 @@ export function createLoopEventFold(sink: LoopEventFoldSink): LoopEventFold {
 
 interface ReplayFold extends LoopEventFold {
   readonly hasBufferedMessages: boolean;
+  settledSnapshot(): readonly ContextMessage[];
 }
 
 interface InitialFoldState {
@@ -144,7 +145,7 @@ interface InitialFoldState {
 }
 
 function createLoopEventFoldWithState(
-  sink: LoopEventFoldSink,
+  sink: LoopEventFoldSink & { readonly current?: () => readonly ContextMessage[] },
   initial?: InitialFoldState,
 ): ReplayFold {
   let openStepUuid: string | null | undefined = initial === undefined ? undefined : null;
@@ -233,6 +234,47 @@ function createLoopEventFoldWithState(
   return {
     get hasBufferedMessages() {
       return deferred.length > 0 || heldResults.size > 0;
+    },
+    settledSnapshot() {
+      if (sink.current === undefined) throw new Error('settledSnapshot requires a sink with current()');
+      const messages = [...sink.current()];
+      const pendingOpen = pending.size > 0 || heldResults.size > 0;
+      if (openStepUuid !== undefined) {
+        if (pendingOpen) {
+          const order = openCallIndexes === undefined ? [...pending.keys()] : openCallIds;
+          for (const toolCallId of order) {
+            const held = heldResults.get(toolCallId);
+            if (held !== undefined) {
+              messages.push(held.message);
+              continue;
+            }
+            if (!pending.has(toolCallId)) continue;
+            const hasRecordedResult = deferred.some(
+              (entry) => entry.message.role === 'tool' && entry.message.toolCallId === toolCallId,
+            );
+            if (!hasRecordedResult) messages.push(interruptedToolMessage(toolCallId));
+          }
+          for (const entry of deferred) messages.push(entry.message);
+        }
+        const openIndex = findOpenAssistantIndex(messages);
+        if (!openHasToolCalls && openVacuous) {
+          if (openIndex !== -1) messages.splice(openIndex, 1);
+        } else if (openIndex !== -1) {
+          const open = messages[openIndex];
+          if (open !== undefined) {
+            messages[openIndex] = {
+              ...open,
+              usage: undefined,
+              llmTiming: undefined,
+              partial: undefined,
+            };
+          }
+        }
+      }
+      if (!pendingOpen && deferred.length > 0) {
+        for (const entry of deferred) messages.push(entry.message);
+      }
+      return Object.freeze(messages);
     },
     appendMessage(message, time) {
       if (pending.size > 0 || heldResults.size > 0) {
@@ -536,7 +578,7 @@ function stepEndSealMeta(
 
 export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const bound = boundOf(state, false);
-  return bound.fold.hasBufferedMessages ? foldSettle(state) : state;
+  return bound.fold.hasBufferedMessages ? bound.fold.settledSnapshot() : state;
 }
 
 export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {

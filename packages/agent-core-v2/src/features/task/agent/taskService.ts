@@ -8,14 +8,14 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { codePointBoundaryStart } from '#/_base/text/code-points';
+import { codePointBoundaryStart } from '@moonshot-ai/core/utils/code-points';
 import { abortable, userCancellationReason } from '#/_base/utils/abort';
 import { errorMessage } from '#/_base/utils/errorMessage';
 import { escapeXml, escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 import { ContextAppendMessage, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
-import type { TaskOrigin } from '#/agent/contextMemory/types';
+import type { ContextMessage, TaskOrigin } from '#/agent/contextMemory/types';
 import {
   environmentTempTarget,
   IAgentEnvironmentService,
@@ -27,10 +27,8 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { formatTaskList } from '#/features/task/tools/task-list/taskListTool';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
-import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import { ITaskService, type ITaskHandle, TERMINAL_TASK_STATES } from '#/app/task/task';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -52,6 +50,7 @@ import { renderNotificationXml } from './notificationXml';
 import { AgentTaskPersistence } from './persist';
 import {
   IAgentTaskService,
+  type AgentTaskIncrementalOutput,
   type AgentTaskLoadOptions,
   type AgentTask,
   type AgentTaskInfo,
@@ -201,12 +200,16 @@ const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 const ACTIVE_BACKGROUND_TASK_INJECTION_VARIANT = 'background_task_status';
 const TASK_RESUME_TERMINATION_VARIANT = 'task_resume_termination';
 const ACTIVE_BACKGROUND_TASK_GUIDANCE = [
-  'The conversation was compacted, so the earlier messages that started these background tasks are gone — but the tasks are still running from before.',
-  'Do not start duplicates. Use TaskList to list them, TaskOutput for a non-blocking status/output snapshot, and TaskStop to cancel one — completion arrives via automatic notification.',
-].join(' ');
+  'Background tasks are still running after context compaction:',
+  'They remain running in the harness and each sends a <notification> when it completes. Use TaskList to list them, or TaskOutput(task_id=..., timeout=0) for a non-blocking status and incremental-output snapshot; do not start duplicate tasks.',
+].join('\n');
 
 export const SUBAGENT_BACKGROUND_TASK_NOTICE =
-  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
+  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with TaskOutput(task_id=..., timeout=...), calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
+
+const DEFAULT_INCREMENTAL_NEW_BYTES = 32 * 1024;
+const DEFAULT_INCREMENTAL_OLD_LINES = 20;
+const MAX_OLD_CONTEXT_BYTES = 4 * 1024;
 
 export function isAgentTaskTerminal(status: AgentTaskStatus): boolean {
   return TERMINAL_STATUSES.has(status);
@@ -248,6 +251,8 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   readonly onDidChangeTask: Event<AgentTaskInfo> = this._onDidChangeTask.event;
 
   private readonly tasks = new Map<string, ManagedTask>();
+  private readonly outputReadCursors = new Map<string, number>();
+  private readonly knownOutputSizes = new Map<string, number>();
   private readonly settledOrder: string[] = [];
   private exitSuppressionArmed = false;
   private readonly buildingNotificationKeys = new Set<string>();
@@ -276,7 +281,6 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
-    @IFlagService flags: IFlagService,
     @IAgentToolRegistryService tools: IAgentToolRegistryService,
     @IAgentToolPolicyService policy: IAgentToolPolicyService,
     @IHostClock private readonly clock: IHostClock,
@@ -301,6 +305,12 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       fallbackRoot,
       () => environmentTempTarget(this.environment, 'task-output'),
     );
+    this._register({
+      dispose: () => {
+        this.outputReadCursors.clear();
+        this.knownOutputSizes.clear();
+      },
+    });
     this._register(
       undoParticipants.register({
         id: 'task.notificationDelivery',
@@ -343,11 +353,10 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
         this.reminder.register('subagent_background_task', ({ lastInjectedAt }) => {
           if (
             lastInjectedAt !== null ||
-            !flags.enabled(WAIT_FOR_FLAG_ID) ||
-            tools.resolve('WaitFor') === undefined ||
-            !policy.isToolActive('WaitFor')
+            tools.resolve('TaskOutput') === undefined ||
+            !policy.isToolActive('TaskOutput')
           )
-            return undefined;
+            return;
           return SUBAGENT_BACKGROUND_TASK_NOTICE;
         }),
       );
@@ -616,7 +625,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   }
 
   outputSizeBytes(taskId: string): number | undefined {
-    return this.tasks.get(taskId)?.outputSizeBytes;
+    return this.tasks.get(taskId)?.outputSizeBytes ?? this.knownOutputSizes.get(taskId);
   }
 
   list(activeOnly = true, limit?: number): readonly AgentTaskInfo[] {
@@ -697,9 +706,8 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
       this.context.append({
         role: 'user',
         content: [{ type: 'text', text: renderNotificationXml(notification) }],
-        toolCalls: [],
         origin,
-      });
+      } as unknown as ContextMessage);
       this.markDeliveredNotification(origin);
     }
   }
@@ -716,6 +724,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const persistence = this.persistence;
     const persisted = await persistence.readTaskOutputSnapshot(taskId, previewLimit);
     if (persisted !== undefined) {
+      this.knownOutputSizes.set(taskId, persisted.outputSizeBytes);
       const entry = this.tasks.get(taskId);
       return {
         ...persisted,
@@ -729,6 +738,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     const available = Buffer.from(entry.outputChunks.join(''), 'utf-8');
     const previewBytes = Math.min(previewLimit, available.byteLength, entry.outputSizeBytes);
     const previewOffset = alignToCharacterStart(available, available.byteLength - previewBytes);
+    this.knownOutputSizes.set(taskId, entry.outputSizeBytes);
     return {
       outputSizeBytes: entry.outputSizeBytes,
       previewBytes,
@@ -740,9 +750,70 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
 
   async readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail> {
     const tail = await this.persistence.readTaskOutputTailBytes(taskId, maxBytes);
-    if (tail !== undefined) return tail;
+    if (tail !== undefined) {
+      this.knownOutputSizes.set(taskId, tail.offset + tail.data.byteLength);
+      return tail;
+    }
     const snapshot = await this.getOutputSnapshot(taskId, Math.max(0, Math.trunc(maxBytes)));
-    return { offset: 0, data: new TextEncoder().encode(snapshot.preview) };
+    const data = new TextEncoder().encode(snapshot.preview);
+    this.knownOutputSizes.set(taskId, snapshot.outputSizeBytes);
+    return { offset: Math.max(0, snapshot.outputSizeBytes - data.byteLength), data };
+  }
+
+  async readIncrementalOutput(
+    taskId: string,
+    maxNewBytes = DEFAULT_INCREMENTAL_NEW_BYTES,
+    oldLines = DEFAULT_INCREMENTAL_OLD_LINES,
+  ): Promise<AgentTaskIncrementalOutput | undefined> {
+    if (this.getTask(taskId) === undefined) return undefined;
+    const newCap = Math.max(1, Math.trunc(maxNewBytes));
+    const contextLineCap = Math.max(0, Math.trunc(oldLines));
+    const outputPath = (await this.persistence.readTaskOutputSnapshot(taskId, 0))?.outputPath;
+    const tail = await this.readOutputTail(taskId, newCap + MAX_OLD_CONTEXT_BYTES + 8);
+    const data = tail.data;
+    const baseOffset = tail.offset;
+    const totalBytes = baseOffset + data.byteLength;
+    this.knownOutputSizes.set(taskId, totalBytes);
+    const safeEndOffset = safeUtf8End(data);
+    const safeTotal = baseOffset + safeEndOffset;
+    const previousCursor = this.outputReadCursors.get(taskId);
+    const hasCursor = previousCursor !== undefined && previousCursor >= 0 && previousCursor <= safeTotal;
+    const anchor = hasCursor ? previousCursor : safeTotal;
+    const newStart = hasCursor
+      ? Math.max(baseOffset, anchor, safeTotal - newCap)
+      : Math.max(baseOffset, safeTotal - newCap);
+    const omittedBytes = hasCursor ? newStart - anchor : newStart;
+    const oldEnd = hasCursor ? Math.max(baseOffset, anchor) : newStart;
+    const oldStart = Math.max(baseOffset, oldEnd - MAX_OLD_CONTEXT_BYTES);
+
+    this.outputReadCursors.set(taskId, safeTotal);
+
+    const oldSlice = alignUtf8Slice(
+      data.subarray(oldStart - baseOffset, oldEnd - baseOffset),
+      oldStart > baseOffset,
+      oldEnd < safeTotal,
+    );
+    const newSlice = alignUtf8Slice(
+      data.subarray(newStart - baseOffset, safeEndOffset),
+      newStart > baseOffset,
+      false,
+    );
+    const decoder = new TextDecoder();
+
+    return {
+      outputPath,
+      outputSizeBytes: totalBytes,
+      previousCursorBytes: hasCursor ? previousCursor : undefined,
+      oldEndBytes: oldEnd,
+      newStartBytes: newStart,
+      cursorBytes: safeTotal,
+      oldOutput: tailLines(decoder.decode(oldSlice), contextLineCap, oldStart > baseOffset),
+      newOutput: decoder.decode(newSlice),
+      newOutputBytes: newSlice.byteLength,
+      omittedBytes,
+      truncated: omittedBytes > 0,
+      fullOutputAvailable: outputPath !== undefined,
+    };
   }
 
   taskOutputPhysicalPath(taskId: string): string {
@@ -1294,9 +1365,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     entry.outputWriteQueue = entry.outputWriteQueue
       .then(() => persistence.appendTaskOutput(entry.taskId, chunk))
       .catch((error: unknown) => {
-        if (entry.persistenceError === undefined) {
-          entry.persistenceError = error instanceof Error ? error : new Error(String(error));
-        }
+        entry.persistenceError ??= error instanceof Error ? error : new Error(String(error));
         this.log.error('task output write failed', { taskId: entry.taskId, error });
       });
   }
@@ -1513,7 +1582,7 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
         this.pendingNotificationRequests.delete(key);
         this.fireNotificationHook(context.notification);
       },
-      onDrop: () => this.clearPendingNotification(key, handle),
+      onDrop: () =>{  this.clearPendingNotification(key, handle); },
     });
     this.pendingNotificationRequests.set(key, handle);
   }
@@ -1628,9 +1697,8 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
     this.context.append({
       role: 'user',
       content: [...context.content],
-      toolCalls: [],
       origin: context.origin,
-    });
+    } as unknown as ContextMessage);
   }
 
   private async buildAgentTaskNotificationContext(
@@ -1790,6 +1858,59 @@ export class AgentTaskService extends Disposable implements IAgentTaskService {
   }
 }
 
+function safeUtf8End(data: Uint8Array): number {
+  const end = data.byteLength;
+  if (end === 0) return 0;
+  let lead = end - 1;
+  const minLead = Math.max(0, end - 4);
+  while (lead > minLead) {
+    const byte = data[lead];
+    if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+    lead--;
+  }
+  const leadByte = data[lead];
+  return leadByte !== undefined && lead + utf8SequenceLength(leadByte) > end ? lead : end;
+}
+
+function alignUtf8Slice(slice: Uint8Array, skipPartialStart: boolean, trimPartialEnd: boolean): Uint8Array {
+  let start = 0;
+  let end = slice.byteLength;
+  if (skipPartialStart) {
+    while (start < end) {
+      const byte = slice[start];
+      if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+      start++;
+    }
+  }
+  if (trimPartialEnd && end > start) {
+    let lead = end - 1;
+    while (lead > start) {
+      const byte = slice[lead];
+      if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+      lead--;
+    }
+    const leadByte = slice[lead];
+    if (leadByte !== undefined && lead + utf8SequenceLength(leadByte) > end) end = lead;
+  }
+  return slice.subarray(start, end);
+}
+
+function utf8SequenceLength(byte: number): number {
+  if (byte < 0x80) return 1;
+  if ((byte & 0xe0) === 0xc0) return 2;
+  if ((byte & 0xf0) === 0xe0) return 3;
+  if ((byte & 0xf8) === 0xf0) return 4;
+  return 1;
+}
+
+function tailLines(text: string, maxLines: number, dropPartialFirstLine: boolean): string {
+  if (text.length === 0 || maxLines <= 0) return '';
+  let lines = text.split('\n');
+  if (dropPartialFirstLine && lines.length > 1) lines = lines.slice(1);
+  if (text.endsWith('\n')) lines.pop();
+  return lines.slice(-maxLines).join('\n');
+}
+
 function emptyOutputSnapshot(): AgentTaskOutputSnapshot {
   return {
     outputSizeBytes: 0,
@@ -1821,7 +1942,16 @@ function agentTaskNotificationChildren(
     return blocks;
   }
   if (output.preview.length > 0 && !output.truncated && output.previewBytes <= INLINE_OUTPUT_BYTES) {
-    return [renderInlineOutputBlock(output)];
+    const blocks = [renderInlineOutputBlock(output)];
+    if (
+      info.kind === 'process' &&
+      (info.status === 'timed_out' || info.status === 'failed') &&
+      output.fullOutputAvailable &&
+      output.outputPath !== undefined
+    ) {
+      blocks.push(renderOutputFileBlock(output.outputPath, output.outputSizeBytes));
+    }
+    return blocks;
   }
   if (output.fullOutputAvailable && output.outputPath !== undefined) {
     return [renderOutputFileBlock(output.outputPath, output.outputSizeBytes)];
@@ -2009,7 +2139,9 @@ function generateTaskId(kind: string): string {
   const bytes = randomBytes(8);
   let suffix = '';
   for (let index = 0; index < 8; index++) {
-    suffix += TASK_ID_ALPHABET[bytes[index]! % TASK_ID_ALPHABET.length];
+    const byte = bytes[index];
+    if (byte === undefined) break;
+    suffix += TASK_ID_ALPHABET[byte % TASK_ID_ALPHABET.length];
   }
   return `${kind}-${suffix}`;
 }

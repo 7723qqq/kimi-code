@@ -7,6 +7,7 @@ import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AnyAgentTool } from '#/agent/toolRegistry/toolContribution';
 import {
@@ -321,20 +322,26 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
     this.guard = this.toolExecutor.registerToolCallGuard(({ name }) =>
       SUPERAGENT_MODE_ALLOWED_TOOLS.includes(name) ? undefined : superAgentModeDenialReason(name),
     );
-    this.roundBudgetGuard = this.toolExecutor.onBeforeExecuteTool?.((event) => {
-      if (!this.isActive) return;
-      const decision = this.roundBudget.beforeCall({
-        turnId: event.turnId,
-        step: this.stepForBatch(event.toolCalls),
-        toolName: event.toolCall.name,
-        args: event.args,
-      });
-      if (decision.reminder !== undefined) {
-        this.reminder.notify?.(decision.reminder, { variant: 'superagent_round_budget' });
-      }
-      if (decision.decision === 'block' && decision.blockReason !== undefined) {
-        event.veto({ output: decision.blockReason, isError: true });
-      }
+    this.roundBudgetGuard = this.toolExecutor.registerHook({
+      starting: (context) => {
+        if (!this.isActive) return;
+        const decision = this.roundBudget.beforeCall({
+          turnId: context.context.turnId,
+          step: context.context.step ?? 0,
+          toolName: context.call.name,
+          args: context.args,
+        });
+        if (decision.reminder !== undefined) {
+          this.reminder.notify?.(decision.reminder, { variant: 'superagent_round_budget' });
+        }
+        if (decision.decision === 'block' && decision.blockReason !== undefined) {
+          return rejectToolCall(context, {
+            output: decision.blockReason,
+            isError: true,
+          });
+        }
+        return;
+      },
     });
   }
 

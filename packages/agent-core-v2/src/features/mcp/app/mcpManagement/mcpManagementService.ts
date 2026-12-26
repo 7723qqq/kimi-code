@@ -33,6 +33,7 @@ import {
   type McpRegistryQuery,
 } from '#/features/mcp/app/mcpRegistry/mcpRegistry';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
+import { type IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
 
 import {
   IMcpManagementService,
@@ -60,7 +61,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
 
   private readonly authFlows = new Map<
     string,
-    { flow: BeginAuthorizationResult; idleTimer: NodeJS.Timeout }
+    { flow: BeginAuthorizationResult; idleTimer: IHostTimerHandle }
   >();
 
   constructor(
@@ -71,6 +72,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @IEnvironmentService private readonly environmentResolver: EnvironmentResolver,
     @ILogService private readonly log: ILogService,
+    @IHostTimers private readonly timers: IHostTimers,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
@@ -247,6 +249,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
       environmentResolver: this.environmentResolver,
       environmentId: 'local',
       oauthService: this.oauth,
+      trackPerConnectInitialLoad: true,
       resolveClientName: () => this.identity.current().slug,
       resolveDefaults: () => ({
         startupTimeoutMs: section?.startupTimeoutMs,
@@ -313,12 +316,12 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     try {
       const flow = await this.oauth.beginAuthorization(server.runtimeName, config.url);
       const flowId = randomUUID();
-      const idleTimer = setTimeout(() => {
+      const idleTimer = this.timers.setTimeout(() => {
         const expired = this.authFlows.get(flowId);
         this.authFlows.delete(flowId);
         void expired?.flow.cancel();
       }, AUTH_FLOW_IDLE_TIMEOUT_MS);
-      idleTimer.unref();
+      idleTimer.unref?.();
       this.authFlows.set(flowId, { flow, idleTimer });
       return {
         status: 'authorization-required',
@@ -352,7 +355,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     if (active === undefined) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, `Unknown MCP OAuth flow: ${handle.flowId}`);
     }
-    clearTimeout(active.idleTimer);
+    this.timers.clearTimeout(active.idleTimer);
     try {
       await active.flow.complete({
         signal: options?.signal,
@@ -366,14 +369,14 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
   async cancelServerAuth(handle: Pick<McpServerAuthFlowHandle, 'flowId'>): Promise<void> {
     const active = this.authFlows.get(handle.flowId);
     if (active === undefined) return;
-    clearTimeout(active.idleTimer);
+    this.timers.clearTimeout(active.idleTimer);
     this.authFlows.delete(handle.flowId);
     await active.flow.cancel();
   }
 
   override dispose(): void {
     for (const active of this.authFlows.values()) {
-      clearTimeout(active.idleTimer);
+      this.timers.clearTimeout(active.idleTimer);
       void active.flow.cancel();
     }
     this.authFlows.clear();
@@ -481,6 +484,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
         manager = new McpConnectionManager({
           log: this.log,
           oauthService: this.oauth,
+          trackPerConnectInitialLoad: true,
           resolveClientName: () => this.identity.current().slug,
           resolveDefaults: () => ({
             startupTimeoutMs: section?.startupTimeoutMs,

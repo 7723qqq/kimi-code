@@ -10,6 +10,8 @@ import {
   type DeadlineAbortSignal,
 } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
+import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -27,11 +29,11 @@ import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import {
   ToolAccesses,
   isMcpToolName,
-  type ExecutableToolContext,
-  type ExecutableToolErrorResult,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn, ToolStoppingContext } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   AgentToolContribution,
   registerAgentToolService,
@@ -71,13 +73,24 @@ import {
   resolveSubagentTimeoutMs,
   type SubagentModelSource,
 } from '#/features/subagent/session/configSection';
+import {
+  BACKENDS_EXPERIMENTAL_UNAVAILABLE,
+  buildSubagentBackendDescriptions,
+  exposesSubagentBackends,
+  stripSubagentBackendParameter,
+} from '#/features/subagent/session/backend/configSection';
+import { backendIncompatibility } from '#/features/subagent/session/backend/backendCompat';
+import {
+  ISubagentBackendService,
+  type SubagentBackendName,
+  type SubagentBackendResult,
+} from '#/features/subagent/session/backend/subagentBackend';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { matchesGlobRuleSubject } from '#/tool/rule-match';
 import { RepoMutations, ToolSideEffects } from '#/tool/toolContract';
 
 import {
-  BACKGROUND_AGENT_UNAVAILABLE,
   DEFAULT_PROFILE_NAME,
   ISubagentTool,
   RESUME_WITH_MODEL_UNAVAILABLE,
@@ -88,30 +101,27 @@ import {
   USER_INTERRUPTED_SUBAGENT_MESSAGE,
   type SubagentToolInput,
 } from './agent';
-import AGENT_BACKGROUND_DISABLED_DESCRIPTION from './agent-background-disabled.md?raw';
 import AGENT_BACKGROUND_DESCRIPTION from './agent-background-enabled.md?raw';
 import AGENT_DESCRIPTION_BASE from './agent.md?raw';
 import { NO_PARTIAL_OUTPUT, PARTIAL_OUTPUT_NOTICE, SubagentTask, type SubagentHandle } from './subagent-task';
-import { exposesSubagentBackends } from '#/features/subagent/session/backend/configSection';
-import { ISubagentBackendService } from '#/features/subagent/session/backend/subagentBackend';
-import { type SubagentBackendName } from '#/features/subagent/session/backend/subagentBackend';
-import { backendIncompatibility } from '#/features/subagent/session/backend/backendCompat';
-import { type SubagentBackendResult } from '#/features/subagent/session/backend/subagentBackend';
-import { stripSubagentBackendParameter } from '#/features/subagent/session/backend/configSection';
-import { buildSubagentBackendDescriptions } from '#/features/subagent/session/backend/configSection';
-import { BACKENDS_EXPERIMENTAL_UNAVAILABLE } from '#/features/subagent/session/backend/configSection';
+export type { SubagentHandle };
 
 const SUBAGENT_TOOL_PARAMETERS = toInputJsonSchema(SubagentToolInputSchema);
 const STOP_GRACE_MS = 2_000;
 type SubagentStopHandler = (context: {
   readonly reason: unknown;
-  readonly abandon: (result?: ExecutableToolResult) => void;
+  readonly abandon: (result?: AgentToolResultData) => void;
 }) => void;
 const MAX_LISTED_DISCOVERED_AGENT_TYPES = 40;
 const MCP_GLOB_MAGIC = /[*?[\]{}!@+()]/;
 
 function isToolNamePattern(name: string): boolean {
   return isMcpToolName(name) && MCP_GLOB_MAGIC.test(name);
+}
+
+export interface SubagentPrepared extends AgentToolPrepared {
+  readonly run: (toolCallId: string, signal: AbortSignal, ctx: ToolExecuteContext<SubagentToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>) => Promise<AgentToolResultData>;
+  readonly stop: (context: { readonly reason: unknown; readonly abandon: (result?: AgentToolResultData) => void }) => void;
 }
 
 export class SubagentTool implements ISubagentTool {
@@ -127,7 +137,6 @@ export class SubagentTool implements ISubagentTool {
   }
 
   private readonly callerAgentId: string;
-  private readonly canRunInBackground: () => boolean;
   private catalogReady = false;
   private frozenCatalogProfiles: readonly AgentProfile[] | undefined;
 
@@ -152,22 +161,16 @@ export class SubagentTool implements ISubagentTool {
     @ISubagentBackendService private readonly backends: ISubagentBackendService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
+    @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
   ) {
     this.callerAgentId = scopeContext.agentId;
-    this.canRunInBackground = () =>
-      this.toolPolicy.isToolActive('TaskList') &&
-      this.toolPolicy.isToolActive('TaskOutput') &&
-      this.toolPolicy.isToolActive('TaskStop');
     void this.catalog.ready.then(() => {
       this.catalogReady = true;
     });
   }
 
   get description(): string {
-    const backgroundDescription = this.canRunInBackground()
-      ? AGENT_BACKGROUND_DESCRIPTION
-      : AGENT_BACKGROUND_DISABLED_DESCRIPTION;
-    let description = `${AGENT_DESCRIPTION_BASE}\n\n${backgroundDescription}`;
+    let description = `${AGENT_DESCRIPTION_BASE}\n\n${AGENT_BACKGROUND_DESCRIPTION}`;
     const own = this.profile.data();
     const catalogProfiles = this.catalogProfiles();
     const allowlist = this.effectiveAllowlist(own);
@@ -252,6 +255,18 @@ export class SubagentTool implements ISubagentTool {
         }
       }
     });
+    if (refs.get(READ_MEDIA_FILE_TOOL_NAME)?.source !== 'user') {
+      if (
+        !this.readMediaMode.merged() &&
+        this.anySubagentModelSupports(
+          (capabilities) => capabilities.image_in || capabilities.video_in,
+        )
+      ) {
+        refs.set(READ_MEDIA_FILE_TOOL_NAME, { name: READ_MEDIA_FILE_TOOL_NAME, source: 'builtin' });
+      } else {
+        refs.delete(READ_MEDIA_FILE_TOOL_NAME);
+      }
+    }
     if (
       !this.anySubagentModelSupports(
         (capabilities) => capabilities.dynamically_loaded_tools === true && capabilities.tool_use,
@@ -279,13 +294,13 @@ export class SubagentTool implements ISubagentTool {
   private parseSubagentInput(
     args: SubagentToolInput,
   ):
-    | ExecutableToolErrorResult
+    | { readonly output: string; readonly isError: true }
     | {
         readonly requestedProfileName: string | undefined;
         readonly resumeAgentId: string | undefined;
       } {
     const requestedProfileName = args.subagent_type?.length ? args.subagent_type : undefined;
-    const resumeAgentId = args.resume?.trim() || undefined;
+    const resumeAgentId = args.resume?.trim() ?? undefined;
     if (resumeAgentId !== undefined && requestedProfileName !== undefined) {
       return { output: RESUME_WITH_TYPE_UNAVAILABLE, isError: true };
     }
@@ -295,14 +310,17 @@ export class SubagentTool implements ISubagentTool {
     return { requestedProfileName, resumeAgentId };
   }
 
-  async resolveExecution(args: SubagentToolInput): Promise<ToolExecution> {
+  async prepare({ args }: ToolPrepareContext<SubagentToolInput>): Promise<ToolPreparation<SubagentPrepared>> {
     const parsed = this.parseSubagentInput(args);
-    if ('isError' in parsed) return parsed;
+    if ('isError' in parsed) {
+      return { type: 'synthetic', prepared: { approvalRule: this.name, run: () => Promise.resolve(parsed), stop: () => { return; } }, result: toolResultToReturn(parsed, this.name) };
+    }
     const { requestedProfileName, resumeAgentId } = parsed;
 
     const backendCheck = this.checkBackendArgs(args);
     if (backendCheck.error !== undefined) {
-      return { output: backendCheck.error, isError: true };
+      const error: AgentToolResultData = { output: backendCheck.error, isError: true };
+      return { type: 'synthetic', prepared: { approvalRule: this.name, run: () => Promise.resolve(error), stop: () => { return; } }, result: toolResultToReturn(error, this.name) };
     }
 
     const profileNameForDisplay =
@@ -314,27 +332,58 @@ export class SubagentTool implements ISubagentTool {
     let stop: SubagentStopHandler | undefined;
     let pendingStop: Parameters<SubagentStopHandler>[0] | undefined;
     return {
-      description: `${prefix} ${profileNameForDisplay} agent: ${args.description}`,
-      accesses: ToolAccesses.none(),
-      display: {
-        kind: 'agent_call',
-        agent_name: profileNameForDisplay,
-        prompt: args.prompt,
-        background: args.run_in_background,
+      type: 'execute',
+      prepared: {
+        description: `${prefix} ${profileNameForDisplay} agent: ${args.description}`,
+        accesses: ToolAccesses.none(),
+        display: {
+          kind: 'agent_call',
+          agent_name: profileNameForDisplay,
+          prompt: args.prompt,
+          background: args.run_in_background,
+        },
+        approvalRule: this.name,
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
+        run: (toolCallId, signal) =>
+          this.execution(args, { toolCallId, signal } as { readonly toolCallId: string; readonly signal: AbortSignal }, (next) => {
+            stop = next;
+            const pending = pendingStop;
+            pendingStop = undefined;
+            if (pending !== undefined) next(pending);
+          }),
+        stop: (context) => {
+          if (stop === undefined) pendingStop = context;
+          else stop(context);
+        },
       },
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
-      stopping: (context) => {
-        if (stop === undefined) pendingStop = context;
-        else stop(context);
-      },
-      execute: (ctx) => this.execution(args, ctx, (next) => {
-        stop = next;
-        const pending = pendingStop;
-        pendingStop = undefined;
-        if (pending !== undefined) next(pending);
-      }),
     };
+  }
+
+  stopping(context: ToolStoppingContext<AgentToolFields, SubagentPrepared>): void {
+    const prepared = context.snapshot().prepared;
+    if (prepared === undefined) {
+      context.abandon();
+      return;
+    }
+    prepared.stop({
+      reason: context.reason,
+      abandon: (result) => {
+        if (result === undefined) context.abandon();
+        else context.abandon(toolResultToReturn(result, this.name));
+      },
+    });
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<SubagentToolInput, AgentToolContext, AgentToolFields, SubagentPrepared>,
+  ): Promise<ToolReturn> {
+    const result = await ctx.prepared.run(ctx.call.id, ctx.signal, ctx as never);
+    const brief = (result as AgentToolResultData & { readonly brief?: string }).brief;
+    if (brief !== undefined) ctx.set({ brief });
+    if (result.note !== undefined) ctx.set({ note: result.note });
+    if (result.truncated !== undefined) ctx.set({ truncated: result.truncated });
+    if (result.spill !== undefined) ctx.set({ spill: result.spill });
+    return toolResultToReturn(result, this.name);
   }
 
   private checkBackendArgs(args: SubagentToolInput): {
@@ -514,7 +563,7 @@ export class SubagentTool implements ISubagentTool {
     args: SubagentToolInput,
     backendName: SubagentBackendName,
     signal: AbortSignal,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const timeoutMs = resolveSubagentTimeoutMs(this.config);
     const deadline = timeoutMs > 0 ? createDeadlineAbortSignal(signal, timeoutMs) : undefined;
     try {
@@ -547,9 +596,9 @@ export class SubagentTool implements ISubagentTool {
 
   private async execution(
     args: SubagentToolInput,
-    { toolCallId, signal }: ExecutableToolContext,
+    { toolCallId, signal }: { readonly toolCallId: string; readonly signal: AbortSignal },
     setStop: (stop: SubagentStopHandler) => void,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     try {
       signal.throwIfAborted();
       const runInBackground = args.run_in_background === true;
@@ -565,10 +614,6 @@ export class SubagentTool implements ISubagentTool {
         return await this.executionBackend(args, backendCheck.name, signal);
       }
 
-      const allowBackground = this.canRunInBackground();
-      if (runInBackground && !allowBackground) {
-        return { output: BACKGROUND_AGENT_UNAVAILABLE, isError: true };
-      }
       const timeoutMs = resolveSubagentTimeoutMs(this.config);
 
       const controller = new AbortController();
@@ -645,13 +690,7 @@ export class SubagentTool implements ISubagentTool {
 
       if (runInBackground) {
         return {
-          output: formatBackgroundAgentResult(
-            taskId,
-            handle,
-            args.description,
-            allowBackground,
-            false,
-          ),
+          output: formatBackgroundAgentResult(taskId, handle, args.description, false),
         };
       }
 
@@ -661,7 +700,7 @@ export class SubagentTool implements ISubagentTool {
         const why = errorMessage(reason);
         const partial = handle.partialOutput?.().trim() ?? '';
         const text = partial.length === 0 ? '' : `${PARTIAL_OUTPUT_NOTICE}\n\n${partial}`;
-        const result: ExecutableToolResult = {
+        const result: AgentToolResultData = {
           output: formatForegroundAgentFailure(
             handle,
             formatSubagentStoppedMessage(why),
@@ -681,13 +720,7 @@ export class SubagentTool implements ISubagentTool {
         const release = await this.tasks.waitForForegroundRelease(taskId);
         if (release === 'detached') {
           return {
-            output: formatBackgroundAgentResult(
-              taskId,
-              handle,
-              args.description,
-              allowBackground,
-              true,
-            ),
+            output: formatBackgroundAgentResult(taskId, handle, args.description, true),
           };
         }
         return await this.formatForegroundResult(taskId, handle, timeoutMs);
@@ -703,7 +736,7 @@ export class SubagentTool implements ISubagentTool {
     taskId: string,
     handle: SubagentHandle,
     timeoutMs: number,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const info = this.tasks.getTask(taskId);
     const stopCode = info?.kind === 'agent' ? info.stopCode : undefined;
     if (info?.status === 'completed') {
@@ -905,12 +938,9 @@ function formatBackgroundAgentResult(
   taskId: string,
   handle: SubagentHandle,
   description: string,
-  allowBackground: boolean,
   detachedByUser: boolean,
 ): string {
-  const nextStep = allowBackground
-    ? `next_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)`
-    : 'next_step: The completion arrives automatically in a later turn.';
+  const nextStep = `next_step: The completion arrives automatically in a later turn — do NOT wait or poll it with TaskOutput right after starting; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)`;
   return [
     `task_id: ${taskId}`,
     'status: running',

@@ -4,11 +4,12 @@ import { Service } from '#/_base/di/service';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import { denyToolExecution, IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IEventBus } from '#/app/event/eventBus';
 import type { SwarmModeTransitionEvent } from '#/app/telemetry/events';
@@ -19,7 +20,7 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { SwarmModeEnter, SwarmModeExit, swarmKey } from '../swarmOps';
 import { SwarmInjection } from './injection/swarmInjection';
-import { IAgentSwarmService, type SwarmModeTrigger } from './swarm';
+import { type IAgentSwarmService, type SwarmModeTrigger } from './swarm';
 
 export class AgentSwarmService extends Service implements IAgentSwarmService {
   declare readonly _serviceBrand: undefined;
@@ -31,6 +32,7 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
+    @IAgentLoopService loop: IAgentLoopService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @IAgentStateService private readonly agentState: IAgentStateService,
@@ -46,12 +48,14 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
       ),
     );
     this._register(
-      toolExecutor.onBeforeExecuteTool((event) => {
-        if (!this.isActive) return;
-        if (event.toolCall.name !== 'Agent') return;
-        event.veto(
-          denyToolExecution(this.toolApproval.formatDenyMessage(agentDeniedInSwarmModeMessage())),
-        );
+      toolExecutor.registerHook({
+        starting: (context) => {
+          if (!this.isActive || context.call.name !== 'Agent') return;
+          return rejectToolCall(
+            context,
+            denyToolExecution(this.toolApproval.formatDenyMessage(agentDeniedInSwarmModeMessage())),
+          );
+        },
       }),
     );
     this._register(
@@ -63,7 +67,7 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
       }),
     );
     this._register(
-      toolExecutor.onBeforeExecuteTool((event) => {
+      loop.registerToolBatchStarting((event) => {
         if (!this.isActive) return;
         const agentSwarmCount = event.toolCalls.filter(
           (toolCall) => toolCall.name === 'AgentSwarm',
@@ -71,15 +75,17 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
         if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
           return;
         }
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
+        return {
+          blocked: {
+            by: 'swarm',
+            reason: 'agent_swarm_batch',
+            message: this.toolApproval.formatDenyMessage(
               agentSwarmCount > 1
                 ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
                 : mixedAgentSwarmDeniedMessage(),
             ),
-          ),
-        );
+          },
+        };
       }),
     );
   }

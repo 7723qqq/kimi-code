@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { GitService } from '#/app/git/gitService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
@@ -117,33 +120,43 @@ describe('GitService bounded output', () => {
 
 describe('GitService pull request cache', () => {
   it('evicts the oldest entry once the cache grows past its capacity', async () => {
-    const process = fakeProcess((command, args) => {
-      if (command === 'gh') {
-        return {
-          stdout: JSON.stringify({
-            number: 7,
-            url: 'https://github.com/acme/repo/pull/7',
-            state: 'OPEN',
-            isDraft: false,
-          }),
-        };
+    const root = mkdtempSync(join(tmpdir(), 'git-service-pr-cache-'));
+    const repos: string[] = [];
+    try {
+      for (let index = 0; index < 70; index += 1) {
+        const repo = join(root, `repo-${String(index)}`);
+        mkdirSync(join(repo, '.git'), { recursive: true });
+        writeFileSync(join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        repos.push(repo);
       }
-      if (args.includes('--is-inside-work-tree')) return { stdout: 'true\n' };
-      if (args[0] === 'symbolic-ref') return { stdout: 'main\n' };
-      return { stdout: '' };
-    });
-    const service = serviceFor(process);
-    const ghCalls = (): number => process.spawns.filter((spawn) => spawn.command === 'gh').length;
+      const process = fakeProcess((command) => {
+        if (command === 'gh') {
+          return {
+            stdout: JSON.stringify({
+              number: 7,
+              url: 'https://github.com/acme/repo/pull/7',
+              state: 'OPEN',
+              isDraft: false,
+            }),
+          };
+        }
+        return { stdout: '' };
+      });
+      const service = serviceFor(process);
+      const ghCalls = (): number => process.spawns.filter((spawn) => spawn.command === 'gh').length;
 
-    for (let index = 0; index < 70; index += 1) {
-      await service.pullRequest(`/repo-${String(index)}`);
+      for (const repo of repos) {
+        await service.pullRequest(repo);
+      }
+      expect(ghCalls()).toBe(70);
+
+      await service.pullRequest(repos[0]!);
+      expect(ghCalls()).toBe(71);
+
+      await service.pullRequest(repos[69]!);
+      expect(ghCalls()).toBe(71);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-    expect(ghCalls()).toBe(70);
-
-    await service.pullRequest('/repo-0');
-    expect(ghCalls()).toBe(71);
-
-    await service.pullRequest('/repo-69');
-    expect(ghCalls()).toBe(71);
   });
 });

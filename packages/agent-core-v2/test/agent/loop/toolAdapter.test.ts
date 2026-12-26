@@ -4,7 +4,8 @@ import { createTestLoop as createLoop } from './core/factory';
 import { createUserMessage, extractText, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { createMockProviderRequester, type MockProviderResponse } from '../../harness/scripted-generate';
-import { textToolContent, type ToolReturn } from '#/tool/executor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom } from './core/executor';
 import { waitForAssertion } from '#test/helpers/waitFor';
 

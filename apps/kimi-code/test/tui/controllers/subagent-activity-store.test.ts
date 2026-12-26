@@ -98,7 +98,7 @@ describe('SubagentActivityStore', () => {
         type: 'tool.call.started',
         turnId: 1,
         toolCallId: 't1',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         args: { timeout: 600 },
       }),
     );

@@ -150,7 +150,17 @@ export function buildContextCompactionShape(
       !inFlightMessages.has(message) &&
       (message.origin?.kind !== 'injection' || retainedInFlight(message)),
   );
-  let effectiveSuffix = suffix;
+  const retainedCallIds = new Set<string>();
+  for (const message of [...retained.beforeSummary, ...inFlightTurn, ...suffix]) {
+    if (message.role !== 'assistant') continue;
+    for (const call of message.toolCalls) retainedCallIds.add(call.id);
+  }
+  const validSuffix = suffix.filter(
+    (message) =>
+      message.role !== 'tool' ||
+      (message.toolCallId !== undefined && retainedCallIds.has(message.toolCallId)),
+  );
+  let effectiveSuffix = validSuffix;
   let appliedAnchorInputTokens: number | undefined;
   if (input.anchorInputTokens !== undefined) {
     const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);

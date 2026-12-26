@@ -271,6 +271,7 @@ async function main() {
     setTimeout(() => process.exit(2), msg.timeoutMs + 10_000).unref();
   }
   await runOnce(msg, reader);
+  process.exit(0);
 }
 
 main().catch((error) => {
@@ -279,14 +280,16 @@ main().catch((error) => {
   } catch {
     process.exit(1);
   }
+  process.exit(0);
 });
 })`;
 
 export function runCodeShimMain(): void {
   // eslint-disable-next-line no-implied-eval
-  const factory = new Function('require', 'process', `return ${CODE_SHIM_SOURCE}`) as (
-    req: NodeRequire,
-    proc: NodeJS.Process,
-  ) => void;
+  const factory = new Function(
+    'require',
+    'process',
+    `${CODE_SHIM_SOURCE}(require, process)`,
+  ) as (req: NodeRequire, proc: NodeJS.Process) => void;
   factory(require, process);
 }

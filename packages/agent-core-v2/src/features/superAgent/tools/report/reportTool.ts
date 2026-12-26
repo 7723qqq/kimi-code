@@ -1,11 +1,13 @@
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import type { SuperAgentReportResult } from '../../engine/ports';
@@ -23,6 +25,7 @@ import {
   type SuperAgentReportToolInput,
 } from './report';
 import DESCRIPTION from './report.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export function describeReport(result: SuperAgentReportResult): string {
   if (!result.accepted) {
@@ -48,37 +51,46 @@ export class SuperAgentReportTool implements ISuperAgentReportTool {
     @ISessionContext private readonly sessionContext: ISessionContext,
   ) {}
 
-  resolveExecution(args: SuperAgentReportToolInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SuperAgentReportToolInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Reporting ${args.state} on the bound superagent ticket`,
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        const ticketId = await boundTicketId(this.metadata);
-        if (ticketId === undefined) return { isError: true, output: SUPERAGENT_NO_TICKET_BINDING };
-        const assignmentId = await boundAssignmentId(this.metadata);
-        try {
-          const result = await this.service.runtime.engine.reportAssignment(
-            ticketId,
-            {
-              state: args.state,
-              summary: args.summary,
-              ...(assignmentId === undefined ? {} : { assignmentId }),
-              ...(args.question === undefined ? {} : { question: args.question }),
-              ...(args.pullRequest === undefined ? {} : { pullRequest: args.pullRequest }),
-              ...(args.evidence === undefined ? {} : { evidence: args.evidence }),
-            },
-            assignmentId,
-            this.sessionContext.sessionId,
-          );
-          if (!result.accepted) {
-            return { isError: true, output: describeReport(result) };
-          }
-          return { output: describeReport(result) };
-        } catch (error) {
-          return { isError: true, output: describeSuperAgentError(error) };
-        }
+      type: 'execute',
+      prepared: {
+        description: `Reporting ${args.state} on the bound superagent ticket`,
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SuperAgentReportToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async (): Promise<AgentToolResultData> => {
+      const ticketId = await boundTicketId(this.metadata);
+      if (ticketId === undefined) return { isError: true, output: SUPERAGENT_NO_TICKET_BINDING };
+      const assignmentId = await boundAssignmentId(this.metadata);
+      try {
+        const result = await this.service.runtime.engine.reportAssignment(
+          ticketId,
+          {
+            state: args.state,
+            summary: args.summary,
+            ...(assignmentId === undefined ? {} : { assignmentId }),
+            ...(args.question === undefined ? {} : { question: args.question }),
+            ...(args.pullRequest === undefined ? {} : { pullRequest: args.pullRequest }),
+            ...(args.evidence === undefined ? {} : { evidence: args.evidence }),
+          },
+          assignmentId,
+          this.sessionContext.sessionId,
+        );
+        if (!result.accepted) {
+          return { isError: true, output: describeReport(result) };
+        }
+        return { output: describeReport(result) };
+      } catch (error) {
+        return { isError: true, output: describeSuperAgentError(error) };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }

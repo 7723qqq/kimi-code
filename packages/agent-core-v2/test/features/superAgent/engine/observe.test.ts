@@ -177,4 +177,42 @@ describe('superagent engine observe mode', () => {
     expect(harness.engine.snapshot().evaluations[evaluationId]?.state).toBe('running');
     expect(Object.keys(harness.engine.snapshot().tickets)).toHaveLength(0);
   });
+
+  it('skips the router only for inferred candidates rejected by preAssess', async () => {
+    const seen: string[] = [];
+    const harness = await startEngine({
+      policy: makePolicy({ acceptMode: 'auto', rules: [rule('r1')] }),
+      preAssess: (input) => {
+        seen.push(input.strength);
+        return Promise.resolve({ kind: 'ignore', reason: 'edge-prefilter' });
+      },
+    });
+
+    const inferred = await harness.engine.intake(makeTrigger({ addressed: false }));
+    const inferredDrain = await harness.engine.drainEffects(harness.clock.now());
+    expect(inferredDrain.processed).toBe(1);
+    expect(harness.sessions.submittedOf('assess')).toHaveLength(0);
+    expect(harness.engine.snapshot().evaluations[inferred.evaluationId as string]?.decision).toEqual({
+      kind: 'ignore',
+      reason: 'edge-prefilter',
+    });
+
+    const explicit = await harness.engine.intake(
+      makeTrigger({ addressed: 'direct', externalId: 'ext-explicit' }),
+    );
+    expect(explicit.outcome).toBe('accepted');
+    expect(seen).toEqual(['inferred']);
+  });
+
+  it('fails open to the router when preAssess throws', async () => {
+    const harness = await startEngine({
+      policy: makePolicy({ acceptMode: 'auto', rules: [rule('r1')] }),
+      preAssess: () => Promise.reject(new Error('edge down')),
+    });
+
+    await harness.engine.intake(makeTrigger({ addressed: false }));
+    const drained = await harness.engine.drainEffects(harness.clock.now());
+    expect(drained.submitted).toBe(1);
+    expect(harness.sessions.submittedOf('assess')).toHaveLength(1);
+  });
 });

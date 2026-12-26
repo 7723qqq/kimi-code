@@ -75,6 +75,9 @@ export class StreamingUIController {
   private queuedMessageDispatchTimer: RenderTimerHandle | undefined;
   private flushTimer: RenderTimerHandle | undefined;
   private lastFlushAt: number | undefined;
+  private lastCompletedTurnKey: string | undefined;
+  private endedTurnId: number | undefined;
+  private heldContinuation: 'background' | 'none' | undefined;
   private pendingAssistantFlush = false;
   private pendingThinkingFlush = false;
   private pendingOutputTokens = 0;
@@ -99,7 +102,7 @@ export class StreamingUIController {
   private _activeToolCalls = new Map<string, ToolCallBlockData>();
   /** Entry backing each in-flight tool card, so the history entry can carry the result. */
   private readonly _toolCallEntries = new Map<string, TranscriptEntry>();
-  private _runningWaitForCalls = new Set<string>();
+  private _runningTaskOutputWaitCalls = new Set<string>();
   private _streamingToolCallArguments = new Map<
     string,
     { name?: string; argumentsText: string; startedAtMs: number }
@@ -210,19 +213,26 @@ export class StreamingUIController {
     return this._activeToolCalls.has(id);
   }
 
-  /** Marks a main-agent WaitFor call as actually waiting — its first
+  /** Marks a main-agent wait call as actually waiting — its first
    *  progress update arrives only once the wait began, never for calls that
    *  were rejected, skipped, or had nothing to wait for. Returns whether the
    *  call was newly marked. */
-  markWaitForRunning(toolCallId: string): boolean {
-    if (this._activeToolCalls.get(toolCallId)?.name !== 'WaitFor') return false;
-    if (this._runningWaitForCalls.has(toolCallId)) return false;
-    this._runningWaitForCalls.add(toolCallId);
+  markTaskOutputWaitRunning(toolCallId: string): boolean {
+    const call = this._activeToolCalls.get(toolCallId);
+    if (call === undefined) return false;
+    if (
+      call.name !== 'WaitFor' &&
+      (call.name !== 'TaskOutput' || (call.args['timeout'] ?? 0) === 0)
+    ) {
+      return false;
+    }
+    if (this._runningTaskOutputWaitCalls.has(toolCallId)) return false;
+    this._runningTaskOutputWaitCalls.add(toolCallId);
     return true;
   }
 
-  isWaitForRunning(): boolean {
-    return this._runningWaitForCalls.size > 0;
+  isTaskOutputWaitRunning(): boolean {
+    return this._runningTaskOutputWaitCalls.size > 0;
   }
 
   setActiveToolCall(id: string, toolCall: ToolCallBlockData): void {
@@ -444,7 +454,7 @@ export class StreamingUIController {
       this.onToolCallEnd(toolCallId, result);
     }
     this._activeToolCalls.delete(toolCallId);
-    this._runningWaitForCalls.delete(toolCallId);
+    this._runningTaskOutputWaitCalls.delete(toolCallId);
     this._streamingToolCallArguments.delete(toolCallId);
     return matchedCall;
   }
@@ -654,7 +664,7 @@ export class StreamingUIController {
 
   resetToolCallState(): void {
     this._activeToolCalls.clear();
-    this._runningWaitForCalls.clear();
+    this._runningTaskOutputWaitCalls.clear();
     this._toolCallEntries.clear();
   }
 
@@ -679,9 +689,15 @@ export class StreamingUIController {
     this.finalizeTurn(sendQueued);
   }
 
+  resetContinuation(): void {
+    this.endedTurnId = undefined;
+    this.heldContinuation = undefined;
+  }
+
   finalizeTurn(
     sendQueued: (item: QueuedMessage) => void,
-    continuation: 'turn' | 'background' | 'none' = 'none',
+    continuation?: 'turn' | 'background' | 'none',
+    turnId?: number,
   ): void {
     this.timeline.turnEnded();
     const { state } = this.host;
@@ -692,38 +708,55 @@ export class StreamingUIController {
     this.host.deferUserMessages = false;
     const completedTurnKey =
       this._currentTurnId ?? `local:${String(state.appState.streamingStartTime)}`;
+    this.lastCompletedTurnKey = completedTurnKey;
     this.finalizeLiveTextBuffers('idle');
     // The finished turn keeps only its conclusion-bearing tail; intermediate
     // chatter folds into the step summary.
     this.host.mergeCompletedTurnAssistants();
     this.resetToolCallState();
     this._currentTurnId = undefined;
-    if (continuation === 'turn') return;
-
-    const next = this.host.shiftQueuedMessage();
-    if (next !== undefined) {
-      // The message is out of the queue but not yet sent. Mark the dispatch
-      // pending *before* setAppState — that call synchronously retries
-      // queued-goal promotion, which would otherwise see an empty queue and an
-      // idle phase and start a goal ahead of this message.
-      state.queuedMessageDispatchPending = true;
-      this.host.setAppState({ streamingPhase: 'idle' });
-      this.host.resetLivePane();
-      if (this.queuedMessageDispatchTimer !== undefined) {
-        this.clock.clearTimeout(this.queuedMessageDispatchTimer);
-      }
-      const session = this.host.session;
-      this.queuedMessageDispatchTimer = this.clock.setTimeout(() => {
-        this.queuedMessageDispatchTimer = undefined;
-        if (this.host.session !== session) return;
-        state.queuedMessageDispatchPending = false;
-        sendQueued(next);
-      }, 0);
+    if (turnId !== undefined && continuation !== undefined) {
+      if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
+      if (continuation !== 'turn') this.endedTurnId = turnId;
+    }
+    const settledContinuation = continuation ?? 'none';
+    if (settledContinuation === 'turn') return;
+    if (state.appState.isCompacting) {
+      this.heldContinuation = settledContinuation;
       return;
     }
+    this.settleContinuation(sendQueued, settledContinuation);
+  }
 
+  resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
+    const { state } = this.host;
+    if (state.appState.isCompacting) return;
+    const held = this.heldContinuation;
+    this.heldContinuation = undefined;
+    if (state.queuedMessageDispatchPending) return;
+    if (held !== undefined) {
+      this.settleContinuation(sendQueued, held);
+      return;
+    }
+    const next = this.host.shiftQueuedMessage();
+    if (next === undefined) return;
+    this.dispatchQueuedAfterContinuation(sendQueued, next);
+  }
+
+  private settleContinuation(
+    sendQueued: (item: QueuedMessage) => void,
+    continuation: 'background' | 'none',
+  ): void {
+    const { state } = this.host;
+    const next = this.host.shiftQueuedMessage();
+    if (next !== undefined) {
+      this.dispatchQueuedAfterContinuation(sendQueued, next);
+      return;
+    }
     this.host.setAppState({ streamingPhase: 'idle' });
     this.host.resetLivePane();
+    const completedTurnKey =
+      this.lastCompletedTurnKey ?? `local:${String(state.appState.streamingStartTime)}`;
     notifyTerminalOnce(state, `turn-complete:${completedTurnKey}`, {
       title:
         continuation === 'background'
@@ -731,6 +764,36 @@ export class StreamingUIController {
           : t('tui.messages.streamingTaskComplete'),
       body: state.appState.sessionTitle ?? undefined,
     });
+  }
+
+  private dispatchQueuedAfterContinuation(
+    sendQueued: (item: QueuedMessage) => void,
+    next: QueuedMessage,
+  ): void {
+    const { state } = this.host;
+    // The message is out of the queue but not yet sent. Mark the dispatch
+    // pending *before* setAppState — that call synchronously retries
+    // queued-goal promotion, which would otherwise see an empty queue and an
+    // idle phase and start a goal ahead of this message.
+    state.queuedMessageDispatchPending = true;
+    this.host.setAppState({ streamingPhase: 'idle' });
+    this.host.resetLivePane();
+    if (this.queuedMessageDispatchTimer !== undefined) {
+      this.clock.clearTimeout(this.queuedMessageDispatchTimer);
+    }
+    const session = this.host.session;
+    this.queuedMessageDispatchTimer = this.clock.setTimeout(() => {
+      this.queuedMessageDispatchTimer = undefined;
+      if (this.host.session !== session) return;
+      state.queuedMessageDispatchPending = false;
+      if (state.appState.isCompacting) {
+        state.queuedMessages.unshift(next);
+        this.host.setAppState({ streamingPhase: 'waiting' });
+        this.host.updateQueueDisplay();
+        return;
+      }
+      sendQueued(next);
+    }, 0);
   }
 
   // ---------------------------------------------------------------------------

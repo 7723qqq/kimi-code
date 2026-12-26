@@ -14,6 +14,7 @@ import type { IFlagService } from '#/app/flag/flag';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { AUTO_REVIEW_FLAG_ID } from './flag';
+import type { AutoReviewReviewer } from './autoReviewConfig';
 import type { AutoReviewOutcome, IAutoReviewService } from './review';
 
 const AUTO_REVIEW_ORIGIN = 'auto-review';
@@ -24,16 +25,19 @@ export function createAutoReviewReviewer(
   flags: IFlagService,
   modes: IAgentPermissionModeService,
   policies: IAgentPermissionPolicyService,
-  reviewService: Pick<IAutoReviewService, 'review'>,
+  reviewService: Pick<IAutoReviewService, 'review'> & Partial<Pick<IAutoReviewService, 'reviewerMode'>>,
 ): PermissionGateReviewer {
   return async (context, evaluation) => {
     const mode = modes.mode;
+    const reviewerMode = reviewService.reviewerMode?.() ?? 'llm';
+    const edgeNecessary = reviewerMode === 'edge_necessary';
     if (
-      !flags.enabled(AUTO_REVIEW_FLAG_ID) ||
       mode === 'manual' ||
-      (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))
+      (!edgeNecessary &&
+        (!flags.enabled(AUTO_REVIEW_FLAG_ID) ||
+          (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))))
     ) {
-      return undefined;
+      return;
     }
     let askEval: PermissionPolicyEvaluation | undefined;
     if (evaluation.result.kind === 'ask') {
@@ -43,13 +47,16 @@ export function createAutoReviewReviewer(
       askEval = manual?.result.kind === 'ask' ? manual : undefined;
     }
     if (askEval?.result.kind !== 'ask' || !canDelegateReview(askEval.result, mode)) {
-      return undefined;
+      return;
     }
-    const review = await reviewService.review(context, askEval.policyName);
+    if (edgeNecessary && askEval.result.reason === undefined) {
+      return;
+    }
+    const review = await reviewService.review(context, askEval.policyName, askEval.result.reason);
     if (review.decision === 'failed' && review.kind === 'unavailable') {
-      return undefined;
+      return;
     }
-    return resolveAutoReview(context, evaluation, askEval.result, review, mode);
+    return resolveAutoReview(context, evaluation, askEval.result, review, mode, reviewerMode);
   };
 }
 
@@ -65,6 +72,7 @@ export function resolveAutoReview(
   baseAsk: AskPolicyResult,
   review: AutoReviewOutcome,
   mode: PermissionMode,
+  reviewerMode: AutoReviewReviewer = 'llm',
 ): PermissionPolicyEvaluation {
   if (review.decision === 'allow') {
     return {
@@ -76,7 +84,7 @@ export function resolveAutoReview(
       },
     };
   }
-  if (review.decision === 'deny' || mode === 'auto') {
+  if (review.decision === 'deny' || (mode === 'auto' && reviewerMode !== 'edge_necessary')) {
     return { policyName: AUTO_REVIEW_ORIGIN, result: denial(context, review, baseAsk.reason) };
   }
   return { policyName: AUTO_REVIEW_ORIGIN, result: fallbackAsk(context, review, baseAsk) };

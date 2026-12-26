@@ -73,7 +73,7 @@ import type {
   ResolvedToolExecutionHookContext,
   ToolDidExecuteContext,
   WillExecuteToolEvent,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { OrderedHookSlot } from '#/hooks';
 import { createHooks } from '#/hooks';
 import type { IWireService } from '#/wire/wire';
@@ -87,12 +87,16 @@ export interface StubLoopOptions {
   readonly manualTurnResult?: boolean;
 }
 export type StubTurn = Turn & { readonly id: number };
+type ToolBatchStartingHook = Parameters<IAgentLoopService['registerToolBatchStarting']>[0];
+type ToolBatchStartingEvent = Parameters<ToolBatchStartingHook>[0];
+type ToolBatchStartingDecision = Awaited<ReturnType<ToolBatchStartingHook>>;
 export type StubLoop = IAgentLoopService & {
   readonly launches: readonly number[];
   readonly cancels: readonly { readonly turnId?: number; readonly reason?: unknown }[];
   readonly queue: { hasPendingRequests(): boolean };
   startTurn(): StubTurn;
   settleActive(result?: TurnResult): void;
+  fireToolBatchStarting(event: ToolBatchStartingEvent): Promise<ToolBatchStartingDecision>;
   drainNextBatch(context: {
     append(...messages: ContextMessage[]): void;
   }): { readonly driver: { readonly kind: string } } | undefined;
@@ -151,6 +155,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     'onBeforeSubmitPrompt',
   ]) as IAgentLoopService['hooks'];
   const errorHandlers = registry();
+  const toolBatchStartingHooks: ToolBatchStartingHook[] = [];
   const launches: number[] = [];
   const cancels: { turnId?: number; reason?: unknown }[] = [];
   const pending: PendingEntry[] = [];
@@ -223,6 +228,14 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     };
   };
   const stub = {
+    async fireToolBatchStarting(event: ToolBatchStartingEvent) {
+      const signal = new AbortController().signal;
+      for (const hook of [...toolBatchStartingHooks]) {
+        const decision = await hook(event, signal);
+        if (decision !== undefined) return decision;
+      }
+      return undefined;
+    },
     _serviceBrand: undefined,
     requester: {} as never,
     ready: async () => {},
@@ -245,8 +258,12 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     removeActiveTool() {},
     remind() {},
     flushReminders() {},
-    registerToolBatchStarting() {
-      return { dispose() {} };
+    registerToolBatchStarting(hook: ToolBatchStartingHook) {
+      toolBatchStartingHooks.push(hook);
+      return toDisposable(() => {
+        const index = toolBatchStartingHooks.indexOf(hook);
+        if (index >= 0) toolBatchStartingHooks.splice(index, 1);
+      });
     },
     async notifyClient() {
       return { prompt_id: 'p', created_at: new Date().toISOString(), state: 'queued' };
@@ -378,7 +395,7 @@ export function stubWire(): IWireService {
   return stubAgentWire();
 }
 export function stubToolExecutor(): IAgentToolExecutorService {
-  return {
+  return ({
     _serviceBrand: undefined,
     execute: async function* () {},
     onBeforeExecuteTool: Event.None as Event<BeforeToolExecuteEvent>,
@@ -398,5 +415,8 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     registerToolCallGuard: () => ({ dispose() {} }),
     registerUnavailableToolDescriber: () => ({ dispose() {} }),
     registerMissingToolDescriber: () => ({ dispose() {} }),
-  };
+    registerResultSettler: () => ({ dispose() {} }),
+    registerArgumentRewriter: () => ({ dispose() {} }),
+    registerPermitting: () => ({ dispose() {} }),
+  }) as unknown as IAgentToolExecutorService;
 }

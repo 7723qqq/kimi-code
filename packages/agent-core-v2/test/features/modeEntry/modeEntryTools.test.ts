@@ -1,10 +1,13 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 
 import type { IAgentModeMutexService, ExclusiveReviewMode } from '#/agent/modeMutex/modeMutex';
-import { IAgentPlanService, type PlanData } from '#/features/plan/plan';
-import { IAgentSpecService, type SpecData } from '#/features/spec/spec';
+import type { IAgentPlanService} from '#/features/plan/plan';
+import { type PlanData } from '#/features/plan/plan';
+import type { IAgentSpecService} from '#/features/spec/spec';
+import { type SpecData } from '#/features/spec/spec';
 import { EnterSpecModeTool } from '#/features/spec/tools/enter-spec-mode/enterSpecModeTool';
-import type { ToolResult } from '#/tool/toolContract';
+
 
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 
@@ -94,15 +97,13 @@ function planService(status: PlanData): IAgentPlanService {
     clear: mock(async () => {}),
     exit: mock(),
     recordRevision: mock(async () => {}),
-    status: mock(async () => status),
-    resolveFile: mock(async () => undefined),
+    status: mock(() => Promise.resolve(status)),
+    resolveFile: mock(() => Promise.resolve(undefined)),
   };
 }
 
-async function run(tool: {
-  resolveExecution: (a: never) => { execute: () => Promise<ToolResult> };
-}) {
-  return tool.resolveExecution(undefined as never).execute();
+async function run(tool: any) {
+  return resolveExecutionForTest(tool, undefined as never).execute();
 }
 
 describe('EnterSpecModeTool — evicts conflicting modes', () => {

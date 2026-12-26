@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, expect, test } from 'bun:test';
 
@@ -623,7 +624,7 @@ function anthropicSse(...events: readonly Record<string, unknown>[]): string[] {
 
 test('sends back the redacted thinking the anthropic model returned with a tool call as redacted_thinking', async () => {
   const { agent, model } = await providerAgent('anthropic');
-  agent.get(IAgentToolRegistryService).register({
+  agent.get(IAgentToolRegistryService).register(legacyTool({
     name: 'LookupTool',
     description: 'Look up a test value',
     parameters: { type: 'object', properties: {} },
@@ -631,7 +632,7 @@ test('sends back the redacted thinking the anthropic model returned with a tool 
       approvalRule: 'LookupTool',
       execute: async () => ({ output: 'sunny' }),
     }),
-  });
+  }));
   model.script(
     rawResponse({
       chunks: anthropicSse(

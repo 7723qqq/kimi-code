@@ -1,15 +1,35 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type {
+  ToolExecuteContext,
+  ToolPrepareContext,
+  ToolPreparation,
+  ToolReturn,
+  ToolStoppingContext,
+} from '@moonshot-ai/core/tool/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import {
+  type AgentCoreTool,
+  type AgentToolContext,
+  type AgentToolFields,
+  IAgentToolExecutorService,
+} from '#/agent/toolExecutor/toolExecutor';
+import {
+  stopPreparedTool,
+  failedToolReturn,
+  syntheticToolFailure,
+  textToolReturn,
+  timedToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import type {
   TowerStore} from '#/features/tower/protocol/index';
 import {
-  ensureWorktreeDependencies,
   GitError,
   MISSIONS_DIR,
   TOWER_NAME,
@@ -23,18 +43,11 @@ import {
   type TowerInboxItem,
   type TowerMission,
   type TowerState,
-  type WorktreeDependencyStatus,
 } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IConfigService } from '#/app/config/config';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import {
-  type ExecutableTool,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -47,12 +60,11 @@ import { emitAgentRunSpawned, mirrorAgentRun } from '#/features/subagent/session
 import { trackSubagentSpawnFailed } from '#/features/subagent/session/secondaryModelTelemetry';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
-import type { SubagentHandle } from '#/features/subagent/tools/agent/subagent-task';
+import type { SubagentHandle } from '#/features/subagent/tools/agent/agentTool';
 
 import { newTowerStore, runningTowerAgentIds, TOWER_MAIN_AGENT_ONLY, TOWER_MODE_USER_ENABLED_ONLY } from './support';
 import { TowerSpawnInputSchema, type TowerSpawnInput } from '../schemas';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
-import { IModelCatalog } from '#/llm-adapter/model/catalog';
 
 type SubagentBinding = ReturnType<typeof resolveSubagentBinding>;
 
@@ -92,14 +104,14 @@ async function reviewExcerpt(store: TowerStore, file: string): Promise<string> {
 
 function resolveSpawnBinding(
   config: IConfigService,
-  providerCatalog: IProviderCatalogService,
+  modelCatalog: IProviderCatalogService,
   args: TowerSpawnInput,
   own: { modelAlias: string; thinkingLevel: string },
 ): SubagentBinding {
   if (args.kind === 'reviewer' && args.model === undefined) {
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  return resolveSubagentBinding(config, providerCatalog, own, args.model);
+  return resolveSubagentBinding(config, modelCatalog, own, args.model);
 }
 
 async function findCompletionReport(
@@ -112,7 +124,16 @@ async function findCompletionReport(
   );
 }
 
-export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
+interface TowerSpawnStopContext {
+  readonly reason: unknown;
+  readonly abandon: (result?: ToolReturn) => void;
+}
+
+export interface TowerSpawnPrepared extends AgentToolPrepared {
+  stop?: (context: TowerSpawnStopContext) => void;
+}
+
+export class TowerSpawnOp implements AgentCoreTool<TowerSpawnInput> {
   readonly name = 'TowerSpawn' as const;
   readonly description = 'Spawn a tower worker or reviewer agent';
   readonly parameters: Record<string, unknown> = toInputJsonSchema(TowerSpawnInputSchema);
@@ -128,82 +149,62 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     @ISessionSubagentService private readonly subagents: ISessionSubagentService,
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @IConfigService private readonly config: IConfigService,
-    @IModelCatalog private readonly modelCatalog: IModelCatalog,
-    @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
+    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
     @IAgentToolExecutorService private readonly tasks: IAgentToolExecutorService,
   ) {
     this.callerAgentId = scopeContext.agentId;
   }
 
-  resolveExecution(args: TowerSpawnInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<TowerSpawnInput>): ToolPreparation<TowerSpawnPrepared> {
     if (this.callerAgentId !== MAIN_AGENT_ID) {
-      return {
-        isError: true,
-        output: TOWER_MAIN_AGENT_ONLY,
-      };
+      return syntheticToolFailure(TOWER_MAIN_AGENT_ONLY, { approvalRule: this.name });
     }
-    let stop: ((context: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }) => void) | undefined;
     return {
-      description: `Spawning tower ${args.kind} "${args.name}"`,
-      approvalRule: this.name,
-      stopping: (context) => stop?.(context),
-      execute: (ctx) => this.execution(args, ctx, (next) => {
-        stop = next;
-      }),
+      type: 'execute',
+      prepared: {
+        description: `Spawning tower ${args.kind} "${args.name}"`,
+        approvalRule: this.name,
+      },
     };
+  }
+
+  stopping(context: ToolStoppingContext<AgentToolFields, TowerSpawnPrepared>): void {
+    stopPreparedTool(context);
   }
 
   private newStore(): TowerStore {
     return newTowerStore(this.sessionContext);
   }
 
-  private async execution(
-    args: TowerSpawnInput,
-    ctx: ExecutableToolContext,
-    setStop: (stop: (context: {
-      readonly reason: unknown;
-      readonly abandon: (result?: ExecutableToolResult) => void;
-    }) => void) => void,
-  ): Promise<ExecutableToolResult> {
-    const { toolCallId, signal, taskId = toolCallId, write, set, detach, onDetach } = ctx;
+  async execute(
+    ctx: ToolExecuteContext<TowerSpawnInput, AgentToolContext, AgentToolFields, TowerSpawnPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, signal, taskId, prepared } = ctx;
+    const toolCallId = call.id;
     let pendingSpawnAbort: AbortController | undefined;
     try {
       if (!this.tower.isActive) {
-        return {
-          output: TOWER_MODE_USER_ENABLED_ONLY,
-          isError: true,
-        };
+        return timedToolReturn(ctx, failedToolReturn(TOWER_MODE_USER_ENABLED_ONLY));
       }
       const store = this.newStore();
       const state = await store.load();
 
       if (args.name.trim().length === 0 || args.name.trim() !== args.name) {
-        return {
-          output: `tower agent name "${args.name}" must not be blank or carry surrounding whitespace`,
-          isError: true,
-        };
+        return timedToolReturn(ctx, failedToolReturn(`tower agent name "${args.name}" must not be blank or carry surrounding whitespace`));
       }
 
       if (isReservedTowerAgentName(args.name)) {
-        return {
-          output: `tower agent name "${args.name}" is reserved by the tower protocol — pick a different name`,
-          isError: true,
-        };
+        return timedToolReturn(ctx, failedToolReturn(`tower agent name "${args.name}" is reserved by the tower protocol — pick a different name`));
       }
 
       const existing = store.findByName(state, args.name);
       if (existing !== undefined) {
-        return {
-          output:
-            `tower agent "${args.name}" is already registered (agent_id: ${existing.agentId}, kind: ${existing.kind}) — ` +
-            (existing.kind === 'worker'
-              ? `resume it instead of spawning a duplicate: Agent(resume="${existing.agentId}", run_in_background=true, prompt="...") — foreground is only the fallback when background task tools are unavailable`
-              : 'a reviewer is one-shot: diagnose the previous round and spawn a fresh reviewer with a new name instead of resuming a roster agent'),
-          isError: true,
-        };
+        return timedToolReturn(ctx, failedToolReturn(
+          `tower agent "${args.name}" is already registered (agent_id: ${existing.agentId}, kind: ${existing.kind}) — ` +
+          (existing.kind === 'worker'
+            ? `resume it instead of spawning a duplicate: Agent(resume="${existing.agentId}", run_in_background=true, prompt="...") — foreground is only the fallback when background task tools are unavailable`
+            : 'a reviewer is one-shot: diagnose the previous round and spawn a fresh reviewer with a new name instead of resuming a roster agent'),
+        ));
       }
 
       let mission: TowerMission | undefined;
@@ -211,21 +212,15 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
       if (args.kind === 'worker') {
         const missionId = args.mission_id;
         if (missionId === undefined) {
-          return { output: 'worker spawns require mission_id', isError: true };
+          return timedToolReturn(ctx, failedToolReturn('worker spawns require mission_id'));
         }
         mission = state.missions.find((candidate) => candidate.id === missionId);
         if (mission === undefined) {
           const known = state.missions.map((candidate) => candidate.id).join(', ');
-          return {
-            output: `unknown mission "${missionId}" — known missions: ${known.length > 0 ? known : '(none planned yet)'}`,
-            isError: true,
-          };
+          return timedToolReturn(ctx, failedToolReturn(`unknown mission "${missionId}" — known missions: ${known.length > 0 ? known : '(none planned yet)'}`));
         }
         if (mission.status === 'merged' || mission.status === 'abandoned') {
-          return {
-            output: `mission ${mission.id} is ${mission.status} — terminal missions cannot spawn workers; no worktree or agent was created`,
-            isError: true,
-          };
+          return timedToolReturn(ctx, failedToolReturn(`mission ${mission.id} is ${mission.status} — terminal missions cannot spawn workers; no worktree or agent was created`));
         }
         const assigned = mission;
         const runningIds = runningTowerAgentIds(this.tasks);
@@ -240,31 +235,28 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
           );
         });
         if (busyOwner !== undefined) {
-          return {
-            output:
-              `mission ${assigned.id} already has live worker "${busyOwner.name}" (agent_id: ${busyOwner.agentId}) running in worktree "${assigned.worktree}" — ` +
-              `spawning another worker would race edits and commits in the same worktree; steer it with tower.send({ to: "${busyOwner.name}", ... }) ` +
-              `or resume it in the background (Agent(resume="${busyOwner.agentId}", run_in_background=true)) instead`,
-            isError: true,
-          };
+          return timedToolReturn(ctx, failedToolReturn(
+            `mission ${assigned.id} already has live worker "${busyOwner.name}" (agent_id: ${busyOwner.agentId}) running in worktree "${assigned.worktree}" — ` +
+            `spawning another worker would race edits and commits in the same worktree; steer it with tower.send({ to: "${busyOwner.name}", ... }) ` +
+            `or resume it in the background (Agent(resume="${busyOwner.agentId}", run_in_background=true)) instead`,
+          ));
         }
       } else {
         reviewTarget = args.review_target;
         if (reviewTarget === undefined) {
-          return { output: 'reviewer spawns require review_target', isError: true };
+          return timedToolReturn(ctx, failedToolReturn('reviewer spawns require review_target'));
         }
       }
-
       const own = this.profile.data();
       if (args.model !== undefined && own.modelAlias === undefined) {
-        return { output: 'Caller agent has no model bound', isError: true };
+        return timedToolReturn(ctx, failedToolReturn('Caller agent has no model bound'));
       }
       let binding: SubagentBinding | undefined;
       try {
         binding =
           own.modelAlias === undefined
             ? undefined
-            : resolveSpawnBinding(this.config, this.providerCatalog, args, {
+            : resolveSpawnBinding(this.config, this.modelCatalog, args, {
                 modelAlias: own.modelAlias,
                 thinkingLevel: own.thinkingLevel,
               });
@@ -274,7 +266,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
           trackSubagentSpawnFailed(
             requester,
             this.config,
-            this.providerCatalog,
+            this.modelCatalog,
             {
               profileName: TOWER_WORKER_PROFILE,
               callerModel: own.modelAlias,
@@ -283,284 +275,268 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
             error,
           );
         }
-        return {
-          output: error instanceof Error ? error.message : String(error),
-          isError: true,
-        };
+        return timedToolReturn(ctx, failedToolReturn(error instanceof Error ? error.message : String(error)));
       }
 
-      const notes: string[] = [];
-      let dependencyStatus: WorktreeDependencyStatus | undefined;
-      if (mission !== undefined) {
-        try {
-          const { branch, worktree } = mission;
-          const added = await this.tower.withBranchLease(branch, () =>
-            store.addWorktree(worktree, branch, state.base, { signal }),
-          );
-          if (added.spawnBase !== undefined) {
-            await store.updateMission(
-              TOWER_NAME,
-              mission.id,
-              { spawnBase: added.spawnBase },
-              { silent: true },
-            );
-            mission = { ...mission, spawnBase: added.spawnBase };
-            notes.push(
-              `base snapshot: ${added.spawnBase.slice(0, 7)} — the base checkout had uncommitted changes; they are committed as the branch's first commit (the checkout itself was left untouched)`,
-            );
-          }
-          dependencyStatus = await ensureWorktreeDependencies(store.abs(added.rel));
-          if (dependencyStatus.kind === 'installed') {
-            notes.push(
-              'dependencies: installed with bun install --frozen-lockfile --ignore-scripts',
-            );
-          } else if (dependencyStatus.kind === 'failed') {
-            notes.push(`dependencies: install failed — ${dependencyStatus.reason}`);
-          }
-        } catch (error) {
-          if (error instanceof TowerProtocolError || signal.aborted) throw error;
-          notes.push(
-            `worktree setup warning (continuing): ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
-
-      const reviewMission =
-        reviewTarget !== undefined ? resolveMissionByBranch(state, reviewTarget) : undefined;
-      const reviewTargetTip =
-        reviewTarget === undefined
-          ? undefined
-          : ((await tryGit(store.repoRoot, ['rev-parse', reviewTarget])) ?? undefined);
-      const prompt = await this.buildPrompt(
-        args,
-        store,
-        state,
-        mission,
-        reviewTarget,
-        reviewMission,
-        dependencyStatus,
-        reviewTargetTip,
+  const notes: string[] = [];
+  if (mission !== undefined) {
+    try {
+      const { branch, worktree } = mission;
+      const added = await this.tower.withBranchLease(branch, () =>
+        store.addWorktree(worktree, branch, state.base, { signal }),
       );
-      const description =
+      if (added.spawnBase !== undefined) {
+        await store.updateMission(
+          TOWER_NAME,
+          mission.id,
+          { spawnBase: added.spawnBase },
+          { silent: true },
+        );
+        mission = { ...mission, spawnBase: added.spawnBase };
+        notes.push(
+          `base snapshot: ${added.spawnBase.slice(0, 7)} — the base checkout had uncommitted changes; they are committed as the branch's first commit (the checkout itself was left untouched)`,
+        );
+      }
+    } catch (error) {
+      if (error instanceof TowerProtocolError || signal.aborted) throw error;
+      notes.push(
+        `worktree setup warning (continuing): ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  const reviewMission =
+    reviewTarget !== undefined ? resolveMissionByBranch(state, reviewTarget) : undefined;
+  const reviewTargetTip =
+    reviewTarget === undefined
+      ? undefined
+      : ((await tryGit(store.repoRoot, ['rev-parse', reviewTarget])) ?? undefined);
+  const prompt = await this.buildPrompt(
+    args,
+    store,
+    state,
+    mission,
+    reviewTarget,
+    reviewMission,
+    reviewTargetTip,
+  );
+  const description =
+    mission !== undefined
+      ? `${mission.id} ${args.name}: ${mission.title}`
+      : reviewMission !== undefined
+        ? `${reviewMission.id} review: ${reviewTarget ?? ''}`
+        : `review ${args.name}: ${reviewTarget ?? ''}`;
+
+  const gate = this.rateLimit.acquire();
+  if (!gate.ok) {
+    return timedToolReturn(ctx, failedToolReturn(gate.reason));
+  }
+  let slotHeld = true;
+  try {
+    const controller = new AbortController();
+    let createdContext: AgentContext;
+    try {
+      createdContext = await this.createWorker(binding);
+    } catch (error) {
+      return timedToolReturn(ctx, failedToolReturn(`tower spawn failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    const createdAgentId = createdContext.agentId;
+
+    try {
+      await store.registerSpawnedAgent(
+        {
+          name: args.name,
+          agentId: createdAgentId,
+          sessionId: this.sessionContext.sessionId,
+          kind: args.kind,
+          missionId: mission?.id,
+          reviewTarget,
+          ...(reviewTargetTip === undefined ? {} : { reviewTargetTip }),
+          reviewMissionId: reviewMission?.id,
+          worktree: mission?.worktree,
+          branch: mission?.branch,
+          spawnedAt: new Date().toISOString(),
+        },
+        mission === undefined ? undefined : { id: mission.id, owner: args.name },
+      );
+      await store.appendLog(
+        TOWER_NAME,
+        'spawn',
+        {
+          name: args.name,
+          kind: args.kind,
+          agent: createdAgentId,
+          mission: mission?.id,
+          target: reviewTarget,
+          model: binding?.model,
+        },
         mission !== undefined
-          ? `${mission.id} ${args.name}: ${mission.title}`
-          : reviewMission !== undefined
-            ? `${reviewMission.id} review: ${reviewTarget ?? ''}`
-            : `review ${args.name}: ${reviewTarget ?? ''}`;
+          ? join(MISSIONS_DIR, missionFileName(mission.id, mission.slug))
+          : undefined,
+      );
+    } catch (error) {
+      controller.abort(error);
+      await this.agentLifecycle.remove(createdContext).catch(() => { return; });
+      await store
+        .markAgentDied(
+          createdAgentId,
+          'failed',
+          error instanceof Error ? error.message : String(error),
+          this.sessionContext.sessionId,
+        )
+        .then(
+          () => { return; },
+          () => { return; },
+        );
+      throw error;
+    }
 
-      const gate = this.rateLimit.acquire();
-      if (!gate.ok) {
-        return { output: gate.reason, isError: true };
-      }
-      let slotHeld = true;
+    let handle: SubagentHandle;
+    {
+      const abortBeforeStart = (): void => {
+        controller.abort(signal.reason);
+      };
+      if (signal.aborted) abortBeforeStart();
+      else signal.addEventListener('abort', abortBeforeStart, { once: true });
       try {
-        const controller = new AbortController();
-        let createdContext: AgentContext;
-        try {
-          createdContext = await this.createWorker(binding);
-        } catch (error) {
-          return {
-            output: `tower spawn failed: ${error instanceof Error ? error.message : String(error)}`,
-            isError: true,
-          };
-        }
-        const createdAgentId = createdContext.agentId;
-
-        try {
-          await store.registerSpawnedAgent(
-            {
-              name: args.name,
-              agentId: createdAgentId,
-              sessionId: this.sessionContext.sessionId,
-              kind: args.kind,
-              missionId: mission?.id,
-              reviewTarget,
-              ...(reviewTargetTip === undefined ? {} : { reviewTargetTip }),
-              reviewMissionId: reviewMission?.id,
-              worktree: mission?.worktree,
-              branch: mission?.branch,
-              spawnedAt: new Date().toISOString(),
-            },
-            mission === undefined ? undefined : { id: mission.id, owner: args.name },
+        handle = await this.startWorkerTurn(
+          createdContext,
+          prompt,
+          description,
+          toolCallId,
+          controller,
+          binding,
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        controller.abort(error);
+        await store
+          .markAgentDied(createdAgentId, 'failed', message, this.sessionContext.sessionId)
+          .then(
+            () => { return; },
+            () => { return; },
           );
-            await store.appendLog(
-              TOWER_NAME,
-              'spawn',
-              {
-                name: args.name,
-                kind: args.kind,
-                agent: createdAgentId,
-                mission: mission?.id,
-                target: reviewTarget,
-                model: binding?.model,
-              },
-              mission !== undefined
-                ? join(MISSIONS_DIR, missionFileName(mission.id, mission.slug))
-                : undefined,
-            );
-          } catch (error) {
-            controller.abort(error);
-            await this.agentLifecycle.remove(createdContext).catch(() => {});
-            await store
-              .markAgentDied(
-                createdAgentId,
-                'failed',
-                error instanceof Error ? error.message : String(error),
-                this.sessionContext.sessionId,
-              )
-              .then(
-                () => {},
-                () => {},
-              );
-            throw error;
-          }
-
-          let handle: SubagentHandle;
-          {
-            const abortBeforeStart = (): void => {
-              controller.abort(signal.reason);
-            };
-            if (signal.aborted) abortBeforeStart();
-            else signal.addEventListener('abort', abortBeforeStart, { once: true });
-            try {
-              handle = await this.startWorkerTurn(
-                createdContext,
-                prompt,
-                description,
-                toolCallId,
-                controller,
-                binding,
-              );
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              controller.abort(error);
-              await store
-                .markAgentDied(createdAgentId, 'failed', message, this.sessionContext.sessionId)
-                .then(
-                  () => {},
-                  () => {},
-                );
-              return { output: `tower spawn failed: ${message}`, isError: true };
-            } finally {
-              signal.removeEventListener('abort', abortBeforeStart);
-            }
-          }
-          pendingSpawnAbort = controller;
-
-          const timeoutMs = resolveSubagentTimeoutMs(this.config);
-          let timedOut = false;
-          let stopReason: string | undefined;
-          let forceHandle: ReturnType<typeof setTimeout> | undefined;
-          const setFields = (): void => {
-            set?.({
-              task: {
-                kind: 'agent',
-                description,
-                agentId: handle.agentId,
-                subagentType: handle.profileName,
-                parentToolCallId: toolCallId,
-                model: handle.model,
-                thinkingEffort: handle.thinkingEffort,
-                timeoutMs,
-                timedOut: timedOut || undefined,
-                stopReason,
-              },
-            });
-          };
-          setFields();
-          const timeoutHandle =
-            timeoutMs > 0
-              ? setTimeout(() => {
-                  timedOut = true;
-                  stopReason = 'Timed out';
-                  controller.abort(stopReason);
-                }, timeoutMs)
-              : undefined;
-          timeoutHandle?.unref?.();
-          setStop(({ reason, abandon }) => {
-            stopReason = stopReasonText(reason);
-            controller.abort(reason);
-            this.cancelOrphanedWorkerTurns(handle.agentId, stopReason);
-            forceHandle = setTimeout(() => {
-              setFields();
-              abandon({ output: stopReason ?? 'Tower agent stopped', isError: true });
-            }, 5_000);
-            forceHandle.unref?.();
-          });
-
-          const requestAbort = (): void => {
-            controller.abort(signal.reason);
-          };
-          if (signal.aborted) requestAbort();
-          else signal.addEventListener('abort', requestAbort, { once: true });
-          const completion = handle.completion.then((outcome) => {
-            write?.(outcome.result);
-            return outcome;
-          }).finally(() => {
-            signal.removeEventListener('abort', requestAbort);
-          });
-          const settled = completion.then(
-            (outcome): ExecutableToolResult => {
-              setFields();
-              return { output: outcome.result };
-            },
-            async (error: unknown): Promise<ExecutableToolResult> => {
-              const status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
-              stopReason ??= stopReasonText(error);
-              this.cancelOrphanedWorkerTurns(handle.agentId, stopReason);
-              setFields();
-              await store
-                .markAgentDied(handle.agentId, status, stopReason, this.sessionContext.sessionId)
-                .then(
-                  () => {},
-                  () => {},
-                );
-              return { output: stopReason, isError: true };
-            },
-          );
-          void settled.finally(() => {
-            this.rateLimit.release();
-          });
-          slotHeld = false;
-
-          const acknowledgement = [
-            `name: ${args.name}`,
-            `kind: ${args.kind}`,
-            `agent_id: ${handle.agentId}`,
-            `task_id: ${taskId}`,
-            'status: running',
-            ...(binding !== undefined ? [`model: ${binding.model}`] : []),
-          ...(mission !== undefined
-            ? [
-                `mission: ${mission.id} — ${mission.title}`,
-                `branch: ${mission.branch}`,
-                `worktree: ${store.abs(join(WORKTREES_DIR, mission.worktree))}`,
-              ]
-            : [
-                `review_target: ${reviewTarget ?? ''}`,
-                ...(reviewTargetTip === undefined ? [] : [`review_tip: ${reviewTargetTip}`]),
-              ]),
-          ...notes,
-          '',
-          args.kind === 'worker'
-            ? `The worker runs detached in the background; its completion arrives as a notification. Use tower.inbox.list()/tower.status() only when a decision needs them. If it dies, diagnose first: check why it died (the died entry's status/reason, its task state) before reviving. Resume with Agent(resume="${handle.agentId}", run_in_background=true, prompt="...") (foreground only when background task tools are unavailable) or reassign its work only for a transient cause (lost contact, timeout, OOM); a systematic cause (code or environment defect) is fixed or escalated to the human before any revive. A user-stopped worker is never resumed, reassigned, or replaced.`
-            : 'The reviewer runs detached in the background; its completion arrives as a notification. If it dies, diagnose first: check the death status/reason and task state. A reviewer is one-shot — do not resume it or another roster agent; after diagnosis, spawn a fresh reviewer only if the mission still needs one. A user-stopped reviewer is never replaced.',
-        ].join('\n');
-        onDetach?.(() => ({ content: [{ type: 'text', text: acknowledgement }] }));
-        detach?.(acknowledgement);
-        try {
-          return await settled;
-        } finally {
-          if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
-          if (forceHandle !== undefined) clearTimeout(forceHandle);
-        }
+        return timedToolReturn(ctx, failedToolReturn(`tower spawn failed: ${message}`));
       } finally {
-        if (slotHeld) this.rateLimit.release();
+        signal.removeEventListener('abort', abortBeforeStart);
       }
+    }
+    pendingSpawnAbort = controller;
+
+    const timeoutMs = resolveSubagentTimeoutMs(this.config);
+    let timedOut = false;
+    let stopReason: string | undefined;
+    let forceHandle: ReturnType<typeof setTimeout> | undefined;
+    const setFields = (): void => {
+      ctx.set({
+        task: {
+          kind: 'agent',
+          description,
+          agentId: handle.agentId,
+          subagentType: handle.profileName,
+          parentToolCallId: toolCallId,
+          model: handle.model,
+          thinkingEffort: handle.thinkingEffort,
+          timeoutMs,
+          timedOut: timedOut || undefined,
+          stopReason,
+        },
+      });
+    };
+    setFields();
+    const timeoutHandle =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            stopReason = 'Timed out';
+            controller.abort(stopReason);
+          }, timeoutMs)
+        : undefined;
+    timeoutHandle?.unref?.();
+    prepared.stop = ({ reason, abandon }) => {
+      stopReason = stopReasonText(reason);
+      controller.abort(reason);
+      this.cancelOrphanedWorkerTurns(handle.agentId, stopReason);
+      forceHandle = setTimeout(() => {
+        setFields();
+        abandon(failedToolReturn(stopReason ?? 'Tower agent stopped'));
+      }, 5_000);
+      forceHandle.unref?.();
+    };
+
+    const requestAbort = (): void => {
+      controller.abort(signal.reason);
+    };
+    if (signal.aborted) requestAbort();
+    else signal.addEventListener('abort', requestAbort, { once: true });
+    const completion = handle.completion.then((outcome) => {
+      ctx.write(outcome.result);
+      return outcome;
+    }).finally(() => {
+      signal.removeEventListener('abort', requestAbort);
+    });
+    const settled = completion.then(
+      (outcome): ToolReturn => {
+        setFields();
+        return timedToolReturn(ctx, textToolReturn(outcome.result));
+      },
+      async (error: unknown): Promise<ToolReturn> => {
+        const status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
+        stopReason ??= stopReasonText(error);
+        this.cancelOrphanedWorkerTurns(handle.agentId, stopReason);
+        setFields();
+        await store
+          .markAgentDied(handle.agentId, status, stopReason, this.sessionContext.sessionId)
+          .then(
+            () => { return; },
+            () => { return; },
+          );
+        return timedToolReturn(ctx, failedToolReturn(stopReason));
+      },
+    );
+    void settled.finally(() => {
+      this.rateLimit.release();
+    });
+    slotHeld = false;
+
+    const acknowledgement = [
+      `name: ${args.name}`,
+      `kind: ${args.kind}`,
+      `agent_id: ${handle.agentId}`,
+      `task_id: ${taskId}`,
+      'status: running',
+      ...(binding !== undefined ? [`model: ${binding.model}`] : []),
+      ...(mission !== undefined
+        ? [
+            `mission: ${mission.id} — ${mission.title}`,
+            `branch: ${mission.branch}`,
+            `worktree: ${store.abs(join(WORKTREES_DIR, mission.worktree))}`,
+          ]
+        : [
+            `review_target: ${reviewTarget ?? ''}`,
+            ...(reviewTargetTip === undefined ? [] : [`review_tip: ${reviewTargetTip}`]),
+          ]),
+      ...notes,
+      '',
+      args.kind === 'worker'
+        ? `The worker runs detached in the background; its completion arrives as a notification. Use tower.inbox.list()/tower.status() only when a decision needs them. If it dies, diagnose first: check why it died (the died entry's status/reason, its task state) before reviving. Resume with Agent(resume="${handle.agentId}", run_in_background=true, prompt="...") (foreground only when background task tools are unavailable) or reassign its work only for a transient cause (lost contact, timeout, OOM); a systematic cause (code or environment defect) is fixed or escalated to the human before any revive. A user-stopped worker is never resumed, reassigned, or replaced.`
+        : 'The reviewer runs detached in the background; its completion arrives as a notification. If it dies, diagnose first: check the death status/reason and task state. A reviewer is one-shot — do not resume it or another roster agent; after diagnosis, spawn a fresh reviewer only if the mission still needs one. A user-stopped reviewer is never replaced.',
+    ].join('\n');
+    ctx.onDetach(() => ({ content: textToolContent(acknowledgement) }));
+    ctx.detach(acknowledgement, { content: textToolContent(acknowledgement) });
+    try {
+      return await settled;
+    } finally {
+      if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+      if (forceHandle !== undefined) clearTimeout(forceHandle);
+    }
+  } finally {
+    if (slotHeld) this.rateLimit.release();
+  }
     } catch (error) {
       pendingSpawnAbort?.abort(error);
       if (error instanceof TowerProtocolError || error instanceof GitError) {
-        return { output: error.message, isError: true };
+        return timedToolReturn(ctx, failedToolReturn(error.message));
       }
       throw error;
     }
@@ -584,7 +560,6 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
 
   private async createWorker(binding: SubagentBinding | undefined): Promise<AgentContext> {
     try {
-      if (binding !== undefined) this.modelCatalog.get(binding.model);
       const createdContext = await this.agentLifecycle.create({
         binding: {
           profile: TOWER_WORKER_PROFILE,
@@ -605,7 +580,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
           trackSubagentSpawnFailed(
             requester,
             this.config,
-            this.providerCatalog,
+            this.modelCatalog,
             {
               profileName: TOWER_WORKER_PROFILE,
               callerModel: this.profile.data().modelAlias,
@@ -659,7 +634,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
       },
     });
     const completion = mirrored.then((r) => ({ result: r.summary, usage: r.usage }));
-    void completion.catch(() => {});
+    void completion.catch(() => { return; });
     return {
       agentId,
       profileName: TOWER_WORKER_PROFILE,
@@ -676,7 +651,6 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
     mission: TowerMission | undefined,
     reviewTarget: string | undefined,
     targetMission: TowerMission | undefined,
-    dependencyStatus: WorktreeDependencyStatus | undefined,
     reviewTargetTip?: string,
   ): Promise<string> {
     const extra =
@@ -689,10 +663,6 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         'utf8',
       );
       const worktreeAbs = store.abs(join(WORKTREES_DIR, mission.worktree));
-      const dependencyWarning =
-        dependencyStatus?.kind === 'failed'
-          ? `- Dependency setup warning: the worktree dependency install failed (${dependencyStatus.reason}). Type-aware lint and tests may report unresolved-type errors; run \`bun install --frozen-lockfile\` in your worktree before trusting them.\n`
-          : '';
       const workplace =
         `# Your workplace\n` +
         `- Your private git worktree: ${worktreeAbs}\n` +
@@ -703,8 +673,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         `- Your working directory is the main checkout, NOT your worktree — address the worktree explicitly: every Read/Write/Edit/Grep/Glob path must be absolute and under ${worktreeAbs}, and every Bash command must \`cd ${worktreeAbs}\` first. A permission guard hard-denies any Write/Edit outside it; reads are unrestricted — you may read the main checkout (${store.repoRoot}) or another agent's worktree when coordination calls for it.\n` +
         (mission.kind === 'survey'
           ? `- Scope — what you investigate (read-only; reserves nothing): ${mission.scope.join(', ')}\n\n`
-          : `- Scope — the only files you may change: ${mission.scope.join(', ')}\n\n`) +
-        dependencyWarning;
+          : `- Scope — the only files you may change: ${mission.scope.join(', ')}\n\n`);
       if (mission.kind === 'survey') {
         return (
           `You are "${args.name}", a tower worker agent in a multi-agent workspace, assigned a READ-ONLY survey mission.\n\n` +

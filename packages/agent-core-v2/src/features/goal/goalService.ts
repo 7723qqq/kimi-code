@@ -36,17 +36,19 @@ import {
   type BeforeStepContext,
 } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
+import { IAgentPermissionGate, type ToolAuthorizationDecision } from '#/agent/permissionGate/permissionGate';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentShellCommandService } from '#/agent/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { registerEvent2Class } from '#/app/event/event2';
@@ -72,7 +74,7 @@ import {
 import { Forked } from '#/session/agentLifecycle/forked';
 import { subagentParentAgentId } from '#/session/agentLifecycle/subagentMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 
 import type { GoalReasonInput, ResumeGoalInput } from './goal';
 import { IGoalDeadlineScheduler } from './goalDeadlineScheduler';
@@ -97,6 +99,7 @@ import {
   type GoalStatus,
   type GoalToolResult,
 } from './types';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 registerEvent2Class(GoalCreate);
 registerEvent2Class(GoalUpdate);
@@ -1022,11 +1025,10 @@ async function settleGoalAfterContinuationFailure(
   } catch {}
 }
 
-function isWaitForAvailable(context: GoalOperationContext): boolean {
+function isTaskOutputAvailable(context: GoalOperationContext): boolean {
   return (
-    context.runtime.get(IFlagService).enabled(WAIT_FOR_FLAG_ID) &&
-    context.runtime.get(IAgentToolRegistryService).resolve('WaitFor') !== undefined &&
-    context.runtime.get(IAgentToolPolicyService).isToolActive('WaitFor')
+    context.runtime.get(IAgentToolRegistryService).resolve('TaskOutput') !== undefined &&
+    context.runtime.get(IAgentToolPolicyService).isToolActive('TaskOutput')
   );
 }
 
@@ -1137,10 +1139,10 @@ function isActiveGoal(context: GoalOperationContext, goalId: string): boolean {
   return state?.status === 'active' && state.goalId === goalId;
 }
 
-function isStaleGoalToolCall(context: GoalOperationContext, ctx: BeforeToolExecuteEvent): boolean {
-  const toolName = ctx.toolCall.name;
+function isStaleGoalToolCall(context: GoalOperationContext, ctx: AgentToolDecisionContext): boolean {
+  const toolName = ctx.call.name;
   if (!isGoalMutationTool(toolName)) return false;
-  const goalId = goalTurnTarget(context, ctx.turnId);
+  const goalId = goalTurnTarget(context, ctx.context.turnId);
   if (goalId === undefined) return false;
   return context.runtime.getState().goal?.goalId !== goalId;
 }
@@ -1167,7 +1169,7 @@ function cancelPendingContinuation(
     );
 }
 
-function normalizeAfterReplay(context: GoalOperationContext): void {
+async function normalizeAfterReplay(context: GoalOperationContext): Promise<void> {
   appendForkClearedReminder(context);
   context.runtime.send({ type: 'goal.deadline.clear' });
   context.effects.liveWallClockStartedAt = undefined;
@@ -1180,7 +1182,7 @@ function normalizeAfterReplay(context: GoalOperationContext): void {
   if (state.status !== 'active') return;
 
   const reason = 'Paused after agent resume';
-  void context.runtime
+  await context.runtime
     .dispatch(
       new GoalUpdate({
         agentId: context.runtime.agent.agentId,
@@ -1514,7 +1516,7 @@ function hasStepBudgetRemaining(maxSteps: number | undefined, currentStep: numbe
 function isTerminalUpdateGoalResult(
   toolName: string,
   args: unknown,
-  result: ExecutableToolResult,
+  result: AgentToolResultData,
 ): boolean {
   if (toolName !== 'UpdateGoal' || result.isError === true || result.stopTurn !== true) {
     return false;
@@ -1575,12 +1577,10 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     },
     injection: {
       getGoal: () => getGoal(context).goal,
-      isWaitForEnabled: () => isWaitForAvailable(context),
+      isTaskOutputEnabled: () => isTaskOutputAvailable(context),
       isNotifyUserEnabled: () => isNotifyUserAvailable(context),
     },
-    normalize: () => {
-      normalizeAfterReplay(context);
-    },
+    normalize: () => normalizeAfterReplay(context),
     closing: (agent: AgentContext) => {
       if (agent !== runtime.agent) return;
       const state = runtime.getState().goal;
@@ -1621,50 +1621,49 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     afterStep: (step: AfterStepContext) => {
       handleAfterStep(context, step);
     },
-    approval: (event: BeforeToolExecuteEvent) => {
+    approval: async (decisionContext: AgentToolDecisionContext): Promise<ToolAuthorizationDecision | void> => {
       const permissionMode = runtime.get(IAgentPermissionModeService);
       if (
-        event.toolCall.name !== 'CreateGoal' ||
+        decisionContext.call.name !== 'CreateGoal' ||
         permissionMode.mode === 'auto' ||
-        event.execution.display?.kind !== 'goal_start'
-      )
-        return;
-      event.waitUntil(async () =>
-        runtime.get(IAgentToolApprovalService).requestToolApproval(
-          event,
-          {
-            kind: 'ask',
-            resolveApproval: (approval) => {
-              if (approval.decision !== 'approved') return;
-              const mode = toGoalStartReviewPermissionMode(approval.selectedLabel);
-              if (mode !== undefined && mode !== permissionMode.mode) permissionMode.setMode(mode);
-              return;
-            },
+        toolExecutionMetadata(decisionContext.prepared, decisionContext.call.name)?.display?.kind !== 'goal_start'
+      ) return undefined;
+      const decision = await runtime.get(IAgentToolApprovalService).requestToolApproval(
+        toPermissionPolicyContext(decisionContext),
+        {
+          kind: 'ask',
+          reviewable: 'never',
+          resolveApproval: (approval) => {
+            if (approval.decision !== 'approved') return;
+            const mode = toGoalStartReviewPermissionMode(approval.selectedLabel);
+            if (mode !== undefined && mode !== permissionMode.mode) permissionMode.setMode(mode);
+            return;
           },
-          'goal-start-review-ask',
-        ),
+        },
+        'goal-start-review-ask',
       );
+      if (decision?.kind === 'deny') return decision;
+      return { kind: 'approve' };
     },
-    veto: (event: BeforeToolExecuteEvent) => {
-      if (isStaleGoalToolCall(context, event)) {
-        event.veto({ output: GOAL_STALE_TOOL_RESULT });
-        return;
+    veto: (decisionContext: AgentToolDecisionContext): ToolCallRejection | void => {
+      if (isStaleGoalToolCall(context, decisionContext)) {
+        return rejectToolCall(decisionContext, { output: GOAL_STALE_TOOL_RESULT });
       }
-      if (context.effects.budgetGraceTurns.has(event.turnId)) {
-        event.veto({ output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
+      if (context.effects.budgetGraceTurns.has(decisionContext.context.turnId)) {
+        return rejectToolCall(decisionContext, { output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
       }
+      return undefined;
     },
-    toolCompleted: (
-      tool: Parameters<
-        Parameters<IAgentToolExecutorService['hooks']['onDidExecuteTool']['register']>[1]
-      >[0],
-    ) => {
+    toolCompleted: (tool: {
+      readonly turnId: number;
+      readonly toolName: string;
+      readonly args: unknown;
+      readonly result: AgentToolResultData;
+    }) => {
       const goalId = goalTurnTarget(context, tool.turnId);
-      if (
-        goalId !== undefined &&
-        isTerminalUpdateGoalResult(tool.toolCall.name, tool.args, tool.result)
-      )
+      if (goalId !== undefined && isTerminalUpdateGoalResult(tool.toolName, tool.args, tool.result)) {
         context.effects.goalOutcomeToolResultTurns.set(tool.turnId, goalId);
+      }
     },
     turnEnded: (turnId: number, result: CoreTurnEndResult) => {
       const goalId = goalTurnTarget(context, turnId);
@@ -1759,17 +1758,31 @@ const goalEffects = fromCallback(
         }),
       );
       const tools = input.runtime.get(IAgentToolExecutorService);
-      disposables.push(tools.onBeforeExecuteTool(handlers.approval));
-      disposables.push(tools.onBeforeExecuteTool(handlers.veto));
+      disposables.push(tools.registerHook({ starting: handlers.veto }));
+      disposables.push(input.runtime.get(IAgentPermissionGate).registerAuthorization(handlers.approval));
       disposables.push(
-        tools.hooks.onDidExecuteTool.register('goal-outcome-tool-result', async (context, next) => {
-          handlers.toolCompleted(context);
-          await next();
+        tools.registerHook({
+          afterExecute: (context) => {
+            const content = context.result.content;
+            const output = content.every((part) => part.type === 'text')
+              ? content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+              : content;
+            const result: AgentToolResultData = {
+              output,
+              ...(context.result.outcome.type === 'success' ? {} : { isError: true as const }),
+              ...(context.result.stopTurn === true ? { stopTurn: true } : {}),
+            };
+            handlers.toolCompleted({
+              turnId: context.context.turnId,
+              toolName: context.call.name,
+              args: context.args,
+              result,
+            });
+          },
         }),
       );
-      handlers.normalize();
+      input.restore.waitUntil(handlers.normalize());
     }
-    input.restore.waitUntil(Promise.resolve());
     return () => {
       for (let index = disposables.length - 1; index >= 0; index -= 1) {
         disposables[index]!.dispose();

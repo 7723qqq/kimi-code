@@ -1,3 +1,4 @@
+import { registerLegacyBeforeExecute } from '#test/harness/legacyHookCompat';
 import { afterEach, beforeEach, describe, expect, it, mock, type Mock } from 'bun:test';
 
 import { setLocale } from '@moonshot-ai/kimi-i18n';
@@ -20,7 +21,7 @@ import type {
   ResolvedToolExecutionHookContext,
   ToolDidExecuteContext,
   ToolExecutionOutcome,
-} from '#/agent/toolExecutor/toolHooks';
+} from '#test/harness/legacyTypes';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -174,7 +175,7 @@ describe('AgentHelloWorldService', () => {
     ctx: ResolvedToolExecutionHookContext,
   ): Promise<BeforeExecuteDecision | undefined> {
     disposables.add(
-      executorEvents.executor.onBeforeExecuteTool(() => {
+      registerLegacyBeforeExecute(executorEvents.executor, () => {
         permissionGateRan = true;
       }),
     );

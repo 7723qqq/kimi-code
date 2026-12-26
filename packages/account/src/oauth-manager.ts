@@ -643,13 +643,24 @@ export class OAuthManager {
           // a fresh process (with no in-memory state) won't re-attempt the
           // same dead refresh_token. The file stays present so peers see
           // "previously logged in, now rejected" instead of "never logged in".
-          const revokedReason =
-            error instanceof BusinessMembershipRevokedError ? error.reasonCode : undefined;
-          await this.storage.save(
-            this.config.name,
-            revokedTombstone(activeToken, revokedReason),
-          );
-          this.notifyRefresh({ success: false, reason: 'unauthorized' });
+          if (
+            error.httpStatus === 403 &&
+            error.oauthErrorCode !== 'invalid_grant' &&
+            !isBusinessMembershipRevokedCode(error.oauthErrorCode)
+          ) {
+            this.notifyRefresh({ success: false, reason: 'network_or_other' });
+          } else {
+            const oauthReason = isBusinessMembershipRevokedCode(error.oauthErrorCode)
+              ? error.oauthErrorCode
+              : undefined;
+            const revokedReason =
+              error instanceof BusinessMembershipRevokedError ? error.reasonCode : oauthReason;
+            await this.storage.save(
+              this.config.name,
+              revokedTombstone(activeToken, revokedReason),
+            );
+            this.notifyRefresh({ success: false, reason: 'unauthorized' });
+          }
         } else {
           this.notifyRefresh({ success: false, reason: 'network_or_other' });
         }

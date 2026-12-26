@@ -1,12 +1,11 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
+
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
-import {
-  type ExecutableTool,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { type ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 
 import { permissionModeServices, type TestAgentContext } from '../../harness';
 import {
@@ -36,7 +35,7 @@ function makeTool(
     readonly resolveExecution?: () => ToolExecution | Promise<ToolExecution>;
   } = {},
 ): ExecutableTool<unknown> {
-  return {
+  return legacyTool({
     name,
     description: `Test tool ${name}.`,
     parameters: options.parameters ?? {
@@ -52,7 +51,7 @@ function makeTool(
           (await options.onExecute?.(ctx)) as ExecutableToolResult,
       };
     },
-  };
+  });
 }
 
 describe('Agent loop — tool-call behaviour', () => {

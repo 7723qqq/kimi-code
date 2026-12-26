@@ -1,7 +1,7 @@
 import { isAbortError } from '#/_base/utils/abort';
 import { errorMessage } from '#/_base/utils/errorMessage';
 import { type AgentTask, type AgentTaskInfoBase, type AgentTaskSink } from '#/features/task/agent/types';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export interface QuestionTaskInfo extends AgentTaskInfoBase {
   readonly kind: 'question';
@@ -22,7 +22,7 @@ export class QuestionBackgroundTask implements AgentTask {
   private readonly toolCallId?: string;
 
   constructor(
-    private readonly run: (signal: AbortSignal) => Promise<ExecutableToolResult>,
+    private readonly run: (signal: AbortSignal) => Promise<AgentToolResultData>,
     readonly description: string,
     info: { questionCount: number; toolCallId?: string },
   ) {

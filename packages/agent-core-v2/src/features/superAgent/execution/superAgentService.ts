@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { createDecorator } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { registerSessionRetentionContribution } from '#/app/sessionManager/sessionRetention';
 import {
@@ -87,6 +89,7 @@ import {
 
 export const SUPERAGENT_STATE_SUBDIR = 'superagent';
 export const SUPERAGENT_GITHUB_TOKEN_ENV_KEY = 'tokenEnv';
+const SUPERAGENT_EDGE_IGNORE_CONFIDENCE = 0.92;
 
 export class SuperAgentServiceError extends Error {
   readonly code: 'superagent.not_started' | 'superagent.no_workspace';
@@ -867,6 +870,40 @@ export class SuperAgentService implements ISuperAgentService {
         ? {}
         : { workerInactiveMs: config.workerInactiveMs }),
       ...(config.attentionTtlMs === undefined ? {} : { attentionTtlMs: config.attentionTtlMs }),
+      preAssess: async (input) => {
+        const edgeOpts = resolveEdgeCoProcessorOptions(this.bootstrap);
+        if (edgeOpts === undefined || input.strength !== 'inferred') return undefined;
+        const enabledRules = input.policy.rules.filter((rule) => rule.enabled);
+        if (enabledRules.length === 0) return undefined;
+        const triggerText = input.triggers
+          .map((trigger) => `[${trigger.source}] ${trigger.body.slice(0, 400)}`)
+          .join('\n')
+          .slice(0, 1600);
+        const rulesText = enabledRules
+          .map((rule) => `- ${rule.id} (${rule.name}): ${rule.instruction}`)
+          .join('\n')
+          .slice(0, 800);
+        const client = createHttpEdgeCoProcessorClient(edgeOpts);
+        const [answer] = await client.decide(
+          'micro-review',
+          `Rules:\n${rulesText}\n\nEvent:\n${triggerText}`,
+          [
+            {
+              kind: 'noul',
+              id: 'superagent_actionable',
+              prompt: 'Could this external event match any enabled rule or request actionable work?',
+            },
+          ],
+        );
+        if (
+          answer !== undefined &&
+          answer.selected === 0 &&
+          answer.confidence >= SUPERAGENT_EDGE_IGNORE_CONFIDENCE
+        ) {
+          return { kind: 'ignore', reason: 'edge-prefilter' };
+        }
+        return undefined;
+      },
     });
     this.runtimeValue = runtime;
     return runtime;

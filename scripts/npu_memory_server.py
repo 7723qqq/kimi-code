@@ -28,11 +28,32 @@ class StaticOvRunner:
         self.lock = threading.Lock()
         self.calls = 0
 
-    def _encode_one(self, text_a: str, text_b: str | None = None) -> dict[str, np.ndarray]:
+    def _encode_one(
+        self,
+        text_a: str,
+        text_b: str | None = None,
+        preserve_head_tail: bool = False,
+    ) -> dict[str, np.ndarray]:
         enc = self.tok.encode(text_a, text_b) if text_b is not None else self.tok.encode(text_a)
-        ids = list(enc.ids)[: self.seq_len]
-        mask = list(enc.attention_mask)[: self.seq_len]
-        tids = list(enc.type_ids)[: self.seq_len]
+        raw_ids = list(enc.ids)
+        raw_mask = list(enc.attention_mask)
+        raw_tids = list(enc.type_ids)
+        if len(raw_ids) > self.seq_len:
+            if preserve_head_tail and self.seq_len >= 4:
+                head = self.seq_len // 2
+                tail = self.seq_len - head
+                ids = raw_ids[:head] + raw_ids[-tail:]
+                mask = raw_mask[:head] + raw_mask[-tail:]
+                tids = raw_tids[:head] + raw_tids[-tail:]
+            else:
+                keep = self.seq_len - 1
+                ids = raw_ids[:keep] + [raw_ids[-1]]
+                mask = raw_mask[:keep] + [raw_mask[-1]]
+                tids = raw_tids[:keep] + [raw_tids[-1]]
+        else:
+            ids = raw_ids
+            mask = raw_mask
+            tids = raw_tids
         pad_n = self.seq_len - len(ids)
         if pad_n > 0:
             ids += [0] * pad_n
@@ -77,7 +98,7 @@ class StaticOvRunner:
 
     def predict_4head(self, text: str) -> dict:
         with self.lock:
-            feed = self._encode_one(text)
+            feed = self._encode_one(text, preserve_head_tail=True)
             self.req.infer(feed)
             lg = np.asarray(self.req.get_output_tensor(0).data).reshape(-1).astype(np.float64)
             self.calls += 1
@@ -218,7 +239,7 @@ def main():
     parser.add_argument("--seq-len", type=int, default=128)
     parser.add_argument("--embed-dir", default=r"D:\kimi\spark-bench\npu-models\bge-small-zh")
     parser.add_argument("--rerank-dir", default=r"D:\kimi\spark-bench\npu-models\bge-reranker-base")
-    parser.add_argument("--risk-gate-dir", default=r"D:\kimi\spark-bench\npu-models\mode-a-4head-v5")
+    parser.add_argument("--risk-gate-dir", default=r"D:\kimi\spark-bench\npu-models\mode-a-4head-v8")
     parser.add_argument("--risk-gate-seq-len", type=int, default=256)
     parser.add_argument("--cache-dir", default=r"D:\kimi\spark-bench\npu-cache")
     args = parser.parse_args()

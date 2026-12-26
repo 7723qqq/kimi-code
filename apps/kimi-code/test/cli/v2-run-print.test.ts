@@ -94,7 +94,7 @@ void mock.module('@moonshot-ai/agent-core-v2', () => ({
   ensureMainAgent: mocks.ensureMainAgent,
 }));
 
-void mock.module('@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader', () => ({
+void mock.module('@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader', () => ({
   loadMcpServersDetailed: mocks.loadMcpServersDetailed,
   resolveMcpJsonPaths: mocks.resolveMcpJsonPaths,
 }));

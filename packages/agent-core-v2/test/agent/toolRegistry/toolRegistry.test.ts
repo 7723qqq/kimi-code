@@ -1,14 +1,13 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import {
-  toolDefinitionVersionSignature,
-  type ExecutableTool,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { toolDefinitionVersionSignature, type ExecutableTool } from '#/tool/toolContract';
+import type { ToolExecution } from '#test/harness/legacyTypes';
+
 
 class StubTool implements ExecutableTool<unknown> {
   readonly parameters = { type: 'object', additionalProperties: true };
@@ -24,6 +23,17 @@ class StubTool implements ExecutableTool<unknown> {
       execute: async () => ({ output: `${this.name} result` }),
     };
   }
+
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    if (this.__legacyNative === undefined) {
+      this.__legacyNative = legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) });
+    }
+    return this.__legacyNative;
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
 }
 
 let disposables: DisposableStore;

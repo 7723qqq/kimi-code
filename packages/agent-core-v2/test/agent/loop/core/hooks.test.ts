@@ -11,7 +11,7 @@ import type {
 import { createMockProviderRequester, type MockProviderResponse } from '../../../harness/scripted-generate';
 import { createTestLoop as createLoop, loopHookRegistry } from './factory';
 import type { LoopToolContext } from '@moonshot-ai/core/loop/create-loop';
-import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '#/tool/executor';
+import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom, successfulExecutor } from './executor';
 
 function requester(responses: MockProviderResponse[], onGenerate?: () => void): LoopLlmRequester {
@@ -783,10 +783,9 @@ describe('notify turn handoff', () => {
     expect(events.find((event) => event.type === 'turn.ended' && event.turnId === 0)).toMatchObject({
       outcome: { type: 'done', cause: { by: 'loop', reason: 'notify' } },
     });
-    expect(events.find((event) => event.type === 'message.appended' && event.source === 'notify')).toMatchObject({
-      turnId: 1,
-      step: 0,
-    });
+    const notifyAppend = events.find((event) => event.type === 'message.appended' && event.source === 'notify');
+    expect(notifyAppend).toMatchObject({ turnId: 1, message: prompt('new input') });
+    expect(notifyAppend).not.toHaveProperty('step');
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });

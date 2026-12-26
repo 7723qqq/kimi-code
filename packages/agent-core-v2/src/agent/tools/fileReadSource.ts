@@ -2,7 +2,7 @@ import { readUtf8Lines } from '#/_base/execEnv/decodeText';
 import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import type { HostFileHead, HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export interface FileReadSource {
   readonly name: string;
@@ -14,9 +14,9 @@ export interface FileReadSource {
 }
 
 export function withAttachmentLocation(
-  result: ExecutableToolResult,
+  result: AgentToolResultData,
   source: FileReadSource,
-): ExecutableToolResult {
+): AgentToolResultData {
   if (!result.isError || source.localPath === undefined || typeof result.output !== 'string')
     return result;
   return {

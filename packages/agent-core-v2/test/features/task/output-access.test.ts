@@ -7,6 +7,8 @@ import type { Writable } from 'node:stream';
 import { dirname, join } from 'pathe';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { AgentTaskPersistence, IAgentTaskService } from '#/features/task/agent/task';
 import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { ProcessTask } from '#/agent/tools/os/bash/process-task';
@@ -19,6 +21,7 @@ import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { taskServices, openTestAgent, homeDirServices, type TestAgentContext } from '../../harness';
 import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
+import { stubGoal } from '../../features/goal/stubs';
 import { createAgentTaskPersistence, type TaskServiceTestManager } from './stubs';
 
 interface TaskServiceFixture {
@@ -291,7 +294,12 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
       await fresh.reconcile();
 
       const result = await executeTool(
-        new TaskOutputTool(fresh),
+        new TaskOutputTool(
+          fresh,
+          noopTelemetryService,
+          stubGoal(),
+          makeAgentScopeContext({ agentId: 'main', agentScope: 'main' }),
+        ),
         toolContext('task_output_restored', { task_id: taskId }),
       );
       const output = outputString(result);
@@ -454,7 +462,7 @@ describe('AgentTaskService external file output access', () => {
     const fixture = await createTaskService(dir);
     const persistence = fixture.persistence as unknown as AgentTaskPersistence;
     const taskId = 'bash-live-1234abcd';
-    const { ExternalFileBody } = await import('#/tool/executor/output-store');
+    const { ExternalFileBody } = await import('@moonshot-ai/core/tool/output-store');
     try {
       const emoji = String.fromCodePoint(0x1f600);
       const payload = `HEAD\n${'x'.repeat(2 * 1024 * 1024)}${'世界'.repeat(1500)}${emoji}cc`;
@@ -520,7 +528,7 @@ describe('AgentTaskService external file output access', () => {
     const fixture = await createTaskService(dir);
     const persistence = fixture.persistence as unknown as AgentTaskPersistence;
     const taskId = 'bash-full-1234abcd';
-    const { ExternalFileBody } = await import('#/tool/executor/output-store');
+    const { ExternalFileBody } = await import('@moonshot-ai/core/tool/output-store');
     try {
       const payload = 'alpha\nbeta 世界😀\n';
       const logPath = persistence.taskOutputPhysicalPath(taskId);

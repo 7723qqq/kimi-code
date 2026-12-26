@@ -18,6 +18,13 @@ import { resolveModelFamily } from '#human/llm/modelFamily';
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import {
+  createNativeEdgeCoProcessorClient,
+  getInProcessEdgeNativeRuntime,
+} from '#/features/edgeCoProcessor/nativeRuntime';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   ISessionActivityView,
@@ -26,7 +33,6 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 
 import {
-  ISessionPromptPredictionService,
   PROMPT_PREDICTION_FLAG_ID,
   PROMPT_PREDICTION_INSTRUCTION,
   PROMPT_PREDICTION_MAX_CHARS,
@@ -34,6 +40,7 @@ import {
   PROMPT_PREDICTION_MAX_TURN_AGE_MS,
   PROMPT_PREDICTION_RESPONSE_FORMAT,
   PROMPT_PREDICTION_TIMEOUT_MS,
+  type ISessionPromptPredictionService,
   type PromptPredictionCancelReason,
   type PromptPredictionInput,
 } from './promptPrediction';
@@ -143,6 +150,24 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         prediction_id: active.predictionId,
         turn_id: active.expectedTurnId,
       });
+      const edgePrediction = await this.tryPredictWithEdge(scope, contextSnapshot);
+      if (edgePrediction !== undefined) {
+        if (await this.isSuppressedByMode(scope, active.deadline.signal)) {
+          active.outcome = 'stale';
+          return null;
+        }
+        if (!this.stillCurrent(active, scope, contextSnapshot)) {
+          active.outcome = 'stale';
+          return null;
+        }
+        if (edgePrediction.text === null) {
+          active.outcome = edgePrediction.empty ? 'empty' : 'invalid';
+          return null;
+        }
+        active.predictionChars = edgePrediction.text.length;
+        active.outcome = 'generated';
+        return edgePrediction.text;
+      }
       let requestId: string | undefined;
       const modelWireName = optionalService(scope.handle, IAgentProfileService)?.getModelWireName();
       const useResponseFormat =
@@ -275,6 +300,61 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     active.controller.abort(abortError(`Prompt prediction cancelled: ${reason}`));
   }
 
+  private async tryPredictWithEdge(
+    scope: PredictionScope,
+    contextSnapshot: readonly Message[],
+  ): Promise<{ readonly text: string | null; readonly empty: boolean } | undefined> {
+    const boot = optionalService(scope.handle, IBootstrapService);
+    const edgeOpts = boot === undefined ? undefined : resolveEdgeCoProcessorOptions(boot);
+    const runtime = getInProcessEdgeNativeRuntime();
+    if (edgeOpts === undefined && runtime === undefined) return undefined;
+    const recent = contextSnapshot
+      .slice(-6)
+      .map((msg) => {
+        const text = msg.content
+          .filter((part) => part.type === 'text')
+          .map((part) => part.text)
+          .join(' ')
+          .trim()
+          .slice(0, 600);
+        return text.length === 0 ? '' : `${msg.role}: ${text}`;
+      })
+      .filter((line) => line.length > 0)
+      .join('\n');
+    if (recent.length === 0) return undefined;
+    try {
+      const client =
+        edgeOpts !== undefined
+          ? createHttpEdgeCoProcessorClient(edgeOpts)
+          : runtime === undefined
+            ? undefined
+            : createNativeEdgeCoProcessorClient(runtime, {
+                enabled: true,
+                baseUrl: '',
+                apiKey: '',
+                model: 'spark-x2.6-4b',
+                mode: 'native',
+                decideTimeoutMs: 5_000,
+                editTimeoutMs: 10_000,
+                temperatureScale: 1,
+                debiasNoul: true,
+              });
+      if (client === undefined) return undefined;
+      const res = await client.editShort<unknown>('memory', {
+        system: PROMPT_PREDICTION_INSTRUCTION,
+        state: recent,
+        prompt: 'Return JSON matching {"show":"yes"|"no","message":"..."} only.',
+        schema: PROMPT_PREDICTION_RESPONSE_FORMAT.jsonSchema.schema,
+        schemaName: 'next_prompt_prediction',
+        maxTokens: 96,
+        temperature: 0,
+      });
+      return parsePredictionJson(JSON.stringify(res.value));
+    } catch {
+      return undefined;
+    }
+  }
+
   private resolveScope(): PredictionScope | undefined {
     const handle = this.agents.handleOf(MAIN_AGENT_ID);
     if (handle === undefined) return undefined;
@@ -359,6 +439,10 @@ function parsePrediction(outcome: Extract<LlmOutcome, { type: 'done' }>): { read
   const parts = outcome.message.content;
   if (parts.some((part) => part.type !== 'text' && part.type !== 'think')) return { text: null, empty: false };
   const text = parts.map((part) => part.type === 'text' ? part.text : '').join('').trim();
+  return parsePredictionJson(text);
+}
+
+function parsePredictionJson(text: string): { readonly text: string | null; readonly empty: boolean } {
   if (text.length === 0) return { text: null, empty: true };
   let value: unknown;
   try {
@@ -381,7 +465,7 @@ function parsePrediction(outcome: Extract<LlmOutcome, { type: 'done' }>): { read
   if (prediction.length === 0) return { text: null, empty: true };
   if (
     prediction.length > PROMPT_PREDICTION_MAX_CHARS ||
-    /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/.test(prediction)
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/.test(prediction)
   ) {
     return { text: null, empty: false };
   }

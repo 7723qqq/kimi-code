@@ -1,11 +1,12 @@
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { reviewDecisionFromLabel, SpecReviewDecision } from '#/features/interaction/reviewDecisions';
-import type { ApprovalResponse, PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
-import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+  ApprovalResponse,
+  PermissionPolicyContext,
+  PermissionPolicyResolution,
+  ToolAuthorizationDecision,
+} from '#/agent/permissionPolicy/types';
+import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type { SpecResolvedEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -23,8 +24,8 @@ export class ExitSpecModeReview {
   ) {}
 
   async requestApproval(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
+    context: PermissionPolicyContext,
+  ): Promise<ToolAuthorizationDecision | undefined> {
     const display = context.execution.display;
     if (display?.kind !== 'spec_review') return undefined;
     if (display.documents.length === 0) return undefined;
@@ -35,6 +36,7 @@ export class ExitSpecModeReview {
       context,
       {
         kind: 'ask',
+        reviewable: 'never',
         reason: { has_options: display.options !== undefined },
         resolveApproval: (result) => this.approvalResult(result, display),
       },
@@ -42,7 +44,7 @@ export class ExitSpecModeReview {
     );
   }
 
-  private preflightResult(display: SpecReviewDisplay): BeforeExecuteDecision {
+  private preflightResult(display: SpecReviewDisplay): ToolAuthorizationDecision {
     const lines = ['Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.'];
     const findings = display.preflight?.findings ?? [];
     for (const finding of findings) {
@@ -51,7 +53,8 @@ export class ExitSpecModeReview {
     }
     if (lines.length === 1) lines.push(`- ${display.preflight?.summary ?? 'preflight review is unavailable'}`);
     return {
-      veto: {
+      kind: 'deny',
+      result: {
         isError: false,
         output: lines.join('\n'),
       },

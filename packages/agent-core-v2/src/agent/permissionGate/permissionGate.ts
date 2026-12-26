@@ -1,11 +1,18 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { PermissionPolicyEvaluation } from '#/agent/permissionPolicy/permissionPolicy';
-import type { PermissionData, PermissionPolicyContext } from '#/agent/permissionPolicy/types';
 import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+  PermissionData,
+  PermissionPolicyContext,
+  ToolAuthorizationDecision,
+} from '#/agent/permissionPolicy/types';
+import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+
+export type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+
+export type ToolAuthorizationRule = (
+  context: AgentToolDecisionContext,
+) => ToolAuthorizationDecision | void | Promise<ToolAuthorizationDecision | void>;
 
 export type PermissionGateReviewer = (
   context: PermissionPolicyContext,
@@ -16,8 +23,9 @@ export interface IAgentPermissionGate {
   readonly _serviceBrand: undefined;
 
   data(): PermissionData;
-  authorize(context: ResolvedToolExecutionHookContext): Promise<BeforeExecuteDecision | undefined>;
+  registerAuthorization(rule: ToolAuthorizationRule): IDisposable;
   registerReviewer(reviewer: PermissionGateReviewer): IDisposable;
 }
 
-export const IAgentPermissionGate = createDecorator<IAgentPermissionGate>('agentPermissionGate');
+export const IAgentPermissionGate =
+  createDecorator<IAgentPermissionGate>('agentPermissionGate');

@@ -1,16 +1,12 @@
 import { createHash } from 'node:crypto';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IDraftReviewService, type DraftReviewVerdict } from '#/features/draftReview/draftReview';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import {
-  RepoMutations,
-  ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-  type ToolResolveContext,
-} from '#/tool/toolContract';
+import { RepoMutations, ToolSideEffects,  } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PlanData } from '#/features/plan/plan';
@@ -22,16 +18,21 @@ import {
   type ExitPlanModeInput,
   type ExitPlanModePlanSource,
 } from './exit-plan-mode';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 type ResolvePlanResult =
   | { readonly ok: true; readonly plan: string; readonly path?: string | undefined }
-  | { readonly ok: false; readonly error: ExecutableToolResult };
+  | { readonly ok: false; readonly error: AgentToolResultData };
 
 type PlanReviewOption = NonNullable<ExitPlanModeInput['options']>[number];
 
 interface PlanReviewApproval {
   readonly selectedLabel?: string;
   readonly planSha256?: string;
+}
+
+interface ExitPlanModePrepared extends AgentToolPrepared {
+  readonly capture: ReviewCapture;
 }
 
 interface ReviewedPlan {
@@ -101,20 +102,29 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     @IDraftReviewService private readonly draftReview: IDraftReviewService,
   ) {}
 
-  async resolveExecution(
-    args: ExitPlanModeInput,
-    context?: ToolResolveContext,
-  ): Promise<ToolExecution> {
-    const capture = await this.captureReview(context);
+  async prepare(
+    { args, signal }: ToolPrepareContext<ExitPlanModeInput>,
+  ): Promise<ToolPreparation<ExitPlanModePrepared>> {
+    const capture = await this.captureReview({ signal });
     return {
-      description: 'Presenting plan and exiting plan mode',
-      display: capture.kind === 'ready' ? this.reviewDisplay(args, capture.reviewed) : undefined,
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx, capture),
+      type: 'execute',
+      prepared: {
+        description: 'Presenting plan and exiting plan mode',
+        display: capture.kind === 'ready' ? this.reviewDisplay(args, capture.reviewed) : undefined,
+        approvalRule: this.name,
+        capture,
+      },
     };
   }
 
-  private async captureReview(context?: ToolResolveContext): Promise<ReviewCapture> {
+  async execute(
+    ctx: ToolExecuteContext<ExitPlanModeInput, AgentToolContext, AgentToolFields, ExitPlanModePrepared>,
+  ): Promise<ToolReturn> {
+    const result = await this.execution(ctx.args, ctx, ctx.prepared.capture);
+    return toolResultToReturn(result, this.name);
+  }
+
+  private async captureReview(context?: { readonly signal?: AbortSignal }): Promise<ReviewCapture> {
     let data: PlanData;
     try {
       data = await this.planMode.status();
@@ -190,9 +200,9 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
 
   private async execution(
     args: ExitPlanModeInput,
-    ctx: ExecutableToolContext,
+    ctx: { readonly context: AgentToolContext },
     capture: ReviewCapture,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const status = await this.planMode.status();
     if (status === null) {
       return {
@@ -231,7 +241,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
       };
     }
 
-    const approval = planReviewApproval(ctx.metadata);
+    const approval = planReviewApproval(ctx.context.metadata);
     if (approval === undefined) {
       return {
         isError: true,
@@ -263,7 +273,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     };
   }
 
-  private async exitPlanMode(): Promise<ExecutableToolResult | undefined> {
+  private async exitPlanMode(): Promise<AgentToolResultData | undefined> {
     try {
       await this.planMode.exit(undefined, true);
     } catch (error) {

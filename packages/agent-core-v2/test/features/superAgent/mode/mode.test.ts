@@ -9,7 +9,7 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type AgentToolDecisionContext, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IFlagService } from '#/app/flag/flag';
@@ -26,6 +26,8 @@ import {
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+
+const SUPERAGENT_MODE_TOOL_NAME = SUPERAGENT_MODE_TOOL_NAMES[0] ?? '';
 
 describe('AgentSuperAgentModeService', () => {
   const toolNamesById = new Map<unknown, string>(
@@ -49,7 +51,7 @@ describe('AgentSuperAgentModeService', () => {
   let profileTools: string[];
   let registryRevision: number;
   let guards: ((tool: { readonly name: string; readonly source: 'builtin' }) => string | undefined)[];
-  let beforeExecuteHooks: Array<(event: Record<string, unknown>) => void>;
+  let beforeExecuteHooks: AgentToolHook[];
   let reminderNotifications: Array<{ readonly content: string; readonly variant: string }>;
   let allowed: readonly string[];
   let sessionAllowed: readonly string[];
@@ -131,7 +133,7 @@ describe('AgentSuperAgentModeService', () => {
           },
         };
       },
-      onBeforeExecuteTool: (hook: (event: Record<string, unknown>) => void) => {
+      registerHook: (hook: AgentToolHook) => {
         beforeExecuteHooks.push(hook);
         return {
           dispose: () => {
@@ -265,7 +267,7 @@ describe('AgentSuperAgentModeService', () => {
     expect(guard?.({ name: 'Bash', source: 'builtin' })).toContain('SuperAgent mode');
     expect(guard?.({ name: 'Write', source: 'builtin' })).toContain('SuperAgent mode');
     expect(guard?.({ name: 'AskUserQuestion', source: 'builtin' })).toBeUndefined();
-    expect(guard?.({ name: SUPERAGENT_MODE_TOOL_NAMES[0] ?? '', source: 'builtin' })).toBeUndefined();
+    expect(guard?.({ name: SUPERAGENT_MODE_TOOL_NAME, source: 'builtin' })).toBeUndefined();
   });
 
   it('denies a tool that appears after the mode was entered', async () => {
@@ -352,7 +354,7 @@ describe('AgentSuperAgentModeService', () => {
   it('keeps restoring when one coordination tool cannot be resolved', async () => {
     const mode = ix.get(IAgentSuperAgentModeService);
     stateValues.set('superagentMode', true);
-    unresolvableTools = [SUPERAGENT_MODE_TOOL_NAMES[0] ?? ''];
+    unresolvableTools = [SUPERAGENT_MODE_TOOL_NAME];
 
     await runRestoreHooks();
 
@@ -395,33 +397,44 @@ describe('AgentSuperAgentModeService', () => {
     expect(await mode.enter()).toEqual({ entered: true });
     expect(beforeExecuteHooks).toHaveLength(1);
 
-    const vetoes: Array<{ readonly output: string; readonly isError?: boolean }> = [];
-    const dispatchRead = (batch: readonly unknown[]) => {
-      beforeExecuteHooks[0]?.({
-        turnId: 1,
-        toolCall: { type: 'function', id: 'tc', name: 'SuperAgentRead', arguments: '{}' },
-        toolCalls: batch,
+    const rejections: Array<{ readonly reject: string; readonly result?: unknown }> = [];
+    let step = 0;
+    const dispatchRead = async () => {
+      step += 1;
+      const hook = beforeExecuteHooks[0];
+      const decision = await hook?.starting?.({
+        call: {
+          type: 'function',
+          id: `call_${String(step)}`,
+          name: 'SuperAgentRead',
+          arguments: '{}',
+        },
+        taskId: 'task-superagent-mode',
         args: {},
-        veto: (result: { readonly output: string; readonly isError?: boolean }) => vetoes.push(result),
-      });
+        context: { origin: 'loop', turnId: 1, step },
+        prepared: {},
+        signal: new AbortController().signal,
+        defer: () => {},
+      } satisfies AgentToolDecisionContext);
+      if (decision !== undefined && 'reject' in decision) rejections.push(decision);
     };
 
-    dispatchRead([]);
-    dispatchRead([]);
+    await dispatchRead();
+    await dispatchRead();
     expect(reminderNotifications).toEqual([]);
-    dispatchRead([]);
+    await dispatchRead();
     expect(reminderNotifications).toHaveLength(1);
     expect(reminderNotifications[0]?.variant).toBe('superagent_round_budget');
 
-    dispatchRead([]);
-    dispatchRead([]);
-    dispatchRead([]);
-    expect(vetoes).toEqual([]);
+    await dispatchRead();
+    await dispatchRead();
+    await dispatchRead();
+    expect(rejections).toEqual([]);
 
-    dispatchRead([]);
-    expect(vetoes).toHaveLength(1);
-    expect(vetoes[0]?.isError).toBe(true);
-    expect(vetoes[0]?.output).toContain('Too many read/poll rounds in this turn');
+    await dispatchRead();
+    expect(rejections).toHaveLength(1);
+    expect(rejections[0]?.reject).toContain('Too many read/poll rounds in this turn');
+    expect(rejections[0]?.result).toMatchObject({ outcome: 'failed' });
 
     await mode.exit();
     expect(beforeExecuteHooks).toEqual([]);

@@ -136,6 +136,7 @@ export interface McpConnectionManagerOptions {
   readonly log?: Logger;
   readonly resolveDefaults?: () => McpDefaults;
   readonly resolveClientName?: () => string | undefined;
+  readonly trackPerConnectInitialLoad?: boolean;
 }
 
 type McpEntryEvent =
@@ -210,6 +211,7 @@ export class McpConnectionManager implements McpConnectionView {
   private initialLoadAttemptId = 0;
   private initialLoadStartedAt: number | undefined;
   private initialLoadFinishedAt: number | undefined;
+  private initialLoadPending = 0;
 
   readonly oauthService: McpOAuthService | undefined;
   private readonly log: Logger;
@@ -300,8 +302,22 @@ export class McpConnectionManager implements McpConnectionView {
   }
 
   async connect(name: string, config: McpServerConfig): Promise<void> {
-    const entry = this.upsert(name, config);
-    await (entry.attemptPromise ?? this.operationTails.get(name));
+    if (this.options.trackPerConnectInitialLoad !== true) {
+      const entry = this.upsert(name, config);
+      await (entry.attemptPromise ?? this.operationTails.get(name));
+      return;
+    }
+    this.initialLoadStartedAt ??= Date.now();
+    this.initialLoadPending += 1;
+    try {
+      const entry = this.upsert(name, config);
+      await (entry.attemptPromise ?? this.operationTails.get(name));
+    } finally {
+      this.initialLoadPending -= 1;
+      if (this.initialLoadPending === 0 && this.initialLoadFinishedAt === undefined) {
+        this.initialLoadFinishedAt = Date.now();
+      }
+    }
   }
 
   async remove(name: string): Promise<boolean> {

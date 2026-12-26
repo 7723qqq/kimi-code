@@ -164,7 +164,6 @@ describe('/api/v1/meta experimental_flags', () => {
       'sidebar_multi_tab',
       'notify_user',
       'prompt_prediction',
-      'wait_for',
       'tower',
     ]) {
       expect(registry.get(id)).toBeDefined();

@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,9 +25,10 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { IConfigService } from '#/app/config/config';
@@ -36,6 +38,7 @@ import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { type MCPClient, type MCPToolDefinition } from '#/mcpCore/types';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
+import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -56,7 +59,6 @@ import {
 import { stubLoopWithHooks } from '../loop/stubs';
 import { stubConfigService } from '../../app/config/stubs';
 import { stubImageLimits } from '../media/stubs';
-import { stubToolResultTruncationService } from '../toolResultTruncation/stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 interface ResolvedServer {
@@ -259,12 +261,30 @@ describe('AgentMcpService', () => {
     ix.stub(ILogService, stubLog());
     ix.set(IAgentToolRegistryService, new SyncDescriptor(AgentToolRegistryService));
     ix.set(IAgentToolExecutorService, new SyncDescriptor(AgentToolExecutorService));
-    ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
+    ix.stub(IAgentTaskOutputService, {
+      open: memoryOutputStore().open,
+      writeTaskOutput: (taskId: string) => Promise.resolve(`/tmp/${taskId}/output.log`),
+    } as unknown as IAgentTaskOutputService);
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentProfileService, { getModelProviderType: () => undefined });
     ix.stub(IConfigService, stubConfigService());
     ix.stub(IImageLimitsService, stubImageLimits());
+    const mediaStorage = new InMemoryStorageService();
+    ix.stub(
+      ISessionMediaStore,
+      new SessionMediaStoreService(
+        makeSessionContext({
+          sessionId: 'session',
+          workspaceId: 'workspace',
+          cwd: '/workspace',
+          sessionDir: '/session',
+          sessionScope: 'session',
+        }),
+        mediaStorage,
+        new JsonAtomicDocumentStore(mediaStorage),
+      ),
+    );
     ix.stub(IAgentEnvironmentService, {
       _serviceBrand: undefined,
       onDidChange: () => toDisposable(() => {}),
@@ -636,7 +656,7 @@ describe('AgentMcpService', () => {
     createService(manager);
     const registry = ix.get(IAgentToolRegistryService);
     registry.register(
-      {
+      legacyTool({
         name: 'mcp__host_server__run',
         description: 'host tool',
         parameters: {},
@@ -644,7 +664,7 @@ describe('AgentMcpService', () => {
           approvalRule: 'mcp__host_server__run',
           execute: () => Promise.resolve({ output: 'host' }),
         }),
-      },
+      }),
       { source: 'mcp', disclosure: 'deferred' },
     );
 
@@ -1366,7 +1386,8 @@ describe('AgentMcpService', () => {
 
     expect(result.isError).toBeUndefined();
     expect(Array.isArray(result.output)).toBe(true);
-    expect(result.output as ContentPart[]).toEqual([
+    const parts = result.output as ContentPart[];
+    expect(parts.slice(0, 3)).toEqual([
       { type: 'text', text: '<mcp_tool_result name="mcp__s__snap">' },
       {
         type: 'image_url',
@@ -1374,13 +1395,14 @@ describe('AgentMcpService', () => {
       },
       { type: 'text', text: '</mcp_tool_result>' },
     ]);
+    expect(parts[3]).toEqual({ type: 'text', text: expect.stringContaining('Attachment reference:') });
   });
 
-  it('reports MCP image compression telemetry through the wrapped tool path', async () => {
+  it('stores MCP image output lossless through the wrapped tool path without tool-time compression', async () => {
     const manager = new FakeMcpManager();
-    const image = Buffer.from(
+    const imageBytes = Buffer.from(
       await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
-    ).toString('base64');
+    );
     const client: MCPClient = {
       async listTools() {
         return [
@@ -1393,7 +1415,7 @@ describe('AgentMcpService', () => {
       },
       async callTool() {
         return {
-          content: [{ type: 'image', data: image, mimeType: 'image/png' }],
+          content: [{ type: 'image', data: imageBytes.toString('base64'), mimeType: 'image/png' }],
           isError: false,
         };
       },
@@ -1412,22 +1434,50 @@ describe('AgentMcpService', () => {
     });
 
     expect(result.isError).toBeUndefined();
-    const imageCompressEvents = telemetryEvents.filter(
-      (record) => record.event === 'image_compress',
+    expect(telemetryEvents.filter((record) => record.event === 'image_compress')).toEqual([]);
+    const imagePart = renderToolResultForModel(result).find((part) => part.type === 'image_url');
+    expect(imagePart?.type).toBe('image_url');
+    const reference = (imagePart as { imageUrl?: { url?: string } } | undefined)?.imageUrl?.url;
+    expect(reference).toMatch(/^kimi-file:\/\/f_mcp_[0-9a-f]+$/);
+    const stored = await ix.get(ISessionMediaStore).get(reference!);
+    expect(Buffer.from(stored!.bytes).equals(imageBytes)).toBe(true);
+  });
+
+  it('defers MCP image edge fitting instead of resizing to the configured longest edge at tool time', async () => {
+    const manager = new FakeMcpManager();
+    const imageBytes = Buffer.from(
+      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
     );
-    expect(imageCompressEvents).toHaveLength(1);
-    const properties = imageCompressEvents[0]!.properties;
-    expect(properties).toEqual(
-      expect.objectContaining({
-        source: 'mcp_tool_result',
-        outcome: 'compressed',
-        input_mime: 'image/png',
-        original_width: 3600,
-        original_height: 1800,
-      }),
-    );
-    expect(properties?.['final_width']).toBeLessThanOrEqual(3000);
-    expect(properties?.['final_height']).toBeLessThanOrEqual(3000);
+    const client: MCPClient = {
+      listTools: () =>
+        Promise.resolve([
+          { name: 'shot', description: 'Returns a large image', inputSchema: { type: 'object', properties: {} } },
+        ]),
+      callTool: () =>
+        Promise.resolve({
+          content: [{ type: 'image', data: imageBytes.toString('base64'), mimeType: 'image/png' }],
+          isError: false,
+        }),
+      ping: () => Promise.resolve(),
+    };
+    manager.setResolved('s', client, await discoverTools(client));
+    ix.stub(IImageLimitsService, stubImageLimits({ maxEdgePx: 1200 }));
+    createService(manager);
+    manager.connect('s');
+
+    const shot = ix.get(IAgentToolRegistryService).resolve('mcp__s__shot');
+    const result = await executeTool(shot!, {
+      turnId: 1,
+      toolCallId: 'tc-configured-edge',
+      args: {},
+      signal: new AbortController().signal,
+    });
+
+    expect(telemetryEvents.filter((record) => record.event === 'image_compress')).toEqual([]);
+    const imagePart = renderToolResultForModel(result).find((part) => part.type === 'image_url');
+    const reference = (imagePart as { imageUrl?: { url?: string } } | undefined)?.imageUrl?.url;
+    const stored = await ix.get(ISessionMediaStore).get(reference!);
+    expect(Buffer.from(stored!.bytes).equals(imageBytes)).toBe(true);
   });
 
   it('forwards the execution AbortSignal through the wrapped MCP tool', async () => {

@@ -1,4 +1,11 @@
 import { sanitizeBoundaryTags, verifySourceRefs } from './grounding';
+import {
+  constrainSourceRefsSchema,
+  DEFAULT_EDGE_MAX_TOKENS,
+  formatSparkNoThink,
+  OPTION_LETTERS,
+  readSourceRefsFromValue,
+} from './protocol';
 import type {
   EdgeChoiceQuestion,
   EdgeCoProcessorOptions,
@@ -11,11 +18,6 @@ import type {
   EdgeTaskSlot,
   IEdgeCoProcessorClient,
 } from './types';
-
-const SPARK_BOS = '<｜start▁of▁sentence｜>';
-const SPARK_EOS = '<｜end▁of▁sentence｜>';
-const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
-const DEFAULT_MAX_TOKENS = 256;
 
 export const EDGE_NATIVE_RUNTIME_GLOBAL = '__KIMI_CODE_EDGE_NATIVE_RUNTIME__';
 
@@ -41,6 +43,21 @@ export interface NativeNoulResult {
   readonly confidence: number;
 }
 
+export interface NativePointerResult {
+  readonly scores: readonly number[];
+  readonly probs: readonly number[];
+  readonly selected: number;
+  readonly confidence: number;
+  readonly temperature: number;
+  readonly calls: number;
+  readonly prefixHits: number;
+}
+
+export interface NativePromptSegment {
+  readonly kind: 'control' | 'literal';
+  readonly text: string;
+}
+
 export interface NativeLoraSpec {
   readonly name: string;
   readonly scale?: number;
@@ -56,7 +73,13 @@ export interface InProcessEdgeNativeRuntime {
   risk(text: string): Promise<NativeRiskVerdict | undefined>;
   embed(texts: readonly string[]): Promise<readonly (readonly number[])[]>;
   rerank(query: string, documents: readonly string[]): Promise<readonly number[]>;
+  visionOcr?(input: { readonly imageBase64?: string; readonly imageUrl?: string }): Promise<{
+    readonly sha256: string;
+    readonly ocrText: string;
+    readonly elapsedMs: number;
+  }>;
   ensureGpuStarted(): Promise<void>;
+  ensureSparkModelStarted?(model?: string): Promise<boolean>;
   gpuLoadLora?(name: string, path: string): Promise<readonly string[]>;
   gpuSetLoras?(adapters: readonly NativeLoraSpec[]): Promise<{
     readonly active: number;
@@ -88,6 +111,112 @@ export interface InProcessEdgeNativeRuntime {
       readonly loras?: readonly NativeLoraSpec[];
     },
   ): Promise<NativeGenerateResult>;
+  gpuStopIfIdle?(idleMs: number): Promise<boolean>;
+  sparkStart?(options: {
+    readonly model: string;
+    readonly draftModel: string;
+    readonly tokenizer: string;
+    readonly contextSize?: number;
+  }): Promise<{
+    readonly pid: number;
+    readonly spark: { readonly running: true; readonly maxCtx: number; readonly calls: number };
+  }>;
+  sparkStop?(): Promise<{
+    readonly pid: number;
+    readonly spark: { readonly running: false };
+  }>;
+  sparkClearCache?(): Promise<{
+    readonly cleared: boolean;
+    readonly cachedTokens: number;
+  }>;
+  sparkLoadLora?(name: string, path: string): Promise<readonly string[]>;
+  sparkLoadPointerHead?(name: string, path: string): Promise<readonly string[]>;
+  sparkSetLoras?(adapters: readonly NativeLoraSpec[]): Promise<{
+    readonly active: number;
+    readonly switchMs: number;
+  }>;
+  sparkSetLoraRoute?(
+    name: string,
+    routeEarlyId: number,
+  ): Promise<{
+    readonly name: string;
+    readonly routeEarlyId: number;
+  }>;
+  sparkLogits?(
+    prompt: string,
+    loras?: readonly NativeLoraSpec[],
+  ): Promise<readonly number[]>;
+  sparkDecide?(
+    prompt: string,
+    candidates: readonly string[],
+    temperatureScale?: number,
+    loras?: readonly NativeLoraSpec[],
+    segments?: readonly NativePromptSegment[],
+  ): Promise<NativeDecideResult>;
+  sparkDecidePointer?(
+    head: string,
+    state: string,
+    prompt: string,
+    options: readonly string[],
+    loras?: readonly NativeLoraSpec[],
+  ): Promise<NativePointerResult>;
+  sparkDecideNoul?(
+    state: string,
+    prompt: string,
+    options?: {
+      readonly falseLabel?: string;
+      readonly trueLabel?: string;
+      readonly temperatureScale?: number;
+      readonly debias?: boolean;
+      readonly loras?: readonly NativeLoraSpec[];
+    },
+  ): Promise<NativeNoulResult>;
+  sparkGenerate?(
+    prompt: string,
+    options?: {
+      readonly segments?: readonly NativePromptSegment[];
+      readonly maxTokens?: number;
+      readonly temperature?: number;
+      readonly topP?: number;
+      readonly confThresh?: number;
+      readonly loopEscape?: boolean;
+      readonly escapeTemp?: number;
+      readonly escapeBurst?: number;
+      readonly repeatPenalty?: number;
+      readonly grammar?: string;
+      readonly grammarRoot?: string;
+      readonly langVocab?: string;
+      readonly stream?: boolean;
+      readonly loras?: readonly NativeLoraSpec[];
+    },
+  ): Promise<{
+    readonly text: string;
+    readonly tokens: number;
+    readonly wallMs: number;
+    readonly tps: number;
+    readonly stopReason: string;
+    readonly steps: number;
+    readonly drafted: number;
+    readonly accepted: number;
+    readonly m4Steps: number;
+    readonly loopEscapes: number;
+    readonly draftMs: number;
+    readonly verifyMs: number;
+    readonly injectMs: number;
+    readonly prefillMs: number;
+    readonly prefixReusedTokens?: number;
+    readonly prefixCacheHit?: boolean;
+    readonly calls: number;
+  }>;
+  streamPoll?(): Promise<{
+    readonly chunks: readonly {
+      readonly t_ms: number;
+      readonly tok: number;
+      readonly acc: number;
+      readonly text: string;
+    }[];
+    readonly done: boolean;
+  }>;
   stop(): Promise<void>;
 }
 
@@ -98,11 +227,7 @@ export function getInProcessEdgeNativeRuntime(): InProcessEdgeNativeRuntime | un
 }
 
 export function formatNativeSparkPrompt(system: string, user: string): string {
-  return (
-    `${SPARK_BOS}<|System|>\nyou are a helpful assistant.\n\n${sanitizeBoundaryTags(system)}${SPARK_EOS}` +
-    `${SPARK_BOS}<|User|>${sanitizeBoundaryTags(user)}${SPARK_EOS}` +
-    `${SPARK_BOS}<|Bot|></think>`
-  );
+  return formatSparkNoThink(system, user);
 }
 
 function gbnfStringLiteral(raw: string): string {
@@ -121,16 +246,37 @@ export function jsonSchemaToGbnf(schema: Readonly<Record<string, unknown>>): str
   };
 
   const compile = (node: Readonly<Record<string, unknown>>): string => {
+    if ('const' in node) {
+      return allocRule('const', gbnfStringLiteral(JSON.stringify(node['const'])));
+    }
+    const variants = Array.isArray(node['anyOf'])
+      ? node['anyOf']
+      : Array.isArray(node['oneOf'])
+        ? node['oneOf']
+        : undefined;
+    if (variants !== undefined && variants.length > 0) {
+      const alts = variants
+        .filter((item): item is Readonly<Record<string, unknown>> => typeof item === 'object' && item !== null)
+        .map((item) => compile(item));
+      if (alts.length > 0) return allocRule('union', `(${alts.join(' | ')})`);
+    }
     const enumVals = node['enum'];
     if (Array.isArray(enumVals) && enumVals.length > 0) {
       const alts = enumVals.map((val) => gbnfStringLiteral(JSON.stringify(val)));
       return allocRule('enum', `(${alts.join(' | ')})`);
     }
     const kind = node['type'];
+    if (Array.isArray(kind) && kind.length > 0) {
+      const alts = kind
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map((entry) => compile({ ...node, type: entry }));
+      if (alts.length > 0) return allocRule('type', `(${alts.join(' | ')})`);
+    }
     if (kind === 'string') return 'string';
     if (kind === 'boolean') return 'boolean';
     if (kind === 'integer') return 'integer';
     if (kind === 'number') return 'number';
+    if (kind === 'null') return 'null';
     if (kind === 'array') {
       const rawItems = node['items'];
       const itemRule =
@@ -147,20 +293,34 @@ export function jsonSchemaToGbnf(schema: Readonly<Record<string, unknown>>): str
       const props = node['properties'];
       if (typeof props !== 'object' || props === null) return 'object';
       const propRecord = props as Record<string, Readonly<Record<string, unknown>> | undefined>;
-      const req = Array.isArray(node['required'])
-        ? node['required'].filter((x): x is string => typeof x === 'string')
-        : Object.keys(propRecord);
-      const keys = req.filter((key) => key in propRecord);
-      if (keys.length === 0) return 'object';
-      const parts: string[] = [];
-      for (const key of keys) {
-        const value = propRecord[key];
-        if (value === undefined) continue;
+      const allKeys = Object.keys(propRecord);
+      if (allKeys.length === 0) return 'object';
+      const reqList = Array.isArray(node['required'])
+        ? node['required'].filter((x): x is string => typeof x === 'string' && x in propRecord)
+        : allKeys;
+      const reqSet = new Set(reqList);
+      const optKeys = allKeys.filter((key) => !reqSet.has(key));
+      const compileMember = (key: string): string => {
+        const value = propRecord[key] ?? { type: 'string' };
         const valRule = compile(value);
-        const keyLit = gbnfStringLiteral(JSON.stringify(key));
-        parts.push(`${keyLit} ws ":" ws ${valRule}`);
+        return `${gbnfStringLiteral(JSON.stringify(key))} ws ":" ws ${valRule}`;
+      };
+      const reqParts = reqList.map((key) => compileMember(key));
+      const optParts = optKeys.map((key) => compileMember(key));
+      if (optParts.length === 0) {
+        return allocRule('obj', `"{" ws ${reqParts.join(' ws "," ws ')} ws "}"`);
       }
-      return allocRule('obj', `"{" ws ${parts.join(' ws "," ws ')} ws "}"`);
+      if (reqParts.length > 0) {
+        const suffix = optParts.map((part) => `(ws "," ws ${part})?`).join(' ');
+        return allocRule('obj', `"{" ws ${reqParts.join(' ws "," ws ')} ${suffix} ws "}"`);
+      }
+      const optionalBody = optParts
+        .map((part, idx) => {
+          const rest = optParts.slice(idx + 1).map((next) => `(ws "," ws ${next})?`).join(' ');
+          return rest.length > 0 ? `(${part} ${rest})` : part;
+        })
+        .join(' | ');
+      return allocRule('obj', `"{" ws (${optionalBody})? ws "}"`);
     }
     return 'string';
   };
@@ -172,39 +332,11 @@ export function jsonSchemaToGbnf(schema: Readonly<Record<string, unknown>>): str
     'ws ::= [ \\t\\n\\r]*',
     'string ::= "\\"" ([^"\\\\] | "\\\\" (["\\\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\\""',
     'boolean ::= "true" | "false"',
+    'null ::= "null"',
     'integer ::= "-"? ([0-9] | [1-9] [0-9]*)',
     'number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?',
     'object ::= "{" ws (string ws ":" ws string (ws "," ws string ws ":" ws string)*)? ws "}"',
   ].join('\n');
-}
-
-function readSourceRefsFromValue(raw: unknown): readonly string[] {
-  if (typeof raw !== 'object' || raw === null) return [];
-  const value = (raw as Record<string, unknown>)['sourceRefs'];
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string');
-}
-
-function constrainSourceRefsSchema(
-  schema: Readonly<Record<string, unknown>>,
-  allowedSourceRefs: readonly string[] | undefined,
-): Readonly<Record<string, unknown>> {
-  if (allowedSourceRefs === undefined || allowedSourceRefs.length === 0) return schema;
-  const props = schema['properties'];
-  if (typeof props !== 'object' || props === null) return schema;
-  const propRecord = props as Record<string, unknown>;
-  if (!('sourceRefs' in propRecord)) return schema;
-  return {
-    ...schema,
-    properties: {
-      ...propRecord,
-      sourceRefs: {
-        type: 'array',
-        items: { type: 'string', enum: [...allowedSourceRefs] },
-        minItems: 1,
-      },
-    },
-  };
 }
 
 export function createNativeEdgeCoProcessorClient(
@@ -225,7 +357,7 @@ export function createNativeEdgeCoProcessorClient(
       id: question.id,
       probs: result.probs,
       selected: result.selected,
-      expectedScore: undefined,
+      expectedScore: result.probs[1] ?? 0,
       confidence: result.confidence,
     };
   }
@@ -238,11 +370,35 @@ export function createNativeEdgeCoProcessorClient(
     const formatted = question.options
       .map((option, index) => `${labels[index]}) ${option}`)
       .join('\n');
+    const safeState = sanitizeBoundaryTags(state);
+    const safePrompt = sanitizeBoundaryTags(question.prompt);
+    const safeFormatted = sanitizeBoundaryTags(formatted);
     const prompt = formatNativeSparkPrompt(
       `Classifier. Output exactly one letter: ${labels.join(', ')}.`,
-      `${state}\n${question.prompt}\n${formatted}\nAnswer with ${labels.join(', ')} only.`,
+      `${safeState}\n${safePrompt}\n${safeFormatted}\nAnswer with ${labels.join(', ')} only.`,
     );
-    const result = await runtime.gpuDecide(prompt, labels, options.temperatureScale);
+    const result =
+      runtime.sparkDecide !== undefined
+        ? await runtime.sparkDecide(
+            prompt,
+            labels,
+            options.temperatureScale,
+            undefined,
+            [
+              { kind: 'control', text: '<｜start▁of▁sentence｜>' },
+              { kind: 'control', text: '<|System|>' },
+              { kind: 'literal', text: `\nyou are a helpful assistant.\n\nClassifier. Output exactly one letter: ${labels.join(', ')}.` },
+              { kind: 'control', text: '<｜end▁of▁sentence｜>' },
+              { kind: 'control', text: '<｜start▁of▁sentence｜>' },
+              { kind: 'control', text: '<|User|>' },
+              { kind: 'literal', text: `${state}\n${question.prompt}\n${formatted}\nAnswer with ${labels.join(', ')} only.` },
+              { kind: 'control', text: '<｜end▁of▁sentence｜>' },
+              { kind: 'control', text: '<｜start▁of▁sentence｜>' },
+              { kind: 'control', text: '<|Bot|>' },
+              { kind: 'control', text: '</think>' },
+            ],
+          )
+        : await runtime.gpuDecide(prompt, labels, options.temperatureScale);
     return {
       id: question.id,
       probs: result.probs,
@@ -260,11 +416,35 @@ export function createNativeEdgeCoProcessorClient(
     const formatted = question.levels
       .map((level, index) => `${labels[index]}) ${level}`)
       .join('\n');
+    const safeState = sanitizeBoundaryTags(state);
+    const safePrompt = sanitizeBoundaryTags(question.prompt);
+    const safeFormatted = sanitizeBoundaryTags(formatted);
     const prompt = formatNativeSparkPrompt(
       `Scorer. Output exactly one letter: ${labels.join(', ')}.`,
-      `${state}\n${question.prompt}\n${formatted}\nAnswer with ${labels.join(', ')} only.`,
+      `${safeState}\n${safePrompt}\n${safeFormatted}\nAnswer with ${labels.join(', ')} only.`,
     );
-    const result = await runtime.gpuDecide(prompt, labels, options.temperatureScale);
+    const result =
+      runtime.sparkDecide !== undefined
+        ? await runtime.sparkDecide(
+            prompt,
+            labels,
+            options.temperatureScale,
+            undefined,
+            [
+              { kind: 'control', text: '<｜start▁of▁sentence｜>' },
+              { kind: 'control', text: '<|System|>' },
+              { kind: 'literal', text: `\nyou are a helpful assistant.\n\nScorer. Output exactly one letter: ${labels.join(', ')}.` },
+              { kind: 'control', text: '<｜end▁of▁sentence｜>' },
+              { kind: 'control', text: '<｜start▁of▁sentence｜>' },
+              { kind: 'control', text: '<|User|>' },
+              { kind: 'literal', text: `${state}\n${question.prompt}\n${formatted}\nAnswer with ${labels.join(', ')} only.` },
+              { kind: 'control', text: '<｜end▁of▁sentence｜>' },
+              { kind: 'control', text: '<｜start▁of▁sentence｜>' },
+              { kind: 'control', text: '<|Bot|>' },
+              { kind: 'control', text: '</think>' },
+            ],
+          )
+        : await runtime.gpuDecide(prompt, labels, options.temperatureScale);
     const expectedScore = result.probs.reduce((sum, p, index) => sum + p * index, 0);
     return {
       id: question.id,
@@ -310,7 +490,7 @@ export function createNativeEdgeCoProcessorClient(
       `${request.state}\n${request.prompt}`,
     );
     const generated = await runtime.gpuGenerate(prompt, {
-      maxTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+      maxTokens: request.maxTokens ?? DEFAULT_EDGE_MAX_TOKENS,
       grammar,
       grammarRoot: 'root',
     });

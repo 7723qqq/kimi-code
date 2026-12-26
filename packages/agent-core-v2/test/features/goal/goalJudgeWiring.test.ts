@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -37,7 +38,7 @@ describe('goal judge wiring (real judge, no stub)', () => {
       });
       const tool = ctx.get(IAgentToolRegistryService).resolve('UpdateGoal');
       if (tool === undefined) throw new Error('UpdateGoal should be registered');
-      const execution = await tool.resolveExecution({ status: 'complete' });
+      const execution = await resolveExecutionForTest(tool, { status: 'complete' });
       if (execution.isError === true) throw new Error('execution should not be an error');
       const result = await execution.execute({
         turnId: 7,
@@ -100,7 +101,7 @@ describe('goal judge wiring (real judge, no stub)', () => {
       });
       const tool = ctx.get(IAgentToolRegistryService).resolve('UpdateGoal');
       if (tool === undefined) throw new Error('UpdateGoal should be registered');
-      const execution = await tool.resolveExecution({ status: 'complete' });
+      const execution = await resolveExecutionForTest(tool, { status: 'complete' });
       if (execution.isError === true) throw new Error('execution should not be an error');
       const result = await execution.execute({
         turnId: 7,
@@ -131,7 +132,7 @@ describe('goal judge wiring (real judge, no stub)', () => {
       });
       const tool = ctx.get(IAgentToolRegistryService).resolve('UpdateGoal');
       if (tool === undefined) throw new Error('UpdateGoal should be registered');
-      const execution = await tool.resolveExecution({ status: 'blocked' });
+      const execution = await resolveExecutionForTest(tool, { status: 'blocked' });
       if (execution.isError === true) throw new Error('execution should not be an error');
       const result = await execution.execute({
         turnId: 7,

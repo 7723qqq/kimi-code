@@ -541,11 +541,11 @@ function formatLineTail(snap: ToolCallSubagentSnapshot): string {
   const separator = currentTheme.dim(' · ');
   switch (snap.phase) {
     case 'done':
-      return separator + currentTheme.fg('success', t('tui.messages.agentGroup.completed'));
+      return separator + currentTheme.fg('success', `✓ ${t('tui.messages.agentGroup.completed')}`);
     case 'failed':
-      return separator + currentTheme.fg('error', t('tui.messages.agentGroup.failed'));
+      return separator + currentTheme.fg('error', `✗ ${t('tui.messages.agentGroup.failed')}`);
     case 'backgrounded':
-      return separator + currentTheme.dim(t('tui.messages.agentGroup.backgrounded'));
+      return separator + currentTheme.dim(`◐ ${t('tui.messages.agentGroup.backgrounded')}`);
     case 'queued':
       return separator + currentTheme.fg('primary', t('tui.messages.agentGroup.waiting'));
     case 'running':

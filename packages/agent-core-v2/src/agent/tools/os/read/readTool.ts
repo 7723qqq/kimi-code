@@ -26,7 +26,8 @@ import { isTaskOutputFilePath } from '#/features/task/agent/persist';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { isWireJournalPath } from '#/wire/record';
 import { withFileMemory } from '#/agent/tools/fileMemory';
 import {
   attachmentFileSource,
@@ -48,6 +49,13 @@ import {
   tokensForCharCounts,
   type CharWeights,
 } from '@moonshot-ai/core/llm/context-usage';
+import { unboundedResult, type ToolResultLimiter } from '@moonshot-ai/core/tool/result-limit';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  toolResultToReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import {
@@ -70,8 +78,6 @@ import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import { READ_SECTION, type ReadConfig } from './configSection';
@@ -84,8 +90,11 @@ import {
   TRANSCODE_MAX_BYTES,
   type ReadInput,
 } from './read';
+import { MERGED_READ_PARAMETERS } from './mergedDefinition';
 import readDescriptionTemplate from './read.md?raw';
 import readTextDescriptionTemplate from './read-text.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 interface LineEndingFlags {
   hasCrLf: boolean;
@@ -187,7 +196,7 @@ function rangeTooLarge(
   page: ReadPage,
   lineCounts: readonly CharWeights[],
   tokenLimit: number,
-): ExecutableToolResult {
+): AgentToolResultData {
   const indexes = page.renderedLines.map((_, index) => index);
   if (page.fromTail) indexes.reverse();
   let total: CharWeights = EMPTY_CHAR_WEIGHTS;
@@ -271,6 +280,8 @@ async function* decodedLines(lines: readonly string[]): AsyncGenerator<string> {
   yield* lines;
 }
 
+const READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+
 function notReadableFileOutput(path: string): string {
   return `"${path}" is not readable as UTF-8 text. Only text files can be read.`;
 }
@@ -283,9 +294,25 @@ function notUtf8DecodableFileOutput(path: string): string {
   );
 }
 
+type ToolExecution =
+  | AgentToolResultData
+  | {
+      readonly accesses?: ToolAccesses;
+      readonly description?: string;
+      readonly display?: ToolInputDisplay;
+      readonly approvalRule: string;
+      readonly matchesRule?: (ruleArgs: string) => boolean;
+      readonly execute: (ctx: { readonly signal: AbortSignal }) => Promise<AgentToolResultData>;
+    };
+
+export interface ReadPrepared extends AgentToolPrepared {
+  readonly run: (signal: AbortSignal) => Promise<AgentToolResultData>;
+}
+
 export class ReadTool implements IReadTool {
   declare readonly _serviceBrand: undefined;
   readonly name = READ_TOOL_NAME;
+  readonly resultLimiter: ToolResultLimiter = unboundedResult;
   readonly sideEffect = ToolSideEffects.read;
   readonly repoMutation = RepoMutations.none;
   private forwardScan: ForwardScan | undefined;
@@ -304,15 +331,14 @@ export class ReadTool implements IReadTool {
     });
   }
   get parameters(): Record<string, unknown> {
-    return toInputJsonSchema(ReadInputSchema);
+    return this.mediaMerged() ? MERGED_READ_PARAMETERS : READ_PARAMETERS;
   }
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog: ISessionSkillCatalog,
     @IMediaReadContext private readonly mediaRead: IMediaReadContext,
-    @IAgentToolResultTruncationService
-    private readonly resultTruncation: IAgentToolResultTruncationService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IConfigService private readonly config: IConfigService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
@@ -344,7 +370,48 @@ export class ReadTool implements IReadTool {
     return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
   }
 
-  async resolveExecution(args: ReadInput): Promise<ToolExecution> {
+  async prepare({ args }: ToolPrepareContext<ReadInput>): Promise<ToolPreparation<ReadPrepared>> {
+    const execution = await this.buildExecution(args);
+    if ('execute' in execution) {
+      return {
+        type: 'execute',
+        prepared: {
+          accesses: execution.accesses,
+          description: execution.description,
+          display: execution.display,
+          approvalRule: execution.approvalRule,
+          matchesRule: execution.matchesRule,
+          run: (signal) =>
+            execution.execute({
+              signal,
+              turnId: 0,
+              toolCallId: '',
+            } as { readonly signal: AbortSignal }),
+        },
+      };
+    }
+    return {
+      type: 'synthetic',
+      prepared: { approvalRule: this.name, run: () => Promise.resolve(execution) },
+      result: toolResultToReturn(execution, this.name),
+    };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<ReadInput, AgentToolContext, AgentToolFields, ReadPrepared>,
+  ): Promise<ToolReturn> {
+    const result = await ctx.prepared.run(ctx.signal);
+    const brief = (result as AgentToolResultData & { readonly brief?: string }).brief;
+    if (brief !== undefined) ctx.set({ brief });
+    if (result.note !== undefined) ctx.set({ note: result.note });
+    if (result.truncated !== undefined) ctx.set({ truncated: result.truncated });
+    if (result.spill !== undefined) ctx.set({ spill: result.spill });
+    if (result.isError !== undefined) ctx.set({ isError: result.isError });
+    if (result.delivery !== undefined) ctx.set({ delivery: result.delivery });
+    return toolResultToReturn(result, this.name);
+  }
+
+  private async buildExecution(args: ReadInput): Promise<ToolExecution> {
     if (!args.path) {
       return { isError: true, output: 'File path cannot be empty.' };
     }
@@ -415,7 +482,7 @@ export class ReadTool implements IReadTool {
                 return { isError: true, output: error.message };
               throw error;
             }
-            const eventLog = this.resultTruncation.isWireJournalPath(path);
+            const eventLog = isWireJournalPath(path, this.bootstrap.sessionsDir);
             const result = await this.execution(
               environmentFileSource(lease.environment.fs!, path),
               args,
@@ -423,11 +490,7 @@ export class ReadTool implements IReadTool {
               eventLog,
               signal,
             );
-            return await withFileMemory(
-              { ...result, spillExempt: true as const },
-              args.path,
-              this.gitMemory,
-            );
+            return await withFileMemory(result, args.path, this.gitMemory);
           } finally {
             lease.dispose();
           }
@@ -454,7 +517,18 @@ export class ReadTool implements IReadTool {
       ) ||
         (this.agent.agentId === 'main' &&
           isTaskOutputFilePath(normalized, this.session.sessionDir, environmentPath)));
-    if (!taskOutput && !this.resultTruncation.isSpillFilePath(normalized)) return undefined;
+    const toolResultDirectory =
+      this.agent === undefined
+        ? undefined
+        : environmentPath.join(this.bootstrap.homeDir, this.agent.scope('tool-results'));
+    const toolResultRelative =
+      toolResultDirectory === undefined ? undefined : environmentPath.relative(toolResultDirectory, normalized);
+    const toolResultFile =
+      toolResultRelative !== undefined &&
+      !toolResultRelative.includes('/') &&
+      !toolResultRelative.includes('\\') &&
+      /^[a-zA-Z0-9._-]+\.txt$/.test(toolResultRelative);
+    if (!taskOutput && !toolResultFile) return undefined;
     return {
       fs: this.hostFs,
       path: normalized,
@@ -491,15 +565,12 @@ export class ReadTool implements IReadTool {
           };
         }
         return withFileMemory(
-          {
-            ...(await this.execution(
-              environmentFileSource(target.fs, path),
-              args,
-              undefined,
-              false,
-            )),
-            spillExempt: true as const,
-          },
+          await this.execution(
+            environmentFileSource(target.fs, path),
+            args,
+            undefined,
+            false,
+          ),
           args.path,
           this.gitMemory,
         );
@@ -517,13 +588,10 @@ export class ReadTool implements IReadTool {
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
       execute: async ({ signal }) =>
         withFileMemory(
-          {
-            ...withAttachmentLocation(
-              await this.execution(source, args, undefined, false, signal),
-              source,
-            ),
-            spillExempt: true as const,
-          },
+          withAttachmentLocation(
+            await this.execution(source, args, undefined, false, signal),
+            source,
+          ),
           args.path,
           this.gitMemory,
         ),
@@ -536,7 +604,7 @@ export class ReadTool implements IReadTool {
     env: HostEnvironmentInfo | undefined,
     eventLog: boolean,
     signal?: AbortSignal,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     try {
       signal?.throwIfAborted();
       let head: HostFileHead;
@@ -667,7 +735,7 @@ export class ReadTool implements IReadTool {
     readLines: () => AsyncIterable<string>,
     request: ReadRequest,
     scanKey: string | undefined,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const columnOffset = args.column_offset ?? 0;
@@ -770,7 +838,7 @@ export class ReadTool implements IReadTool {
     });
   }
 
-  private finishPage(page: ReadPage): ExecutableToolResult {
+  private finishPage(page: ReadPage): AgentToolResultData {
     const { args, maxChars, tokenLimit, maxCharsLimit, eventLog, detectedEncoding, lossyDecoding } =
       page.request;
     let first = 0;
@@ -921,7 +989,7 @@ export class ReadTool implements IReadTool {
       }
       if (count === 0) {
         if (!complete) {
-          const recovery: ExecutableToolResult = {
+          const recovery: AgentToolResultData = {
             isError: true,
             output: 'No complete line fits. Continue with the forward Next Read.',
             note,
@@ -952,7 +1020,7 @@ export class ReadTool implements IReadTool {
   private async readTail(
     readLines: () => AsyncIterable<string>,
     request: ReadRequest,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const requestedLines = args.n_lines ?? Infinity;

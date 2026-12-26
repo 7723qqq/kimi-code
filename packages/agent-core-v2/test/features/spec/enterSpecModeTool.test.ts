@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 
 import type { ExclusiveReviewMode, IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
@@ -8,7 +9,8 @@ import {
   type SpecData,
 } from '#/features/spec/spec';
 import { EnterSpecModeTool } from '#/features/spec/tools/enter-spec-mode/enterSpecModeTool';
-import type { ToolResult } from '#/tool/toolContract';
+import type { ToolResult } from '#test/harness/legacyTypes';
+
 
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 
@@ -82,7 +84,7 @@ function specService(): IAgentSpecService {
 async function enterSpecMode(): Promise<ToolResult> {
   const spec = specService();
   const tool = new EnterSpecModeTool(spec, mutex(spec), recordingTelemetry([], {}));
-  const execution = await tool.resolveExecution({});
+  const execution = await resolveExecutionForTest(tool, {});
   if (execution.isError === true) throw new Error('expected a runnable execution');
   return execution.execute({
     turnId: 0,

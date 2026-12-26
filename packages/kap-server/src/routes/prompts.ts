@@ -18,7 +18,6 @@ import {
   ISessionMetadata,
   ISessionSkillCatalog,
   isUserActivatableSkillType,
-  promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
   type PromptOrigin,
@@ -29,7 +28,7 @@ import {
   reloadOnStale,
   resumeSessionById,
   ITelemetryService,
-  applyPromptMetadataUpdate,
+  recordPromptVisibility,
   visibilityClientKind,
   Error2,
   ErrorCodes,
@@ -963,16 +962,6 @@ async function executePromptSubmission(
       const clientMetadata =
         body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
       if (body.skills !== undefined) {
-        if (body.agent_id !== undefined && body.agent_id !== MAIN_AGENT_ID) {
-          await applyPromptMetadataUpdate(
-            {
-              metadata: session.accessor.get(ISessionMetadata),
-              eventService: core.accessor.get(IEventService),
-              sessionId: session_id,
-            },
-            promptMetadataTextFromContentParts(parts, clientMetadata),
-          );
-        }
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
@@ -1010,18 +999,16 @@ async function executePromptSubmission(
                 : 'turn',
         };
       }
-      await applyPromptMetadataUpdate(
-        {
+      if (body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
           metadata: session.accessor.get(ISessionMetadata),
           eventService: core.accessor.get(IEventService),
           sessionId: session_id,
-          clientKind:
-            body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
-              ? visibilityClientKind(options?.clientKind ?? core.accessor.get(IBootstrapService).clientKind)
-              : undefined,
-        },
-        promptMetadataTextFromContentParts(parts, clientMetadata),
-      );
+          clientKind: visibilityClientKind(
+            options?.clientKind ?? core.accessor.get(IBootstrapService).clientKind,
+          ),
+        });
+      }
       const status = resolved.prompt.snapshot();
       const acceptedAs: 'turn' | 'steer' | 'queue' =
         directSteer && status.state === 'running'

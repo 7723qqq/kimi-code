@@ -1,17 +1,26 @@
-import type { PermissionPolicyResult } from '#/agent/permissionPolicy/types';
-import { matchPermissionRule, type PermissionRuleMatch } from '#/agent/permissionRules/matchesRule';
 import type {
   PermissionRule,
   PermissionRuleDecision,
   PermissionRuleScope,
+  IAgentPermissionRulesService,
 } from '#/agent/permissionRules/permissionRules';
-import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import {
+  matchPermissionRule,
+  type PermissionRuleMatch,
+} from '#/agent/permissionRules/matchesRule';
+import type {
+  PermissionPolicyContext,
+  PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
 
-const USER_CONFIGURED_SCOPES = new Set<PermissionRuleScope>(['turn-override', 'project', 'user']);
+const USER_CONFIGURED_SCOPES = new Set<PermissionRuleScope>([
+  'turn-override',
+  'project',
+  'user',
+]);
 
 export function evaluateUserConfiguredRule(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
 ): PermissionPolicyResult | undefined {
@@ -23,7 +32,7 @@ export function evaluateUserConfiguredRule(
       message: defaultPermissionRuleDenyMessage(context.toolCall.name, match.rule.reason),
     };
   }
-  if (decision === 'ask') return { kind: 'ask' };
+  if (decision === 'ask') return { kind: 'ask', reviewable: 'auto' };
   return { kind: 'approve' };
 }
 
@@ -33,12 +42,14 @@ function defaultPermissionRuleDenyMessage(tool: string, reason: string | undefin
 }
 
 function firstMatchingRule(
-  context: ResolvedToolExecutionHookContext,
+  context: PermissionPolicyContext,
   decision: PermissionRuleDecision,
   rulesService: IAgentPermissionRulesService,
   scopes: ReadonlySet<PermissionRuleScope>,
 ): PermissionRuleMatch | undefined {
-  const rules = rulesService.rules.filter((rule): rule is PermissionRule => scopes.has(rule.scope));
+  const rules = rulesService.rules.filter((rule): rule is PermissionRule =>
+    scopes.has(rule.scope),
+  );
   for (const rule of rules) {
     if (rule.decision !== decision) continue;
     const match = matchPermissionRule({

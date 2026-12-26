@@ -1,9 +1,9 @@
+import { registerLegacyBeforeExecute } from '#test/harness/legacyHookCompat';
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
 import { join, normalize, basename, dirname } from 'pathe';
-
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
@@ -25,22 +25,22 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ToolAccesses, type ToolAccesses as ToolAccessesType } from '#/tool/toolContract';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { stubTaskOutputService } from '../toolExecutor/stubs';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { profileKey } from '#/agent/profile/profileOps';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -50,7 +50,7 @@ import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { createReminderHarness } from '../../features/reminder/stubs';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import type { ToolDidExecuteContext } from '#test/harness/legacyTypes';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { AgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminderService';
 import { extractBashTargetDirs } from '#/agent/agentsMdReminder/bashTargets';
@@ -63,29 +63,24 @@ import { SYMLINKS } from '../../_support/symlinkSupport';
 import { stubAgentContext } from '../agentContext/stubs';
 import { type WatchChange } from '#/human/utils/watch';
 import { type ToolCall } from '#/human/llm/message';
-
 let disposables: DisposableStore;
 let homeDir: string;
 let workDir: string;
-
 beforeEach(async () => {
   disposables = new DisposableStore();
   homeDir = await mkdtemp(join(tmpdir(), 'kimi-reminder-home-'));
   workDir = await mkdtemp(join(tmpdir(), 'kimi-reminder-work-'));
   await mkdir(join(workDir, '.git'));
 });
-
 afterEach(async () => {
   disposables.dispose();
   await rm(homeDir, { recursive: true, force: true });
   await rm(workDir, { recursive: true, force: true });
 });
-
 interface CapturedReminder {
   readonly content: string;
   readonly origin: PromptOrigin;
 }
-
 interface Harness {
   readonly ix: TestInstantiationService;
   readonly events: ToolExecutorEventStubs;
@@ -98,7 +93,6 @@ interface Harness {
   readonly instructionsChange: Emitter<readonly WatchChange[]>;
   step(): Promise<void>;
 }
-
 function createHarness(
   options: {
     readonly withDedupe?: boolean;
@@ -133,11 +127,14 @@ function createHarness(
         });
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
         reg.define(IAgentToolExecutorService, AgentToolExecutorService);
-      reg.defineInstance(IAgentTaskOutputService, stubTaskOutputService());
+        reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
         reg.definePartialInstance(IFileSystemStorageService, {
           write: async () => {},
         });
         reg.define(IAgentToolResultTruncationService, ToolResultTruncationService);
+        reg.defineInstance(IAgentTaskOutputService, stubTaskOutputService());
+        reg.defineInstance(IAgentToolSelectService, {} as unknown as IAgentToolSelectService);
+        reg.defineInstance(IAgentExternalHooksService, {} as unknown as IAgentExternalHooksService);
       } else {
         reg.defineInstance(IAgentToolExecutorService, events.executor);
       }
@@ -251,14 +248,20 @@ function createHarness(
       );
       if (options.withDedupe === true) {
         reg.define(IAgentToolDedupeService, AgentToolDedupeService);
+      } else {
+        reg.defineInstance(IAgentToolDedupeService, {} as unknown as IAgentToolDedupeService);
       }
       reg.define(IAgentAgentsMdReminderService, AgentAgentsMdReminderService);
     },
     strict: true,
   });
+  if (options.withRealExecutor === true) ix.get(IAgentToolResultPipelineService);
   const reminder = ix.get(IAgentAgentsMdReminderService);
   const dispatcher = ix.get(IEventDispatcher) as IEventDispatcher & { runAfterRestore(): Promise<void> };
-  const step = (): Promise<void> => runWillBeginStepHooks(loop);
+  const step = async (): Promise<void> => {
+    await reminder.settled();
+    await runWillBeginStepHooks(loop);
+  };
   return {
     ix,
     events,
@@ -272,7 +275,6 @@ function createHarness(
     step,
   };
 }
-
 function didCtx(
   name: string,
   args: unknown,
@@ -304,7 +306,6 @@ function didCtx(
     result: options.result ?? { output: 'original result' },
   };
 }
-
 function testAccesses(name: string, args: unknown): ToolAccessesType | undefined {
   if (typeof args !== 'object' || args === null) return undefined;
   const path = (args as Record<string, unknown>)['path'];
@@ -316,13 +317,11 @@ function testAccesses(name: string, args: unknown): ToolAccessesType | undefined
   }
   return undefined;
 }
-
 async function fire(h: Harness, ctx: ToolDidExecuteContext): Promise<ExecutableToolResult> {
   await h.events.didExecuteSlot.run(ctx);
   await h.step();
   return ctx.result;
 }
-
 function outputText(result: ExecutableToolResult): string {
   const output = result.output;
   if (typeof output === 'string') return output;
@@ -331,45 +330,45 @@ function outputText(result: ExecutableToolResult): string {
     .map((part) => part.text)
     .join('');
 }
-
 function agentsMdMessages(h: Harness): readonly ContextMessage[] {
   return h.context.messages.filter(
     (message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md',
   );
 }
-
 function messageText(message: ContextMessage): string {
   return message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
 }
-
 function reminderText(h: Harness): string {
   return agentsMdMessages(h).map(messageText).join('\n');
 }
-
 async function writeAgentsMd(dir: string, content = 'instructions'): Promise<string> {
   await mkdir(dir, { recursive: true });
   const path = join(dir, 'AGENTS.md');
   await writeFile(path, content, 'utf-8');
   return normalize(path);
 }
-
+const legacyToolCache = new WeakMap<object, unknown>();
+function cachedLegacyTool(owner: object, store: (value: unknown) => void, create: () => unknown): any {
+  const cached = legacyToolCache.get(owner);
+  if (cached !== undefined) return cached;
+  const value = create();
+  legacyToolCache.set(owner, value);
+  store(value);
+  return value;
+}
 describe('agentsMdReminder instructions change announcements', () => {
   it('does not announce a created path, but reminds on the next access to its directory', async () => {
     const h = createHarness();
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     h.reminder.seedInjected([], workDir);
-
     h.instructionsChange.fire([{ path: rootAgentsMd, action: 'created', kind: 'file' }]);
-
     expect(h.reminders).toHaveLength(0);
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await fire(h, didCtx('Read', { path: join(workDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(rootAgentsMd);
   });
 });
-
 describe('agentsMdReminder path-carrying tools', () => {
   it('appends a reminder listing the uninjected AGENTS.md when Read touches its directory', async () => {
     const h = createHarness();
@@ -377,9 +376,7 @@ describe('agentsMdReminder path-carrying tools', () => {
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir, 'package instructions');
     h.reminder.seedInjected([rootAgentsMd], workDir);
-
     const result = await fire(h, didCtx('Read', { path: join(subDir, 'src', 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(agentsMdMessages(h)[0]?.origin).toMatchObject({
@@ -393,83 +390,65 @@ describe('agentsMdReminder path-carrying tools', () => {
     expect(text).toContain(subAgentsMd);
     expect(text).not.toContain(rootAgentsMd);
   });
-
   it('reminds at most once per file', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
-
     const first = await fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }));
     const second = await fire(h, didCtx('Edit', { path: join(subDir, 'b.ts') }));
-
     expect(outputText(first)).toBe('original result');
     expect(outputText(second)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('does not queue the file read in the triggering call, but re-reminds on a later access', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
-
     const direct = await fire(h, didCtx('Read', { path: subAgentsMd }));
     expect(outputText(direct)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     const after = await fire(h, didCtx('Read', { path: join(subDir, 'src', 'index.ts') }));
     expect(outputText(after)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('discovers the .kimi-code/AGENTS.md variant alongside the plain one', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const dotKimi = normalize(join(subDir, '.kimi-code', 'AGENTS.md'));
     await writeAgentsMd(join(subDir, '.kimi-code'), 'dot kimi instructions');
     const plain = await writeAgentsMd(subDir);
-
     const result = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     const text = reminderText(h);
     expect(text).toContain(dotKimi);
     expect(text).toContain(plain);
   });
-
   it('anchors at the nearest existing ancestor when Write targets a not-yet-created directory', async () => {
     const h = createHarness();
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     h.reminder.seedInjected([], workDir);
-
     const result = await fire(
       h,
       didCtx('Write', { path: join(workDir, 'new-pkg', 'src', 'index.ts'), content: 'x' }),
     );
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(rootAgentsMd);
   });
-
   it('does not remind for seeded paths on the injected chain', async () => {
     const h = createHarness();
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     h.reminder.seedInjected([rootAgentsMd], workDir);
-
     const result = await fire(h, didCtx('Glob', { pattern: '**/*.ts' }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('tracks the shown event through telemetry', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(h.telemetryEvents).toHaveLength(1);
     expect(h.telemetryEvents[0]!.event).toBe('agents_md_reminder_shown');
     expect(h.telemetryEvents[0]!.properties).toMatchObject({
@@ -479,7 +458,6 @@ describe('agentsMdReminder path-carrying tools', () => {
     });
   });
 });
-
 describe('agentsMdReminder re-injection after context loss', () => {
   function compact(h: Harness): void {
     h.context.applyCompaction({
@@ -488,91 +466,70 @@ describe('agentsMdReminder re-injection after context loss', () => {
       tokensBefore: 100,
     });
   }
-
   it('re-reminds a pending path after compaction drops the reminder', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
-
     compact(h);
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'other.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('re-reminds a directly-read path on access after compaction drops the read content', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: subAgentsMd }));
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     compact(h);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('keeps injected paths silent across compaction', async () => {
     const h = createHarness();
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     h.reminder.seedInjected([rootAgentsMd], workDir);
-
     compact(h);
-
     await fire(h, didCtx('Read', { path: join(workDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('re-reminds a pending path after a full clear', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
-
     h.context.clear();
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'other.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('drops a pending path when the file is deleted, so it is not re-reminded', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
-
     await rm(subAgentsMd);
     h.instructionsChange.fire([{ path: subAgentsMd, action: 'deleted', kind: 'file' }]);
     compact(h);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'other.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('re-reminds a pending path on the next access after an undo removes the reminder', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     h.context.append({
       role: 'user',
       content: [{ type: 'text', text: 'prompt' }],
@@ -580,31 +537,24 @@ describe('agentsMdReminder re-injection after context loss', () => {
     });
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
-
     h.context.undo(1);
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await h.step();
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'other.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('does not re-inject while the reminder is still in context', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     await h.step();
     await h.step();
-
     expect(agentsMdMessages(h)).toHaveLength(1);
   });
-
   it('injects only newly discovered paths while an earlier reminder is in context', async () => {
     const h = createHarness();
     const dirA = join(workDir, 'packages', 'a');
@@ -612,109 +562,82 @@ describe('agentsMdReminder re-injection after context loss', () => {
     const agentsMdA = await writeAgentsMd(dirA, 'instructions a');
     const agentsMdB = await writeAgentsMd(dirB, 'instructions b');
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: join(dirA, 'index.ts') }));
     await fire(h, didCtx('Read', { path: join(dirB, 'index.ts') }));
-
     const messages = agentsMdMessages(h);
     expect(messages).toHaveLength(2);
     expect(messageText(messages[0]!)).toContain(agentsMdA);
     expect(messageText(messages[1]!)).toContain(agentsMdB);
     expect(messageText(messages[1]!)).not.toContain(agentsMdA);
   });
-
   it('re-reminds a created path on the next access after compaction', async () => {
     const h = createHarness();
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     h.reminder.seedInjected([], workDir);
-
     h.instructionsChange.fire([{ path: rootAgentsMd, action: 'created', kind: 'file' }]);
     expect(h.reminders).toHaveLength(0);
-
     compact(h);
-
     await fire(h, didCtx('Read', { path: join(workDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(rootAgentsMd);
   });
-
   it('does not re-remind at a bare step after compaction without a new access', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
-
     compact(h);
     await h.step();
-
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
 });
-
 describe('agentsMdReminder Bash coverage', () => {
   it('reminds for the directory listed by a plain ls', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(h, didCtx('Bash', { command: 'ls packages/kap-server' }));
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('rebases relative operands across a literal cd', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(h, didCtx('Bash', { command: 'cd packages && ls kap-server' }));
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('extracts find roots and stops at the expression', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(
       h,
       didCtx('Bash', { command: "find packages/kap-server -name '*.ts'" }),
     );
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('extracts quoted directory operands', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(h, didCtx('Bash', { command: 'ls "packages/kap-server"' }));
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('probes an explicit cwd even when the command lists nothing', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(
       h,
       didCtx('Bash', { command: 'git status', cwd: 'packages/kap-server' }),
     );
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('skips operands that are not statically resolvable', async () => {
     const h = createHarness();
     await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     for (const command of ['ls $DIR', 'ls *.ts', 'ls $(pwd)', 'echo packages/kap-server']) {
       const result = await fire(h, didCtx('Bash', { command }));
       expect(outputText(result)).toBe('original result');
@@ -722,7 +645,6 @@ describe('agentsMdReminder Bash coverage', () => {
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
 });
-
 describe('agentsMdReminder probing failures', () => {
   it('logs a warning when probing fails instead of swallowing the error', async () => {
     const warnings: string[] = [];
@@ -741,12 +663,9 @@ describe('agentsMdReminder probing failures', () => {
     const h = createHarness({ log, telemetry });
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(warnings).toContain('agentsMdReminder.probeFailed');
   });
-
   it('resolves the project root once per anchor directory instead of on every call', async () => {
     const hostFs = new HostFileSystem();
     const stat = spyOn(hostFs, 'stat');
@@ -755,21 +674,17 @@ describe('agentsMdReminder probing failures', () => {
     await writeAgentsMd(subDir);
     const gitStats = (): number =>
       stat.mock.calls.filter((call) => String(call[0]).endsWith('.git')).length;
-
     await fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }));
     const afterFirst = gitStats();
     expect(afterFirst).toBeGreaterThan(0);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }));
     expect(gitStats()).toBe(afterFirst);
   });
 });
-
 describe('agentsMdReminder result shapes and edge cases', () => {
   it('leaves ContentPart[] results untouched and enqueues the reminder', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(
       h,
       didCtx(
@@ -778,51 +693,42 @@ describe('agentsMdReminder result shapes and edge cases', () => {
         { result: { output: [{ type: 'text', text: 'part one' }] } },
       ),
     );
-
     expect(result.output).toEqual([{ type: 'text', text: 'part one' }]);
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('does not mark an AGENTS.md known when the direct read failed', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const agentsMdPath = normalize(join(subDir, 'AGENTS.md'));
-
     const failed = await fire(
       h,
       didCtx('Read', { path: agentsMdPath }, { result: { output: 'not found', isError: true } }),
     );
     expect(outputText(failed)).toBe('not found');
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await writeAgentsMd(subDir);
     const after = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(outputText(after)).toBe('original result');
     expect(reminderText(h)).toContain(agentsMdPath);
   });
 });
-
 describe('agentsMdReminder duplicate calls', () => {
   it('reminds exactly once for two same-step calls touching the same directory', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
     const args = { path: join(workDir, 'packages', 'kap-server', 'index.ts') };
-
     const first = await fire(h, didCtx('Read', args, { id: 'call-1' }));
     const second = await fire(h, didCtx('Read', args, { id: 'call-2' }));
-
     expect(outputText(first)).toBe('original result');
     expect(outputText(second)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('leaves the vetoed placeholder untouched and reminds exactly once on the visible results', async () => {
     const h = createHarness({ withRealExecutor: true, withDedupe: true });
     h.ix.get(IAgentToolDedupeService);
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     class ReadTool implements ExecutableTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns file contents.';
@@ -834,9 +740,15 @@ describe('agentsMdReminder duplicate calls', () => {
           execute: async (_ctx: ExecutableToolContext) => ({ output: 'file contents' }),
         };
       }
-    }
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    return cachedLegacyTool(this, (value) => { this.__legacyNative = value; }, () => legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) }));
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+}
     h.ix.get(IAgentToolRegistryService).register(new ReadTool());
-
     const args = { path: join(workDir, 'packages', 'kap-server', 'index.ts') };
     const calls: ToolCall[] = [
       { type: 'function', id: 'call-1', name: 'Read', arguments: JSON.stringify(args) },
@@ -848,7 +760,6 @@ describe('agentsMdReminder duplicate calls', () => {
       .execute(calls, { turnId: 1, signal: new AbortController().signal })) {
       results.push(item);
     }
-
     expect(results).toHaveLength(2);
     for (const item of results) {
       expect(outputText(item.result)).toBe('file contents');
@@ -860,36 +771,29 @@ describe('agentsMdReminder duplicate calls', () => {
     expect(shown).toHaveLength(1);
   });
 });
-
 describe('agentsMdReminder lazy seeding after a restore', () => {
   it('self-seeds the injected chain on the first touch when no seed point ever fired', async () => {
     const h = createHarness();
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(
       h,
       didCtx('Read', { path: join(workDir, 'packages', 'kap-server', 'index.ts') }),
     );
-
     expect(outputText(result)).toBe('original result');
     const text = reminderText(h);
     expect(text).toContain(subAgentsMd);
     expect(text).not.toContain(rootAgentsMd);
   });
-
   it('treats the brand-home AGENTS.md as injected after a restore', async () => {
     const h = createHarness();
     await writeAgentsMd(homeDir, 'brand instructions');
-
     const result = await fire(h, didCtx('Read', { path: join(homeDir, 'notes.txt') }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
     expect(h.telemetryEvents).toHaveLength(0);
   });
 });
-
 describe('agentsMdReminder persisted restore provenance', () => {
   it('keeps a newly created instruction path eligible after restoring persisted paths', async () => {
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
@@ -901,14 +805,11 @@ describe('agentsMdReminder persisted restore provenance', () => {
         agentsMdPaths: [rootAgentsMd],
       },
     });
-
     await h.dispatcher.runAfterRestore();
     const result = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('recovers injected paths from a legacy restored prompt without path provenance', async () => {
     const rootAgentsMd = await writeAgentsMd(workDir, 'root instructions');
     const h = createHarness({
@@ -916,61 +817,48 @@ describe('agentsMdReminder persisted restore provenance', () => {
         systemPrompt: `<!-- From: ${rootAgentsMd} -->\nroot instructions`,
       },
     });
-
     await h.dispatcher.runAfterRestore();
     const result = await fire(h, didCtx('Read', { path: join(workDir, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
 });
-
 describe('agentsMdReminder Bash operand hygiene', () => {
   it('does not treat option arguments as directories', async () => {
     const h = createHarness();
     const eighty = await writeAgentsMd(join(workDir, '80'), 'eighty instructions');
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(h, didCtx('Bash', { command: 'ls -w 80 packages/kap-server' }));
-
     expect(outputText(result)).toBe('original result');
     const text = reminderText(h);
     expect(text).toContain(subAgentsMd);
     expect(text).not.toContain(eighty);
   });
-
   it('collects find roots past its global options', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(
       h,
       didCtx('Bash', { command: "find -L packages/kap-server -name '*.ts'" }),
     );
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
 });
-
 describe('agentsMdReminder probing boundaries', () => {
   it('ignores an empty AGENTS.md just like the init-time load', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await mkdir(subDir, { recursive: true });
     await writeFile(join(subDir, 'AGENTS.md'), '', 'utf-8');
-
     const result = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('still reminds when the triggering call ended in an error result', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
-
     const result = await fire(
       h,
       didCtx(
@@ -981,49 +869,40 @@ describe('agentsMdReminder probing boundaries', () => {
         },
       ),
     );
-
     expect(outputText(result)).toBe('not found');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('does not queue a directly written file, but re-reminds on a later access', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await mkdir(subDir, { recursive: true });
     const agentsMdPath = normalize(join(subDir, 'AGENTS.md'));
-
     const written = await fire(h, didCtx('Write', { path: agentsMdPath, content: 'x' }));
     expect(outputText(written)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await writeAgentsMd(subDir);
     const after = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
     expect(outputText(after)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(agentsMdPath);
   });
-
   it('reminds at most once for two parallel touches of the same directory', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
-
     const [first, second] = await Promise.all([
       fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' })),
       fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' })),
     ]);
-
     expect(outputText(first)).toBe('original result');
     expect(outputText(second)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
   });
-
   it('deduplicates staggered same-step completions that discover the same file', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await h.events.didExecuteSlot.run(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
@@ -1031,86 +910,70 @@ describe('agentsMdReminder probing boundaries', () => {
       didCtx('Read', { path: join(subDir, 'b.ts') }, { id: 'call-b' }),
     );
     await h.step();
-
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
     expect(h.telemetryEvents.filter((e) => e.event === 'agents_md_reminder_shown')).toHaveLength(1);
   });
-
   it('suppresses a queued reminder when a sibling call reads the file directly', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await h.events.didExecuteSlot.run(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
     await h.events.didExecuteSlot.run(didCtx('Read', { path: subAgentsMd }, { id: 'call-b' }));
     await h.step();
-
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('suppresses a reminder when the direct read completes before the sibling access', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await h.events.didExecuteSlot.run(didCtx('Read', { path: subAgentsMd }, { id: 'call-read' }));
     await h.events.didExecuteSlot.run(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-access' }),
     );
     await h.step();
-
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     await fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }));
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('drops a queued reminder when the file is deleted before the step head', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     h.reminder.seedInjected([], workDir);
-
     await h.events.didExecuteSlot.run(
       didCtx('Read', { path: join(subDir, 'a.ts') }, { id: 'call-a' }),
     );
+    await h.reminder.settled();
     h.instructionsChange.fire([{ path: subAgentsMd, action: 'deleted', kind: 'file' }]);
     await h.step();
-
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('re-judges the project root at a nested repository', async () => {
     const h = createHarness();
     const nested = join(workDir, 'packages', 'nested');
     await mkdir(join(nested, '.git'), { recursive: true });
     const rootAgentsMd = await writeAgentsMd(workDir, 'outer instructions');
     const nestedAgentsMd = await writeAgentsMd(nested, 'nested instructions');
-
     const result = await fire(h, didCtx('Read', { path: join(nested, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     const text = reminderText(h);
     expect(text).toContain(nestedAgentsMd);
     expect(text).not.toContain(rootAgentsMd);
   });
-
   it('probes only the immediate directory outside any project', async () => {
     const h = createHarness();
     const outside = await mkdtemp(join(tmpdir(), 'kimi-reminder-outside-'));
     const outerAgentsMd = await writeAgentsMd(outside, 'outer instructions');
     const leaf = join(outside, 'leaf');
     const leafAgentsMd = await writeAgentsMd(leaf, 'leaf instructions');
-
     try {
       const result = await fire(h, didCtx('Read', { path: join(leaf, 'index.ts') }));
-
       expect(outputText(result)).toBe('original result');
       const text = reminderText(h);
       expect(text).toContain(leafAgentsMd);
@@ -1119,7 +982,6 @@ describe('agentsMdReminder probing boundaries', () => {
       await rm(outside, { recursive: true, force: true });
     }
   });
-
   it.skipIf(!SYMLINKS)(
     'discovers a symlinked directory through the link at its lexical address',
     async () => {
@@ -1127,10 +989,8 @@ describe('agentsMdReminder probing boundaries', () => {
       const target = await mkdtemp(join(tmpdir(), 'kimi-reminder-target-'));
       const targetAgentsMd = await writeAgentsMd(target, 'target instructions');
       await symlink(target, join(workDir, 'link'));
-
       try {
         const result = await fire(h, didCtx('Read', { path: join(workDir, 'link', 'index.ts') }));
-
         expect(outputText(result)).toBe('original result');
         const text = reminderText(h);
         expect(text).toContain(normalize(join(workDir, 'link', 'AGENTS.md')));
@@ -1141,60 +1001,47 @@ describe('agentsMdReminder probing boundaries', () => {
     },
   );
 });
-
 describe('agentsMdReminder round-2 hardening', () => {
   it('skips preflight-rejected calls entirely (no probing behind the path policy)', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await writeAgentsMd(subDir);
-
     const result = await fire(
       h,
       didCtx('Read', { path: join(subDir, 'index.ts') }, { preflightRejected: true }),
     );
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
     expect(h.telemetryEvents).toHaveLength(0);
   });
-
   it('resolves Bash targets against the frozen session cwd, not the seeded live cwd', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages'));
     const liveCwd = join(workDir, 'elsewhere');
     h.reminder.seedInjected([], liveCwd);
-
     const result = await fire(h, didCtx('Bash', { command: 'true' }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     const listed = await fire(h, didCtx('Bash', { command: 'ls packages' }));
     expect(outputText(listed)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('ignores a whitespace-only AGENTS.md just like the init-time load', async () => {
     const h = createHarness();
     const subDir = join(workDir, 'packages', 'kap-server');
     await mkdir(subDir, { recursive: true });
     await writeFile(join(subDir, 'AGENTS.md'), '  \n\t \n', 'utf-8');
-
     const result = await fire(h, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
-
   it('keeps known-sets isolated between agents', async () => {
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
     const first = createHarness();
     const second = createHarness();
-
     const firstResult = await fire(first, didCtx('Read', { path: join(subDir, 'index.ts') }));
     const secondResult = await fire(second, didCtx('Read', { path: join(subDir, 'index.ts') }));
-
     expect(outputText(firstResult)).toBe('original result');
     expect(outputText(secondResult)).toBe('original result');
     expect(agentsMdMessages(first)).toHaveLength(1);
@@ -1202,7 +1049,6 @@ describe('agentsMdReminder round-2 hardening', () => {
     expect(reminderText(first)).toContain(subAgentsMd);
     expect(reminderText(second)).toContain(subAgentsMd);
   });
-
   it('releases the claim when attaching the reminder fails, so the next touch retries', async () => {
     let shouldThrow = true;
     const telemetry = {
@@ -1214,22 +1060,18 @@ describe('agentsMdReminder round-2 hardening', () => {
     const h = createHarness({ telemetry });
     const subDir = join(workDir, 'packages', 'kap-server');
     const subAgentsMd = await writeAgentsMd(subDir);
-
     const failed = await fire(h, didCtx('Read', { path: join(subDir, 'a.ts') }));
     expect(outputText(failed)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
-
     shouldThrow = false;
     const retried = await fire(h, didCtx('Read', { path: join(subDir, 'b.ts') }));
     expect(outputText(retried)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('leaves oversized results to the truncation pipeline and enqueues the reminder instead', async () => {
     const h = createHarness({ withRealExecutor: true });
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     class BigTool implements ExecutableTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns a huge output.';
@@ -1241,9 +1083,15 @@ describe('agentsMdReminder round-2 hardening', () => {
           execute: async (_ctx: ExecutableToolContext) => ({ output: 'x'.repeat(60_000) }),
         };
       }
-    }
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    return cachedLegacyTool(this, (value) => { this.__legacyNative = value; }, () => legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) }));
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+}
     h.ix.get(IAgentToolRegistryService).register(new BigTool());
-
     const toolCall: ToolCall = {
       type: 'function',
       id: 'call-big-1',
@@ -1256,7 +1104,6 @@ describe('agentsMdReminder round-2 hardening', () => {
       .execute([toolCall], { turnId: 1, signal: new AbortController().signal })) {
       results.push(item);
     }
-
     expect(results).toHaveLength(1);
     const output = results[0]!.result.output;
     expect(typeof output).toBe('string');
@@ -1268,17 +1115,14 @@ describe('agentsMdReminder round-2 hardening', () => {
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('uses the resolved file access instead of reparsing the raw path', async () => {
     const h = createHarness({ withRealExecutor: true });
     const homePackage = join(homeDir, 'pkg');
     const homeAgentsMd = await writeAgentsMd(homePackage, 'home package instructions');
-
     class ResolvedReadTool implements ExecutableTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns a resolved file result.';
       readonly parameters = { type: 'object', additionalProperties: true };
-
       resolveExecution(_args: Record<string, unknown>): ToolExecution {
         return {
           accesses: ToolAccesses.readFile(join(homePackage, 'index.ts')),
@@ -1286,9 +1130,15 @@ describe('agentsMdReminder round-2 hardening', () => {
           execute: async (_ctx: ExecutableToolContext) => ({ output: 'home file contents' }),
         };
       }
-    }
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    return cachedLegacyTool(this, (value) => { this.__legacyNative = value; }, () => legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) }));
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+}
     h.ix.get(IAgentToolRegistryService).register(new ResolvedReadTool());
-
     const results = [];
     for await (const item of h.ix.get(IAgentToolExecutorService).execute(
       [
@@ -1303,14 +1153,12 @@ describe('agentsMdReminder round-2 hardening', () => {
     )) {
       results.push(item);
     }
-
     expect(results).toHaveLength(1);
     expect(outputText(results[0]!.result)).toBe('home file contents');
     await h.step();
     expect(agentsMdMessages(h)).toHaveLength(1);
     expect(reminderText(h)).toContain(homeAgentsMd);
   });
-
   it('does not probe or remind when permission vetoes an access-bearing call', async () => {
     const h = createHarness({ withRealExecutor: true });
     const subDir = join(workDir, 'packages', 'kap-server');
@@ -1318,12 +1166,10 @@ describe('agentsMdReminder round-2 hardening', () => {
     const hostFs = h.ix.get(IHostFileSystem);
     const stat = spyOn(hostFs, 'stat');
     const readText = spyOn(hostFs, 'readText');
-
     class ReadTool implements ExecutableTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Returns file contents.';
       readonly parameters = { type: 'object', additionalProperties: true };
-
       resolveExecution(_args: Record<string, unknown>): ToolExecution {
         return {
           accesses: ToolAccesses.readFile(join(subDir, 'index.ts')),
@@ -1333,12 +1179,18 @@ describe('agentsMdReminder round-2 hardening', () => {
           },
         };
       }
-    }
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    return cachedLegacyTool(this, (value) => { this.__legacyNative = value; }, () => legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) }));
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+}
     h.ix.get(IAgentToolRegistryService).register(new ReadTool());
-    h.ix.get(IAgentToolExecutorService).onBeforeExecuteTool((event) => {
+    registerLegacyBeforeExecute(h.ix.get(IAgentToolExecutorService), (event) => {
       event.veto({ output: 'permission denied', isError: true });
     });
-
     const results = [];
     for await (const item of h.ix.get(IAgentToolExecutorService).execute(
       [
@@ -1353,7 +1205,6 @@ describe('agentsMdReminder round-2 hardening', () => {
     )) {
       results.push(item);
     }
-
     expect(results).toHaveLength(1);
     expect(outputText(results[0]!.result)).toBe('permission denied');
     await h.step();
@@ -1365,7 +1216,6 @@ describe('agentsMdReminder round-2 hardening', () => {
     ).toHaveLength(0);
   });
 });
-
 describe('agentsMdReminder cancellation outcomes', () => {
   it('does not consume a reminder for a conflicting task cancelled before execution starts', async () => {
     const h = createHarness({ withRealExecutor: true });
@@ -1375,12 +1225,10 @@ describe('agentsMdReminder cancellation outcomes', () => {
     const started = new Promise<void>((resolve) => {
       resolveStarted = resolve;
     });
-
     class BlockingBash implements ExecutableTool<Record<string, unknown>> {
       readonly name = 'Bash';
       readonly description = 'Blocks until cancelled.';
       readonly parameters = { type: 'object', additionalProperties: true };
-
       resolveExecution(): ToolExecution {
         return {
           accesses: ToolAccesses.all(),
@@ -1398,13 +1246,18 @@ describe('agentsMdReminder cancellation outcomes', () => {
           },
         };
       }
-    }
-
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    return cachedLegacyTool(this, (value) => { this.__legacyNative = value; }, () => legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) }));
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+}
     class ReadTool implements ExecutableTool<Record<string, unknown>> {
       readonly name = 'Read';
       readonly description = 'Reads a file.';
       readonly parameters = { type: 'object', additionalProperties: true };
-
       resolveExecution(): ToolExecution {
         return {
           accesses: ToolAccesses.readFile(join(subDir, 'index.ts')),
@@ -1412,8 +1265,14 @@ describe('agentsMdReminder cancellation outcomes', () => {
           execute: async () => ({ output: 'read result' }),
         };
       }
-    }
-
+  private __legacyNative?: any;
+  private __legacyTool(): any {
+    return cachedLegacyTool(this, (value) => { this.__legacyNative = value; }, () => legacyTool({ name: (this as any).name, resolveExecution: (args: any) => (this as any).resolveExecution(args) }));
+  }
+  prepare(ctx: any): any { return this.__legacyTool().prepare(ctx); }
+  execute(ctx: any): any { return this.__legacyTool().execute(ctx); }
+  stopping(ctx: any): any { return this.__legacyTool().stopping(ctx); }
+}
     h.ix.get(IAgentToolRegistryService).register(new BlockingBash());
     h.ix.get(IAgentToolRegistryService).register(new ReadTool());
     const controller = new AbortController();
@@ -1441,7 +1300,6 @@ describe('agentsMdReminder cancellation outcomes', () => {
       }
       return results;
     })();
-
     await started;
     controller.abort();
     const results = await pending;
@@ -1452,7 +1310,6 @@ describe('agentsMdReminder cancellation outcomes', () => {
     expect(h.telemetryEvents.filter((event) => event.event === 'agents_md_reminder_shown')).toEqual(
       [],
     );
-
     const real = [];
     for await (const item of h.ix.get(IAgentToolExecutorService).execute(
       [
@@ -1476,29 +1333,22 @@ describe('agentsMdReminder cancellation outcomes', () => {
     expect(reminderText(h)).toContain(subAgentsMd);
   });
 });
-
 describe('agentsMdReminder Bash parse degradation', () => {
   it('falls back to the structured cwd argument when the command cannot be parsed', async () => {
     const h = createHarness();
     const subAgentsMd = await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(h, didCtx('Bash', { command: "ls '", cwd: 'packages/kap-server' }));
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(subAgentsMd);
   });
-
   it('skips entirely when an unparseable command has no explicit cwd', async () => {
     const h = createHarness();
     await writeAgentsMd(join(workDir, 'packages', 'kap-server'));
-
     const result = await fire(h, didCtx('Bash', { command: "ls '" }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
   });
 });
-
 describe('agentsMdReminder Windows Bash paths', () => {
   function windowsProbeFs(
     targetDir: string,
@@ -1520,12 +1370,10 @@ describe('agentsMdReminder Windows Bash paths', () => {
     });
     return { stat, readText } as unknown as IHostFileSystem;
   }
-
   it('converts Git Bash drive paths before probing the host filesystem', async () => {
     const projectRoot = 'C:/repo';
     const targetDir = `${projectRoot}/packages/app`;
     const agentsMdPath = `${targetDir}/AGENTS.md`;
-
     for (const args of [
       { command: 'ls /cygdrive/c/repo/packages/app' },
       { command: 'true', cwd: '/c/repo/packages/app' },
@@ -1536,21 +1384,17 @@ describe('agentsMdReminder Windows Bash paths', () => {
         pathClass: 'win32',
       });
       h.reminder.seedInjected([], projectRoot);
-
       const result = await fire(h, didCtx('Bash', args));
-
       expect(outputText(result)).toBe('original result');
       expect(reminderText(h)).toContain(agentsMdPath);
     }
   });
 });
-
 describe('agentsMdReminder remote environment binding', () => {
   const sessionCwd = '/Users/local/Projects/kimi-code';
   const remoteWorkDir = '/remote/work';
   const remoteSubDir = `${remoteWorkDir}/packages/kap-server`;
   const remoteAgentsMd = `${remoteSubDir}/AGENTS.md`;
-
   function remoteProbeFs(): IHostFileSystem {
     const directory: HostFileStat = {
       isFile: false,
@@ -1567,7 +1411,6 @@ describe('agentsMdReminder remote environment binding', () => {
     });
     return { stat, readText } as unknown as IHostFileSystem;
   }
-
   function remoteHarness(): Harness {
     const h = createHarness({
       cwd: sessionCwd,
@@ -1577,18 +1420,13 @@ describe('agentsMdReminder remote environment binding', () => {
     h.reminder.seedInjected([], remoteWorkDir);
     return h;
   }
-
   it('reminds for a relative Bash target resolved against the bound environment workDir', async () => {
     const h = remoteHarness();
-
     const result = await fire(h, didCtx('Bash', { command: 'ls packages/kap-server' }));
-
     expect(outputText(result)).toBe('original result');
     expect(reminderText(h)).toContain(remoteAgentsMd);
   });
-
 });
-
 describe('agentsMdReminder environment degradation', () => {
   it('skips the reminder without escaping when the seeded environment is disconnected', async () => {
     const h = createHarness({
@@ -1597,30 +1435,23 @@ describe('agentsMdReminder environment degradation', () => {
     const dir = join(workDir, 'pkg');
     await writeAgentsMd(dir, 'pkg instructions');
     h.reminder.seedInjected([], workDir);
-
     const result = await fire(h, didCtx('Read', { path: join(dir, 'index.ts') }));
-
     expect(outputText(result)).toBe('original result');
     expect(agentsMdMessages(h)).toHaveLength(0);
     expect(h.reminders).toHaveLength(0);
   });
-
 });
-
 describe('extractBashTargetDirs', () => {
   const parser = new BashParserService();
-
   function targets(command: string, cwd = workDir): string[] {
     const parsed = parser.parse(command);
     if (!parsed.ok) throw new Error(`parse aborted for: ${command}`);
     return extractBashTargetDirs(parsed.root, cwd, homeDir);
   }
-
   it('resolves operands of listing commands against the cwd', () => {
     expect(targets('ls packages')).toEqual([normalize(join(workDir, 'packages'))]);
     expect(targets('tree /opt /srv')).toEqual(['/opt', '/srv']);
   });
-
   it('tracks cd chains, the bare-cd home fallback, and operand-less listings', () => {
     expect(targets('cd packages && cd kap-server && ls')).toEqual([
       normalize(join(workDir, 'packages', 'kap-server')),
@@ -1630,26 +1461,22 @@ describe('extractBashTargetDirs', () => {
     expect(targets('ls')).toEqual([workDir]);
     expect(targets('find')).toEqual([workDir]);
   });
-
   it('poisons relative resolution after an unresolvable cd instead of guessing a base', () => {
     expect(targets('cd $DIR && ls packages')).toEqual([]);
     expect(targets('cd ~/packages && ls src')).toEqual([]);
     expect(targets('cd - && ls packages')).toEqual([]);
     expect(targets('cd $X && cd /opt && ls x')).toEqual(['/opt/x']);
   });
-
   it('skips listing commands invoked through a path prefix', () => {
     expect(targets('/bin/ls packages')).toEqual([]);
     expect(targets('./ls packages')).toEqual([]);
     expect(targets('../tools/find packages')).toEqual([]);
   });
-
   it('ignores pipelines of non-listing commands and compound constructs', () => {
     expect(targets('cat packages | grep foo')).toEqual([]);
     expect(targets('if [ -f x ]; then ls packages; fi')).toEqual([]);
     expect(targets('(cd packages && ls)')).toEqual([]);
   });
-
   it('drops the arguments of known argument-taking options', () => {
     expect(targets('ls -w 80 packages')).toEqual([normalize(join(workDir, 'packages'))]);
     expect(targets('ls --sort size packages')).toEqual([normalize(join(workDir, 'packages'))]);
@@ -1664,20 +1491,16 @@ describe('extractBashTargetDirs', () => {
     expect(targets('find -- packages -name x')).toEqual([normalize(join(workDir, 'packages'))]);
     expect(targets('ls -- packages')).toEqual([normalize(join(workDir, 'packages'))]);
   });
-
   it('skips words whose escapes would introduce glob characters', () => {
     expect(targets('ls foo\\*bar')).toEqual([]);
   });
-
   it('does not rebase operands on a cd inside a pipeline', () => {
     expect(targets('cd /tmp | ls packages')).toEqual([normalize(join(workDir, 'packages'))]);
   });
-
   it('skips quoted glob operands as well', () => {
     expect(targets("ls '*.ts'")).toEqual([]);
     expect(targets('ls "*.ts"')).toEqual([]);
   });
-
   it('handles assignment prefixes and redirects, and skips wrappers', () => {
     expect(targets('FOO=bar ls packages')).toEqual([normalize(join(workDir, 'packages'))]);
     expect(targets('ls packages > out.txt')).toEqual([normalize(join(workDir, 'packages'))]);

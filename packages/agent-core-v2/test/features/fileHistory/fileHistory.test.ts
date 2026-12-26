@@ -42,7 +42,8 @@ import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { FoldContext } from '#/state/state';
-import type { RunnableToolExecution } from '#/tool/toolContract';
+import type { RunnableToolExecution } from '#test/harness/legacyTypes';
+
 import type { ToolCall } from '#human/llm/message';
 
 import {

@@ -8,8 +8,8 @@ import { BugIndicatingError } from '#/errors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { ExternalFileBody, OutputBody } from '#/tool/executor/output-store';
-import type { ToolOutput } from '#/tool/executor/types';
+import { ExternalFileBody, OutputBody } from '@moonshot-ai/core/tool/output-store';
+import type { ToolOutput } from '@moonshot-ai/core/tool/types';
 
 import { alignToCharacterStart } from './textAlign';
 import type { AgentTaskInfo, AgentTaskStatus } from './types';
@@ -253,6 +253,13 @@ export class AgentTaskPersistence {
       }
       const persisted = await this.readTaskOutputData(taskId);
       if (persisted !== undefined) await this.mirrorOutput(taskId, persisted, target);
+    });
+  }
+
+  writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.serializeOutput(taskId, async () => {
+      await this.bytes.write(this.taskOutputScope(taskId), OUTPUT_LOG_KEY, textEncoder.encode(text), { atomic: true });
+      return this.taskOutputFileAt(taskId, this.primaryRoot());
     });
   }
 

@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it, mock } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -784,7 +785,7 @@ describe('workflow run deadline and cancellation', () => {
   it('honours a deadline_ms passed through the Workflow tool', { timeout: 10_000 }, async () => {
     const svc = makeService();
     const tool = makeTool(svc);
-    const execution = tool.resolveExecution({
+    const execution = resolveExecutionForTest(tool, {
       operation: 'run',
       script: 'await new Promise(() => {});\nreturn "unreachable";',
       deadline_ms: 300,

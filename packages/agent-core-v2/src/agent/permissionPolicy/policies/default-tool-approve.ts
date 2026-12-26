@@ -1,12 +1,15 @@
-import type { PermissionPolicy, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
-import { GITHUB_READONLY_TOOL_NAMES } from '#/agent/tools/github/github-tools';
+import type {
+  PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
 
-export const DEFAULT_APPROVE_TOOLS = new Set([
+export const DEFAULT_APPROVE_TOOLS: ReadonlySet<string> = new Set([
   'Read',
   'Grep',
   'Glob',
   'RepoMap',
+  'ReadMediaFile',
   'SetTodoList',
   'TodoList',
   'TaskList',
@@ -28,13 +31,14 @@ export const DEFAULT_APPROVE_TOOLS = new Set([
   'SetGoalBudget',
   'UpdateGoal',
   'select_tools',
-  ...GITHUB_READONLY_TOOL_NAMES,
 ]);
 
 export class DefaultToolApprovePermissionPolicyService implements PermissionPolicy {
   readonly name = 'default-tool-approve';
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
-    return DEFAULT_APPROVE_TOOLS.has(context.toolCall.name) ? { kind: 'approve' } : undefined;
+  evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
+    return DEFAULT_APPROVE_TOOLS.has(context.toolCall.name)
+      ? { kind: 'approve' }
+      : undefined;
   }
 }

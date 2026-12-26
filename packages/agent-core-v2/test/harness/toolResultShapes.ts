@@ -1,7 +1,10 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64 } from '@moonshot-ai/testkit/fixtures';
 
-import type { ExecutableTool, ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolResult } from '#test/harness/legacyTypes';
+
 
 export const WRITE_NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
 
@@ -43,7 +46,7 @@ export function toolResultCombinations(): Record<string, ExecutableToolResult> {
 }
 
 export function shapeTool(name: string, results: Readonly<Record<string, ExecutableToolResult>>): ExecutableTool<{ shape: string }> {
-  return {
+  return legacyTool({
     name,
     description: 'Return a tool result of the requested shape.',
     parameters: { type: 'object', properties: { shape: { type: 'string' } }, required: ['shape'], additionalProperties: false },
@@ -55,5 +58,5 @@ export function shapeTool(name: string, results: Readonly<Record<string, Executa
         return Promise.resolve(result);
       },
     }),
-  };
+  });
 }

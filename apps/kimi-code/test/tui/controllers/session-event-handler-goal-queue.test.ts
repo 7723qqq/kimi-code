@@ -89,6 +89,7 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
       clearNotifyPanel: mock(),
       markNotifyPanelEnded: mock(),
       finalizeTurn: mock(),
+      resumeContinuation: mock(),
       hasActiveTurn: mock(() => false),
       hasThinkingDraft: mock(() => false),
       flushThinkingToTranscript: mock(),
@@ -131,6 +132,16 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
   });
   host.streamingUI.finalizeTurn.mockImplementation(() => {
     host.setAppState({ streamingPhase: 'idle' });
+  });
+  host.streamingUI.resumeContinuation.mockImplementation((sendQueued: (item: unknown) => void) => {
+    const next = host.shiftQueuedMessage();
+    host.state.queuedMessageDispatchPending = next !== undefined;
+    host.setAppState({ streamingPhase: 'idle' });
+    if (next === undefined) return;
+    setTimeout(() => {
+      host.state.queuedMessageDispatchPending = false;
+      sendQueued(next);
+    }, 0);
   });
   return { host: host as any, session };
 }

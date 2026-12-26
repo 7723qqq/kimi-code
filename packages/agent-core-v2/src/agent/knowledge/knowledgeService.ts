@@ -44,7 +44,7 @@ export class AgentKnowledgeService extends Disposable implements IAgentKnowledge
       );
     }
     if (this.scopeContext.agentId === 'main') {
-      this._register(new KnowledgeLearner(this, eventBus, contextMemory, this.log));
+      this._register(new KnowledgeLearner(this, eventBus, contextMemory, this.log, this.bootstrap));
       this._register(new KnowledgeInjection(this, this.reminders, contextMemory));
     }
   }

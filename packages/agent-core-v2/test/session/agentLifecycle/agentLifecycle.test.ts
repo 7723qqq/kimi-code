@@ -423,6 +423,19 @@ describe('AgentLifecycleService', () => {
     didExecuteHookIds = [];
     ix.stub(IAgentToolExecutorService, {
       _serviceBrand: undefined,
+      registerHook: (hook: {
+        starting?: unknown;
+        beforeExecute?: unknown;
+        afterExecute?: unknown;
+      }) => {
+        if (hook.starting !== undefined || hook.beforeExecute !== undefined) {
+          beforeExecuteListeners += 1;
+        }
+        if (hook.afterExecute !== undefined) {
+          didExecuteHookIds.push('hook');
+        }
+        return { dispose: () => {} };
+      },
       onBeforeExecuteTool: () => {
         beforeExecuteListeners += 1;
         return { dispose: () => {} };
@@ -1074,7 +1087,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
     await svc.create({ agentId: 'main' });
     expect(beforeExecuteListeners).toBeGreaterThan(0);
-    expect(didExecuteHookIds).toContain('toolDedupe');
+    expect(didExecuteHookIds).toContain('hook');
   });
 
   it('create skips auto ids that collide with agents persisted by a previous run', async () => {

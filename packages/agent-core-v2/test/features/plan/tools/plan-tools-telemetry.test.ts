@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:tes
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentPlanService, type PlanData } from '#/features/plan/plan';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
-import type { ToolResult } from '#/tool/toolContract';
+import type { ToolResult } from '#test/harness/legacyTypes';
+
 import type { ToolCall } from '#human/llm/message';
 
 import {

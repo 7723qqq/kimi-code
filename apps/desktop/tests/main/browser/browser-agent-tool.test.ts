@@ -20,6 +20,7 @@ import {
   ISessionManager,
   ISessionMcpHandle,
   CoreLoopEvent,
+  rejectToolCall,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
@@ -189,9 +190,43 @@ async function call(agent: Agent, turnId = 1, operation = 'browser.get_state'): 
 
 async function resolveRun(agent: Agent, operation = 'browser.get_state'): Promise<(turnId?: number) => Promise<{ output: unknown; isError?: boolean }>> {
   const resolved = must(tool(agent), NAME);
-  const execution = await resolved.resolveExecution({ protocol: PROTOCOL, operation });
-  if (!('execute' in execution)) throw new Error('browser execution was not resolved');
-  return (turnId = 1) => execution.execute({ turnId, toolCallId: `queued-${++callSequence}`, signal: new AbortController().signal });
+  const args = { protocol: PROTOCOL, operation };
+  const call = { type: 'function' as const, id: 'queued-prepare', name: resolved.name, arguments: JSON.stringify(args) };
+  if (resolved.prepare === undefined || resolved.execute === undefined) throw new Error('browser execution was not resolved');
+  const preparation = await resolved.prepare({
+    call,
+    taskId: 'browser-queued',
+    args,
+    context: { origin: 'loop', turnId: 1 },
+    signal: new AbortController().signal,
+  });
+  if (preparation.type !== 'execute') throw new Error('browser execution was not resolved');
+  return async (turnId = 1) => {
+    const fields: Record<string, unknown> = {};
+    const context = {
+      call: { ...call, id: `queued-${++callSequence}` },
+      taskId: 'browser-queued',
+      args,
+      context: { origin: 'loop', turnId },
+      signal: new AbortController().signal,
+      prepared: preparation.prepared,
+      defer: () => {},
+      snapshot: () => { throw new Error('unused'); },
+      output: () => ({ totalBytes: 0, preview: '', truncated: false }),
+      fields: () => fields,
+      detach: () => undefined,
+      onDetach: () => {},
+      write: () => undefined,
+      useOutputFile: () => undefined,
+      flush: () => Promise.resolve(),
+      set: (next: Record<string, unknown>) => { Object.assign(fields, next); },
+    };
+    const result = await resolved.execute!(context as never);
+    const output = result.content.every((part) => part.type === 'text')
+      ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+      : result.content;
+    return { output, isError: result.outcome === 'failed' ? true : undefined };
+  };
 }
 
 function outputText(result: { output: unknown }): string {
@@ -592,8 +627,8 @@ it('tells every agent why the built-in browser is blocked and allows other avail
     approverA.accessor.get(IAgentPermissionModeService).setMode('yolo');
     const approval = approverA.accessor.get(IAgentToolApprovalService);
     let vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected' });
-    approverA.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: vetoOutput, isError: true });
+    approverA.accessor.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => rejectToolCall(context, { output: vetoOutput, isError: true }),
     });
     const rejected = outputText(await call(approverA));
     expect(rejected).toContain(vetoOutput);

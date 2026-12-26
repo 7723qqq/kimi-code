@@ -20,7 +20,11 @@ import { resolveReasoningEffort } from '../openai/lower';
 
 import { sanitizeOpenAIResponsesCallId } from '../tool-call-id';
 import { convertToolResultToPlainText } from '../tool-result-text';
-import type { ResponsesInputContentItem, ResponsesInputItem } from './contract';
+import {
+  RESPONSES_REASONING_TEXT_KEY,
+  type ResponsesInputContentItem,
+  type ResponsesInputItem,
+} from './contract';
 import { asRawObject } from './decode';
 import type { OpenAIResponsesOptions } from './index';
 import { openAIResponsesModelLegality } from './legalize';
@@ -270,9 +274,10 @@ export function lowerMessage(message: Message, module: OpenAIResponsesModule): N
       if (part.type === 'think') {
         flushPendingParts();
         const groupItemId = partMetaString(part, 'itemId');
+        const plaintext = part.reasoningKey === RESPONSES_REASONING_TEXT_KEY;
         let encryptedValue = part.encrypted;
-        const summaries: { type: 'summary_text'; text: string }[] = [];
-        if (part.think.length > 0) summaries.push({ type: 'summary_text', text: part.think });
+        const texts: string[] = [];
+        if (part.think.length > 0) texts.push(part.think);
         i += 1;
         while (i < n) {
           const nextPart = message.content[i];
@@ -292,17 +297,21 @@ export function lowerMessage(message: Message, module: OpenAIResponsesModule): N
               ? nextItemId === groupItemId
               : nextItemId === undefined && nextPart.encrypted === encryptedValue;
           if (!sameGroup) break;
+          if ((nextPart.reasoningKey === RESPONSES_REASONING_TEXT_KEY) !== plaintext) break;
           if (encryptedValue === undefined && nextPart.encrypted !== undefined) {
             encryptedValue = nextPart.encrypted;
           }
           if (nextPart.think.length > 0) {
-            summaries.push({ type: 'summary_text', text: nextPart.think });
+            texts.push(nextPart.think);
           }
           i += 1;
         }
-        if (summaries.length === 0 && encryptedValue === undefined) continue;
+        if (texts.length === 0 && encryptedValue === undefined) continue;
         result.push({
-          summary: summaries,
+          summary: plaintext ? [] : texts.map((text) => ({ type: 'summary_text' as const, text })),
+          ...(plaintext
+            ? { content: texts.map((text) => ({ type: 'reasoning_text' as const, text })) }
+            : {}),
           type: 'reasoning',
           encrypted_content: encryptedValue,
           ...(groupItemId === undefined ? {} : { id: groupItemId }),

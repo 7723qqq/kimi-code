@@ -1,9 +1,11 @@
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import type { WorkingStateScope } from '../../core/model';
@@ -15,6 +17,7 @@ import {
   type SuperAgentRememberInput,
 } from './remember';
 import DESCRIPTION from './remember.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export class SuperAgentRememberTool implements ISuperAgentRememberTool {
   declare readonly _serviceBrand: undefined;
@@ -26,41 +29,50 @@ export class SuperAgentRememberTool implements ISuperAgentRememberTool {
 
   constructor(@ISuperAgentService private readonly service: ISuperAgentService) {}
 
-  resolveExecution(args: SuperAgentRememberInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SuperAgentRememberInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Recording a ${args.kind} for superagent workers`,
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        const scope = scopeOf(args);
-        if (scope === undefined) {
+      type: 'execute',
+      prepared: {
+        description: `Recording a ${args.kind} for superagent workers`,
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
+      },
+    };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SuperAgentRememberInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async (): Promise<AgentToolResultData> => {
+      const scope = scopeOf(args);
+      if (scope === undefined) {
+        return {
+          isError: true,
+          output:
+            'Scope ticket needs ticketId, scope thread needs threadKey, and scope space needs spaceId.',
+        };
+      }
+      try {
+        const entry = await this.service.rememberWorkingState({
+          kind: args.kind,
+          scope,
+          text: args.text,
+          ...(args.replaces === undefined ? {} : { replaces: args.replaces }),
+          ...(args.expiresAt === undefined ? {} : { expiresAt: args.expiresAt }),
+        });
+        if (entry === undefined) {
           return {
             isError: true,
             output:
-              'Scope ticket needs ticketId, scope thread needs threadKey, and scope space needs spaceId.',
+              'The entry was not recorded: the ledger is full, the text is invalid, or the expiry is in the past.',
           };
         }
-        try {
-          const entry = await this.service.rememberWorkingState({
-            kind: args.kind,
-            scope,
-            text: args.text,
-            ...(args.replaces === undefined ? {} : { replaces: args.replaces }),
-            ...(args.expiresAt === undefined ? {} : { expiresAt: args.expiresAt }),
-          });
-          if (entry === undefined) {
-            return {
-              isError: true,
-              output:
-                'The entry was not recorded: the ledger is full, the text is invalid, or the expiry is in the past.',
-            };
-          }
-          return { output: `Recorded ${entry.kind} ${entry.id}.` };
-        } catch (error) {
-          return { isError: true, output: describeSuperAgentError(error) };
-        }
-      },
-    };
+        return { output: `Recorded ${entry.kind} ${entry.id}.` };
+      } catch (error) {
+        return { isError: true, output: describeSuperAgentError(error) };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }
 

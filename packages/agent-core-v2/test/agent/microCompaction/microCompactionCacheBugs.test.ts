@@ -145,7 +145,7 @@ describe('micro compaction cache bugs', () => {
     ix.stub(IHostClock, { now: () => new Date(nowMs) } as never);
     ix.stub(ISessionContext, { sessionId: options.sessionId ?? 'session-micro-test', cwd: process.cwd() } as never);
     if (options.homeDir !== undefined) {
-      ix.stub(IBootstrapService, { current: { homeDir: options.homeDir } } as never);
+      ix.stub(IBootstrapService, { homeDir: options.homeDir, getEnv: () => undefined } as never);
     }
     registerTestAgentWire(ix, 'wire/micro-compaction-cache', { log: recordingWireLog(records), eventBus });
     const dispatcher = registerTestEventDispatcher(ix);

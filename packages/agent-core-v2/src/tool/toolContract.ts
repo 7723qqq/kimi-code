@@ -1,23 +1,29 @@
-import type { ExternalToolOutput } from '@moonshot-ai/core/tool/types';
+import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
+import type { ToolResultSpill } from '@moonshot-ai/core/tool/result-limit';
 
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
-import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import type { SystemMessage, UserMessage } from '#human/llm/message';
-import type { ContentPart, ToolCall, ToolDescription as Tool } from '#human/llm/message';
+import type { ContentPart, ToolCall } from '#human/llm/message';
 
 export type ExecutableToolOutput = string | ContentPart[];
 
-export type AnyNativeExecutableTool = ExecutableTool;
+type AnyType = ReturnType<typeof JSON.parse>;
 
-export const DEFAULT_TOOL_RESULT_MAX_CHARS = 50_000;
+export type AnyNativeExecutableTool = CoreExecutableTool<AnyType, AnyType, AnyType, AnyType>;
 
-export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;
+export type ExecutableTool<Input = AnyType, TPrepared = AnyType, TContext = AnyType, TFields extends object = AnyType> = CoreExecutableTool<Input, TContext, TFields, TPrepared>;
 
-export interface ToolResultSpill {
-  readonly outputPath?: string;
-  readonly totalChars?: number;
-  readonly separateNotice?: string;
-  readonly suffix?: string;
+export { DEFAULT_TOOL_RESULT_MAX_CHARS, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS } from '@moonshot-ai/core/tool/result-limit';
+export type { ToolResultSpill };
+
+export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_url';
+
+export interface ToolUpdate {
+  kind: 'stdout' | 'stderr' | 'progress' | 'status' | 'custom';
+  text?: string | undefined;
+  percent?: number | undefined;
+  customKind?: string | undefined;
+  customData?: unknown;
+  replace?: boolean;
+  fields?: Readonly<Record<string, unknown>>;
 }
 
 export type ToolDeliveryKind = 'steer';
@@ -33,83 +39,6 @@ export interface ToolDelivery {
   readonly kind: ToolDeliveryKind;
   readonly message: ToolDeliveryMessage;
 }
-
-export interface ExecutableToolSuccessResult {
-  readonly output: ExecutableToolOutput;
-  readonly isError?: false | undefined;
-  readonly stopTurn?: boolean | undefined;
-  readonly stopTurnReason?: string;
-  readonly truncated?: boolean | undefined;
-  readonly note?: string;
-  readonly delivery?: ToolDelivery | undefined;
-  readonly spill?: ToolResultSpill;
-  readonly spillExempt?: true;
-}
-
-export interface ExecutableToolErrorResult {
-  readonly output: ExecutableToolOutput;
-  readonly isError: true;
-  readonly stopTurn?: boolean | undefined;
-  readonly stopTurnReason?: string;
-  readonly truncated?: boolean | undefined;
-  readonly note?: string;
-  readonly delivery?: ToolDelivery | undefined;
-  readonly spill?: ToolResultSpill;
-  readonly spillExempt?: true;
-}
-
-export type ExecutableToolResult = ExecutableToolSuccessResult | ExecutableToolErrorResult;
-
-export interface ToolUpdate {
-  kind: 'stdout' | 'stderr' | 'progress' | 'status' | 'custom';
-  text?: string | undefined;
-  percent?: number | undefined;
-  customKind?: string | undefined;
-  customData?: unknown;
-  replace?: boolean;
-  fields?: Readonly<Record<string, unknown>>;
-}
-
-export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_url';
-
-export interface ExecutableToolContext {
-  readonly turnId: number;
-  readonly toolCallId: string;
-  readonly trace?: LLMRequestTrace;
-  readonly metadata?: unknown;
-  readonly signal: AbortSignal;
-  readonly steerSignal?: AbortSignal;
-  readonly onUpdate?: ((update: ToolUpdate) => void) | undefined;
-  readonly onForegroundTaskStart?: ((taskId: string) => void) | undefined;
-  readonly detach?: (text: string, brief?: string) => void;
-  readonly onDetach?: (
-    acknowledge: (reason: unknown) => { readonly content: ContentPart[]; readonly brief?: string },
-  ) => void;
-  readonly origin?: ToolExecutionOrigin;
-  readonly remind?: ToolRemind;
-  readonly set?: (fields: Readonly<Record<string, unknown>>) => void;
-  readonly taskId?: string;
-  readonly write?: (text: string) => number | undefined;
-  readonly useOutputFile?: () => ExternalToolOutput | undefined;
-}
-
-export interface RunnableToolExecution {
-  readonly isError?: false | undefined;
-  readonly accesses?: ToolAccesses | undefined;
-  readonly concurrencySafe?: boolean;
-  readonly display?: ToolInputDisplay | undefined;
-  readonly description?: string;
-  readonly stopBatchAfterThis?: boolean | undefined;
-  readonly approvalRule: string;
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
-  readonly execute: (ctx: ExecutableToolContext) => Promise<ExecutableToolResult>;
-  readonly stopping?: (context: {
-    readonly reason: unknown;
-    readonly abandon: (result?: ExecutableToolResult) => void;
-  }) => void;
-}
-
-export type ToolExecution = RunnableToolExecution | ExecutableToolErrorResult;
 
 export const ToolSideEffects = {
   read: 'read',
@@ -131,14 +60,6 @@ export interface ToolResolveContext {
   readonly signal: AbortSignal;
 }
 
-export interface ExecutableTool<Input = unknown> extends Tool {
-  readonly sideEffect?: ToolSideEffect;
-  readonly repoMutation?: RepoMutation;
-  resolveExecution(
-    input: Input,
-    context?: ToolResolveContext,
-  ): ToolExecution | Promise<ToolExecution>;
-}
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';
 export type ToolDisclosure = 'inline' | 'deferred';
@@ -194,15 +115,8 @@ export function toolDefinitionVersionSignature(tool: ToolInfo): string {
   return signature;
 }
 
-export interface AgentTool<Input = unknown> extends ExecutableTool<Input> {
+export type AgentTool<Input = AnyType, TPrepared = AnyType> = CoreExecutableTool<Input, AnyType, AnyType, TPrepared> & {
   readonly _serviceBrand: undefined;
-}
-
-export type ToolResult = ExecutableToolResult & {
-  readonly description?: string;
-  readonly display?: ToolInputDisplay;
-  readonly approvalRule?: string;
-  readonly stopBatchAfterThis?: boolean;
 };
 
 export type ToolFileAccessOperation = 'read' | 'write' | 'readwrite' | 'search';
@@ -273,8 +187,13 @@ export const ToolAccesses = {
   },
 };
 
+interface ToolConcurrencyMetadata {
+  readonly accesses?: ToolAccesses | undefined;
+  readonly concurrencySafe?: boolean | undefined;
+}
+
 export function isConcurrencySafe(
-  execution: Pick<RunnableToolExecution, 'accesses' | 'concurrencySafe'>,
+  execution: Pick<ToolConcurrencyMetadata, 'accesses' | 'concurrencySafe'>,
 ): boolean {
   if (execution.concurrencySafe !== undefined) return execution.concurrencySafe;
   return (execution.accesses ?? ToolAccesses.all()).every(
@@ -336,5 +255,3 @@ export function isMcpToolName(name: string): boolean {
 }
 
 export type ToolExecutionOrigin = 'loop' | 'shellCommand';
-
-export type ToolRemind = (message: SystemMessage | UserMessage) => void;

@@ -14,7 +14,12 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { createUserMessage, extractText, type Message } from '@moonshot-ai/core/llm/message';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
+import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
 import type {
@@ -40,6 +45,19 @@ import {
 } from './judgePrompt';
 
 const RETRY_SYSTEM_PROMPT = `You are a judge. Return ONLY a JSON object with fields "ok" (boolean), optional "impossible" (boolean, true only for genuine impossibility or unresolvable external blockers), and "reason" (string). No other text.`;
+
+const GOAL_JUDGE_EDGE_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    impossible: { type: 'boolean' },
+    reason: { type: 'string' },
+  },
+  required: ['ok', 'reason'],
+  additionalProperties: false,
+};
+
+const GOAL_JUDGE_EDGE_RISK_CEILING = 0.4;
 
 const DEFAULT_SUBAGENT_VERIFIER_TIMEOUT_MS = 120_000;
 
@@ -101,6 +119,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
     @ref(IGitService) private readonly git?: LiveRef<IGitService>,
     @ref(IHostFileSystem) private readonly hostFs?: LiveRef<IHostFileSystem>,
     @ref(IFlagService) private readonly flags?: LiveRef<IFlagService>,
+    @ref(IBootstrapService) private readonly bootstrap?: LiveRef<IBootstrapService>,
   ) {
     super();
   }
@@ -213,16 +232,19 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
         return undefined;
       }
       handle.accessor.get(IAgentPermissionModeService).setMode('auto');
-      commandGuard = handle.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-        const name = event.toolCall.name;
-        if (name !== 'Bash' && name !== 'PowerShell') return;
-        const command = shellCommandOf(event.args);
-        if (command === undefined || isMutatingVerifierShellCommand(command)) {
-          event.veto({
-            isError: true,
-            output: 'Goal verifier shell command rejected: mutating operations are not allowed.',
-          });
-        }
+      commandGuard = handle.accessor.get(IAgentToolExecutorService).registerHook({
+        starting: (context) => {
+          const name = context.call.name;
+          if (name !== 'Bash' && name !== 'PowerShell') return;
+          const command = shellCommandOf(context.args);
+          if (command === undefined || isMutatingVerifierShellCommand(command)) {
+            return rejectToolCall(context, {
+              isError: true,
+              output: 'Goal verifier shell command rejected: mutating operations are not allowed.',
+            });
+          }
+          return;
+        },
       });
 
       const before = await this.workspaceFingerprint();
@@ -351,6 +373,16 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
     });
     onStarted();
 
+    const edgeVerdict = await this.tryEvaluateViaEdge(goal, history);
+    if (edgeVerdict !== undefined) {
+      this.log.debug('goal.judge.edge.result', {
+        goalId: goal.goalId,
+        ok: edgeVerdict.ok,
+        reason: edgeVerdict.reason.slice(0, 200),
+      });
+      return edgeVerdict;
+    }
+
     let finish: Awaited<ReturnType<typeof runOperationRequest>>;
     try {
       finish = await runOperationRequest(
@@ -430,6 +462,57 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
       ok: false,
       reason: `The judge response could not be parsed after retry; continue working toward the condition. Response: ${responseText.slice(0, 200)}`,
     };
+  }
+
+  private async tryEvaluateViaEdge(
+    goal: GoalSnapshot,
+    history: readonly Message[],
+  ): Promise<JudgeVerdict | undefined> {
+    const boot = this.bootstrap?.current;
+    const edgeOpts = boot === undefined ? undefined : resolveEdgeCoProcessorOptions(boot);
+    if (edgeOpts === undefined) return undefined;
+    const tail = history
+      .slice(-8)
+      .map((msg) => {
+        const text = extractText(msg).trim().slice(0, 700);
+        return text.length === 0 ? '' : `${msg.role}: ${text}`;
+      })
+      .filter((line) => line.length > 0)
+      .join('\n');
+    if (tail.length === 0) return undefined;
+    try {
+      const runtime = getInProcessEdgeNativeRuntime();
+      let npuRiskProb = 0;
+      let npuRisky = false;
+      if (runtime !== undefined && typeof runtime.risk === 'function') {
+        const r = await runtime.risk(tail.slice(-1500));
+        if (r !== undefined) {
+          npuRiskProb = r.riskProb;
+          npuRisky = r.risky;
+        }
+      }
+      const client = createHttpEdgeCoProcessorClient(edgeOpts);
+      const res = await client.editShort<unknown>('micro-review', {
+        system: RETRY_SYSTEM_PROMPT,
+        state: tail,
+        prompt:
+          `Goal objective: ${goal.objective}\n` +
+          (goal.completionCriterion ? `Completion criterion: ${goal.completionCriterion}\n` : '') +
+          'Evaluate strictly from verified evidence above. Return JSON only.',
+        schema: GOAL_JUDGE_EDGE_SCHEMA,
+        schemaName: 'goal_judge_verdict',
+        maxTokens: 160,
+        temperature: 0,
+      });
+      const parsed = parseVerdict(JSON.stringify(res.value));
+      if (parsed === undefined || parsed.reason.trim().length === 0) return undefined;
+      if (parsed.ok && (npuRisky || npuRiskProb >= GOAL_JUDGE_EDGE_RISK_CEILING)) {
+        return undefined;
+      }
+      return parsed;
+    } catch {
+      return undefined;
+    }
   }
 }
 

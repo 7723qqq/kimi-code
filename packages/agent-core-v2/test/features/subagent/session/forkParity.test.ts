@@ -21,7 +21,6 @@ import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivati
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionBtwService } from '#/features/btw/btw';
@@ -160,6 +159,7 @@ class ToolContributions {
 const MAIN_AGENT_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'Knowledge',
   'Memory',
+  'TowerExec',
   'Workflow',
   'session_query',
 ]);
@@ -300,7 +300,7 @@ describe('subagent task reminders and btw request parity', () => {
       ctx.mockNextResponse({
         type: 'function',
         id: 'call_wait',
-        name: 'WaitFor',
+        name: 'TaskOutput',
         arguments: JSON.stringify({ timeout: 1 }),
       });
 
@@ -309,7 +309,7 @@ describe('subagent task reminders and btw request parity', () => {
 
       expect(ctx.llmCalls).toHaveLength(3);
       for (const request of ctx.llmCalls) {
-        expect(request.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
+        expect(request.tools.some((tool) => tool.name === 'TaskOutput')).toBe(true);
         expect(taskReminders(request.history)).toEqual([
           wrapSystemReminder(SUBAGENT_BACKGROUND_TASK_NOTICE),
         ]);
@@ -395,19 +395,16 @@ describe('subagent task reminders and btw request parity', () => {
     },
   );
 
-  it.each(['flag', 'profile', 'session'] as const)(
-    'omits guidance when the registered WaitFor tool is disabled by %s',
+  it.each(['profile', 'session'] as const)(
+    'omits guidance when the registered TaskOutput tool is disabled by %s',
     async (restriction) => {
-      let waitForEnabled = true;
-      await createSubagentTestCtx(testFlags((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+      await createSubagentTestCtx();
       const child = await createDirectChild();
-      expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
-      if (restriction === 'flag') {
-        waitForEnabled = false;
-      } else if (restriction === 'profile') {
-        child.accessor.get(IAgentProfileService).update({ disallowedTools: ['WaitFor'] });
+      expect(child.accessor.get(IAgentToolRegistryService).resolve('TaskOutput')).toBeDefined();
+      if (restriction === 'profile') {
+        child.accessor.get(IAgentProfileService).update({ disallowedTools: ['TaskOutput'] });
       } else {
-        await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools(['WaitFor']);
+        await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools(['TaskOutput']);
       }
 
       await runPrompt(child);
@@ -416,22 +413,24 @@ describe('subagent task reminders and btw request parity', () => {
     },
   );
 
-  it('waits for WaitFor activation instead of deciding availability when the agent is created', async () => {
-    let waitForEnabled = false;
-    await createSubagentTestCtx(testFlags((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+  it('re-evaluates TaskOutput availability when session-disabled tools change after creation', async () => {
+    await createSubagentTestCtx();
     const child = await createDirectChild();
-    waitForEnabled = true;
-    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeUndefined();
+    expect(child.accessor.get(IAgentToolRegistryService).resolve('TaskOutput')).toBeDefined();
+    await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools(['TaskOutput']);
+    expect(child.accessor.get(IAgentToolPolicyService).isToolActive('TaskOutput')).toBe(false);
 
     await runPrompt(child);
 
     expect(taskReminders(ctx.llmCalls[0]!.history)).toHaveLength(0);
+    await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools([]);
+    expect(child.accessor.get(IAgentToolPolicyService).isToolActive('TaskOutput')).toBe(true);
     await child.accessor.get(IAgentToolActivationService).activate();
     await runPrompt(child);
     expect(taskReminders(ctx.llmCalls[1]!.history)).toHaveLength(1);
   });
 
-  it('does not depend on unrelated tool descriptions when checking WaitFor availability', async () => {
+  it('does not depend on unrelated tool descriptions when checking TaskOutput availability', async () => {
     await createSubagentTestCtx();
     const child = await createDirectChild();
     const list = spyOn(child.accessor.get(IAgentToolRegistryService), 'list').mockImplementation(() => {
@@ -475,7 +474,7 @@ describe('subagent task reminders and btw request parity', () => {
 
     const parentReq = ctx.llmCalls[0]!;
     const childReq = ctx.llmCalls[1]!;
-    expect(parentReq.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
+    expect(parentReq.tools.some((tool) => tool.name === 'TaskOutput')).toBe(true);
     expect(childReq.tools).toEqual(
       parentReq.tools.filter((tool) => !MAIN_AGENT_ONLY_TOOLS.has(tool.name)),
     );
@@ -495,7 +494,7 @@ describe('subagent task reminders and btw request parity', () => {
     await runPrompt(main);
     ctx.get(IAgentProfileService).update({
       activeToolNames: contributedToolNames().filter(
-        (name) => !MAIN_AGENT_ONLY_TOOLS.has(name) && name !== 'WaitFor' && name !== 'Glob',
+        (name) => !MAIN_AGENT_ONLY_TOOLS.has(name) && name !== 'TaskOutput' && name !== 'Glob',
       ),
     });
     const childId = await ctx.get(ISessionBtwService).start();
@@ -505,8 +504,8 @@ describe('subagent task reminders and btw request parity', () => {
 
     const parentReq = ctx.llmCalls[0]!;
     const childReq = ctx.llmCalls[1]!;
-    expect(parentReq.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
-    expect(childReq.tools.some((tool) => tool.name === 'WaitFor')).toBe(false);
+    expect(parentReq.tools.some((tool) => tool.name === 'TaskOutput')).toBe(true);
+    expect(childReq.tools.some((tool) => tool.name === 'TaskOutput')).toBe(false);
     expect(childReq.tools.some((tool) => tool.name === 'Glob')).toBe(false);
     expect(childReq.systemPrompt).toBe(parentReq.systemPrompt);
     expect(childReq.history.slice(0, parentReq.history.length)).toEqual(parentReq.history);
@@ -714,6 +713,7 @@ describe('btw inherited tool results', () => {
       const childId = await agent.get(ISessionBtwService).start();
       const childLoop = agent.get(IAgentLifecycleService).handleOf(childId)!.accessor.get(IAgentLoopService);
       model.lane('subagent').script(say('child'));
+      model.allowCacheBreak(model.requests().length, 'btw child omits main-only tools');
       const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
       expect((await childLoop.promptHandle(prompt.id)!.completion).state).toBe('completed');
 

@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { unlink } from 'node:fs/promises';
@@ -17,7 +18,8 @@ import { HostProcessService } from '#/os/backends/node-local/hostProcessService'
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
-import type { ToolExecution } from '#/tool/toolContract';
+import type { ToolExecution } from '#test/harness/legacyTypes';
+
 import { type ContentPart } from '#/human/llm/message';
 
 import { structuredContentStdioServer } from '../../../mcpCore/stubs';
@@ -975,7 +977,7 @@ describe('createMcpTool', () => {
       { name: 'audio', description: 'Example audio', parameters: {} },
       client,
     );
-    const execution = await tool.resolveExecution({});
+    const execution = await resolveExecutionForTest(tool, {});
     if (execution.isError === true) throw new Error('expected tool execution');
     await expect(
       execution.execute({ turnId: 1, toolCallId: 'audio', signal: controller.signal }),
@@ -998,7 +1000,7 @@ describe('createMcpTool', () => {
       { name: 'tool', description: 'Tool', parameters: {} },
       client,
     );
-    const resolved = tool.resolveExecution({});
+    const resolved = resolveExecutionForTest(tool, {});
     const execution = isPromiseLike(resolved) ? await resolved : resolved;
     if (execution.isError === true) throw new Error('expected executable tool call');
 
@@ -1034,7 +1036,7 @@ describe('createMcpTool', () => {
       { providerType: () => providerType },
     );
     const run = async () => {
-      const resolved = tool.resolveExecution({});
+      const resolved = resolveExecutionForTest(tool, {});
       const execution = isPromiseLike(resolved) ? await resolved : resolved;
       if (execution.isError === true) throw new Error('expected executable tool call');
       return execution.execute({
@@ -1065,7 +1067,7 @@ describe('createMcpTool', () => {
       { name: 'tool', description: 'Tool', parameters: {} },
       client,
     );
-    const resolved = tool.resolveExecution({});
+    const resolved = resolveExecutionForTest(tool, {});
     const execution = isPromiseLike(resolved) ? await resolved : resolved;
     if (execution.isError === true) throw new Error('expected executable tool call');
 
@@ -1094,7 +1096,7 @@ describe('createMcpTool', () => {
       { name: 'tool', description: 'Tool', parameters: {} },
       client,
     );
-    const resolved = tool.resolveExecution({});
+    const resolved = resolveExecutionForTest(tool, {});
     const execution = isPromiseLike(resolved) ? await resolved : resolved;
     if (execution.isError === true) throw new Error('expected executable tool call');
 

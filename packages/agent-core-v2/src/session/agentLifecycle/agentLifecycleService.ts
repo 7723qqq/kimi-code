@@ -59,6 +59,7 @@ import {
   detachInteractionAgent,
 } from '#/features/interaction/interactionWiring';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import {
   ToolSelectInitialized,
   ToolSelectToolsChanged,
@@ -379,6 +380,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       if (opts.initialToolSelect?.initial !== undefined) {
+        handle.accessor.get(IAgentToolSelectService);
         const childStates = handle.accessor.get(IAgentStateService);
         if (childStates.has(toolSelectKey)) {
           const childDispatcher = handle.accessor.get(IEventDispatcher);

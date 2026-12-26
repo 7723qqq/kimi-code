@@ -4,12 +4,12 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { Error2 } from '#/errors';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import DESCRIPTION from './session-query.md?raw';
@@ -28,6 +28,7 @@ import {
 } from './toolInput';
 import { formatEventSearch, formatSessionSearch, formatSessionTrace } from './toolPresentation';
 import type { SessionResultFilter } from './types';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const MAX_SEARCH_RESULTS = 20;
 
@@ -45,18 +46,27 @@ export class SessionQueryTool implements ISessionQueryTool {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
   ) {}
 
-  resolveExecution(args: SessionQueryToolInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SessionQueryToolInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Session query: ${args.operation}`,
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        description: `Session query: ${args.operation}`,
+        approvalRule: this.name,
+      },
     };
+  }
+
+  async execute({
+    args,
+    signal,
+  }: ToolExecuteContext<SessionQueryToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    return toolResultToReturn(await this.execution(args, signal), this.name);
   }
 
   private async execution(
     args: SessionQueryToolInput,
-    ctx: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+    signal: AbortSignal,
+  ): Promise<AgentToolResultData> {
     if (this.scopeContext.agentId !== 'main') {
       return { isError: true, output: t('toolsV2.sessionQuery.mainAgentOnly') };
     }
@@ -72,7 +82,7 @@ export class SessionQueryTool implements ISessionQueryTool {
           return { isError: true, output: t('toolsV2.sessionQuery.unknownOperation') };
       }
     } catch (error) {
-      if (ctx.signal.aborted) throw error;
+      if (signal.aborted) throw error;
       if (error instanceof Error2) {
         return { isError: true, output: error.message };
       }
@@ -80,7 +90,7 @@ export class SessionQueryTool implements ISessionQueryTool {
     }
   }
 
-  private async sessionSearch(rawArgs: unknown): Promise<ExecutableToolResult> {
+  private async sessionSearch(rawArgs: unknown): Promise<AgentToolResultData> {
     const parsed = sessionSearchInputSchema.safeParse(rawArgs);
     if (!parsed.success) {
       return { isError: true, output: formatValidationError(parsed.error.message) };
@@ -109,7 +119,7 @@ export class SessionQueryTool implements ISessionQueryTool {
     return { isError: false, output: formatSessionSearch(items, capped) };
   }
 
-  private async eventSearch(rawArgs: unknown): Promise<ExecutableToolResult> {
+  private async eventSearch(rawArgs: unknown): Promise<AgentToolResultData> {
     const parsed = eventSearchInputSchema.safeParse(rawArgs);
     if (!parsed.success) {
       return { isError: true, output: formatValidationError(parsed.error.message) };
@@ -134,7 +144,7 @@ export class SessionQueryTool implements ISessionQueryTool {
     return { isError: false, output: formatEventSearch(sessionId, items, capped) };
   }
 
-  private async sessionTrace(rawArgs: unknown): Promise<ExecutableToolResult> {
+  private async sessionTrace(rawArgs: unknown): Promise<AgentToolResultData> {
     const parsed = sessionTraceInputSchema.safeParse(rawArgs);
     if (!parsed.success) {
       return { isError: true, output: formatValidationError(parsed.error.message) };

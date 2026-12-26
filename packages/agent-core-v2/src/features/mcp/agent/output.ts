@@ -10,7 +10,6 @@ import {
   failedContentToolReturn,
   type AgentToolResultFields,
 } from '#/agent/toolExecutor/toolPrepared';
-import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { textExtensionForMime } from '#/_base/utils/fileMeta';
 
 import { gateImageFormatParts } from '#/agent/media/image-compress';
@@ -25,6 +24,7 @@ import { buildDaemonFileUrl, mediaExtensionForMime } from '#/agent/media/mediaRe
 import type { EnvironmentPath } from '#/environment/environment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { MCPToolResult } from '#/mcpCore/types';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export interface McpOriginalsTarget {
   readonly fs: IHostFileSystem;

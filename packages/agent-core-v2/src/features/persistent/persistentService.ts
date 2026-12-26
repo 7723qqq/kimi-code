@@ -13,7 +13,6 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { notifyUserAvailable } from '#/features/notify/notifyUserAvailability';
@@ -34,18 +33,17 @@ import {
   type PersistentInjectionDisclosure,
 } from './persistent';
 
-const PERSISTENT_WAIT_FOR_BULLET =
-  '- When you are waiting on background work (sub-agents, bash tasks, or similar), call WaitFor instead of ending the turn, and use the waiting time for useful parallel work.\n';
+const PERSISTENT_TASK_OUTPUT_BULLET =
+  '- When you are waiting on background work (sub-agents, bash tasks, or similar), call TaskOutput with a positive timeout instead of ending the turn, and use the waiting time for useful parallel work.\n';
 
 const PERSISTENT_NOTIFY_USER_GUIDANCE =
   ' When a milestone is worth sharing, call NotifyUser and keep working.';
 
-function waitForBullet(runtime: AgentActorContext<null>): string {
+function taskOutputBullet(runtime: AgentActorContext<null>): string {
   const enabled =
-    runtime.get(IFlagService).enabled(WAIT_FOR_FLAG_ID) &&
-    runtime.get(IAgentToolRegistryService).resolve('WaitFor') !== undefined &&
-    runtime.get(IAgentToolPolicyService).isToolActive('WaitFor');
-  return enabled ? PERSISTENT_WAIT_FOR_BULLET : '';
+    runtime.get(IAgentToolRegistryService).resolve('TaskOutput') !== undefined &&
+    runtime.get(IAgentToolPolicyService).isToolActive('TaskOutput');
+  return enabled ? PERSISTENT_TASK_OUTPUT_BULLET : '';
 }
 
 function notifyUserGuidance(runtime: AgentActorContext<null>): string {
@@ -111,7 +109,7 @@ const persistentInjection = fromCallback(({
         plan.kind === 'full'
           ? renderPrompt(PERSISTENT_REMINDER, {
               notify_user_guidance: notifyUserGuidance(runtime),
-              wait_for_bullet: waitForBullet(runtime),
+              task_output_bullet: taskOutputBullet(runtime),
             })
           : PERSISTENT_RENEWAL_REMINDER;
       return {

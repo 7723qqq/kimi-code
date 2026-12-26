@@ -2114,7 +2114,12 @@ describe('openai responses base', () => {
       },
     );
     expect(parts).toEqual([
-      { type: 'think', think: 'checking the patch', meta: { itemId: 'r_1' } },
+      {
+        type: 'think',
+        think: 'checking the patch',
+        reasoningKey: 'reasoning_text',
+        meta: { itemId: 'r_1' },
+      },
       { type: 'text', text: 'done' },
     ]);
   });

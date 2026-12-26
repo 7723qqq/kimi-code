@@ -1,7 +1,15 @@
 import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { renderPrompt } from '#/_base/utils/render-prompt';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  applyToolUpdate,
+  toolResultToReturn,
+  type AgentToolPrepared,
+  type AgentToolUpdate,
+} from '#/agent/toolExecutor/toolPrepared';
 import {
   acquireOrWhenReady,
   IAgentEnvironmentService,
@@ -25,13 +33,9 @@ import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   ToolSideEffects,
-  type ExecutableToolResult,
-  type ToolExecution,
-  type ToolUpdate,
 } from '#/tool/toolContract';
 
 import {
-  DEFAULT_BACKGROUND_TIMEOUT_S,
   DEFAULT_TIMEOUT_S,
   MAX_BACKGROUND_TIMEOUT_S,
   MAX_TIMEOUT_S,
@@ -55,9 +59,14 @@ import {
   resolvePowerShellExecutable,
 } from './powershell';
 import powerShellDescriptionTemplate from './powershell.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export interface PowerShellToolOverrides {
   readonly resolveExecutable?: (deps: PowerShellResolveDeps) => Promise<PowerShellExecutable>;
+}
+
+export interface PowerShellPrepared extends AgentToolPrepared {
+  readonly expectedGeneration: string | undefined;
 }
 
 export class PowerShellTool implements IPowerShellTool {
@@ -97,7 +106,7 @@ export class PowerShellTool implements IPowerShellTool {
 
   private detachTimeoutMs(): number {
     const configuredS = resolveAgentTaskConfig(this.config)?.bashTaskTimeoutS;
-    if (configuredS === undefined) return DEFAULT_BACKGROUND_TIMEOUT_S * MS_PER_SECOND;
+    if (configuredS === undefined) return 0;
     return configuredS * MS_PER_SECOND;
   }
 
@@ -112,39 +121,62 @@ export class PowerShellTool implements IPowerShellTool {
           : 'A foreground call that hits its timeout is killed.',
       BACKGROUND_GUIDANCE: allowBackground
         ? 'For independent work set `run_in_background=true` with a short `description`. ' +
-          `Background timeout: ${String(DEFAULT_BACKGROUND_TIMEOUT_S)}s by default, maximum ${String(MAX_BACKGROUND_TIMEOUT_S)}s. ` +
-          'Set `disable_timeout=true` only for tasks that need no deadline. Keep the task ID. You will be notified on completion; do not poll. Use TaskOutput for a snapshot and TaskStop only to cancel.'
+          `Background timeout: no timeout by default, maximum ${String(MAX_BACKGROUND_TIMEOUT_S)}s when a timeout is passed. ` +
+          'Keep the task ID. You will be notified on completion; do not poll. Use TaskOutput for a snapshot and TaskStop only to cancel.'
         : 'Background execution is disabled for this agent. Do not set `run_in_background=true`.',
     });
   }
 
-  resolveExecution(args: PowerShellInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<PowerShellInput>): ToolPreparation<PowerShellPrepared> {
     const expectedGeneration = this.reviewedGeneration();
     const preview = args.command.length > 50 ? `${args.command.slice(0, 50)}…` : args.command;
     return {
-      description: args.run_in_background
-        ? `Starting background: ${preview}`
-        : `Running: ${preview}`,
-      display: {
-        kind: 'command',
-        command: args.command,
-        cwd: this.executionCwd(args),
-        description: args.description,
-        language: 'powershell',
-        summary: summarizePowerShellCommand(args.command),
+      type: 'execute',
+      prepared: {
+        description: args.run_in_background
+          ? `Starting background: ${preview}`
+          : `Running: ${preview}`,
+        display: {
+          kind: 'command',
+          command: args.command,
+          cwd: this.executionCwd(args),
+          description: args.description,
+          language: 'powershell',
+          summary: summarizePowerShellCommand(args.command),
+        },
+        approvalRule: literalRulePattern(this.name, args.command),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
+        expectedGeneration,
       },
-      approvalRule: literalRulePattern(this.name, args.command),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
-      execute: ({ signal, onUpdate, onForegroundTaskStart, toolCallId }) =>
-        this.execution(
-          args,
-          signal,
-          toolCallId,
-          onUpdate,
-          onForegroundTaskStart,
-          expectedGeneration,
-        ),
     };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<PowerShellInput, AgentToolContext, AgentToolFields, PowerShellPrepared>,
+  ): Promise<ToolReturn> {
+    const onForegroundTaskStart = (ctx as unknown as {
+      readonly onForegroundTaskStart?: (taskId: string) => void;
+    }).onForegroundTaskStart;
+    const result = await this.execution(
+      ctx.args,
+      ctx.signal,
+      ctx.call.id,
+      (update) => {
+        applyToolUpdate(ctx, update);
+      },
+      onForegroundTaskStart,
+      ctx.prepared.expectedGeneration,
+    );
+    const fields: Record<string, unknown> = {};
+    const brief = (result as AgentToolResultData & { readonly brief?: string }).brief;
+    if (brief !== undefined) fields['brief'] = brief;
+    if (result.note !== undefined) fields['note'] = result.note;
+    if (result.truncated !== undefined) fields['truncated'] = result.truncated;
+    if (result.spill !== undefined) fields['spill'] = result.spill;
+    if (result.delivery !== undefined) fields['delivery'] = result.delivery;
+    if (result.isError !== undefined) fields['isError'] = result.isError;
+    if (Object.keys(fields).length > 0) ctx.set(fields);
+    return toolResultToReturn(result, this.name);
   }
 
   private reviewedGeneration(): string | undefined {
@@ -204,10 +236,10 @@ export class PowerShellTool implements IPowerShellTool {
     args: PowerShellInput,
     signal: AbortSignal,
     toolCallId: string,
-    onUpdate?: (update: ToolUpdate) => void,
+    onUpdate?: (update: AgentToolUpdate) => void,
     onForegroundTaskStart?: (taskId: string) => void,
     expectedGeneration?: string,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const validationError = this.results.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
 
@@ -232,7 +264,9 @@ export class PowerShellTool implements IPowerShellTool {
     const timeoutMs = startsInBackground
       ? args.disable_timeout
         ? undefined
-        : normalizeTimeoutMs(args.timeout, true)
+        : args.timeout === undefined
+          ? this.detachTimeoutMs()
+          : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
 
     const builder = new ToolOutputAccumulator();
@@ -280,7 +314,7 @@ export class PowerShellTool implements IPowerShellTool {
           args.command,
           description,
           onProcessOutput,
-          () => lease.dispose(),
+          () =>{  lease.dispose(); },
           toolCallId,
         ),
         {

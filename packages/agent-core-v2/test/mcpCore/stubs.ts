@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import {
   fakeMcpServer,
   startFakeMcpHttpServer,
@@ -16,12 +17,9 @@ import type {
 } from '#/mcpCore/oauth/service';
 import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
 import type { PathClass } from '#/tool/path-access';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ExecutableTool } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#test/harness/legacyTypes';
+
 
 export const hostPathClass: PathClass = process.platform === 'win32' ? 'win32' : 'posix';
 export const UNREACHABLE_SERVER_ORIGIN = 'https://127.0.0.1:9';
@@ -241,9 +239,9 @@ export async function executeTool<Input>(
   context: TestExecutableToolContext<Input>,
 ): Promise<ExecutableToolResult> {
   const { args, ...executionContext } = context;
-  const resolved = tool.resolveExecution(args);
+  const resolved = resolveExecutionForTest(tool, args);
   const execution: ToolExecution = isPromiseLike(resolved) ? await resolved : resolved;
-  if (execution.isError === true) return execution;
+  if (!('execute' in execution)) return execution;
   return execution.execute(executionContext);
 }
 

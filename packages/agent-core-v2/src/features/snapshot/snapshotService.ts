@@ -10,8 +10,9 @@ import {
   type CapturedFileResult,
 } from '#/agent/fileCapture/fileCapture';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
+import { didExecuteContextOf } from '#/agent/toolExecutor/toolResult';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -86,19 +87,22 @@ export class SnapshotService extends Service implements ISnapshotService {
     }
     this.store = new FileSnapshotStore(join(bootstrap.storeDir, SNAPSHOT_DIR_NAME));
     this._register(
-      toolExecutor.hooks.onExecuteTool.register('snapshot', async (context, next) => {
-        await this.captureBeforeExecution(context);
-        return next();
+      toolExecutor.registerHook({
+        beforeExecute: async (context) => {
+          await this.captureBeforeExecution(context);
+        },
       }),
     );
     this._register(
-      toolExecutor.hooks.onDidExecuteTool.register('snapshot', async (context, next) => {
-        await this.onDidExecuteTool(
-          context.toolCall?.id,
-          context.outcome,
-          context.result.isError === true,
-        );
-        return next();
+      toolExecutor.registerHook({
+        afterExecute: async (context) => {
+          const executed = didExecuteContextOf(context);
+          await this.onDidExecuteTool(
+            executed.toolCall.id,
+            executed.outcome,
+            executed.result.isError === true,
+          );
+        },
       }),
     );
     this._register(
@@ -122,11 +126,12 @@ export class SnapshotService extends Service implements ISnapshotService {
     }
   }
 
-  private async captureBeforeExecution(context: ResolvedToolExecutionHookContext): Promise<void> {
-    const target = resolveSnapshotTarget(context.execution.display, context.args);
+  private async captureBeforeExecution(context: AgentToolDecisionContext): Promise<void> {
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    const target = resolveSnapshotTarget(execution?.display, context.args);
     if (target === undefined) return;
     const content = target.mode === 'overwrite' ? writtenContent(context.args) : undefined;
-    await this.capture(context.toolCall.id, target, content);
+    await this.capture(context.call.id, target, content);
   }
 
   private async onDidExecuteTool(

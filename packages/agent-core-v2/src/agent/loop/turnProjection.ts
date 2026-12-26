@@ -19,6 +19,13 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
+import {
+  hasSettledToolResult,
+  settledToolIsError,
+  settledToolNote,
+  toolExecutionMetadata,
+} from '#/agent/toolExecutor/toolPrepared';
 import type { AgentLoopService } from './loopService';
 import type { AgentPromptProjection, ActivePrompt, PendingTurn } from './promptProjection';
 import {
@@ -423,30 +430,31 @@ export class AgentTurnProjection {
       case 'tool.started': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const prepared = handler?.snapshot().prepared;
-        return { ...event, display: prepared?.kind === 'execute' ? prepared.display : undefined };
+        const execution = prepared === undefined
+          ? undefined
+          : toolExecutionMetadata(prepared, event.toolCall.name);
+        return { ...event, display: execution?.display };
       }
       case 'tool.ended': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
-        const settled = snapshot?.result === undefined ? undefined : snapshot.prepared;
-        const result = settled?.kind === 'execute' || settled?.kind === 'synthetic' ? settled.result : undefined;
-        const stop = result as { stopTurn?: boolean; stopTurnReason?: string } | undefined;
+        const settled = snapshot?.result;
+        const hasResult = settled !== undefined && hasSettledToolResult(settled);
         const toolMessage = event.outcome.message;
+        const { output, note } = settled === undefined
+          ? { output: toolMessage.content, note: undefined }
+          : splitSettledToolContent(settled, hasResult ? settledToolNote(snapshot) : undefined);
         return {
           ...event,
           result: {
-            output: (
-              typeof result?.output === 'string'
-                ? result.output
-                : Array.isArray(result?.output)
-                  ? result.output
-                  : toolMessage.content
-            ) as never,
-            isError: event.outcome.type === 'succeeded' ? result?.isError : true,
-            note: result?.note,
+            output,
+            isError: event.outcome.type !== 'succeeded'
+              ? true
+              : settled === undefined ? undefined : settledToolIsError(snapshot),
+            note,
             durationMs: toolMessage.attributes?.durationMs,
-            stopTurn: stop?.stopTurn,
-            stopTurnReason: stop?.stopTurnReason,
+            stopTurn: settled?.stopTurn ?? event.result?.stopTurn,
+            stopTurnReason: settled?.stopTurnReason ?? event.result?.stopTurnReason,
           },
         };
       }

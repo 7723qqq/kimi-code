@@ -1,9 +1,11 @@
 import { toInputJsonSchema } from '#/tool/input-schema';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import {
   RepoMutations,
   ToolAccesses,
   ToolSideEffects,
-  type ToolExecution,
 } from '#/tool/toolContract';
 
 import type { SuperAgentAcceptResult } from '../../engine/ports';
@@ -15,6 +17,7 @@ import {
   type SuperAgentAcceptInput,
 } from './accept';
 import DESCRIPTION from './accept.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export function describeAccept(result: SuperAgentAcceptResult): string {
   if (result.accepted) {
@@ -42,23 +45,32 @@ export class SuperAgentAcceptTool implements ISuperAgentAcceptTool {
 
   constructor(@ISuperAgentService private readonly service: ISuperAgentService) {}
 
-  resolveExecution(args: SuperAgentAcceptInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SuperAgentAcceptInput>): ToolPreparation<AgentToolPrepared> {
     return {
-      description: `Accepting superagent ticket ${args.ticketId}`,
-      accesses: ToolAccesses.none(),
-      approvalRule: this.name,
-      execute: async () => {
-        try {
-          const result = await this.service.runtime.engine.acceptTicket(args.ticketId, args.reason, {
-            ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
-            ...(args.evidence === undefined ? {} : { evidence: args.evidence }),
-          });
-          const output = describeAccept(result);
-          return result.accepted ? { output } : { isError: true, output };
-        } catch (error) {
-          return { isError: true, output: describeSuperAgentError(error) };
-        }
+      type: 'execute',
+      prepared: {
+        description: `Accepting superagent ticket ${args.ticketId}`,
+        accesses: ToolAccesses.none(),
+        approvalRule: this.name,
       },
     };
+  }
+
+  async execute({
+    args,
+  }: ToolExecuteContext<SuperAgentAcceptInput, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const result = await (async (): Promise<AgentToolResultData> => {
+      try {
+        const result = await this.service.runtime.engine.acceptTicket(args.ticketId, args.reason, {
+          ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
+          ...(args.evidence === undefined ? {} : { evidence: args.evidence }),
+        });
+        const output = describeAccept(result);
+        return result.accepted ? { output } : { isError: true, output };
+      } catch (error) {
+        return { isError: true, output: describeSuperAgentError(error) };
+      }
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }

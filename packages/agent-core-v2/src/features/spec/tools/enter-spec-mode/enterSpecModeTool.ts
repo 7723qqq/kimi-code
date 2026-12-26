@@ -2,16 +2,21 @@ import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentSpecService, SPEC_PROGRESS_FILE, SPEC_REQUIRED_FILES } from '#/features/spec/spec';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { RepoMutations, ToolSideEffects,  } from '#/tool/toolContract';
 
 import type { IEnterSpecModeTool } from './enter-spec-mode';
 import { EnterSpecModeInputSchema, type EnterSpecModeInput } from './enter-spec-mode';
 import DESCRIPTION from './enter-spec-mode.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 export class EnterSpecModeTool implements IEnterSpecModeTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'EnterSpecMode' as const;
   readonly sideEffect = ToolSideEffects.write;
+  readonly repoMutation = RepoMutations.possible;
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(EnterSpecModeInputSchema);
 
@@ -21,11 +26,22 @@ export class EnterSpecModeTool implements IEnterSpecModeTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
-  resolveExecution(_args: EnterSpecModeInput): ToolExecution {
+  prepare(context: ToolPrepareContext<EnterSpecModeInput>): ToolPreparation<AgentToolPrepared> {
+    void context;
     return {
-      description: 'Requesting to enter spec mode',
-      approvalRule: this.name,
-      execute: async () => {
+      type: 'execute',
+      prepared: {
+        description: 'Requesting to enter spec mode',
+        approvalRule: this.name,
+      },
+    };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<EnterSpecModeInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    void ctx;
+    const result = await (async (): Promise<AgentToolResultData> => {
         const before = await this.spec.status();
         if (before !== null) {
           return {
@@ -45,8 +61,8 @@ export class EnterSpecModeTool implements IEnterSpecModeTool {
         this.telemetry.track2('spec_enter_resolved', { outcome: 'accepted' });
         const after = await this.spec.status();
         return { output: enteredSpecModeMessage(after?.dir ?? null, previous) };
-      },
-    };
+    })();
+    return toolResultToReturn(result, this.name);
   }
 }
 

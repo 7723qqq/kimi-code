@@ -98,7 +98,7 @@
 - `description`：后台任务描述，`run_in_background=true` 时必填
 - `disable_timeout`：后台任务是否取消超时限制
 
-前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（受 600 秒默认后台超时约束）；如需恢复超时即终止的行为，将 `[task]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#task) 设为 `false`。600 秒的默认后台超时可通过 [`bash_task_timeout_s`](../configuration/config-files.md#task) 配置（`0` = 无超时），且在 print 模式（`kimi -p`）下默认无超时。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。Windows 上 shell 的解析顺序（内置 bash 载荷 `kimi shells provision --bash`、自动探测 Git Bash 或 MSYS2 bash，以及 `KIMI_SHELL_PATH` 覆盖项）见[环境变量](../configuration/env-vars.md)。Windows 上的 bash 调用会在 `PATH` 前注入 `/usr/local/bin:/usr/bin:/bin`，确保 MSYS2/Git Bash 工具始终可用。
+前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（后台默认无超时）；如需恢复超时即终止的行为，将 `[task]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#task) 设为 `false`。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#task) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。Windows 上 shell 的解析顺序（内置 bash 载荷 `kimi shells provision --bash`、自动探测 Git Bash 或 MSYS2 bash，以及 `KIMI_SHELL_PATH` 覆盖项）见[环境变量](../configuration/env-vars.md)。Windows 上的 bash 调用会在 `PATH` 前注入 `/usr/local/bin:/usr/bin:/bin`，确保 MSYS2/Git Bash 工具始终可用。
 
 **`PowerShell`**（仅 Windows）以独立的 PowerShell 进程执行脚本——不经 bash 中转——因此非 ASCII 文本（含中文）的输出也始终是干净的 UTF-8。需要执行 PowerShell 脚本、或处理注册表、服务、winget 等 Windows 原生任务时，用它代替在 `Bash` 里调用 `powershell.exe` / `pwsh`。参数与 `Bash` 一致（`command`（必填）、`cwd`、`timeout`、`run_in_background`、`description`、`disable_timeout`），前台/后台超时默认值也相同。脚本以单个编码载荷传入，引号转义无需操心；每次调用都是全新的非交互进程（`-NoProfile -NonInteractive`）。可执行文件的解析顺序（含 `KIMI_PWSH_PATH` 覆盖项与内置 pwsh 载荷 `kimi shells provision --pwsh`）见[环境变量](../configuration/env-vars.md)。
 
@@ -210,24 +210,21 @@ Spec 模式要求三份文档，任何一份缺失或为空时 `ExitSpecMode` �
 
 ## 后台任务
 
-后台任务工具用于管理通过 `Bash`、`Agent` 或 `AskUserQuestion` 启动的后台任务。任务进入终止状态时会自动把状态和已保存的输出路径（问题任务则直接送回答案）送回 Agent；如需提前检查进度，使用 `TaskOutput`；如果下一步必须等待某个任务的结果，使用 `WaitFor` 在当前轮次内等待。
+后台任务工具用于管理通过 `Bash`、`Agent` 或 `AskUserQuestion` 启动的后台任务。任务进入终止状态时会自动把状态和输出（不超过 2 KB 时直接内联原文，否则给出已保存的输出路径；问题任务则直接送回答案）送回 Agent；使用 `TaskList` 枚举当前任务，使用 `TaskOutput` 读取增量输出或在当前轮次内等待结果。上下文压缩（compaction）后，Agent 会收到一条提醒，列出仍在运行的后台任务。
 
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
 | `TaskList` | 自动放行 | 列出后台任务 |
-| `TaskOutput` | 自动放行 | 查看后台任务的输出 |
+| `TaskOutput` | 自动放行 | 读取后台任务的增量输出，或等待后台任务结束 |
 | `TaskStop` | 需审批 | 停止正在运行的后台任务 |
-| `WaitFor` | 自动放行 | 等待后台任务结束 |
 
-**`TaskList`** 返回后台任务列表。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100）。
+**`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 根据 `task_id` 返回任务状态与输出。内联预览最多包含最近 32 KB 的内容；完整日志保存在磁盘上，工具会一并返回 `output_path` 并提示通过 `Read` 分页读取。该调用始终是非阻塞的——立即返回当前快照，任务完成会通过自动通知送达。
+**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到后台任务结束、超时或收到 steer 消息。参数：`task_id`（`timeout` 为 `0` 时必填）和 `timeout`（可选，单位秒，0–1500，硬上限 25 分钟，默认 0）。传入 `task_id` 且省略 `timeout`（或传 `0`）时立即返回非阻塞快照（`output_status: snapshot`）。每次带 `task_id` 的调用（快照、完成、超时或中断）都会返回 `[old_output]`（最多 20 行已读上下文）与 `[new_output]`（自上次 `TaskOutput` 以来新增的字节，最多 32 KB）；完整日志保存在 `output_path`，可用 `Read` 分页读取。不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会带上 `task_id` 的最新增量输出并列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 
-**`WaitFor`** 把当前轮次挂起，直到后台任务结束、超时或有新输入注入当前轮次。参数：`timeout`（必填，单位秒，上限 90）和可选的 `task_id`。不传 `task_id` 时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。新消息会提前结束本次等待。
-
-在终端中，Agent 等待期间按 `Enter` 会将消息注入当前轮次，等待开始时已在队列中的消息也会被自动注入。如果队列中有 Shell 命令或 Skill，则不会自动投递，队列和新输入仍排队到轮次结束。按 `Ctrl-S` 可手动将编辑器和队列中的非 Shell 输入注入当前轮次。在 Agent 读取之前，注入的文字保持淡色；如果消息因轮次中断转入后续轮次，淡色会持续到后续轮次开始。后台任务继续运行，完成后仍会自动通知。已通过 `WaitFor` 汇报结果的任务不会再推送自动完成通知。
+在终端中，Agent 在正数 `timeout` 的 `TaskOutput` 等待期间按 `Enter` 会将消息注入当前轮次，等待开始时已在队列中的消息也会被自动注入。如果队列中有 Shell 命令或 Skill，则不会自动投递，队列和新输入仍排队到轮次结束。按 `Ctrl-S` 可手动将编辑器和队列中的非 Shell 输入注入当前轮次。在 Agent 读取之前，注入的文字保持淡色；如果消息因轮次中断转入后续轮次，淡色会持续到后续轮次开始。后台任务继续运行，完成后仍会自动通知。
 
 ## 定时任务
 

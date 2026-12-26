@@ -1,8 +1,10 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import type { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { MEMORY_GRAPH_TOOL_NAME, MemoryGraphTool } from '#/features/associativeMemory/tools/memoryGraphTool';
-import type { ExecutableToolContext } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#test/harness/legacyTypes';
+
 
 const CONTEXT: ExecutableToolContext = {
   turnId: 1,
@@ -82,7 +84,7 @@ async function run(
     scope?: 'project' | 'global' | 'all';
   },
 ): Promise<string> {
-  const execution = tool.resolveExecution(args);
+  const execution = resolveExecutionForTest(tool, args);
   if (!('execute' in execution)) throw new Error('expected a runnable execution');
   const result = await execution.execute(CONTEXT);
   return typeof result.output === 'string' ? result.output : '';

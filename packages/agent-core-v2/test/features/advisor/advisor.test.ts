@@ -1,3 +1,4 @@
+import { resolveExecutionForTest } from '#test/tools/fixtures/execute-tool';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import type {
@@ -52,12 +53,13 @@ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/prov
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
-import type { RunnableToolExecution, ToolExecution } from '#/tool/toolContract';
+import type { RunnableToolExecution, ToolExecution } from '#test/harness/legacyTypes';
+
 
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 
 function requireRunnable(exec: ToolExecution): RunnableToolExecution {
-  if ('isError' in exec && exec.isError) {
+  if (!('execute' in exec)) {
     throw new Error('Expected runnable tool execution');
   }
   return exec;
@@ -583,7 +585,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
   it('executes consultation via AdvisorTool, sends transcript, and records usage', async () => {
     createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     const controller = new AbortController();
     const result = await exec.execute({
@@ -601,7 +603,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
   it('returns model_unavailable when advisor model disappears without falling back', async () => {
     const service = createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     catalogModels.clear();
     const result = await exec.execute({
@@ -627,7 +629,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
 
     createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     const result = await exec.execute({
       turnId: 3,
@@ -708,7 +710,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     advisorConfig = { enabled: true, model: 'reviewer-model', effort: 'xhigh' };
     createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     const updates: Array<{ kind: string; text?: string }> = [];
     const setFields: Array<Readonly<Record<string, unknown>>> = [];
@@ -728,7 +730,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     expect(lastCreateRequesterOptions?.model?.thinking).toEqual({ effort: 'medium' });
     expect(lastRequest?.retry).toEqual({ maxAttemptsPerStep: 3 });
     expect(updates[0]).toEqual({ kind: 'status', text: 'Consulting advisor (reviewer-model)...' });
-    expect(setFields[0]).toMatchObject({
+    expect(setFields.at(-1)).toMatchObject({
       advisor: {
         outcome: 'advice',
         modelAlias: 'reviewer-model',
@@ -741,7 +743,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
     activeToolNames = ['Read', 'Edit'];
     createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     await exec.execute({
       turnId: 2,
@@ -812,7 +814,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
 
     createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     await exec.execute({
       turnId: 5,
@@ -832,7 +834,7 @@ describe('AgentAdvisorService, AdvisorTool, and AdvisorInjection', () => {
   it('returns limit_reached when exceeding the per-turn advisor consultation cap', async () => {
     createService();
     const tool = ix.get(IAdvisorTool);
-    const exec = requireRunnable(await tool.resolveExecution({}));
+    const exec = requireRunnable(await resolveExecutionForTest(tool, {}));
 
     for (let i = 0; i < 6; i += 1) {
       const result = await exec.execute({

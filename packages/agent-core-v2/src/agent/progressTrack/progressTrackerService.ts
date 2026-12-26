@@ -3,7 +3,7 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import { didExecuteContextOf, type ToolDidExecuteContext } from '#/agent/toolExecutor/toolResult';
 import { IEventBus } from '#/app/event/eventBus';
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -45,9 +45,10 @@ export class ProgressTrackerService extends Service implements IProgressTrackerS
   ) {
     super();
     this._register(
-      toolExecutor.hooks.onDidExecuteTool.register('progress-track', async (ctx, next) => {
-        this.observeToolRound(ctx);
-        await next(ctx);
+      toolExecutor.registerHook({
+        afterExecute: (context) => {
+          this.observeToolRound(didExecuteContextOf(context));
+        },
       }),
     );
     this._register(

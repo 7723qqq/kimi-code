@@ -2,14 +2,14 @@ import { collection } from '#/_base/di/collection';
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
 import { ScopeActivation, overrideScopedService, registerScopedService } from '#/_base/di/scope';
 import type {
-  AgentTool,
+  AnyNativeExecutableTool,
   ToolDisclosure,
   ToolSource,
 } from '#/tool/toolContract';
 import type { EnvironmentCapability } from '#/environment/environment';
 import { LifecycleScope } from '#/app/scopes';
 
-export type AnyAgentTool = AgentTool<any>;
+export type AnyAgentTool = AnyNativeExecutableTool & { readonly _serviceBrand: undefined };
 
 export type AgentToolCtor<T extends AnyAgentTool = AnyAgentTool> = new (...args: any[]) => T;
 
@@ -20,6 +20,7 @@ export interface AgentToolContributionOptions {
   readonly when?: (accessor: ServicesAccessor) => boolean;
   readonly requiredEnvironmentCapabilities?: readonly EnvironmentCapability[];
   readonly domain?: string;
+  readonly deprecated?: boolean;
 }
 
 export interface AgentToolContribution<T extends AnyAgentTool = AnyAgentTool> {

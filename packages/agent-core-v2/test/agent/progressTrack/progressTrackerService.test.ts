@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { describe, expect, it } from 'bun:test';
 
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
@@ -5,12 +6,14 @@ import { IAgentProfileService } from '#/agent/profile/profile';
 import { EBM_REMINDER_VARIANT } from '#/agent/progressTrack/progressTrackerService';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { ExecutableTool } from '#/tool/toolContract';
+
 import { ToolAccesses } from '#/tool/toolContract';
+
 import { IWireService } from '#/wire/wire';
 
 import { openTestAgent, permissionModeServices } from '../../harness';
 
-const mutateTool: ExecutableTool<{ path: string }> = {
+const mutateTool: ExecutableTool<{ path: string }> = legacyTool({
   name: 'Mutate',
   description: 'Write a short value to a file.',
   parameters: {
@@ -26,9 +29,9 @@ const mutateTool: ExecutableTool<{ path: string }> = {
     accesses: ToolAccesses.writeFile(input.path),
     execute: async () => ({ output: 'mutated' }),
   }),
-};
+});
 
-const verifyTool: ExecutableTool<{ command: string }> = {
+const verifyTool: ExecutableTool<{ command: string }> = legacyTool({
   name: 'Verify',
   description: 'Run a verification command.',
   parameters: {
@@ -43,7 +46,7 @@ const verifyTool: ExecutableTool<{ command: string }> = {
     approvalRule: 'Verify',
     execute: async () => ({ output: 'verified' }),
   }),
-};
+});
 
 function verifyCall(command: string) {
   return {

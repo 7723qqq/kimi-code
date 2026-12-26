@@ -17,6 +17,7 @@ import { IConfigService } from '#/app/config/config';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IGoalDeadlineScheduler } from '#/features/goal/goalDeadlineScheduler';
 import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedulerService';
@@ -77,6 +78,7 @@ function createTelemetryStub(): ITelemetryService {
 function createToolExecutorStub(): IAgentToolExecutorService {
   return {
     _serviceBrand: undefined,
+    registerHook: () => noopDisposable(),
     onBeforeExecuteTool: Event.None,
     onWillExecuteTool: Event.None,
     hooks: { onDidExecuteTool: hookSlot() },
@@ -135,6 +137,9 @@ function buildHost(key: string): GoalHost {
   ix.stub(ITelemetryService, createTelemetryStub());
   ix.stub(IAgentToolExecutorService, createToolExecutorStub());
   ix.stub(IAgentToolPolicyService, { isToolActive: () => true });
+  ix.stub(IAgentPermissionGate, {
+    registerAuthorization: () => noopDisposable(),
+  } as unknown as IAgentPermissionGate);
   ix.stub(IConfigService, createConfigStub());
   ix.set(IGoalDeadlineScheduler, new SyncDescriptor(GoalDeadlineSchedulerService));
   registerTestAgentWire(ix, testWireScope(SCOPE, key), {

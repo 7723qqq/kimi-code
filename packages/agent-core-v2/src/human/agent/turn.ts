@@ -32,7 +32,7 @@ import {
 } from '#/llm/requester/retry';
 import { ToolCallIdNormalizer } from '#/llm/toolCallIdNormalizer';
 import { emptyUsage, type TokenUsage } from '#/llm/usage';
-import type { ToolResult } from '#/tool/executor';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import type { ToolOutput } from '#/tool/machine';
 import { createAbortScope, withAbort, type AbortScope } from '#/utils/abort';
 import { assign, fromPromise, raise, setup } from '#/xstate2';

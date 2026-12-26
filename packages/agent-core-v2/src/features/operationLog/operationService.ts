@@ -4,8 +4,8 @@ import { createDecorator } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import type { AfterExecuteHookContext } from '@moonshot-ai/core/tool/types';
 import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -58,8 +58,13 @@ export class AgentOperationService extends Service implements IAgentOperationSer
   ) {
     super();
     this._register(
-      toolExecutor.hooks.onExecuteTool.register('operation-log', async (context, next) => {
-        await this.capture(context, next);
+      toolExecutor.registerHook({
+        beforeExecute: async (context) => {
+          await this.beginCapture(context);
+        },
+        afterExecute: async (context) => {
+          await this.finishCapture(context);
+        },
       }),
     );
   }
@@ -121,16 +126,89 @@ export class AgentOperationService extends Service implements IAgentOperationSer
     });
   }
 
-  private async capture(
-    context: ResolvedToolExecutionHookContext,
-    next: (context?: ResolvedToolExecutionHookContext) => Promise<void>,
-  ): Promise<void> {
-    if (!this.flags.enabled(OPERATION_LOG_FLAG_ID) || context.tool?.repoMutation === 'none') {
-      await next(context);
-      return;
-    }
+  private readonly pending = new Map<string, {
+    readonly context: AgentToolDecisionContext;
+    readonly repoRoot: string;
+    readonly backend: RepositoryViewService;
+    readonly store: OperationLogStore;
+    readonly before: OperationView;
+    readonly release: () => void;
+  }>();
+
+  private async beginCapture(context: AgentToolDecisionContext): Promise<void> {
+    if (!this.flags.enabled(OPERATION_LOG_FLAG_ID)) return;
+    const tool = (context.context as { tool?: { readonly repoMutation?: string } }).tool;
+    if (tool?.repoMutation === 'none') return;
     const repoRoot = this.localRepoRoot();
-    await this.withExecutionLock(repoRoot, () => this.captureLocked(repoRoot, context, next));
+    const release = await this.acquireExecutionLock(repoRoot);
+    try {
+      const backend = await this.repositoryView(repoRoot);
+      const store = new OperationLogStore(
+        backend.storageRoot,
+        resolveOperationLogRetention(this.configuration),
+      );
+      const before = await backend.captureView();
+      const head = await store.head();
+      if (head !== undefined) {
+        const operation = await store.get(head.operationId);
+        const expected = await store.view(operation.viewId);
+        if (!operationViewsEqual(before, expected)) {
+          await this.importExternalChanges(store, before, expected);
+        }
+      }
+      this.pending.set(context.taskId, { context, repoRoot, backend, store, before, release });
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  private async finishCapture(context: AfterExecuteHookContext): Promise<void> {
+    const pending = this.pending.get(context.taskId);
+    if (pending === undefined) return;
+    this.pending.delete(context.taskId);
+    try {
+      const after = await pending.backend.captureView();
+      if (!operationViewsEqual(pending.before, after)) {
+        await pending.store.capture(
+          after,
+          {
+            at: this.clock.now(),
+            description: pending.context.call.name,
+            origin: {
+              sessionId: this.session.sessionId,
+              agentId: this.agent.agentId,
+              turnId: pending.context.context.turnId,
+              toolCallId: pending.context.call.id,
+              toolName: pending.context.call.name,
+            },
+          },
+          pending.before,
+        );
+      }
+    } catch (error) {
+      if (context.result.outcome.type !== 'aborted') throw error;
+    } finally {
+      pending.release();
+    }
+  }
+
+  private async acquireExecutionLock(repoRoot: string): Promise<() => void> {
+    const previous = executionLocks.get(repoRoot) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    executionLocks.set(repoRoot, tail);
+    await previous;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      release();
+      if (executionLocks.get(repoRoot) === tail) executionLocks.delete(repoRoot);
+    };
   }
 
   private localRepoRoot(): string {
@@ -299,56 +377,5 @@ export class AgentOperationService extends Service implements IAgentOperationSer
     };
   }
 
-  private async captureLocked(
-    repoRoot: string,
-    context: ResolvedToolExecutionHookContext,
-    next: (context?: ResolvedToolExecutionHookContext) => Promise<void>,
-  ): Promise<void> {
-    const backend = await this.repositoryView(repoRoot);
-    const store = new OperationLogStore(
-      backend.storageRoot,
-      resolveOperationLogRetention(this.configuration),
-    );
-    const before = await backend.captureView();
-    const head = await store.head();
-    if (head !== undefined) {
-      const operation = await store.get(head.operationId);
-      const expected = await store.view(operation.viewId);
-      if (!operationViewsEqual(before, expected)) {
-        await this.importExternalChanges(store, before, expected);
-      }
-    }
-    let failed = false;
-    let executionError: unknown;
-    try {
-      await next(context);
-    } catch (error) {
-      failed = true;
-      executionError = error;
-    }
-    try {
-      const after = await backend.captureView();
-      if (!operationViewsEqual(before, after)) {
-        await store.capture(
-          after,
-          {
-            at: this.clock.now(),
-            description: context.execution.description ?? context.toolCall.name,
-            origin: {
-              sessionId: this.session.sessionId,
-              agentId: this.agent.agentId,
-              turnId: context.turnId,
-              toolCallId: context.toolCall.id,
-              toolName: context.toolCall.name,
-            },
-          },
-          before,
-        );
-      }
-    } catch (captureError) {
-      if (failed) throw executionError;
-      throw captureError;
-    }
-    if (failed) throw executionError;
-  }
+
 }

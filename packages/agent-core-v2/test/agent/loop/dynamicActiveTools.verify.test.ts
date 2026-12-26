@@ -1,3 +1,4 @@
+import { legacyTool } from '#test/tools/fixtures/execute-tool';
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
@@ -6,6 +7,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import type { ExecutableTool } from '#/tool/toolContract';
+
 
 import { createTestAgent, type GenerateCall, type TestAgentContext } from '../../harness';
 
@@ -25,7 +27,7 @@ afterEach(async () => {
 });
 
 function executableTool(name: string): ExecutableTool<Record<string, unknown>> {
-  return {
+  return legacyTool({
     name,
     description: `${name} verification tool.`,
     parameters: { type: 'object', properties: {} },
@@ -34,7 +36,7 @@ function executableTool(name: string): ExecutableTool<Record<string, unknown>> {
       approvalRule: name,
       execute: async () => ({ output: 'ok' }),
     }),
-  };
+  });
 }
 
 function toolNames(request: GenerateCall): string[] {
@@ -105,7 +107,7 @@ describe('dynamic active tools', () => {
   test('keeps the compaction-style operation request prefix-aligned with the turn request', async () => {
     const agent = await newAgent();
     const loop = agent.get(IAgentLoopService);
-    const lookupTool: ExecutableTool<{ query: string }> = {
+    const lookupTool: ExecutableTool<{ query: string }> = legacyTool({
       name: 'Lookup',
       description: 'Look up a short test value.',
       parameters: {
@@ -118,7 +120,7 @@ describe('dynamic active tools', () => {
         approvalRule: 'Lookup',
         execute: async () => ({ output: 'lookup-result' }),
       }),
-    };
+    });
     agent.get(IAgentToolRegistryService).register(lookupTool);
 
     agent.mockNextResponse(

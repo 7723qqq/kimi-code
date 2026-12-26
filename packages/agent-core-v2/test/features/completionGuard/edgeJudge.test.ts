@@ -15,6 +15,7 @@ import {
   resolveEdgeGuardThresholds,
   resolveNpuRiskGateUrl,
 } from '#/features/completionGuard/edgeJudge';
+import { EDGE_NATIVE_RUNTIME_GLOBAL } from '#/features/edgeCoProcessor/nativeRuntime';
 
 function envOf(values: Readonly<Record<string, string | undefined>>) {
   return { getEnv: (name: string) => values[name] };
@@ -31,6 +32,18 @@ const sidecarOpts = {
   temperatureScale: 1.0,
   debiasNoul: true,
 };
+
+type EdgeRiskGateHost = typeof globalThis & {
+  __KIMI_CODE_EDGE_NPU_RISK_GATE__?: { risk: (text: string) => Promise<unknown> };
+};
+
+function restoreEdgeRiskGate(
+  host: EdgeRiskGateHost,
+  previous: EdgeRiskGateHost['__KIMI_CODE_EDGE_NPU_RISK_GATE__'],
+): void {
+  if (previous === undefined) delete host.__KIMI_CODE_EDGE_NPU_RISK_GATE__;
+  else host.__KIMI_CODE_EDGE_NPU_RISK_GATE__ = previous;
+}
 
 describe('completionGuard edgeJudge', () => {
   it('flags masked verify commands without false positives on harmless shell commands', () => {
@@ -167,22 +180,20 @@ describe('completionGuard edgeJudge', () => {
   });
 
   it('uses the in-process trained NPU provider without a loopback URL', async () => {
-    const host = globalThis as typeof globalThis & {
-      __KIMI_CODE_EDGE_NPU_RISK_GATE__?: { risk: (text: string) => Promise<unknown> };
-    };
+    const host = globalThis as EdgeRiskGateHost;
     const previous = host.__KIMI_CODE_EDGE_NPU_RISK_GATE__;
     const received: string[] = [];
     host.__KIMI_CODE_EDGE_NPU_RISK_GATE__ = {
-      risk: async (text) => {
+      risk: (text) => {
         received.push(text);
-        return {
+        return Promise.resolve({
           risky: true,
           riskProb: 0.98,
           supersedeProb: 0.2,
           loopProb: 0.1,
           route: 'C',
           elapsedMs: 4,
-        };
+        });
       },
     };
     try {
@@ -191,8 +202,7 @@ describe('completionGuard edgeJudge', () => {
       expect(verdict?.risky).toBe(true);
       expect(verdict?.riskProb).toBe(0.98);
     } finally {
-      if (previous === undefined) delete host.__KIMI_CODE_EDGE_NPU_RISK_GATE__;
-      else host.__KIMI_CODE_EDGE_NPU_RISK_GATE__ = previous;
+      restoreEdgeRiskGate(host, previous);
     }
   });
 
@@ -215,5 +225,53 @@ describe('completionGuard edgeJudge', () => {
     expect(summary).toContain('Finished `dev` profile');
     expect(summary).not.toContain('Checking dep_0');
     expect(summary).toContain('File: receipt:verify');
+  });
+
+  it('enforces real sourceRefs verification in native judgeAntiLazyStop', async () => {
+    const host = globalThis as typeof globalThis & Record<string, unknown>;
+    const previous = host[EDGE_NATIVE_RUNTIME_GLOBAL];
+    const nativeOpts = { ...sidecarOpts, mode: 'native' as const, baseUrl: '' };
+    let noulProbs: readonly number[] = [0.97, 0.03];
+    let genText = '{"severity":"error","summary":"bad","fix":"fix","sourceRefs":["src/fake.ts:9"]}';
+    let capturedGrammar = '';
+    host[EDGE_NATIVE_RUNTIME_GLOBAL] = {
+      risk: () => Promise.resolve(undefined),
+      embed: () => Promise.resolve([]),
+      rerank: () => Promise.resolve([]),
+      ensureGpuStarted: () => Promise.resolve(),
+      gpuDecide: () =>
+        Promise.resolve({ logits: [0, 0], probs: [0.5, 0.5], selected: 0, confidence: 0.5 }),
+      gpuDecideNoul: () => {
+        const selected = (noulProbs[1] ?? 0) >= (noulProbs[0] ?? 0) ? 1 : 0;
+        return Promise.resolve({
+          probs: noulProbs,
+          selected,
+          confidence: noulProbs[selected] ?? 0,
+        });
+      },
+      gpuGenerate: (_prompt: string, opts?: { readonly grammar?: string }) => {
+        capturedGrammar = opts?.grammar ?? '';
+        return Promise.resolve({ text: genText, tokens: 12, elapsedMs: 5 });
+      },
+      stop: () => Promise.resolve(),
+    };
+    try {
+      const clean = await judgeAntiLazyStop(nativeOpts, 'exit=0 ok', ['src/real.ts:1']);
+      expect(clean?.risky).toBe(false);
+      expect(clean?.verifiedSourceRefs).toEqual([]);
+
+      noulProbs = [0.1, 0.9];
+      const rejected = await judgeAntiLazyStop(nativeOpts, 'exit=1 fail', ['src/real.ts:1']);
+      expect(rejected).toBeUndefined();
+      expect(capturedGrammar).toContain('sourceRefs');
+
+      genText = '{"severity":"error","summary":"fail","fix":"fix it","sourceRefs":["File: src/real.ts:1"]}';
+      const verified = await judgeAntiLazyStop(nativeOpts, 'exit=1 fail', ['src/real.ts:1']);
+      expect(verified?.risky).toBe(true);
+      expect(verified?.verifiedSourceRefs).toEqual(['src/real.ts:1']);
+    } finally {
+      if (previous === undefined) delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+      else host[EDGE_NATIVE_RUNTIME_GLOBAL] = previous;
+    }
   });
 });

@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
 
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ToolExecuteContext, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { abortable } from '#/_base/utils/abort';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { AgentCoreTool, AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  contentToolReturn,
+  failedContentToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { LifecycleScope } from '#/app/scopes';
@@ -19,11 +27,6 @@ import {
 } from '#/human/interaction/interaction';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-} from '#/tool/toolContract';
 
 import { IAgentUserToolService, type UserToolRegistration } from './userTool';
 import { ToolsRegisterUserTool, ToolsUnregisterUserTool, userToolKey } from './userToolOps';
@@ -34,6 +37,11 @@ interface UserToolExecutionRequest {
   readonly toolCallId: string;
   readonly name: string;
   readonly args: unknown;
+}
+
+export interface UserToolExecutionResult {
+  readonly output: string | ContentPart[];
+  readonly isError?: boolean | undefined;
 }
 
 export class AgentUserToolService extends Service implements IAgentUserToolService {
@@ -100,14 +108,15 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
   ): void {
     const { name, description, parameters } = input;
     this.applyUnregister(name);
-    const tool: ExecutableTool = {
+    const tool: AgentCoreTool = {
       name,
       description,
       parameters,
-      resolveExecution: (args) => ({
-        approvalRule: name,
-        execute: (context) => this.executeUserTool(context, name, args),
+      prepare: () => ({
+        type: 'execute',
+        prepared: { approvalRule: name },
       }),
+      execute: (ctx) => this.executeUserTool(ctx, name, ctx.args),
     };
     this.registrations.set(
       name,
@@ -128,32 +137,35 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
   }
 
   private async executeUserTool(
-    context: ExecutableToolContext,
+    ctx: ToolExecuteContext<unknown, AgentToolContext, AgentToolFields, AgentToolPrepared>,
     name: string,
     args: unknown,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<ToolReturn> {
     const id = `user_tool_${randomUUID()}`;
+    const toolCallId = ctx.call.id;
+    const { turnId } = ctx.context;
     const tags: InteractionTags = {
       [INTERACTION_TAG_AGENT_ID]: this.scopeContext.agentId,
       [INTERACTION_TAG_SESSION_ID]: this.session.sessionId,
-      [INTERACTION_TAG_TOOL_CALL_ID]: context.toolCallId,
+      [INTERACTION_TAG_TOOL_CALL_ID]: toolCallId,
     };
-    if (context.turnId !== undefined) tags[INTERACTION_TAG_TURN_ID] = context.turnId;
-    const request = interactions.request<UserToolExecutionRequest, ExecutableToolResult>({
+    if (turnId !== undefined) tags[INTERACTION_TAG_TURN_ID] = turnId;
+    const request = interactions.request<UserToolExecutionRequest, UserToolExecutionResult>({
       id,
       kind: 'user_tool',
       payload: {
-        turnId: context.turnId,
-        toolCallId: context.toolCallId,
+        turnId,
+        toolCallId,
         name,
         args,
       },
       tags,
     });
+    let result: UserToolExecutionResult;
     try {
-      return await abortable(request, context.signal);
+      result = await abortable(request, ctx.signal);
     } catch (error) {
-      if (context.signal.aborted) {
+      if (ctx.signal.aborted) {
         interactions.respond(id, {
           output: `User tool "${name}" was aborted.`,
           isError: true,
@@ -161,6 +173,11 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
       }
       throw error;
     }
+    if (result.isError === true) {
+      return failedContentToolReturn(result.output, `User tool "${name}" returned an error.`);
+    }
+    if (result.isError === false) ctx.set({ isError: false });
+    return contentToolReturn(result.output);
   }
 }
 

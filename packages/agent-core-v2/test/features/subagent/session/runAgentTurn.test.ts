@@ -38,6 +38,7 @@ import type {
 } from '#/environment/environment';
 import { LocalEnvironment } from '#/environment/localEnvironment';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { AUTO_REVIEW_FLAG_ID } from '#/features/autoReview/flag';
 import { GIT_MEMORY_FLAG_ID } from '#/features/gitMemory/flag';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { OPERATION_LOG_FLAG_ID } from '#/features/operationLog/flag';
@@ -1142,7 +1143,7 @@ describe('runAgentTurn engine lifecycle', () => {
       appService(IAppendLogStore, new EngineTestAppendLogStore()),
       appService(
         IFlagService,
-        stubFlag((id) => id !== GIT_MEMORY_FLAG_ID && id !== OPERATION_LOG_FLAG_ID),
+        stubFlag((id) => id !== AUTO_REVIEW_FLAG_ID && id !== GIT_MEMORY_FLAG_ID && id !== OPERATION_LOG_FLAG_ID),
       ),
       appService(IWebSearchProviderService, {
         _serviceBrand: undefined,

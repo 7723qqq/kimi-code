@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { toolResultToReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { CoreErrors } from '#/_base/errors/codes';
 import { Error2 } from '#/_base/errors/errors';
 import { isAbortError } from '#/_base/utils/abort';
@@ -27,13 +30,7 @@ import {
 } from '#/human/interaction/interaction';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import {
-  RepoMutations,
-  ToolSideEffects,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+import { RepoMutations, ToolSideEffects,  } from '#/tool/toolContract';
 
 import {
   AskUserQuestionInputSchema,
@@ -43,6 +40,7 @@ import {
 } from './ask-user-question';
 import DESCRIPTION from './ask-user.md?raw';
 import { QuestionBackgroundTask } from './question-background-task';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const QUESTION_DISMISSED_MESSAGE = 'User dismissed the question without answering.';
 
@@ -78,21 +76,41 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
     return PARAMETERS;
   }
 
-  resolveExecution(args: AskUserQuestionInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<AskUserQuestionInput>): ToolPreparation<AgentToolPrepared> {
     const isBackground = args.background === true;
     return {
-      description: isBackground
-        ? `Starting background question: ${questionDescription(args.questions)}`
-        : 'Asking user questions',
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        description: isBackground
+          ? `Starting background question: ${questionDescription(args.questions)}`
+          : 'Asking user questions',
+        approvalRule: this.name,
+      },
     };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<AskUserQuestionInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const result = await this.execution(ctx.args, {
+      toolCallId: ctx.call.id,
+      signal: ctx.signal,
+      turnId: ctx.context.turnId,
+      trace: ctx.context.trace,
+    });
+    ctx.set({ isError: result.isError });
+    return toolResultToReturn(result, this.name);
   }
 
   private async execution(
     args: AskUserQuestionInput,
-    { toolCallId, signal, turnId, trace }: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
+    { toolCallId, signal, turnId, trace }: {
+      readonly toolCallId: string;
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+      readonly trace?: AgentToolContext['trace'];
+    },
+  ): Promise<AgentToolResultData> {
     if (this.bootstrap.args.nonInteractive === true) {
       return { isError: true, output: QUESTION_NON_INTERACTIVE_MESSAGE };
     }
@@ -116,8 +134,13 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
       signal,
       turnId,
       trace,
-    }: Pick<ExecutableToolContext, 'toolCallId' | 'signal' | 'turnId' | 'trace'>,
-  ): ExecutableToolResult {
+    }: {
+      readonly toolCallId: string;
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+      readonly trace?: AgentToolContext['trace'];
+    },
+  ): AgentToolResultData {
     if (signal.aborted) {
       signal.throwIfAborted();
     }
@@ -158,8 +181,13 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
       signal,
       turnId,
       trace,
-    }: Pick<ExecutableToolContext, 'toolCallId' | 'signal' | 'turnId' | 'trace'>,
-  ): Promise<ExecutableToolResult> {
+    }: {
+      readonly toolCallId: string;
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+      readonly trace?: AgentToolContext['trace'];
+    },
+  ): Promise<AgentToolResultData> {
     try {
       const result = await this.requestQuestion(args, { toolCallId, turnId, signal });
 
@@ -198,7 +226,11 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
 
   private requestQuestion(
     args: AskUserQuestionInput,
-    { toolCallId, signal, turnId }: Pick<ExecutableToolContext, 'toolCallId' | 'signal' | 'turnId'>,
+    { toolCallId, signal, turnId }: {
+      readonly toolCallId: string;
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+    },
   ): Promise<QuestionResult> {
     const id = `question_${randomUUID()}`;
     const tags: InteractionTags = {
@@ -261,7 +293,7 @@ function questionDescription(questions: AskUserQuestionInput['questions']): stri
   return `${label} (+${String(questions.length - 1)} more)`;
 }
 
-function dismissedQuestionResult(): ExecutableToolResult {
+function dismissedQuestionResult(): AgentToolResultData {
   return {
     isError: false,
     output: JSON.stringify({

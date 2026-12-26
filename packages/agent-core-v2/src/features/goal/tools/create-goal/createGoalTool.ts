@@ -1,11 +1,15 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+
+import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { GOAL_MAIN_AGENT_ONLY, mainAgentOnlyExecution } from '#/agent/tools/mainAgentOnly';
+import { GOAL_MAIN_AGENT_ONLY, mainAgentOnlyPreparation } from '#/agent/tools/mainAgentOnly';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { goalForModel } from '#/features/goal/tools/serialize';
-import { toInputJsonSchema } from '#/tool/input-schema';
-import { RepoMutations, ToolSideEffects, type ToolExecution } from '#/tool/toolContract';
-import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import { RepoMutations, ToolSideEffects } from '#/tool/toolContract';
 
 import {
   CreateGoalToolInputSchema,
@@ -13,6 +17,10 @@ import {
   type CreateGoalToolInput,
 } from './create-goal';
 import DESCRIPTION from './create-goal.md?raw';
+
+export interface CreateGoalPrepared extends AgentToolPrepared {
+  readonly goalId: string | undefined;
+}
 
 export class CreateGoalTool implements ICreateGoalTool {
   declare readonly _serviceBrand: undefined;
@@ -28,33 +36,45 @@ export class CreateGoalTool implements ICreateGoalTool {
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
   ) {}
 
-  resolveExecution(args: CreateGoalToolInput): ToolExecution {
-    const denied = mainAgentOnlyExecution(this.scopeContext, GOAL_MAIN_AGENT_ONLY);
-    if (denied !== undefined) return denied;
-    const goalAtResolution = this.goal.getGoal().goal;
-    return {
-      description: 'Creating a goal',
-      display: this.resolveGoalStartDisplay(args),
+  prepare({ args }: ToolPrepareContext<CreateGoalToolInput>): ToolPreparation<CreateGoalPrepared> {
+    const goalId = this.goal.getGoal().goal?.goalId;
+    const denied = mainAgentOnlyPreparation(this.scopeContext, GOAL_MAIN_AGENT_ONLY, {
       approvalRule: this.name,
-      execute: async ({ turnId }) => {
-        const currentGoal = this.goal.getGoal().goal;
-        if (
-          currentGoal?.goalId !== goalAtResolution?.goalId &&
-          (currentGoal === null || !this.goal.isGoalToolTarget(turnId, currentGoal.goalId))
-        ) {
-          return { output: 'Goal not created: the current goal changed.' };
-        }
-        const snapshot = await this.goal.createGoal(
-          {
-            objective: args.objective,
-            completionCriterion: args.completionCriterion,
-            replace: args.replace,
-          },
-          'model',
-        );
-        return { output: JSON.stringify({ goal: goalForModel(snapshot) }, null, 2) };
+      goalId,
+    });
+    if (denied !== undefined) return denied;
+    return {
+      type: 'execute',
+      prepared: {
+        description: 'Creating a goal',
+        display: this.resolveGoalStartDisplay(args),
+        approvalRule: this.name,
+        goalId,
       },
     };
+  }
+
+  async execute({
+    args,
+    prepared,
+    context,
+  }: ToolExecuteContext<CreateGoalToolInput, AgentToolContext, AgentToolFields, CreateGoalPrepared>): Promise<ToolReturn> {
+    const currentGoal = this.goal.getGoal().goal;
+    if (
+      currentGoal?.goalId !== prepared.goalId &&
+      (currentGoal === null || !this.goal.isGoalToolTarget(context.turnId, currentGoal.goalId))
+    ) {
+      return textToolReturn('Goal not created: the current goal changed.');
+    }
+    const snapshot = await this.goal.createGoal(
+      {
+        objective: args.objective,
+        completionCriterion: args.completionCriterion,
+        replace: args.replace,
+      },
+      'model',
+    );
+    return textToolReturn(JSON.stringify({ goal: goalForModel(snapshot) }, null, 2));
   }
 
   private resolveGoalStartDisplay(args: CreateGoalToolInput): ToolInputDisplay | undefined {

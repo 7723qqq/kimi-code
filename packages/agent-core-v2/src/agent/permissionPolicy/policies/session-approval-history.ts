@@ -1,7 +1,10 @@
-import type { PermissionPolicy, PermissionPolicyResult } from '#/agent/permissionPolicy/types';
 import { matchPermissionRule } from '#/agent/permissionRules/matchesRule';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type {
+  PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyResult,
+} from '#/agent/permissionPolicy/types';
 
 export class SessionApprovalHistoryPermissionPolicyService implements PermissionPolicy {
   readonly name = 'session-approval-history';
@@ -10,7 +13,7 @@ export class SessionApprovalHistoryPermissionPolicyService implements Permission
     @IAgentPermissionRulesService private readonly rulesService: IAgentPermissionRulesService,
   ) {}
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
+  evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
     for (const pattern of this.rulesService.sessionApprovalRulePatterns) {
       const match = matchPermissionRule({
         rule: {

@@ -400,3 +400,46 @@ packages/node-sdk/test/auth.test.ts
 # because this fork's harness uses the scripted-generate model instead of the
 # testkit model/resume-twin surface.
 packages/agent-core-v2/test/harness/resume-twin.test.ts
+
+# Upstream #6393/#6392 added these task helpers before #6463 moved them into
+# features/; the fork carries the final paths (features/task/tools/taskPrepared.ts
+# and features/task/agent/taskLifecycle.ts).
+packages/agent-core-v2/src/agent/tools/task/taskPrepared.ts
+packages/agent-core-v2/src/agent/task/taskLifecycle.ts
+
+# Upstream #6391 added promptSubmitHooks.ts, which #6454 deleted when prompt
+# submission moved to loop.remind; the fork uses OrderedHookSlot in src/hooks.ts.
+packages/agent-core-v2/src/agent/loop/promptSubmitHooks.ts
+
+# Upstream #5541 added provider-catalog and token-counting suites before later
+# commits moved them under features/; the fork carries the final paths below.
+packages/agent-core-v2/src/session/tokenCounting/tokens.ts
+packages/agent-core-v2/test/provider-catalog/errors.test.ts
+packages/agent-core-v2/test/provider-catalog/model/catalog.test.ts
+packages/agent-core-v2/test/provider-catalog/model/completionBudget.test.ts
+packages/agent-core-v2/test/provider-catalog/model/credential-recovery.test.ts
+packages/agent-core-v2/test/provider-catalog/model/modelAuth.test.ts
+packages/agent-core-v2/test/provider-catalog/model/providerCatalogService.models.test.ts
+packages/agent-core-v2/test/provider-catalog/model/thinking.test.ts
+packages/agent-core-v2/test/provider-catalog/protocol/errors.test.ts
+packages/agent-core-v2/test/provider-catalog/protocol/protocol.test.ts
+packages/agent-core-v2/test/provider-catalog/protocol/providerCatalogService.test.ts
+packages/agent-core-v2/test/provider-catalog/provider/providerCatalogService.providers.test.ts
+packages/agent-core-v2/test/session/tokenCounting/usage-tokens.test.ts
+
+# Upstream #6174 modified the blocked-prompt e2e spec that #6454 deleted; the
+# fork carries its renamed replacement blocked-prompt-allows-compact-and-stays-out-of-requests.spec.ts.
+tests/e2e/scenarios/turn/blocked-prompt-allows-compact-and-carries-reminder.spec.ts
+
+# Upstream #6330/#6333 added .github/CODEOWNERS; upstream #6387 removed it
+# before v2.11.0, so the fork never carries it.
+.github/CODEOWNERS
+
+# Upstream #6518 renamed parameterized cases in apps/desktop/tests/renderer/contextPanel.test.ts,
+# which upstream #6150 deleted when the View details context panel was removed; this fork ported
+# #6150's removal, so the file is intentionally absent.
+apps/desktop/tests/renderer/contextPanel.test.ts
+# Upstream #6518 added this composite action. The file is restored in this working tree but is
+# not yet in HEAD (the merge is uncommitted); completeness compares HEAD, so allowlist it until
+# the branch is committed.
+.github/actions/setup-windows-test-bash/action.yml

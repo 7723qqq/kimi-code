@@ -14,19 +14,23 @@ import {
 import { validateSpecAcceptance, type SpecAcceptanceIssue } from '#/features/spec/run/specAcceptanceLint';
 import { specFormatFromRequirements } from '#/features/spec/specFormat';
 import { specRevisionBytes, specRevisionSha256 } from '#/features/spec/specRevision';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  toolResultToReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
   RepoMutations,
   ToolSideEffects,
-  type ExecutableToolResult,
-  type ToolExecution,
-  type ToolResolveContext,
 } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import type { IExitSpecModeTool } from './exit-spec-mode';
 import { ExitSpecModeInputSchema, type ExitSpecModeInput } from './exit-spec-mode';
 import DESCRIPTION from './exit-spec-mode.md?raw';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 interface ReviewCapture {
   readonly display: ToolInputDisplay | undefined;
@@ -35,6 +39,10 @@ interface ReviewCapture {
   readonly preflightError?: string;
   readonly preparationError?: string;
   readonly draftSha256?: string;
+}
+
+export interface ExitSpecModePrepared extends AgentToolPrepared {
+  readonly capture: ReviewCapture;
 }
 
 export class ExitSpecModeTool implements IExitSpecModeTool {
@@ -57,11 +65,11 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
     @IDraftReviewService private readonly draftReview: IDraftReviewService,
   ) {}
 
-  async resolveExecution(
-    args: ExitSpecModeInput,
-    context?: ToolResolveContext,
-  ): Promise<ToolExecution> {
-    const capture = await this.captureReview(context);
+  async prepare({
+    args,
+    signal,
+  }: ToolPrepareContext<ExitSpecModeInput>): Promise<ToolPreparation<ExitSpecModePrepared>> {
+    const capture = await this.captureReview({ signal });
     if (
       capture.display?.kind === 'spec_review' &&
       args.options !== undefined &&
@@ -70,14 +78,27 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
       capture.display.options = args.options;
     }
     return {
-      description: 'Presenting spec and exiting spec mode',
-      display: capture.display,
-      approvalRule: this.name,
-      execute: () => this.execution(capture),
+      type: 'execute',
+      prepared: {
+        description: 'Presenting spec and exiting spec mode',
+        display: capture.display,
+        approvalRule: this.name,
+        capture,
+      },
     };
   }
 
-  private async captureReview(context?: ToolResolveContext): Promise<ReviewCapture> {
+  async execute(
+    ctx: ToolExecuteContext<ExitSpecModeInput, AgentToolContext, AgentToolFields, ExitSpecModePrepared>,
+  ): Promise<ToolReturn> {
+    const result = await this.execution(ctx.prepared.capture);
+    if (result.note !== undefined) ctx.set({ note: result.note });
+    if (result.truncated !== undefined) ctx.set({ truncated: result.truncated });
+    if (result.spill !== undefined) ctx.set({ spill: result.spill });
+    return toolResultToReturn(result, this.name);
+  }
+
+  private async captureReview(context?: { readonly signal?: AbortSignal }): Promise<ReviewCapture> {
     let data: SpecData | null;
     try {
       data = await this.spec.status();
@@ -169,7 +190,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
     };
   }
 
-  private async execution(capture: ReviewCapture): Promise<ExecutableToolResult> {
+  private async execution(capture: ReviewCapture): Promise<AgentToolResultData> {
     const status = await this.spec.status();
     if (status === null) {
       return {
@@ -253,7 +274,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
     };
   }
 
-  private approveSpec(): ExecutableToolResult | undefined {
+  private approveSpec(): AgentToolResultData | undefined {
     try {
       this.spec.approve();
       return undefined;
