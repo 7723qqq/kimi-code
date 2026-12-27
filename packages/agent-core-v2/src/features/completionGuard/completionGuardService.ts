@@ -269,6 +269,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
   private readonly activeSnapshotKeyByTurn = new Map<number, string>();
   private readonly pendingSnapshotByTurn = new Map<number, Promise<void>>();
   private readonly editWatermarkSeqByTurn = new Map<number, number>();
+  private lastObservedTurnId: number | undefined;
   private readonly rollbackCountByKey = new Map<string, number>();
   private readonly firstAnchorByTurn = new Map<number, string>();
   private snapshotSequence = 0;
@@ -478,6 +479,32 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     return makeLedgerScopeKey(this.scope.agentId, this.metadata.effectiveCwd);
   }
 
+  private turnScopedWatermark(turnId: number, messages: readonly Message[]): number | undefined {
+    if (this.lastObservedTurnId !== undefined && this.lastObservedTurnId !== turnId) {
+      let lastUserIndex = -1;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const message = messages[i];
+        if (message?.role === 'user' && message.attributes?.source !== 'completion_guard') {
+          lastUserIndex = i;
+          break;
+        }
+      }
+      if (lastUserIndex >= 0) {
+        let priorCalls = 0;
+        for (let i = 0; i < lastUserIndex; i += 1) {
+          const message = messages[i];
+          if (message?.role === 'assistant') priorCalls += message.toolCalls.length;
+        }
+        this.editWatermarkSeqByTurn.set(
+          turnId,
+          Math.max(this.editWatermarkSeqByTurn.get(turnId) ?? 0, priorCalls),
+        );
+      }
+    }
+    this.lastObservedTurnId = turnId;
+    return this.editWatermarkSeqByTurn.get(turnId);
+  }
+
   private observePrefix(
     step: number,
     messages: readonly Message[],
@@ -580,7 +607,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     if (!policy.active) return undefined;
 
     const now = new Date().toISOString();
-    const editWatermarkSeq = this.editWatermarkSeqByTurn.get(event.turnId);
+    const editWatermarkSeq = this.turnScopedWatermark(event.turnId, event.messages);
     const state = deriveWorkState(event.messages, policy.checks, {
       editWatermarkSeq,
       workspaceRoot: this.metadata.effectiveCwd,
@@ -808,7 +835,9 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
                 'project',
                 'external',
               )
-              .catch(() => {});
+              .catch((error: unknown) => {
+                this.logger.debug('completionGuard failed to write verified recipe note', { error });
+              });
           }
         }
       }
@@ -1714,7 +1743,7 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       return undefined;
     }
 
-    const editWatermarkSeq = this.editWatermarkSeqByTurn.get(event.turnId);
+    const editWatermarkSeq = this.turnScopedWatermark(event.turnId, event.messages);
     const state = deriveWorkState(event.messages, policy.checks, {
       editWatermarkSeq,
       workspaceRoot: this.metadata.effectiveCwd,
@@ -1886,7 +1915,9 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
             }
             return;
           })
-          .catch(() => {});
+          .catch((error: unknown) => {
+            this.logger.debug('completionGuard failed to record git memory note', { error });
+          });
       }
     }
     const notesText = notes.join(' ');

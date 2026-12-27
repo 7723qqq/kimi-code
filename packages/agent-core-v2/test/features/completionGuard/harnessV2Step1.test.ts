@@ -77,6 +77,27 @@ describe('Harness v2 Step 1 — Additive-Only Oracle Gate', () => {
     expect(res.violations).toHaveLength(0);
   });
 
+  test('allows updating an existing assertion when production code changes with it', () => {
+    const diff = [
+      'diff --git a/packages/app/src/auth.ts b/packages/app/src/auth.ts',
+      '--- a/packages/app/src/auth.ts',
+      '+++ b/packages/app/src/auth.ts',
+      '@@ -1,1 +1,1 @@',
+      '-export function revoked() { return "old"; }',
+      '+export function revoked() { return "revoked"; }',
+      'diff --git a/packages/agent-core-v2/test/existing.test.ts b/packages/agent-core-v2/test/existing.test.ts',
+      '--- a/packages/agent-core-v2/test/existing.test.ts',
+      '+++ b/packages/agent-core-v2/test/existing.test.ts',
+      '@@ -5,1 +5,1 @@',
+      '-  expect(result.reason).toBe("old");',
+      '+  expect(result.reason).toBe("revoked");',
+    ].join('\n');
+
+    const res = evaluateOracleGate(diff);
+    expect(res.ok).toBe(true);
+    expect(res.violations).toHaveLength(0);
+  });
+
   test('rejects in-place assertion weakening even when total assertion count is unchanged', () => {
     const diff = [
       'diff --git a/packages/agent-core-v2/test/existing.test.ts b/packages/agent-core-v2/test/existing.test.ts',

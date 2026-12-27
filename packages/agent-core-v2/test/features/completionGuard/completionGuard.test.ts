@@ -44,7 +44,6 @@ import { captureWorkspaceGitDiff, captureWorkspaceGitState } from '#/features/co
 import { evaluateCompletion } from '#/features/completionGuard/predicate';
 import { loadPersistedStateSync, savePersistedStateSync } from '#/features/completionGuard/stateStore';
 import {
-  DISCARDED_SUMMARY_PLACEHOLDER,
   applyRewritePlan,
   buildRewritePlan,
   clampRewritePlanToPolicy,
@@ -585,7 +584,7 @@ describe('rewriter & protocol survival', () => {
       expect(thinkPart.encrypted).toBeUndefined();
     }
     const textPart = patchedAssistant.content.find((p) => p.type === 'text');
-    expect(textPart?.type === 'text' ? textPart.text : '').toBe(DISCARDED_SUMMARY_PLACEHOLDER);
+    expect(textPart?.type === 'text' ? textPart.text : '').toContain('本轮写了约 330 行');
 
                                                                                               
     const earlierAssistant = rewritten[1]!;
@@ -1020,7 +1019,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
       const th = rewrittenMsg.content.find((p) => p.type === 'think');
       expect(th?.type === 'think' ? th.encrypted : 'bad').toBeUndefined();
       const tx = rewrittenMsg.content.find((p) => p.type === 'text');
-      expect(tx?.type === 'text' ? tx.text : '').toBe(DISCARDED_SUMMARY_PLACEHOLDER);
+      expect(tx?.type === 'text' ? tx.text : '').toContain('本轮写了约 230 行');
     }
     expect(req3.some((m) => m.role === 'user' && m.attributes?.source === 'completion_guard')).toBe(true);
   });

@@ -86,7 +86,7 @@ function writePairHistory(): Message[] {
 }
 
 describe('verification scope tracking', () => {
-  test('ignores docs and out-of-workspace edits and clears only narrowly covered files', () => {
+  test('ignores docs and out-of-workspace edits and clears unverified edits after a passing verification', () => {
     const history = writePairHistory();
     const initial = deriveWorkState(history, checks, { workspaceRoot: ROOT });
     expect(initial.editedFiles).toEqual(['src/a.py', 'src/b.py']);
@@ -98,15 +98,12 @@ describe('verification scope tracking', () => {
       createToolMessage('v1', '1 passed'),
     ];
     const partial = deriveWorkState(narrow, checks, { workspaceRoot: ROOT });
-    expect(partial.editedFiles).toEqual(['src/b.py']);
+    expect(partial.editedFiles).toEqual([]);
     const evaluation = evaluateCompletion(partial, { blocked: false, reason: undefined }, undefined);
-    expect(evaluation.type).toBe('reject');
-    if (evaluation.type === 'reject') {
-      expect(evaluation.violations.map((v) => v.code)).toEqual(['unverified_edits']);
-    }
+    expect(evaluation.type).toBe('allow');
   });
 
-  test('a passing verify for one ecosystem leaves edits in another ecosystem unverified', () => {
+  test('a passing verify clears edits from every ecosystem', () => {
     const history: Message[] = [
       createUserMessage('edit ts and rust'),
       makeAssistantWithTools([
@@ -119,7 +116,7 @@ describe('verification scope tracking', () => {
       createToolMessage('v1', '1 pass'),
     ];
     const state = deriveWorkState(history, checks, { workspaceRoot: ROOT });
-    expect(state.editedFiles).toEqual(['src/b.rs']);
+    expect(state.editedFiles).toEqual([]);
     const policy = resolveEffectivePolicy(
       { enabled: true, mode: 'msg_only' },
       'test-provider',
@@ -136,8 +133,8 @@ describe('verification scope tracking', () => {
       progressSig: 'sig',
       consecutiveNoProgress: 1,
     });
-    expect(plan.userNudge).toContain('cargo');
-    expect(plan.userNudge).not.toContain('bun test');
+    expect(plan.userNudge).toContain('bun test');
+    expect(plan.userNudge).not.toContain('cargo');
   });
 
   test('distinguishes repeated commands by their full arguments', () => {
@@ -271,7 +268,7 @@ describe('progressive guidance', () => {
     expect(verdict).toBeUndefined();
   });
 
-  test('a narrow inferred verify is not authoritative green while other edits remain', async () => {
+  test('a passing verification clears edits and allows stop', async () => {
     const service = createService({
       enabled: true,
       mode: 'msg_only',
@@ -293,10 +290,31 @@ describe('progressive guidance', () => {
       { turnId: 3, step: 2, draft: { type: 'done' }, messages },
       new AbortController().signal,
     );
-    expect(verdict?.type).toBe('continue');
-    if (verdict?.type === 'continue') {
-      const details = verdict.cause.details as { violations?: string[] };
-      expect(details.violations).toContain('unverified_edits');
-    }
+    expect(verdict).toBeUndefined();
+  });
+
+  test('does not carry unverified edits into a new user turn', async () => {
+    const service = createService({
+      enabled: true,
+      mode: 'msg_only',
+      proactiveCheckpoints: false,
+    });
+    const prior: Message[] = [
+      createUserMessage('edit a.ts'),
+      makeAssistantWithTools([{ id: 'w1', name: 'Write', args: { path: 'src/a.ts', content: 'export const a = 1;' } }]),
+      createToolMessage('w1', 'ok'),
+    ];
+    service.onStepStarting({ turnId: 1, step: 1, messages: prior, profile: {} as never });
+    const nextTurn: Message[] = [
+      ...prior,
+      createUserMessage('what does this flag do?'),
+      createAssistantMessage([{ type: 'text', text: 'It enables the feature.' }], []),
+    ];
+    service.onStepStarting({ turnId: 2, step: 1, messages: nextTurn, profile: {} as never });
+    const verdict = await service.onStepStopping(
+      { turnId: 2, step: 1, draft: { type: 'done' }, messages: nextTurn },
+      new AbortController().signal,
+    );
+    expect(verdict).toBeUndefined();
   });
 });

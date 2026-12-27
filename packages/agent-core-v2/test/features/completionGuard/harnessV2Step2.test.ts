@@ -25,7 +25,6 @@ import {
 } from '#/features/completionGuard/completionGuardConfig';
 import { CompletionGuardService } from '#/features/completionGuard/completionGuardService';
 import {
-  DISCARDED_SUMMARY_PLACEHOLDER,
   buildRewrittenThinking,
   buildUserNudge,
 } from '#/features/completionGuard/rewriter';
@@ -240,7 +239,7 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
       const thinkPart = patchedAssistant.content.find((p) => p.type === 'think');
       expect(thinkPart?.type === 'think' ? thinkPart.think : '').toContain('immutable oracle gate');
       const textPart = patchedAssistant.content.find((p) => p.type === 'text');
-      expect(textPart?.type === 'text' ? textPart.text : '').toBe(DISCARDED_SUMMARY_PLACEHOLDER);
+      expect(textPart?.type === 'text' ? textPart.text : '').toBe('全部测试已通过，任务完成。');
 
       const nextFollowup = [
         ...startDecision!.messages!,

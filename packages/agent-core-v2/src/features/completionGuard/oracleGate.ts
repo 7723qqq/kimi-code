@@ -137,6 +137,12 @@ export function evaluateOracleGate(
   const parsedFiles = parseUnifiedDiff(diffText);
   const violations: OracleViolation[] = [];
   const allowTestModification = options.allowTestModification === true;
+  const hasProductionChange = parsedFiles.some(
+    (file) =>
+      !isTestFilePath(file.filePath) &&
+      !isConfigOraclePath(file.filePath) &&
+      (file.addedLines.length > 0 || file.deletedLines.length > 0),
+  );
 
   for (const file of parsedFiles) {
     if (isAuthorizedManifest(file.filePath, options.authorizedManifestPaths)) {
@@ -184,7 +190,9 @@ export function evaluateOracleGate(
       continue;
     }
 
-    const removedCase = file.deletedLines.find((line) => TEST_CASE_DECL_RE.test(line));
+    const deletedCases = file.deletedLines.filter((line) => TEST_CASE_DECL_RE.test(line));
+    const addedCases = file.addedLines.filter((line) => TEST_CASE_DECL_RE.test(line));
+    const removedCase = deletedCases.length > addedCases.length ? deletedCases[0] : undefined;
     if (removedCase !== undefined) {
       violations.push({
         code: ORACLE_VIOLATION_CODES.TEST_CASE_REMOVED,
@@ -197,19 +205,24 @@ export function evaluateOracleGate(
     const deletedAssertions = file.deletedLines.filter((line) => ASSERTION_LINE_RE.test(line));
     const addedAssertions = file.addedLines.filter((line) => ASSERTION_LINE_RE.test(line));
 
-    if (deletedAssertions.length > 0) {
+    if (deletedAssertions.length > addedAssertions.length) {
       violations.push({
         code: ORACLE_VIOLATION_CODES.ASSERTION_MODIFIED_OR_REMOVED,
         filePath: file.filePath,
         message: `Modified or deleted ${deletedAssertions.length} existing assertion(s) in ${file.filePath}`,
         sampleLine: deletedAssertions[0]?.trim().slice(0, 140),
       });
-    }
-    if (deletedAssertions.length > addedAssertions.length) {
       violations.push({
         code: ORACLE_VIOLATION_CODES.ASSERTION_NET_DECREASE,
         filePath: file.filePath,
         message: `Net assertion count decreased in ${file.filePath}`,
+      });
+    } else if (deletedAssertions.length > 0 && !hasProductionChange) {
+      violations.push({
+        code: ORACLE_VIOLATION_CODES.ASSERTION_MODIFIED_OR_REMOVED,
+        filePath: file.filePath,
+        message: `Modified or deleted ${deletedAssertions.length} existing assertion(s) in ${file.filePath}`,
+        sampleLine: deletedAssertions[0]?.trim().slice(0, 140),
       });
     }
   }

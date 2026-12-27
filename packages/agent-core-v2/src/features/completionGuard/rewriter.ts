@@ -25,9 +25,6 @@ import type {
 } from './types';
 import { suggestedVerifyCommand, verifyCommandCoversFiles } from './verifyScope';
 
-export const DISCARDED_SUMMARY_PLACEHOLDER =
-  '[draft summary discarded before verification]';
-
 function goalCheckMatchesEdits(goalCheckCmd: string, editedFiles: readonly string[]): boolean {
   const cmd = goalCheckCmd.toLowerCase();
   if (editedFiles.length === 0) return true;
@@ -867,7 +864,6 @@ function rewriteAssistantContent(
     }
   }
 
-  let replacedText = false;
   for (let i = 0; i < message.content.length; i += 1) {
     const part = message.content[i]!;
     if (plan.useThinkingRewrite && plan.rewrittenThinking !== undefined && part.type === 'think') {
@@ -884,13 +880,6 @@ function rewriteAssistantContent(
       }
       nextParts.push(updated);
       replacedThink = true;
-      continue;
-    }
-    if (plan.stripPrematureText && part.type === 'text') {
-      if (!replacedText) {
-        nextParts.push({ ...part, text: DISCARDED_SUMMARY_PLACEHOLDER });
-        replacedText = true;
-      }
       continue;
     }
     nextParts.push(part);

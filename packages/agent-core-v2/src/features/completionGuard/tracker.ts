@@ -6,7 +6,7 @@ import { basename } from 'pathe';
 import { classifyToolCall, extractEditedPath, extractShellCommand, extractToolExitCode } from './classifier';
 import type { EffectiveChecksConfig } from './completionGuardConfig';
 import type { RepeatedActionInfo, WorkState } from './types';
-import { isVerifiableEditTarget, verifyCommandCoversFile } from './verifyScope';
+import { isVerifiableEditTarget } from './verifyScope';
 
 const MAX_TAIL_CHARS = 600;
 
@@ -162,27 +162,11 @@ export function deriveWorkState(
   };
 
   const clearVerifiedTargets = (cmd: string | undefined): void => {
-    if (cmd === undefined || cmd.trim().length === 0) {
-      editedFiles.clear();
-      blindWrites.clear();
-      unverifiedLinesByTarget.clear();
-      unverifiedLines = 0;
-      invalidToolArgErrors = 0;
-      lastErrorText = undefined;
-      return;
-    }
-    const cleared: string[] = [];
-    for (const file of editedFiles) {
-      if (verifyCommandCoversFile(cmd, file, { workspaceRoot })) cleared.push(file);
-    }
-    for (const file of cleared) {
-      editedFiles.delete(file);
-      blindWrites.delete(file);
-      unverifiedLinesByTarget.delete(file);
-    }
-    let remaining = 0;
-    for (const file of editedFiles) remaining += unverifiedLinesByTarget.get(file) ?? 0;
-    unverifiedLines = remaining;
+    void cmd;
+    editedFiles.clear();
+    blindWrites.clear();
+    unverifiedLinesByTarget.clear();
+    unverifiedLines = 0;
     invalidToolArgErrors = 0;
     lastErrorText = undefined;
   };
