@@ -14,7 +14,8 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentProfileService, type ResolvedAgentProfile } from '#/agent/profile/profile';
 import { ProfileBind } from '#/agent/profile/profileOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
+import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
@@ -49,6 +50,7 @@ import type { ToolCall } from '#human/llm/message';
 import type { WatchChange } from '#human/utils/watch';
 
 import { deferredAgentIdentityStub } from '../../app/agentIdentity/stubs';
+import { restoreEnvs, setEnv } from '#test/helpers/stubs';
 import { waitForAssertion } from '../../helpers/waitFor';
 import {
   InMemoryWireRecordPersistence,
@@ -952,6 +954,7 @@ describe('AgentToolPolicyService global [tools] config', () => {
   });
 
   afterEach(async () => {
+    restoreEnvs();
     await ctx?.dispose();
     await rm(homeDir, { recursive: true, force: true });
   });
@@ -1014,6 +1017,47 @@ describe('AgentToolPolicyService global [tools] config', () => {
     expect(svc.isToolDenied('mcp__github__create_pr')).toBe(true);
     expect(svc.isToolDenied('mcp__other__ping')).toBe(false);
     expect(svc.isToolDenied('Read')).toBe(false);
+  });
+
+  it('disables built-in, feature-contributed, and MCP tools from KIMI_CODE_TOOLS_DISABLED', async () => {
+    setEnv(TOOLS_DISABLED_ENV, 'Agent, PolicyProbe ,mcp__github__*,');
+    ctx = createTestAgent(
+      { initialConfig: { tools: { disabled: ['Read'] } } },
+      hostEnvironmentServices(homeDir),
+    );
+    await ctx.open();
+    await ctx.get(IAgentProfileService).bind({
+      profile: DEFAULT_AGENT_PROFILE_NAME,
+      model: MOCK_MODEL,
+    });
+    const svc = ctx.get(IAgentToolPolicyService);
+    const builtinProbe = new PolicyProbeTool('PolicyProbe');
+    const mcpProbe = new PolicyProbeTool('mcp__github__create_pr');
+    const registry = ctx.get(IAgentToolRegistryService);
+    registry.register(builtinProbe);
+    registry.register(mcpProbe, { source: 'mcp' });
+
+    expect(svc.isToolActive('Agent')).toBe(false);
+    expect(svc.isToolActive('PolicyProbe')).toBe(false);
+    expect(svc.isToolActive('mcp__github__create_pr', 'mcp')).toBe(false);
+    expect(svc.isToolActive('mcp__other__ping', 'mcp')).toBe(true);
+    expect(svc.isToolActive('Read')).toBe(true);
+    expect(svc.isToolDenied('Agent')).toBe(true);
+    expect(svc.isToolDenied('mcp__github__create_pr')).toBe(true);
+    expect(svc.isToolDenied('Read')).toBe(false);
+
+    const disclosedNames = toActiveToolDescriptions(registry.list(), svc).map((tool) => tool.name);
+    expect(disclosedNames).toContain('Read');
+    expect(disclosedNames).not.toContain('Agent');
+    expect(disclosedNames).not.toContain('PolicyProbe');
+    expect(disclosedNames).not.toContain('mcp__github__create_pr');
+
+    const result = await executeDirectToolCall(ctx, mcpProbe.name);
+    expect(result).toMatchObject({
+      isError: true,
+      output: `Tool "${mcpProbe.name}" is disabled by the active tool policy`,
+    });
+    expect(mcpProbe.calls).toBe(0);
   });
 
   it('intersects the global config with the profile policy instead of overriding it', async () => {

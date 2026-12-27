@@ -1452,24 +1452,8 @@ const {
   observeActionToastDismiss,
 } = useSessionToasts();
 
-async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
-  const sid = rawState.activeSessionId;
-  if (!sid) {
-    const wsId = workspacesStore().activeWorkspaceId;
-    if (!wsId) return;
-    await promptPipeline.startSessionAndSendPrompt(
-      wsId,
-      promptPipeline.createPromptEnvelope({ text }),
-    );
-    return;
-  }
-  const busy = activity.value !== 'idle' || promptStore().inFlightBySession[sid] === true;
-  if (busy && (rawState.towerModeBySession?.[sid] ?? false)) {
-    await promptPipeline.steerPrompt(promptPipeline.createPromptEnvelope({ text }));
-    return;
-  }
-  await promptPipeline.sendPrompt(promptPipeline.createPromptEnvelope({ text }), editText);
-}
+const sendTowerPrompt = (text: string, editText?: string): Promise<void> =>
+  promptPipeline.sendTowerPrompt(text, editText);
 
 observeActionToastDismiss();
 
@@ -2036,6 +2020,8 @@ export function useKimiWebClient() {
     loadArchivedSessions: sessionListStore().loadArchivedSessions,
     isSessionDeleted: sessionListStore().hasDeletedTombstone,
     compact: sessionActions.compact,
+    continueSession: promptPipeline.continueSession,
+    cancelScheduledCompaction: promptPipeline.cancelScheduledCompaction,
     forkSession: sessionActions.forkSession,
     undo: sessionActions.undo,
     reloadSession: sessionActions.reloadSession,

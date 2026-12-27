@@ -4,7 +4,6 @@ import { describe, expect, it } from 'bun:test';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
 import { userCancellationReason } from '#/_base/utils/abort';
-import type { Turn } from '#/agent/loop/loop';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import type { Event2 } from '#/app/event/event2';
 import { LifecycleScope } from '#/app/scopes';
@@ -99,14 +98,6 @@ function createMirrorFixture(contextTokens?: number): MirrorFixture {
 function runHandle(completion: Promise<AgentRunCompletion>): AgentRunHandle {
   return {
     agentId: 'agent-child',
-    turn: {
-      id: 1,
-      signal: new AbortController().signal,
-      ready: Promise.resolve(),
-      started: Promise.resolve(),
-      result: Promise.resolve({ type: 'completed', steps: 0, truncated: false }),
-      cancel: () => false,
-    } satisfies Turn,
     completion,
     partialOutput: () => '',
   };

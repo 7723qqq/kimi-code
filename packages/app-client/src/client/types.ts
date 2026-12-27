@@ -43,6 +43,8 @@ export interface PromptEnvelope {
   skills: PromptSkillActivation[];
 }
 
+export type SendOutcome = 'ok' | 'rejected' | 'queued' | 'stopped';
+
 export interface PromptEnvelopeContent {
   text: string;
   snapshot?: ComposerDocumentSnapshot;

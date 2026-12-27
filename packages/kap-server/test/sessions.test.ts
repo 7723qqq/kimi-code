@@ -79,7 +79,7 @@ import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/se
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { kapFixtures, kapTest } from '@moonshot-ai/testkit/bun';
 import { createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { KapEnvelopeError, type KapFrame, type KapItem } from '@moonshot-ai/testkit/kap';
+import { KapEnvelopeError, type KapFrame, type KapItem, type KapPromptItem } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, httpError, reply, say, streamError, think } from '@moonshot-ai/testkit/model';
 import type { AgentTranscriptSnapshot } from '@moonshot-ai/transcript';
 
@@ -4840,6 +4840,62 @@ function hookTurnEndWrite(
     return append(scope, key, data, options);
   };
 }
+
+kapTest(
+  kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),
+  30_000,
+)(':wait keeps waiting for received prompts that have not started, while the legacy POST still answers running only once it starts', async ({ kap, model }) => {
+  model.script(say('Answer after the hook.'), say('Legacy answer.'));
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const entries: Array<() => void> = [];
+  const hook = loop.hooks.onBeforeSubmitPrompt.register(
+    'test-hold-turn-start',
+    async (_hookCtx, next) => {
+      await new Promise<void>((resolve) => {
+        entries.push(resolve);
+      });
+      await next();
+    },
+  );
+  try {
+    const ack = await kap.prompt(session.id, 'Received but not started.', { promptId: 'wait-pending' });
+    expect(ack).toMatchObject({ prompt_id: 'wait-pending', accepted_as: 'turn', submitted: true });
+    await waitForAssertion(() => expect(entries).toHaveLength(1));
+    const pending = await kap.wait(session.id, 200);
+    expect(pending.timed_out).toBe(true);
+    expect(pending.pending_interactions).toEqual([]);
+
+    const waiting = kap.wait(session.id, 10_000);
+    entries[0]!();
+    const settled = await waiting;
+    expect(settled.timed_out).toBe(false);
+    expect(settled.session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(1);
+
+    let legacySettled = false;
+    const legacy = kap.rest
+      .post<KapPromptItem>(`/api/v1/sessions/${session.id}/prompts`, {
+        prompt_id: 'legacy-pending',
+        content: [{ type: 'text', text: 'Legacy prompt.' }],
+      })
+      .then((item) => {
+        legacySettled = true;
+        return item;
+      });
+    await waitForAssertion(() => expect(entries).toHaveLength(2));
+    expect(legacySettled).toBe(false);
+    entries[1]!();
+    await expect(legacy).resolves.toMatchObject({ prompt_id: 'legacy-pending', status: 'running' });
+    expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(2);
+  } finally {
+    hook.dispose();
+    for (const release of entries) release();
+  }
+});
 
 kapTest(
   kapFixtures({ startServer, env: { KIMI_CODE_WATCH: '0', ...PRODUCT_DEFAULT_READ_MODEL } }),

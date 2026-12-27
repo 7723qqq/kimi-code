@@ -142,20 +142,82 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+const ALLOWED_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"];
+const BLOCKED_PATH_SEGMENTS: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", "credentials"];
+
+fn validate_local_image_path(path: &Path) -> Result<PathBuf, EngineError> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !ALLOWED_IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        return Err(EngineError::InvalidRequest(format!(
+            "unsupported image extension: {ext}"
+        )));
+    }
+    let canonical = std::fs::canonicalize(path).map_err(|_| {
+        EngineError::InvalidRequest(format!("imageUrl not found locally: {}", path.display()))
+    })?;
+    let lower = canonical.to_string_lossy().to_ascii_lowercase();
+    for blocked in BLOCKED_PATH_SEGMENTS {
+        if lower.contains(blocked) {
+            return Err(EngineError::InvalidRequest(
+                "imageUrl points to a restricted path".into(),
+            ));
+        }
+    }
+    if let Some(name) = canonical.file_name().and_then(|n| n.to_str()) {
+        let lower_name = name.to_ascii_lowercase();
+        if lower_name.starts_with(".env")
+            || lower_name.starts_with("id_rsa")
+            || lower_name.starts_with("id_ed25519")
+            || lower_name == ".npmrc"
+        {
+            return Err(EngineError::InvalidRequest(
+                "imageUrl points to a sensitive file".into(),
+            ));
+        }
+    }
+    let meta = std::fs::metadata(&canonical).map_err(EngineError::Io)?;
+    if !meta.is_file() {
+        return Err(EngineError::InvalidRequest("imageUrl is not a regular file".into()));
+    }
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(EngineError::InvalidRequest(format!(
+            "imageUrl exceeds maximum allowed size ({MAX_IMAGE_BYTES} bytes)"
+        )));
+    }
+    Ok(canonical)
+}
+
 pub async fn load_image_bytes(req: &VisionDigestRequest) -> Result<Vec<u8>, EngineError> {
     if let Some(b64) = &req.image_base64 {
         let trimmed = strip_data_uri_prefix(b64.trim());
-        return base64::engine::general_purpose::STANDARD
+        let decoded = base64::engine::general_purpose::STANDARD
             .decode(trimmed)
-            .map_err(|e| EngineError::InvalidRequest(format!("invalid imageBase64: {e}")));
+            .map_err(|e| EngineError::InvalidRequest(format!("invalid imageBase64: {e}")))?;
+        if (decoded.len() as u64) > MAX_IMAGE_BYTES {
+            return Err(EngineError::InvalidRequest(format!(
+                "imageBase64 exceeds maximum allowed size ({MAX_IMAGE_BYTES} bytes)"
+            )));
+        }
+        return Ok(decoded);
     }
     if let Some(url) = &req.image_url {
         let s = url.trim();
         if s.starts_with("data:") {
             let payload = strip_data_uri_prefix(s);
-            return base64::engine::general_purpose::STANDARD
+            let decoded = base64::engine::general_purpose::STANDARD
                 .decode(payload)
-                .map_err(|e| EngineError::InvalidRequest(format!("invalid data URI: {e}")));
+                .map_err(|e| EngineError::InvalidRequest(format!("invalid data URI: {e}")))?;
+            if (decoded.len() as u64) > MAX_IMAGE_BYTES {
+                return Err(EngineError::InvalidRequest(format!(
+                    "data URI exceeds maximum allowed size ({MAX_IMAGE_BYTES} bytes)"
+                )));
+            }
+            return Ok(decoded);
         }
         let local_path = if let Some(rest) = s.strip_prefix("file:///") {
             rest.replace('/', "\\")
@@ -164,12 +226,8 @@ pub async fn load_image_bytes(req: &VisionDigestRequest) -> Result<Vec<u8>, Engi
         } else {
             s.to_string()
         };
-        if !Path::new(&local_path).exists() {
-            return Err(EngineError::InvalidRequest(format!(
-                "imageUrl not found locally: {local_path}"
-            )));
-        }
-        return tokio::fs::read(&local_path).await.map_err(EngineError::Io);
+        let validated = validate_local_image_path(Path::new(&local_path))?;
+        return tokio::fs::read(&validated).await.map_err(EngineError::Io);
     }
     Err(EngineError::InvalidRequest(
         "either imageBase64 or imageUrl is required".into(),
@@ -279,5 +337,20 @@ mod tests {
         assert!(cache.get(&k1).await.is_none());
         assert!(cache.get(&k2).await.is_some());
         let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[test]
+    fn rejects_non_image_and_sensitive_local_paths() {
+        assert!(validate_local_image_path(Path::new("notes.txt")).is_err());
+        let dir = std::env::temp_dir().join(format!("memory-llm-vpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let env_img = dir.join(".env.png");
+        std::fs::write(&env_img, b"secret").unwrap();
+        assert!(validate_local_image_path(&env_img).is_err());
+        let valid_img = dir.join("screen.png");
+        std::fs::write(&valid_img, b"png").unwrap();
+        assert!(validate_local_image_path(&valid_img).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -19,6 +19,7 @@ import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQu
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import '#/session/sessionSnapshot/sessionSnapshotService';
 import { Emitter, Event, type IWaitUntil } from '#/_base/event';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
@@ -29,7 +30,7 @@ import { IAgentCommandService } from '#/agent/command/agentCommand';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { AgentContextData } from '#/agent/contextMemory/types';
-import type { LoopNotifyMessage, PromptLaunchResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
+import type { LoopNotifyMessage, LoopSubmitResult, PromptPayload, SteerPayload, SteerResult } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { IEventService } from '#/app/event/event';
@@ -408,14 +409,14 @@ type RpcPromise<T> = Promise<T> & {
 };
 
 interface AgentRpcPassthroughAPI {
-  prompt: (payload: PromptPayload) => Promisable<PromptLaunchResult | undefined>;
+  prompt: (payload: PromptPayload) => LoopSubmitResult;
   promptWithSkills: (payload: PromptWithSkillsInput) => Promisable<PromptWithSkillsResult>;
   steer: (payload: SteerPayload) => Promisable<SteerResult>;
   cancel: (payload: CancelPayload) => void;
   undoHistory: (payload: UndoHistoryPayload) => Promisable<number>;
   setPermission: (payload: SetPermissionPayload) => void;
   cancelCompaction: (payload: EmptyPayload) => void;
-  activateSkill: (payload: SkillActivationInput) => Promisable<PromptLaunchResult>;
+  activateSkill: (payload: SkillActivationInput) => Promisable<PromptWithSkillsResult>;
   activatePluginCommand: (payload: ActivatePluginCommandPayload) => Promisable<void>;
   listCommands: (payload: EmptyPayload) => readonly AgentCommandInfo[];
   runCommand: (payload: RunCommandPayload) => Promisable<void>;
@@ -1179,8 +1180,12 @@ function toProviderModel(model: Model): ProviderModel {
 }
 
 class ConfigBackedProviderCatalog extends ProviderCatalogService {
+  private lastConfigSignature: string | undefined;
+  private syncingConfig = false;
+
   constructor(
     private readonly options: TestProviderCatalogOptions = {},
+    @IConfigService private readonly config: IConfigService,
     @IModelCatalog private readonly legacy: IModelCatalog,
     @IProtocolAdapterRegistry private readonly adapters?: IProtocolAdapterRegistry,
     @IInstantiationService instantiation?: IInstantiationService,
@@ -1189,7 +1194,32 @@ class ConfigBackedProviderCatalog extends ProviderCatalogService {
   }
 
   override get(id: string): ProviderModel {
-    return toProviderModel(this.legacy.get(id));
+    const model = toProviderModel(this.legacy.get(id));
+    this.syncRegistriesFromConfig();
+    return model;
+  }
+
+  private syncRegistriesFromConfig(): void {
+    if (this.syncingConfig) return;
+    const providers = this.config.get<ProvidersSection>(PROVIDERS_SECTION) ?? {};
+    const defaultProvider = this.config.get<string>(DEFAULT_PROVIDER_SECTION);
+    const models = this.config.get<ModelsSection>(MODELS_SECTION) ?? {};
+    const defaultModel = this.config.get<string>(DEFAULT_MODEL_SECTION);
+    const signature = JSON.stringify([providers, defaultProvider, models, defaultModel]);
+    if (this.lastConfigSignature === undefined) {
+      this.lastConfigSignature = signature;
+      return;
+    }
+    if (this.lastConfigSignature === signature) return;
+    this.lastConfigSignature = signature;
+    this.syncingConfig = true;
+    try {
+      this.loadProviderConfigs(providers, defaultProvider);
+      this.loadModelRecords(models, defaultModel);
+      this.resync();
+    } finally {
+      this.syncingConfig = false;
+    }
   }
 
   override createRequester(
@@ -2820,9 +2850,19 @@ export class AgentTestContext {
 
   private createRpcPassthroughAdapters(): AgentRpcPassthroughAPI {
     return {
-      prompt: (payload) => submitPromptFacade(this, payload),
+      prompt: (payload) => this.get(IAgentLoopService).submit(loopUserEntry({
+        message: { role: 'user', content: [...payload.input] },
+        meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
+      })),
       promptWithSkills: (payload) => this.get(IAgentSkillService).promptWithSkills(payload),
-      steer: (payload) => submitSteerPromptFacade(this, payload),
+      steer: (payload) => this.get(IAgentLoopService).notifyClient(loopUserEntry({
+        message: { role: 'user', content: [...payload.input] },
+        meta: {
+          ...(payload.promptId === undefined ? {} : { promptId: payload.promptId }),
+          origin: { kind: 'user' },
+          tracked: true,
+        },
+      })),
       cancel: (payload) =>
         this.get(IAgentLoopService).cancel(
           payload.turnId === undefined ? undefined : { turnId: payload.turnId },
@@ -3266,6 +3306,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   const topP = parseEnvFloat(process.env['KIMI_MODEL_TOP_P']);
   const forcedEffort = process.env['KIMI_MODEL_THINKING_EFFORT']?.trim();
   const thinkingKeep = process.env['KIMI_MODEL_THINKING_KEEP']?.trim();
+  const stream = parseBooleanEnv(process.env['KIMI_CODE_MODEL_STREAM']);
   const cron = cronEnvOverrides(asMutableRecord(config['cron']));
   if (
     maxCompletionTokens === undefined &&
@@ -3273,6 +3314,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
     topP === undefined &&
     (forcedEffort === undefined || forcedEffort.length === 0) &&
     (thinkingKeep === undefined || thinkingKeep.length === 0) &&
+    stream === undefined &&
     cron === undefined
   ) {
     return config;
@@ -3290,6 +3332,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   if (maxCompletionTokens !== undefined) {
     modelOverrides['maxCompletionTokens'] = maxCompletionTokens;
   }
+  if (stream !== undefined) modelOverrides['stream'] = stream;
   return {
     ...config,
     cron: cron ?? config['cron'],
@@ -3509,27 +3552,6 @@ function withMetadata(events: readonly WireRecord[]): readonly WireRecord[] {
     },
     ...events,
   ];
-}
-
-async function submitPromptFacade(
-  ctx: TestAgentContext,
-  payload: PromptPayload,
-): Promise<PromptLaunchResult | undefined> {
-  const loop = ctx.get(IAgentLoopService);
-  const status = loop.snapshot();
-  const { id } = loop.submit(loopUserEntry({
-    message: { role: 'user', content: [...payload.input] },
-    meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
-  }));
-  if (status.state === 'running' || status.paused || status.queue.length > 0) return undefined;
-  const turn = await loop.promptHandle(id)?.launched;
-  if (turn === undefined) return undefined;
-  await turn.ready.catch(() => {});
-  return turn.id === undefined ? undefined : { turn_id: turn.id };
-}
-
-function submitSteerPromptFacade(ctx: TestAgentContext, payload: SteerPayload): Promise<SteerResult> {
-  return ctx.get(IAgentPromptChannel).submitSteer(payload);
 }
 
 function drainPrompts(loop: IAgentLoopService): void {

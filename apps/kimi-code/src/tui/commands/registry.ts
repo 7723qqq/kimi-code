@@ -75,10 +75,10 @@ function advisorArgCompletions(): readonly ArgCompletionSpec[] {
 
 function edgeArgCompletions(): readonly ArgCompletionSpec[] {
   return [
-    { value: 'status', description: 'Show NPU and GPU edge stack status' },
-    { value: 'start', description: 'Start NPU memory server and lazy GPU sidecar' },
-    { value: 'stop', description: 'Stop edge stack and release GPU VRAM' },
-    { value: 'mode', description: 'Set guard mode (off|shadow|warn|block)' },
+    { value: 'status', description: t('tui.messages.registryEdgeStatus') },
+    { value: 'start', description: t('tui.messages.registryEdgeStart') },
+    { value: 'stop', description: t('tui.messages.registryEdgeStop') },
+    { value: 'mode', description: t('tui.messages.registryEdgeMode') },
   ];
 }
 

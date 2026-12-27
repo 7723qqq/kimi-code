@@ -24,6 +24,7 @@ import {
   isBusinessMembershipRevokedResult,
   toManagedWorkspaceSummary,
 } from '../utils/business-membership';
+import { lazyModelSelection } from '../utils/model-switch';
 import {
   thinkingEffortFromConfig,
   configuredPersistentFromConfig,
@@ -74,7 +75,7 @@ export interface AuthFlowHost {
   setStartupReady(): void;
   resetSessionRuntime(): void;
   appendStartupNotice(extra: string): void;
-  hydrateLazyConfigDefaults(): Promise<void>;
+  hydrateLazyConfigDefaults(includeModel?: boolean): Promise<void>;
   track?(event: string, properties?: Parameters<KimiHarness['track']>[1]): void;
 }
 
@@ -115,6 +116,7 @@ export class AuthFlowController {
       sessionTitle: null,
       managedWorkspace: null,
     });
+    this.host.setAuthRequired?.(true);
     this.host.appendStartupNotice(getOauthLoginRequiredStartupNotice());
     this.host.setStartupReady();
   }
@@ -381,6 +383,7 @@ export class AuthFlowController {
       if (persistent !== undefined) {
         await session.setPersistent(persistent);
       }
+      host.setAuthRequired?.(false);
       return modelChanged;
     }
 
@@ -398,6 +401,7 @@ export class AuthFlowController {
       patch.lazySessionPersistent = persistent;
     }
     host.setAppState(patch);
+    host.setAuthRequired?.(false);
     return false;
   }
 
@@ -448,11 +452,19 @@ export class AuthFlowController {
       // force the model patch over the user's choice. The catalog refresh must
       // land BEFORE the match above, or an alias introduced by this login is
       // invisible to the matcher and the gate never fires.
+      if (host.session === undefined) await host.hydrateLazyConfigDefaults(false);
+      const targetDefaultEffort =
+        host.session === undefined
+          ? lazyModelSelection(config, defaultModel).thinkingEffort
+          : undefined;
       confirmThenPerformModelSwitch(
         slashHost,
         defaultModel,
         currentEffortId(
-          effortOverride ?? effort ?? slashHost.state.appState.thinkingEffort,
+          effortOverride ??
+            effort ??
+            targetDefaultEffort ??
+            slashHost.state.appState.thinkingEffort,
           persistent ?? false,
         ),
         'session',
@@ -462,10 +474,15 @@ export class AuthFlowController {
 
     const activated = await this.activateModelAfterLogin(defaultModel, effort, persistent);
     if (host.session === undefined) {
-      // Session-less v2: also hydrate permission/plan defaults from the
-      // refreshed config, same as startup.
-      await host.hydrateLazyConfigDefaults();
-      host.setAppState({ availableModels, availableProviders });
+      const startupOverridden =
+        host.options.startup.model !== undefined &&
+        host.options.startup.model !== defaultModel;
+      await host.hydrateLazyConfigDefaults(!startupOverridden);
+      host.setAppState({
+        ...(startupOverridden ? lazyModelSelection(config, defaultModel) : {}),
+        availableModels,
+        availableProviders,
+      });
       return activated;
     }
     const appStatePatch: Partial<AppState> = {

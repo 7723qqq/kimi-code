@@ -217,6 +217,7 @@ const LAB_ROW_FLAG_IDS: ReadonlySet<string> = new Set([
   'session_mentions',
   'sidebar_multi_tab',
   'tower',
+  'auto_review',
 ]);
 
 const otherExperimentalFeatures = computed(() =>
@@ -249,6 +250,13 @@ const towerToggleEnabled = computed(
 );
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
+
+const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
+const autoReviewToggleEnabled = computed(
+  () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
+);
+const autoReviewLockedByEnv = computed(() => autoReviewFeature.value?.source === 'env');
+const autoReviewLocked = computed(() => autoReviewLockedByEnv.value || labProfilePending.value);
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
@@ -322,6 +330,21 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onAutoReviewChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('auto_review', on)) {
+    track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
+    if (on && showAutoReviewFallbackNotice.value) {
+      void confirm({
+        title: t('settings.lab.autoReviewFallbackNoticeTitle'),
+        message: t('settings.lab.autoReviewFallbackNoticeMessage'),
+        confirmLabel: t('settings.lab.autoReviewFallbackNoticeConfirm'),
+        variant: 'primary',
+        hideCancel: true,
+      });
+    }
   }
 }
 
@@ -523,6 +546,14 @@ const emit = defineEmits<{
 }>();
 
 const signedIn = computed(() => props.managedProviderStatus === 'authenticated');
+const effectiveConfig = computed(() => configStore().config ?? props.config ?? null);
+const hasConfiguredAutoReview = computed(() => {
+  const model = effectiveConfig.value?.autoReview?.model;
+  return typeof model === 'string' && model.trim().length > 0;
+});
+const showAutoReviewFallbackNotice = computed(
+  () => !signedIn.value && !hasConfiguredAutoReview.value,
+);
 const rcMode = isRcLocation(window.location);
 
 const accountName = computed(() => {
@@ -2363,6 +2394,21 @@ defineExpose({ confirmDiscard });
                     :disabled="towerLocked"
                     :label="t('settings.lab.tower')"
                     @update:model-value="onTowerChange"
+                  />
+                </div>
+                <div class="row">
+                  <span class="rlabel">
+                    {{ t('settings.lab.autoReview') }}
+                    <span class="hint">{{ t('settings.lab.autoReviewHint') }}</span>
+                    <span v-if="autoReviewLockedByEnv && autoReviewFeature" class="hint">
+                      {{ t('settings.lab.lockedByEnv', { env: autoReviewFeature.env }) }}
+                    </span>
+                  </span>
+                  <Switch
+                    :model-value="autoReviewToggleEnabled"
+                    :disabled="autoReviewLocked"
+                    :label="t('settings.lab.autoReview')"
+                    @update:model-value="onAutoReviewChange"
                   />
                 </div>
               </div>

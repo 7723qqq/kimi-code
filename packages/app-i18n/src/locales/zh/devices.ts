@@ -16,6 +16,7 @@ export default {
   deviceCount: '{count}/{max} 台设备',
   menuLabel: '设备操作',
   rename: '重命名',
+  renameFailed: '重命名失败，请重试',
   deactivate: '下线',
   delete: '删除',
   renameTitle: '重命名设备',

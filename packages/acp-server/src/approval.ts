@@ -319,9 +319,22 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
       });
     }
   }
+  const requesting = t('acp.approval.requestingApproval', { action: req.action });
+  const review = req.approvalDetail;
+  const reviewTitle =
+    review?.outcome === 'failed' ? "Tool approval review couldn't finish" : undefined;
+  const reviewHeadline =
+    review === undefined
+      ? undefined
+      : [reviewTitle, review.reason]
+          .filter((part): part is string => part !== undefined && part.length > 0)
+          .join(': ');
   content.push({
     type: 'content',
-    content: { type: 'text', text: t('acp.approval.requestingApproval', { action: req.action }) },
+    content: {
+      type: 'text',
+      text: reviewHeadline === undefined ? requesting : `${reviewHeadline}\n\n${requesting}`,
+    },
   });
   const locations = toolCallLocations(req.toolName, undefined, display);
   return {

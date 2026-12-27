@@ -13,16 +13,22 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import {
   IAgentLoopService,
-  type PromptLaunchResult,
   type PromptPayload,
   type SteerPayload,
   type SteerResult,
 } from './loop';
 import { loopUserEntry } from './userEntry';
 
+export interface AgentPromptSubmissionAck {
+  readonly prompt_id: string;
+  readonly submitted: true;
+  readonly accepted_as: 'turn' | 'steer' | 'queue';
+  readonly steered?: boolean;
+}
+
 export interface IAgentPromptChannel {
   readonly _serviceBrand: undefined;
-  submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined>;
+  submit(payload: PromptPayload): Promise<AgentPromptSubmissionAck>;
   submitSteer(payload: SteerPayload): Promise<SteerResult>;
 }
 
@@ -40,37 +46,30 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {}
 
-  async submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
+  async submit(payload: PromptPayload): Promise<AgentPromptSubmissionAck> {
     await this.loop.ready();
     const rejectIfBusy = payload.rejectIfBusy === true;
-    const admission = this.loop.beginPromptAdmission(payload.promptId);
-    let id: string;
-    let wouldQueue: boolean;
-    try {
-      const status = this.loop.snapshot();
-      wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
-      if (rejectIfBusy && wouldQueue) {
-        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
-      }
-      ({ id } = this.loop.submit(loopUserEntry({
-        message: { role: 'user', content: [...payload.input] },
-        meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
-      })));
-    } finally {
-      admission.dispose();
+    const status = this.loop.snapshot();
+    const wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
+    if (rejectIfBusy && wouldQueue) {
+      throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
     }
-    if (admission.cancellation !== undefined) {
-      this.loop.cancel({ promptId: id }, admission.cancellation);
-    }
+    const result = this.loop.submit(loopUserEntry({
+      message: { role: 'user', content: [...payload.input] },
+      meta: { promptId: payload.promptId, origin: { kind: 'user' }, tracked: true },
+    }));
     this.recordPromptVisibility();
-    if (wouldQueue) return undefined;
-    return launchResult(this.loop, id);
+    const acceptedAs = result.acceptedAs;
+    return {
+      prompt_id: result.id,
+      submitted: true,
+      accepted_as: acceptedAs,
+      ...(acceptedAs === 'steer' ? { steered: true } : {}),
+    };
   }
 
   async submitSteer(payload: SteerPayload): Promise<SteerResult> {
-    const status = this.loop.snapshot();
-    const steerable = status.activeTurnId !== undefined;
-    const { id } = this.loop.submit(
+    const { id, acceptedAs } = this.loop.submit(
       loopUserEntry({
         message: { role: 'user', content: [...payload.input] },
         meta: {
@@ -86,26 +85,11 @@ export class AgentPromptChannel implements IAgentPromptChannel {
     if (initial === undefined) {
       throw new Error2(ErrorCodes.INTERNAL, 'Steer prompt snapshot not found');
     }
-    if (!steerable && (status.state === 'running' || status.paused || status.queue.length > 0)) {
-      return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
-    }
-    const { snapshot, turn } = await this.loop.waitPrompt(id, 'launched-or-completed');
-    if (turn === undefined) {
-      if (snapshot.state === 'blocked') {
-        return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };
-      }
-      if (snapshot.state === 'cancelled') {
-        return { prompt_id: id, created_at: snapshot.createdAt, state: 'queued', steered: false };
-      }
-      throw new Error2(ErrorCodes.INTERNAL, 'Steer failed to launch a turn');
-    }
-    await Promise.allSettled([turn.ready, turn.started]);
     return {
-      turn_id: turn.id,
       prompt_id: id,
-      created_at: snapshot.createdAt,
-      state: 'running',
-      steered: steerable && turn.id === status.activeTurnId,
+      created_at: initial.createdAt,
+      state: acceptedAs === 'queue' ? 'queued' : 'running',
+      steered: acceptedAs === 'steer',
     };
   }
 
@@ -118,17 +102,6 @@ export class AgentPromptChannel implements IAgentPromptChannel {
       clientKind: visibilityClientKind(this.bootstrap.clientKind),
     });
   }
-}
-
-async function launchResult(
-  loop: IAgentLoopService,
-  id: string,
-): Promise<PromptLaunchResult | undefined> {
-  const turn = await loop.waitPrompt(id, 'launched');
-  if (turn === undefined) return undefined;
-  await turn.ready.catch(() => undefined);
-  await turn.started.catch(() => undefined);
-  return turn.id === undefined ? undefined : { turn_id: turn.id };
 }
 
 registerScopedService(

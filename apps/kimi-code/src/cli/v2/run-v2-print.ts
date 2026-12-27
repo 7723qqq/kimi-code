@@ -20,6 +20,7 @@ import { resolve as resolvePath } from 'node:path';
 
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -86,6 +87,7 @@ import {
 } from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configLoader';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
+import type { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
@@ -704,25 +706,74 @@ async function runNativeTurn(
   const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr);
   });
+  let promptId: string | undefined;
+  let turnId: number | undefined;
+  let sawOutputStep = false;
+  let finishTurnOutcome!: (outcome: LoopRunResult) => void;
+  let failTurnOutcome!: (error: Error) => void;
+  const turnOutcome = new Promise<LoopRunResult>((resolve, reject) => {
+    finishTurnOutcome = resolve;
+    failTurnOutcome = reject;
+  });
+  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.agentId !== agent.id || promptId === undefined) return;
+    const { event } = envelope;
+    if (event.type === 'turn.started') {
+      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
+      sawOutputStep = true;
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      const mine = turnId !== undefined
+        ? event.turnId === turnId
+        : event.promptId === promptId || event.promptIds.includes(promptId);
+      if (!mine) return;
+      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
+        failTurnOutcome(new Error(
+          event.outcome.cause.reason === 'blocked'
+            ? t('tui.statusMessages.promptBlocked')
+            : t('tui.statusMessages.promptTurnCannotStart'),
+        ));
+        return;
+      }
+      if (!sawOutputStep && (event.outcome.type === 'blocked' || event.outcome.type === 'failed')) {
+        failTurnOutcome(new Error(t('tui.statusMessages.promptTurnCannotStart')));
+        return;
+      }
+      if (event.outcome.type === 'done') {
+        finishTurnOutcome({ type: 'completed', steps: 0, truncated: false });
+      } else if (event.outcome.type === 'aborted') {
+        finishTurnOutcome({ type: 'cancelled', steps: 0, reason: event.outcome.reason });
+      } else if (event.outcome.type === 'failed') {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: envelope.committed?.error ?? event.outcome.error,
+        });
+      } else {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: new Error(event.outcome.cause.message ?? event.outcome.cause.reason),
+        });
+      }
+      return;
+    }
+    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+      finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
+    }
+  });
   try {
     await loop.ready();
-    const { id } = loop.submit({
+    ({ id: promptId } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' }, tracked: true },
-    });
-    const turn = await loop.waitPrompt(id, 'launched');
-    if (turn === undefined) {
-      // A prompt blocked by an onBeforeSubmitPrompt hook never launches a turn.
-      writer.finish();
-      const completion = await loop.waitPrompt(id, 'completed');
-      throw new Error(
-        completion.state === 'blocked'
-          ? t('tui.statusMessages.promptBlocked')
-          : t('tui.statusMessages.promptTurnCannotStart'),
-      );
-    }
-    const result = await turn.result;
+    }));
+    const result = await turnOutcome;
 
     // Turn settled, but `-p` is not done until the print-mode background
     // policy says so (config-driven: exit / drain / steer). Flush the buffered
@@ -730,7 +781,7 @@ async function runNativeTurn(
     // final message.
     writer.flushAssistant();
     if (result.type === 'completed') {
-      const skipTurnId = turn.id;
+      const skipTurnId = turnId;
       if (skipTurnId === undefined) {
         throw new Error('prompt turn completed before it started');
       }
@@ -777,6 +828,7 @@ async function runNativeTurn(
     writer.finish();
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
+    promptSubscription.dispose();
     projectedSubscription.dispose();
     subscription.dispose();
   }
@@ -911,6 +963,15 @@ function dispatchNativeEvent(
       const progress = (event as unknown as ToolProgress).update;
       if (progress.text !== undefined && progress.text.length > 0) {
         stderr.write(progress.text.endsWith('\n') ? progress.text : `${progress.text}\n`);
+      }
+      return;
+    }
+    case 'auto_review.decision':
+      return;
+    case 'warning': {
+      const warning = event as unknown as WarningIssued;
+      if (warning.code === 'auto_review_unavailable') {
+        stderr.write(`Warning: ${warning.message}\n`);
       }
       return;
     }

@@ -186,6 +186,54 @@ describe('sparkToolLoop', () => {
     expect(await runSparkToolLoop({ ...base, runtime: mk('a</think><tool_call>broken') })).toBeUndefined();
   });
 
+  it('forwards sampling and loopEscape options to sparkGenerate', async () => {
+    const captured: Array<Record<string, unknown>> = [];
+    const result = await runSparkToolLoop({
+      runtime: {
+        sparkGenerate: (_prompt, options) => {
+          captured.push(options === undefined ? {} : { ...options });
+          return Promise.resolve({
+            text: 'done</think>Rewritten prompt.',
+            tokens: 12,
+            wallMs: 5,
+            tps: 100,
+            stopReason: 'eos',
+            steps: 1,
+            drafted: 0,
+            accepted: 0,
+            m4Steps: 0,
+            loopEscapes: 0,
+            draftMs: 0,
+            verifyMs: 0,
+            injectMs: 0,
+            prefillMs: 1,
+            calls: 1,
+          });
+        },
+      },
+      systemPrompt: 'Rewrite.',
+      userInput: 'hi',
+      tools: [],
+      allowedTools: new Set(['Read']),
+      temperature: 0.4,
+      topP: 0.9,
+      repeatPenalty: 1.05,
+      loopEscape: true,
+      escapeTemp: 0.8,
+      escapeBurst: 8,
+      signal: new AbortController().signal,
+    });
+    expect(result).toBe('Rewritten prompt.');
+    expect(captured[0]).toMatchObject({
+      temperature: 0.4,
+      topP: 0.9,
+      repeatPenalty: 1.05,
+      loopEscape: true,
+      escapeTemp: 0.8,
+      escapeBurst: 8,
+    });
+  });
+
   it('propagates abort errors instead of falling back silently', async () => {
     const controller = new AbortController();
     controller.abort(new Error('cancelled'));

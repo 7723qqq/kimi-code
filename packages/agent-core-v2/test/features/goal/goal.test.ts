@@ -1097,18 +1097,14 @@ describe('AgentGoalService core workflow hooks', () => {
       ...makeTurn(41),
       result: new Promise<never>(() => {}),
     };
-    spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    spyOn(loopService, 'waitPrompt').mockImplementation(((id: string, mode: string) =>
-      mode === 'launched'
-        ? Promise.resolve(turn)
-        : new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt']);
+    spyOn(loopService, 'submit').mockReturnValue({ id: 'p', acceptedAs: 'turn' });
     const cancel = spyOn(loopService, 'cancel').mockReturnValue(true);
 
     await goals.createGoal({ objective: 'finish the task' });
     await goals.markBlocked({ reason: 'need credentials' });
     await goals.resumeGoal({ continueIfBlocked: true });
     await Promise.resolve();
-    publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
+    publishCoreTurnStarted(eventBus, turn.id, { kind: 'system_trigger', name: 'goal_continuation' });
     return cancel;
   }
 
@@ -1367,10 +1363,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const editedTurn = makeTurn(72);
     publishCoreTurnStarted(eventBus, editedTurn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
-    spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
-    spyOn(loopService, 'waitPrompt').mockImplementation(
-      (() => new Promise(() => {})) as unknown as IAgentLoopService['waitPrompt'],
-    );
+    spyOn(loopService, 'submit').mockReturnValue({ id: 'p', acceptedAs: 'turn' });
     endTurn(eventBus, editedTurn);
 
     const nextTurn = makeTurn(73);

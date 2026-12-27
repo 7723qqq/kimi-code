@@ -764,9 +764,12 @@ describe('AgentFileHistoryService turn lifecycle (engine)', () => {
         await next();
       });
       try {
-        await expect(
-          loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
-        ).resolves.toBeUndefined();
+        const submitted = loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'blocked' }],
+          attributes: { promptId: 'blocked-fh' },
+        });
+        expect(submitted).toEqual({ id: 'blocked-fh', acceptedAs: 'turn' });
         await expect(loop.promptHandle('blocked-fh')!.completion).resolves.toMatchObject({
           state: 'blocked',
         });

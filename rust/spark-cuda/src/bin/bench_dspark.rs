@@ -3,16 +3,28 @@ use spark_cuda::dspark::{BLOCK_SIZE, DSparkDraftEngine};
 use spark_cuda::model::SparkTargetEngine;
 
 fn main() -> Result<(), String> {
-    let tgt_path = r"D:\kimi\spark-bench\models\Spark-X2.6-4B-Q4_K_M.gguf";
+    let args: Vec<String> = std::env::args().collect();
+    let use_nvfp4 = args.iter().any(|a| a == "--nvfp4");
+    let tgt_path = if use_nvfp4 {
+        r"D:\kimi\spark-bench\models\Spark-X2.6-4B-Q8_0.gguf"
+    } else {
+        r"D:\kimi\spark-bench\models\Spark-X2.6-4B-Q4_K_M.gguf"
+    };
     let dft_path = r"D:\kimi\spark-bench\models\Spark-X2.6-4B-DSpark-Q4_0.gguf";
 
     let t0 = Instant::now();
-    let mut tgt = SparkTargetEngine::load(tgt_path, 4096)?;
+    let mut tgt = if use_nvfp4 {
+        SparkTargetEngine::load_nvfp4(tgt_path, 4096)?
+    } else {
+        SparkTargetEngine::load(tgt_path, 4096)?
+    };
     let mut dft = DSparkDraftEngine::load(&tgt, dft_path)?;
     let (free, total) = tgt.ctx.mem_info()?;
     println!(
-        "Loaded Spark2.5 + DSpark (ZERO llama.cpp!) in {:.0} ms | draft={:.1} MB | VRAM free={:.1}/{:.1} MiB",
+        "Loaded Spark2.5 ({}) + DSpark (ZERO llama.cpp!) in {:.0} ms | target={:.2} GiB | draft={:.1} MB | VRAM free={:.1}/{:.1} MiB",
+        if use_nvfp4 { "NVFP4" } else { "Q4_K_M" },
         t0.elapsed().as_secs_f64() * 1000.0,
+        tgt.total_weight_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
         dft.total_weight_bytes as f64 / 1e6,
         free as f64 / 1048576.0,
         total as f64 / 1048576.0,
@@ -58,7 +70,156 @@ fn main() -> Result<(), String> {
     );
 
     // End-to-end REAL speculative decoding (optional --ids & --max-new)
-    let args: Vec<String> = std::env::args().collect();
+    let bench_kernels = args.iter().any(|a| a == "--bench-kernels");
+    if bench_kernels {
+        use std::ffi::c_void;
+        let iters = 30usize;
+        let time_graph = |label: &str, g: spark_cuda::cuda::CuGraphExec| -> Result<f64, String> {
+            for _ in 0..5 {
+                tgt.ctx.launch_graph(g)?;
+            }
+            tgt.ctx.sync()?;
+            tgt.ctx.record_event(ev_s)?;
+            for _ in 0..iters {
+                tgt.ctx.launch_graph(g)?;
+            }
+            tgt.ctx.record_event(ev_e)?;
+            tgt.ctx.sync()?;
+            let ms = tgt.ctx.elapsed_ms(ev_s, ev_e)? as f64 / iters as f64;
+            println!("  GRAPH {label:12}: {ms:.4} ms/step");
+            Ok(ms)
+        };
+        tgt.set_pos(64)?;
+        let _ = time_graph("target_m1", g1)?;
+        let _ = time_graph("target_m2", g2)?;
+        let _ = time_graph("target_m4", g4)?;
+        let _ = time_graph("target_m8", g8)?;
+        let _ = time_graph("draft_m7", gd)?;
+
+        // Measure lm_head [131072, 2560] Q8_0: scalar 2t vs MMA sk4 vs MMA sk8 (cold L2!)
+        let k_in = tgt.output_weight.k_in;
+        let n_out = tgt.output_weight.n_out;
+        let nb = k_in / 32;
+        let n_tiles = n_out / 16;
+        let qs_bytes = n_tiles * nb * 32 * 16;
+        let hdr_bytes = n_tiles * nb * 16 * 2;
+        let (mma_qs, mma_hdr, own_mma) = if tgt.output_weight.mma_qs != 0 {
+            (tgt.output_weight.mma_qs, tgt.output_weight.mma_hdr, false)
+        } else {
+            let qd = tgt.ctx.alloc(qs_bytes)?;
+            let hd = tgt.ctx.alloc(hdr_bytes)?;
+            let total = (n_tiles * nb * 32) as u32;
+            let mut n_i = n_out as i32;
+            let mut k_i = k_in as i32;
+            tgt.ctx.launch(tgt.k.repack_q80_mma, (total.div_ceil(256), 1, 1), (256, 1, 1), 0, &mut [
+                (&tgt.output_weight.ptr as *const u64) as *mut c_void,
+                (&qd as *const u64) as *mut c_void,
+                (&hd as *const u64) as *mut c_void,
+                (&mut n_i as *mut i32) as *mut c_void,
+                (&mut k_i as *mut i32) as *mut c_void,
+            ])?;
+            tgt.ctx.sync()?;
+            (qd, hd, true)
+        };
+        let f_sk4 = tgt.ctx.get_fn(tgt.module, "gemm_q8_0_m8_mma_sk4")?;
+        let f_sk8 = tgt.k.q80_mma_sk8;
+        let f_2t = tgt.k.q80_m8;
+        let f_m4 = tgt.k.q80_m4;
+        let f_m2 = tgt.k.q80_m2;
+        let y_ref = tgt.ctx.alloc(8 * n_out * 4)?;
+        let flush_bytes = 96usize * 1024 * 1024;
+        let flush_dev = tgt.ctx.alloc(flush_bytes)?;
+        let flush = || tgt.ctx.zero_async(flush_dev, flush_bytes);
+
+        println!("  lm_head extra MMA VRAM: {:.2} MiB (qs={:.2} MiB + hdr={:.2} MiB)",
+            (qs_bytes + hdr_bytes) as f64 / 1048576.0,
+            qs_bytes as f64 / 1048576.0,
+            hdr_bytes as f64 / 1048576.0);
+        for m_val in [2i32, 4i32, 7i32, 8i32] {
+            let mut n_i = n_out as i32;
+            let mut k_i = k_in as i32;
+            let mut m_i = m_val;
+            let cases: Vec<(&str, _, (u32, u32, u32), (u32, u32, u32), bool)> = if m_val == 2 {
+                vec![("q80_m2_2rpw", f_m2, ((n_out as u32).div_ceil(8), 1, 1), (128, 1, 1), false)]
+            } else if m_val == 4 {
+                vec![
+                    ("q80_m4_scalar", f_m4, ((n_out as u32).div_ceil(4), 1, 1), (128, 1, 1), false),
+                    ("q80_mma_sk4", f_sk4, (n_tiles as u32, 1, 1), (128, 1, 1), true),
+                    ("q80_mma_sk8", f_sk8, (n_tiles as u32, 1, 1), (256, 1, 1), true),
+                ]
+            } else {
+                vec![
+                    ("q80_m8_2t", f_2t, ((n_out as u32).div_ceil(4), 1, 1), (128, 1, 1), false),
+                    ("q80_mma_sk4", f_sk4, (n_tiles as u32, 1, 1), (128, 1, 1), true),
+                    ("q80_mma_sk8", f_sk8, (n_tiles as u32, 1, 1), (256, 1, 1), true),
+                ]
+            };
+            for (cname, func, grid, block, is_mma) in &cases {
+                let mut run_once = |y_out: u64| -> Result<(), String> {
+                    if *is_mma {
+                        tgt.ctx.launch(*func, *grid, *block, 0, &mut [
+                            (&mma_qs as *const u64) as *mut c_void,
+                            (&mma_hdr as *const u64) as *mut c_void,
+                            (&tgt.d_xq8 as *const u64) as *mut c_void,
+                            (&y_out as *const u64) as *mut c_void,
+                            (&mut n_i as *mut i32) as *mut c_void,
+                            (&mut k_i as *mut i32) as *mut c_void,
+                            (&mut m_i as *mut i32) as *mut c_void,
+                        ])
+                    } else {
+                        tgt.ctx.launch(*func, *grid, *block, 0, &mut [
+                            (&tgt.output_weight.ptr as *const u64) as *mut c_void,
+                            (&tgt.d_xq8 as *const u64) as *mut c_void,
+                            (&y_out as *const u64) as *mut c_void,
+                            (&mut n_i as *mut i32) as *mut c_void,
+                            (&mut k_i as *mut i32) as *mut c_void,
+                            (&mut m_i as *mut i32) as *mut c_void,
+                        ])
+                    }
+                };
+                if !is_mma {
+                    run_once(y_ref)?;
+                } else {
+                    run_once(tgt.d_logits)?;
+                    let cnt = (m_val as usize) * n_out;
+                    let mut rb = vec![0u8; cnt * 4];
+                    let mut gb = vec![0u8; cnt * 4];
+                    tgt.ctx.dtoh_sync(&mut rb, y_ref)?;
+                    tgt.ctx.dtoh_sync(&mut gb, tgt.d_logits)?;
+                    let mut max_abs = 0.0f32;
+                    for j in 0..cnt {
+                        let rv = f32::from_le_bytes(rb[j * 4..j * 4 + 4].try_into().unwrap());
+                        let gv = f32::from_le_bytes(gb[j * 4..j * 4 + 4].try_into().unwrap());
+                        max_abs = max_abs.max((rv - gv).abs());
+                    }
+                    print!("    [parity vs scalar max_abs={max_abs:.6}] ");
+                }
+                let mut sum_ms = 0.0f64;
+                let n_it = 16usize;
+                for _ in 0..n_it {
+                    flush()?;
+                    tgt.ctx.record_event(ev_s)?;
+                    run_once(tgt.d_logits)?;
+                    tgt.ctx.record_event(ev_e)?;
+                    tgt.ctx.sync()?;
+                    sum_ms += tgt.ctx.elapsed_ms(ev_s, ev_e)? as f64;
+                }
+                let ms = sum_ms / n_it as f64;
+                let gb_s = (356_515_840.0 / 1e9) / (ms / 1e3);
+                println!("  lm_head M={m_val} {cname:14}: {ms:.4} ms ({gb_s:.1} GB/s)");
+            }
+        }
+        tgt.ctx.free(flush_dev);
+        tgt.ctx.free(y_ref);
+        if own_mma {
+            tgt.ctx.free(mma_qs);
+            tgt.ctx.free(mma_hdr);
+        }
+        tgt.ctx.destroy_event(ev_s);
+        tgt.ctx.destroy_event(ev_e);
+        dft.destroy(&tgt);
+        return Ok(());
+    }
     let mut prompt_ids: Vec<i32> = vec![0];
     let mut max_new = 512usize;
     let mut conf_thresh = 0.0f32;
@@ -90,8 +251,9 @@ fn main() -> Result<(), String> {
         tgt.forward_graph_body(m, true, true)?;
         let toks = tgt.read_tokens(m)?;
         last_tok = toks[m - 1];
+        let ti = Instant::now();
         dft.inject_ctx(&tgt, pos, m)?;
-        tgt.ctx.sync()?;
+        let _ = ti;
         pos += m as i32;
     }
     let first_tok = last_tok;
@@ -182,7 +344,6 @@ fn main() -> Result<(), String> {
 
         let ti = Instant::now();
         dft.inject_ctx(&tgt, pos, n_acc)?;
-        tgt.ctx.sync()?;
         t_inject += ti.elapsed().as_secs_f64() * 1000.0;
 
         pos += n_acc as i32;

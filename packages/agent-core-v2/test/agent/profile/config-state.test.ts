@@ -7,6 +7,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ModelRecord } from '#/llm-adapter/model/model';
 import { emptyUsage } from '#human/llm/usage';
 import { setEnv, restoreEnvs } from '#test/helpers/stubs';
+import { say } from '@moonshot-ai/testkit/model';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
@@ -18,6 +19,7 @@ import {
   modelProviderOptionServices,
   requesterFromGenerateFn,
   telemetryServices,
+  useTestkitModel,
   wireRecordPersistenceServices,
   type LegacyGenerateFn,
   type TestAgentContext,
@@ -688,4 +690,79 @@ describe('ConfigState.provider applies global KIMI_MODEL_* request config', () =
     expect(capturedProvider).toMatchObject({ name: 'anthropic' });
     expect(capturedOptions?.thinking?.effort).toBe('max');
   });
+});
+
+describe('ConfigState.provider applies modelOverrides.stream', () => {
+  let ctx: TestAgentContext | undefined;
+  const model = useTestkitModel();
+
+  afterEach(async () => {
+    try {
+      await ctx?.dispose();
+      ctx = undefined;
+    } finally {
+      restoreEnvs();
+    }
+  });
+
+  it('sends non-streaming wire requests for [modelOverrides].stream = false and lets request-level protocol.stream win', async () => {
+    ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { modelOverrides: { stream: false } },
+    });
+    const profile = ctx.get(IAgentProfileService);
+    const requester = ctx.get(IAgentLoopService).requester;
+    profile.update({ modelAlias: 'mock-model' });
+    model().script(say('first'), say('second'), say('third'));
+    const signal = new AbortController().signal;
+
+    await requester.generate({}, { signal });
+    const overridden = await requester
+      .with({ protocol: { stream: true } })
+      .generate({}, { signal });
+    expect(overridden.type).toBe('done');
+    await requester.generate({}, { signal });
+
+    const requests = model().requests();
+    expect(requests).toHaveLength(3);
+    expect(requests.map((request) => request.view.stream)).toEqual([false, true, false]);
+    expect(requests[0]!.body).toMatchObject({ stream: false });
+    expect(requests[0]!.body).not.toHaveProperty('stream_options');
+    expect(requests[1]!.body).toMatchObject({ stream: true });
+  });
+
+  it.each([
+    ['0', 'kimi-code', 'kimi', false, true],
+    ['true', 'kimi-code', 'kimi', true, false],
+    ['false', 'kimi-code-anthropic', 'anthropic', false, true],
+    ['1', 'kimi-code-anthropic', 'anthropic', true, false],
+  ] as const)(
+    'applies KIMI_CODE_MODEL_STREAM=%s over the file value on %s',
+    async (raw, alias, providerType, expected, fileStream) => {
+      setEnv('KIMI_CODE_MODEL_STREAM', raw);
+      ctx = await openTestAgent({
+        model: model(),
+        initialConfig: {
+          modelOverrides: { stream: fileStream, maxCompletionTokens: 8_192 },
+        },
+      });
+      ctx.configure({
+        provider: {
+          type: providerType,
+          apiKey: 'test-key',
+          baseUrl: 'https://api.example.test/v1',
+          model: alias,
+        },
+      });
+      const profile = ctx.get(IAgentProfileService);
+      const requester = ctx.get(IAgentLoopService).requester;
+      profile.update({ modelAlias: alias, thinkingLevel: 'off' });
+      model().script(say('ok'));
+
+      await requester.generate({}, { signal: new AbortController().signal });
+
+      expect(model().requests()).toHaveLength(1);
+      expect(model().requests()[0]!.view.stream).toBe(expected);
+    },
+  );
 });

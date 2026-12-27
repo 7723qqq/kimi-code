@@ -48,7 +48,6 @@ import {
   IAgentFullCompactionService,
   IAgentPluginCommandService,
   IAgentLoopService,
-  IAgentPromptChannel,
   IAgentSkillService,
   IAgentToolActivationService,
   IAgentToolRegistryService,
@@ -1168,8 +1167,8 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
       const submit = jest
-        .spyOn(main.accessor.get(IAgentPromptChannel), 'submit')
-        .mockResolvedValue(undefined);
+        .spyOn(main.accessor.get(IAgentLoopService), 'submit')
+        .mockReturnValue({ id: 'prompt-document', acceptedAs: 'turn' } as never);
       const input = [
         {
           type: 'document_url',
@@ -1184,7 +1183,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
 
       await client.prompt({ sessionId: 'ses_document_prompt', input });
 
-      expect(submit).toHaveBeenCalledWith({ input });
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ content: input }));
     } finally {
       await client.close();
     }
@@ -1213,7 +1212,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
           input: [{ type: 'text', text: 'steer' }],
         }),
       ).resolves.toEqual({
-        turnId: undefined,
         promptId: 'prompt-steer',
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'queued',
@@ -1221,12 +1219,11 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
 
       jest.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills').mockResolvedValue({
-        turn_id: 3,
         prompt_id: 'prompt-skill',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'running',
         steered: true,
-      });
+      } as never);
       await expect(
         client.promptWithSkills({
           sessionId: 'ses_steer_result',
@@ -1235,7 +1232,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
           steerIfActive: true,
         }),
       ).resolves.toEqual({
-        turnId: 3,
         promptId: 'prompt-skill',
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1259,7 +1255,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = getLiveSessionById(client.engineAccessor, 'ses_lock')!
         .accessor.get(IAgentLifecycleService)
         .handleOf('main')!;
-      const submitSpy = jest.spyOn(main.accessor.get(IAgentPromptChannel), 'submit');
+      const submitSpy = jest.spyOn(main.accessor.get(IAgentLoopService), 'submit');
       const steerSpy = jest.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = jest.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
       const beginSpy = jest.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
@@ -1287,7 +1283,9 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }> = [
         {
           name: 'prompt',
-          rejectWith: (error) => submitSpy.mockRejectedValueOnce(error),
+          rejectWith: (error) => submitSpy.mockImplementationOnce(() => {
+            throw error;
+          }),
           call: () =>
             client.prompt({ sessionId: 'ses_lock', input: [{ type: 'text', text: 'hi' }] }),
         },

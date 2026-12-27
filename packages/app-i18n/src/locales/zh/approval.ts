@@ -90,6 +90,7 @@ export default {
   },
   subagentBadge: '子 agent · {name}',
   danger: '危险: {detail}',
+  reviewFailed: '工具审批复核未完成',
   invocationTarget: {
     skill: '技能',
     agent: '子 agent',

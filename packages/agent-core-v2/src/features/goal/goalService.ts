@@ -24,11 +24,13 @@ import {
 } from '#/agent/goal/judge/goalJudgeService';
 import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
 import {
+  CoreLoopEvent,
   lastUserMessage,
   onCoreTurnLifecycle,
   turnOutcomeResult,
   type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
+import { PromptAborted } from '#/agent/prompt/promptEvents';
 import { LoopErrors } from '#/agent/loop/errors';
 import {
   IAgentLoopService,
@@ -747,21 +749,29 @@ function handleTurnLaunched(
   context: GoalOperationContext,
   turnId: number,
   origin: PromptOrigin,
+  promptId?: string,
 ): void {
   context.effects.liveTurnId = turnId;
   context.effects.resumeAfterShell = undefined;
   context.effects.goalTurnTargets.delete(turnId);
   context.effects.exhaustedTurnBudgetGoals.delete(turnId);
   const pending = context.effects.pendingContinuation;
-  if (pending !== undefined && pending.turnId === undefined && isGoalContinuationOrigin(origin)) {
-    pending.turnId = turnId;
-    context.effects.pendingContinuationGoals.set(turnId, pending.goalId);
+  const matchedPending =
+    pending !== undefined &&
+    (pending.turnId === undefined || pending.turnId === turnId) &&
+    (promptId !== undefined
+      ? pending.promptId === promptId
+      : pending.turnId === turnId || isGoalContinuationOrigin(origin))
+      ? pending
+      : undefined;
+  if (matchedPending !== undefined) {
+    matchedPending.turnId = turnId;
+    context.effects.pendingContinuationGoals.set(turnId, matchedPending.goalId);
   }
   if (!context.effects.goalDrivenTurns.has(turnId)) {
     const state = context.runtime.getState().goal;
-    const continuationGoalId = isGoalContinuationOrigin(origin)
-      ? context.effects.pendingContinuationGoals.get(turnId)
-      : undefined;
+    const continuationGoalId = matchedPending?.goalId
+      ?? (isGoalContinuationOrigin(origin) ? context.effects.pendingContinuationGoals.get(turnId) : undefined);
     if (continuationGoalId !== undefined && state?.goalId !== continuationGoalId) {
       context.effects.goalDrivenTurns.set(turnId, continuationGoalId);
     } else if (state?.status === 'active' && blockIfBudgetReached(context, state) === null) {
@@ -1113,18 +1123,6 @@ function launchContinuationTurn(
   );
   const pending: PendingContinuation = { promptId: id, goalId };
   context.effects.pendingContinuation = pending;
-  void loop
-    .waitPrompt(id, 'launched')
-    .then((launchedTurn) => {
-      pending.turnId = launchedTurn?.id;
-    })
-    .catch(() => {});
-  void loop.waitPrompt(id, 'completed').finally(() => {
-    if (pending.turnId !== undefined)
-      context.effects.pendingContinuationGoals.delete(pending.turnId);
-    if (context.effects.pendingContinuation === pending)
-      context.effects.pendingContinuation = undefined;
-  });
 }
 
 function canLaunchContinuation(context: GoalOperationContext): boolean {
@@ -1607,8 +1605,8 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     childClosed: (agent: AgentContext) => {
       context.effects.childAgentGoals.delete(agent.agentId);
     },
-    turnStarted: (turnId: number, origin: PromptOrigin) => {
-      handleTurnLaunched(context, turnId, origin);
+    turnStarted: (turnId: number, origin: PromptOrigin, promptId?: string) => {
+      handleTurnLaunched(context, turnId, origin, promptId);
     },
     foregroundCommandFinished: () => {
       if (context.effects.resumeAfterShell === undefined) return;
@@ -1671,6 +1669,17 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
         settleGoalAfterContinuationFailure(context, error, goalId),
       );
     },
+    turnAnnounced: (turnId: number, promptIds: readonly string[]) => {
+      const pending = context.effects.pendingContinuation;
+      if (pending !== undefined && pending.turnId === undefined && promptIds.includes(pending.promptId)) {
+        pending.turnId = turnId;
+      }
+    },
+    pendingCanceled: (promptId: string) => {
+      if (context.effects.pendingContinuation?.promptId === promptId) {
+        context.effects.pendingContinuation = undefined;
+      }
+    },
   };
 }
 
@@ -1722,13 +1731,14 @@ const goalEffects = fromCallback(
       );
       disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
       const loop = input.runtime.get(IAgentLoopService);
+      const bus = input.runtime.get(IEventBus);
       disposables.push(
         onCoreTurnLifecycle(
-          input.runtime.get(IEventBus),
+          bus,
           {
             onStarted: (turnId, envelope, started) => {
               void envelope;
-              handlers.turnStarted(turnId, started.origin);
+              handlers.turnStarted(turnId, started.origin, started.promptId);
             },
             onEnded: (event, envelope) => {
               handlers.turnEnded(
@@ -1745,6 +1755,23 @@ const goalEffects = fromCallback(
           },
         ),
       );
+      disposables.push(bus.subscribe(CoreLoopEvent, (envelope) => {
+        const event = envelope.event;
+        if (event.type === 'turn.started') {
+          handlers.turnAnnounced(event.turnId, event.promptIds);
+          return;
+        }
+        if (event.type === 'prompt.canceled') {
+          if (event.canceled) handlers.pendingCanceled(event.promptId);
+          return;
+        }
+        if (event.type !== 'turn.ended') return;
+        if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
+        for (const id of event.promptIds) handlers.pendingCanceled(id);
+      }));
+      disposables.push(bus.subscribe(PromptAborted, (event) => {
+        handlers.pendingCanceled(event.promptId);
+      }));
       disposables.push(
         loop.hooks.onWillBeginStep.register('goal-count-turn', async (context, next) => {
           await handlers.beforeStep(context);

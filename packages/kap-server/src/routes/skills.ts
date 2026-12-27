@@ -7,6 +7,7 @@ import {
   IAgentEnvironmentService,
   IAgentSkillService,
   IBootstrapService,
+  IEventBus,
   IFileService,
   ISessionContext,
   ISessionIndex,
@@ -61,7 +62,12 @@ import type { SkillDescriptor } from '../protocol/skill';
 import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent';
 import { parseActionSuffix } from './action-suffix';
 import { sendEnvironmentError } from '../lib/environmentError';
-import { reservePromptId, PROMPT_BODY_MAX_BYTES, type PromptIdReservation } from './prompts';
+import {
+  beginPromptAttempt,
+  PROMPT_BODY_MAX_BYTES,
+  watchPromptSettlements,
+  type PromptAttempt,
+} from './prompts';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -288,9 +294,17 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         return;
       }
 
-      let reservation: PromptIdReservation | undefined;
+      let attempt: PromptAttempt;
       try {
-        reservation = reservePromptId(session_id, req.body.prompt_id);
+        attempt = beginPromptAttempt(session_id, req.body.prompt_id, {
+          route: 'skills',
+          tail,
+          body: req.body,
+        });
+        if (attempt.earlier !== undefined) {
+          reply.send(okEnvelope(await attempt.earlier, req.id));
+          return;
+        }
       } catch (error) {
         sendMappedError(reply, req, error);
         return;
@@ -300,36 +314,32 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         const held = await holdSkillActivationForWorktree(
           core,
           session_id,
-          reservation.id,
+          attempt.id,
           parsed.id,
           req.body,
         );
-        if (held !== undefined) {
-          reservation.submit();
-          reply.send(okEnvelope(held, req.id));
-          return;
-        }
-        const response = await runSkillActivation(
+        if (held !== undefined) attempt.enqueued();
+        const response = held ?? await runSkillActivation(
           core,
           session_id,
           parsed.id,
           req.body,
-          reservation.id,
+          attempt.id,
           {
             requestId: req.id,
             onEnqueued: () => {
-              reservation?.submit();
+              attempt.enqueued();
             },
             onActivated: () => {
               requestLog(req)?.info({ session_id, skill_name: parsed.id }, 'skill activated');
             },
           },
         );
+        attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
       } catch (error) {
+        attempt.fail(error);
         sendMappedError(reply, req, error);
-      } finally {
-        reservation.dispose();
       }
     },
   );
@@ -433,21 +443,30 @@ export async function runSkillActivation(
         preparedMedia !== undefined && preparedMedia.attachments.length > 0
           ? preparedMedia.attachments
           : undefined;
-      await mainAgent.accessor.get(IAgentSkillService).activate({
-        name: skillId,
-        path: body.path,
-        args: body.args,
-        promptId: promptId,
-        clientMetadata:
-          body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
-        content: attachmentParts,
-        attachments: promptAttachments,
-      });
+      const activation = mainAgent.accessor.get(IAgentSkillService);
+      const settlement = watchPromptSettlements(mainAgent.accessor.get(IEventBus));
+      const staging = preparedMedia;
+      let activated: Awaited<ReturnType<typeof activation.activate>>;
+      try {
+        activated = await activation.activate({
+          name: skillId,
+          path: body.path,
+          args: body.args,
+          promptId: promptId,
+          clientMetadata:
+            body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
+          content: attachmentParts,
+          attachments: promptAttachments,
+        });
+      } catch (error) {
+        settlement.dispose();
+        throw error;
+      }
       context.onEnqueued?.();
-      await preparedMedia?.discard();
+      settlement.settle(activated.prompt_id, () => staging?.discard() ?? undefined);
       preparedMedia = undefined;
       context.onActivated?.();
-      return { activated: true, skill_name: skillId };
+      return { activated: true, skill_name: skillId, prompt_id: activated.prompt_id };
     } catch (error) {
       await preparedMedia?.discardStaged();
       throw error;

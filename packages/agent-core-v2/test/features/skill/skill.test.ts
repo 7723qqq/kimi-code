@@ -67,7 +67,9 @@ describe('AgentSkillService', () => {
     ctx.mockNextResponse({ type: 'text', text: 'done' });
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
-    expect(launched.turn_id).toBe(0);
+    expect(launched.prompt_id).toBeTruthy();
+    expect(launched.state).toBe('running');
+    expect(launched.steered).toBe(false);
     await ctx.untilTurnEnd();
 
     const activation = ctx.context.get().find((m) => m.origin?.kind === 'skill_activation');
@@ -353,7 +355,9 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const busyResult = await ctx
       .get(IAgentSkillService)
       .activate({ name: 'tower', args: 'mission-1' });
-    expect(busyResult.turn_id).toBe(0);
+    expect(busyResult.prompt_id).toBeTruthy();
+    expect(busyResult.state).toBe('running');
+    expect(busyResult.steered).toBe(true);
     expect(generateCalls).toBe(1);
 
     gate.resolve();
@@ -363,7 +367,9 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const idleResult = await ctx
       .get(IAgentSkillService)
       .activate({ name: 'tower', args: 'mission-2' });
-    expect(idleResult.turn_id).toBe(1);
+    expect(idleResult.prompt_id).toBeTruthy();
+    expect(idleResult.state).toBe('running');
+    expect(idleResult.steered).toBe(false);
     await ctx.untilTurnEnd();
     expect(generateCalls).toBe(3);
 
@@ -423,7 +429,6 @@ describe('AgentSkillService fire-and-forget', () => {
       submit: () => { id: string };
       promptHandle: () => unknown;
       promptSnapshot: () => unknown;
-      waitPrompt: () => Promise<unknown>;
       beginPromptAdmission: () => { dispose: () => void };
     },
   ): AgentSkillService {
@@ -453,7 +458,6 @@ describe('AgentSkillService fire-and-forget', () => {
     submit: () => ({ id: 'prompt-1' }),
     promptHandle: () => {},
     promptSnapshot: () => {},
-    waitPrompt: async () => {},
     beginPromptAdmission: () => ({ dispose: () => {} }),
   };
 
@@ -484,41 +488,33 @@ describe('AgentSkillService fire-and-forget', () => {
     }
   });
 
-  it('reports a failing queued launch instead of letting the rejection escape', async () => {
+  it('returns a queued admission ack without waiting for the launched turn', async () => {
     const service = makeService(
       { dispatch: () => Promise.resolve() },
       {
         ready: async () => {},
         snapshot: () => ({ state: 'running', activeTurnId: 7, queue: [], paused: false }),
-        submit: () => ({ id: 'prompt-1' }),
+        submit: () => ({ id: 'prompt-1', acceptedAs: 'queue' }),
         promptHandle: () => {},
         beginPromptAdmission: () => ({ dispose: () => {} }),
         promptSnapshot: () => ({
           id: 'prompt-1',
           userMessageId: 'prompt-1',
           createdAt: '2026-01-01T00:00:00.000Z',
-          state: 'queued',
+          state: 'pending',
           message: { role: 'user', content: [] },
         }),
-        waitPrompt: () => Promise.reject(new Error('launch failed')),
       },
     );
-    const reported: unknown[] = [];
-    setUnexpectedErrorHandler((error) => {
-      reported.push(error);
+    const result = await service.promptWithSkills({
+      input: [{ type: 'text', text: 'go' }],
+      skills: [{ name: 'commit' }],
     });
-    try {
-      const result = await service.promptWithSkills({
-        input: [{ type: 'text', text: 'go' }],
-        skills: [{ name: 'commit' }],
-      });
-      expect(result.state).toBe('queued');
-      await new Promise((resolve) => setTimeout(resolve, 10));
-
-      expect(reported).toHaveLength(1);
-      expect((reported[0] as Error).message).toBe('launch failed');
-    } finally {
-      resetUnexpectedErrorHandler();
-    }
+    expect(result).toEqual({
+      prompt_id: 'prompt-1',
+      created_at: '2026-01-01T00:00:00.000Z',
+      state: 'queued',
+      steered: false,
+    });
   });
 });

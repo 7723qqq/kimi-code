@@ -458,6 +458,7 @@ merge_all_available_skills = true
 # top_p: number
 # thinking_keep: string
 # max_completion_tokens: integer
+# stream: boolean
 
 # ##########################################################################
 # models
@@ -861,6 +862,9 @@ strategy = "measured+estimated"
 # tools
 #   owner: src/agent/toolPolicy/configSection.ts
 #   scope: core
+#   hooks: stripEnv
+#   env:
+#     disabled <- KIMI_CODE_TOOLS_DISABLED (custom parse)
 # ##########################################################################
 
 [tools]

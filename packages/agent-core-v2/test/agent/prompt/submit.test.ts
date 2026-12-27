@@ -16,12 +16,12 @@ describe('prompt submit', () => {
     }
   });
 
-  it('submits a prompt and returns the turn id', async () => {
+  it('submits a prompt and returns the admission ack', async () => {
     ctx = await openTestAgent();
     ctx.mockNextResponse({ type: 'text', text: 'hi' });
 
     const launched = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
-    expect(launched?.turn_id).toBe(0);
+    expect(launched).toEqual({ id: expect.any(String), acceptedAs: 'turn' });
     await ctx.untilTurnEnd();
   });
 
@@ -33,7 +33,8 @@ describe('prompt submit', () => {
     const sub = ctx.get(IEventService).subscribe((event) => events.push(event));
 
     const launched = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello title' }] });
-    expect(launched?.turn_id).toBe(0);
+    expect(launched).toEqual({ id: expect.any(String), acceptedAs: 'turn' });
+    await ctx.untilTurnEnd();
     sub.dispose();
 
     const metadata = await ctx.get(ISessionMetadata).read();
@@ -47,8 +48,6 @@ describe('prompt submit', () => {
       | undefined;
     expect(payload?.title).toBe('hello title');
     expect(payload?.patch?.lastPrompt).toBe('hello title');
-
-    await ctx.untilTurnEnd();
   });
 
   it('keeps a custom title and only refreshes lastPrompt on a later prompt', async () => {
@@ -60,12 +59,11 @@ describe('prompt submit', () => {
     const launched = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'should not become the title' }],
     });
-    expect(launched?.turn_id).toBe(0);
+    expect(launched).toEqual({ id: expect.any(String), acceptedAs: 'turn' });
+    await ctx.untilTurnEnd();
 
     const metadata = await ctx.get(ISessionMetadata).read();
     expect(metadata.title).toBe('keep-me');
     expect(metadata.lastPrompt).toBe('should not become the title');
-
-    await ctx.untilTurnEnd();
   });
 });

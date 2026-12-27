@@ -178,6 +178,7 @@ export interface LoopSubmitOptions {
 
 export interface LoopSubmitResult {
   readonly id: string;
+  readonly acceptedAs: 'turn' | 'steer' | 'queue';
 }
 
 export interface LoopCancelTarget {
@@ -216,17 +217,6 @@ export interface PromptSnapshot {
   readonly result?: TurnResult;
 }
 
-export interface PromptLaunchOutcome {
-  readonly snapshot: PromptSnapshot;
-  readonly turn?: Turn;
-}
-
-export type PromptWaitMode = 'launched' | 'completed' | 'settled' | 'launched-or-completed';
-
-export interface PromptWaitOptions {
-  readonly signal?: AbortSignal;
-}
-
 export interface PromptHandle extends PromptSnapshot {
   readonly launched: Promise<Turn | undefined>;
   readonly completion: Promise<PromptCompletion>;
@@ -238,22 +228,12 @@ export interface PromptPayload {
   readonly rejectIfBusy?: boolean;
 }
 
-export interface PromptAdmission {
-  readonly cancellation?: unknown;
-  dispose(): void;
-}
-
 export interface SteerPayload {
   readonly input: readonly ContentPart[];
   readonly promptId?: string;
 }
 
-export interface PromptLaunchResult {
-  readonly turn_id: number;
-}
-
 export interface SteerResult {
-  readonly turn_id?: number;
   readonly prompt_id: string;
   readonly created_at: string;
   readonly state: 'running' | 'queued' | 'blocked';
@@ -356,16 +336,15 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   initializeHistory(messages: readonly Message[]): Promise<void>;
 
-  submit(payload: PromptPayload): Promise<PromptLaunchResult | undefined>;
   submit(input: UserMessage, options?: LoopSubmitOptions): LoopSubmitResult;
+
+  canDispatchImmediately(): boolean;
 
   resetLoop(seededMessages?: readonly Message[]): Promise<void>;
 
   steer(promptIds: readonly string[]): Promise<void>;
 
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
-
-  beginPromptAdmission(promptId?: string): PromptAdmission;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
 
@@ -400,15 +379,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   flushReminders(): void;
 
   promptSnapshot(id: string): PromptSnapshot | undefined;
-
-  waitPrompt(id: string, mode: 'launched', options?: PromptWaitOptions): Promise<Turn | undefined>;
-  waitPrompt(id: string, mode: 'completed' | 'settled', options?: PromptWaitOptions): Promise<PromptCompletion>;
-  waitPrompt(id: string, mode: 'launched-or-completed', options?: PromptWaitOptions): Promise<PromptLaunchOutcome>;
-  waitPrompt(
-    id: string,
-    mode: PromptWaitMode,
-    options?: PromptWaitOptions,
-  ): Promise<Turn | PromptCompletion | PromptLaunchOutcome | undefined>;
 
   promptHandle(id: string): PromptHandle | undefined;
 

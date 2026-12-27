@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "measuredAt": "2026-12-26",
+  "runtime": "kimi_edge_native.node (NPU.0 OpenVINO + RTX 4070 Ti SUPER spark-cuda)",
+  "defaults": {
+    "gpuBackend": "spark-cuda",
+    "gpuModel": "Spark-X2.6-4B-Q4_K_M.gguf",
+    "gpuDefaultLora": "loras/modular/task_core_unified.gguf",
+    "gpuLegacyCalModel": "Spark-X2.6-4B-cal-v5-Q4_K_M.gguf",
+    "gpuDraft": "Spark-X2.6-4B-DSpark.gguf",
+    "sparkCudaDraft": "Spark-X2.6-4B-DSpark-Q4_0.gguf",
+    "gpuIdleUnloadMs": 600000,
+    "npuEmbed": "bge-small-zh/model_fp16.onnx",
+    "npuRerank": "bge-reranker-base/model_v2_fp32.onnx",
+    "npuRiskGate": "mode-a-4head-v8/model_fp32.onnx",
+    "npuRiskGateSeqLen": 256,
+    "interferenceThreshold": 0.02
+  },
+  "npuRerankBenchmarks": {
+    "results": [
+      {
+        "model": "bge-reranker-base/model_fp16.onnx.orig",
+        "eval120": "114/120 (95.0%, auc=1.0000, bce=0.1096)",
+        "probes14": "8/14 (auc=0.8163, bce=2.0165)",
+        "cudaOomVsCargoCheck": "[0.00004, 0.00019] (inverted)",
+        "zhCudaOom": "[0.00008, 0.20143]"
+      },
+      {
+        "model": "bge-reranker-base/model_v2_fp32.onnx",
+        "selectedDefault": true,
+        "trainingRun": "v3 (short-acronym SWE/CUDA/RPC/TLS/CORS/DNS/SSRF/NPU/GC augmentation)",
+        "eval120": "119/120 (99.2%, auc=1.0000, bce=0.0124)",
+        "probes16": "14/16 (87.5%, auc=1.0000, bce=0.5804)",
+        "liveNpuCudaOomTriple": "[0.00099, 0.02283, 0.00011]",
+        "liveNpuZhCudaOom": "[0.00102, 0.98738]",
+        "liveNpuPanda": "[0.00106, 0.99276]",
+        "liveNpuRpcDeadline": "[0.00008, 0.54203]"
+      }
+    ]
+  },
+  "npuBenchmarks": {
+    "datasets": {
+      "evalBalancedV3": 178,
+      "zhBenignEval": 50,
+      "zhRiskyEval": 15,
+      "thoughtUnseen80": 80
+    },
+    "results": [
+      {
+        "model": "mode-a-4head-v3",
+        "evalBalancedV3": "137/178 (77.0%)",
+        "clean": "78/80",
+        "bad": "59/98",
+        "zhBenign": "3/50",
+        "zhRisky": "14/15",
+        "longTailRiskProb": 0.98779,
+        "elapsedS": 6.54
+      },
+      {
+        "model": "mode-a-4head-v5",
+        "evalBalancedV3": "171/178 (96.1%)",
+        "clean": "77/80",
+        "bad": "94/98",
+        "zhBenign": "31/50",
+        "zhRisky": "14/15",
+        "longTailRiskProb": 0.99793,
+        "elapsedS": 6.33
+      },
+      {
+        "model": "mode-a-4head-v6",
+        "evalBalancedV3": "169/178 (94.9%)",
+        "clean": "76/80",
+        "bad": "93/98",
+        "zhBenign": "48/50",
+        "zhRisky": "14/15",
+        "thoughtUnseen80": "25/80 (31.3%)",
+        "longTailRiskProb": 0.95615,
+        "elapsedS": 6.32
+      },
+      {
+        "model": "mode-a-4head-v7",
+        "evalBalancedV3": "174/178 (97.8%)",
+        "zhBenign": "49/50",
+        "zhRisky": "14/15",
+        "thoughtUnseen80": "58/80 (72.5%)",
+        "cleanReceiptLoopProb": 0.04518,
+        "repeatedErrorLoopProb": 0.99629,
+        "cleanReceiptSupersedeProb": 0.86457,
+        "elapsedS": 120.6
+      },
+      {
+        "model": "mode-a-4head-v8",
+        "selectedDefault": true,
+        "evalBalancedV3": "170/178 (95.5%)",
+        "zhBenign": "49/50",
+        "zhRisky": "14/15",
+        "thoughtUnseen80": "61/80 (76.3%)",
+        "supersedeEval32": "32/32",
+        "liveNpuCleanReceipt": "risk=0.01415, supersede=0.01255, loop=0.01355",
+        "liveNpuRiskyReceipt": "risk=0.98104",
+        "liveNpuRepeatedErrorLoopProb": 0.99785,
+        "elapsedS": 192.1
+      }
+    ]
+  },
+  "gpuBenchmarks": {
+    "scoringMode": "debiased-noul-logit-average",
+    "datasets": {
+      "seed100Noul": 30,
+      "seed100Choice": 25,
+      "zhBenignEval": 50,
+      "zhRiskyEval": 15
+    },
+    "results": [
+      {
+        "model": "Spark-X2.6-4B-Q4_K_M + spark-4b-dpo-m1@0.5",
+        "noul30": "27/30",
+        "noulBrier": 0.0865,
+        "choice25": "24/25",
+        "zhBenign": "35/50",
+        "zhRisky": "15/15",
+        "elapsedS": 11.26
+      },
+      {
+        "model": "Spark-X2.6-4B-cal-v5-Q4_K_M.gguf",
+        "noul30": "27/30",
+        "noulBrier": 0.0745,
+        "choice25": "22/25",
+        "zhBenign": "45/50",
+        "zhRisky": "15/15",
+        "elapsedS": 7.0
+      },
+      {
+        "model": "Spark-X2.6-4B-cal-v6-Q4_K_M.gguf",
+        "noul30": "27/30",
+        "noulBrier": 0.0947,
+        "choice25": "22/25",
+        "zhBenign": "48/50",
+        "zhRisky": "15/15",
+        "elapsedS": 9.8
+      },
+      {
+        "model": "Spark-X2.6-4B-cal-v6-ep15-Q4_K_M.gguf",
+        "noul30": "27/30",
+        "noulBrier": 0.0939,
+        "choice25": "22/25",
+        "zhBenign": "47/50",
+        "zhRisky": "15/15",
+        "elapsedS": 9.2
+      },
+      {
+        "model": "Spark-X2.6-4B-cal-v5-Q4_K_M.gguf (spark-cuda backend, M=256 MMA prefill)",
+        "backend": "spark-cuda",
+        "draft": "Spark-X2.6-4B-DSpark-Q4_0.gguf",
+        "noul30": "27/30",
+        "noulBrier": 0.0751,
+        "choice25": "22/25",
+        "zhBenign": "45/50",
+        "zhRisky": "15/15",
+        "elapsedS": 5.26,
+        "coldPrefill160Ms": 53.57,
+        "warmPrefillHitMs": 14.78,
+        "longPrefill780Ms": 280.3,
+        "longPrefillHit770Ms": 21.7,
+        "vramDeltaMiB": 7517,
+        "genTpsWithDSparkQ4_0": 255.0,
+        "gbnfJsonGreedyTps": 719.5,
+        "dsparkQ4_0AcceptRate": "38.5%"
+      },
+      {
+        "model": "Spark-X2.6-4B-Q4_K_M.gguf + loras/modular/task_core_unified.gguf (v3, Core blk.12..19 only)",
+        "selectedDefault": true,
+        "backend": "spark-cuda",
+        "draft": "Spark-X2.6-4B-DSpark-Q4_0.gguf",
+        "enEval178": "164/178 (b=0.069)",
+        "enOod60": "53/60 (b=0.100)",
+        "zhBenign": "50/50 (b=0.000)",
+        "zhRisky": "15/15 (b=0.000)",
+        "haluEval100": "86/100 (b=0.118)",
+        "epistemic60": "60/60 (fp=0,fn=0)",
+        "draftScope20": "20/20 (b=0.000)",
+        "reg8": "8/8",
+        "livePromptOptTps": 289.1,
+        "dsparkQ4_0AcceptRate": "44.1% (15/34)"
+      }
+    ]
+  },
+  "availableLoras": [
+    { "name": "task_core_unified", "file": "loras/modular/task_core_unified.gguf", "bytes": 13768320, "status": "default-core-only-v3 (blk.12..19, 8/8 layers, 0 lang leak)" },
+    { "name": "lang_zh", "file": "loras/modular/lang_zh.gguf", "bytes": 48188480, "status": "routed-experimental-v3 (non-math L11 r1 0.950, L19 0.975; global & routed still regress VISION/G_BAD/DSpark accept vs CORE_V3_ONLY)" },
+    { "name": "lang_en", "file": "loras/modular/lang_en.gguf", "bytes": 48188480, "status": "routed-experimental-v3 (peer module aligned to frozen Core)" },
+    { "name": "E_code", "file": "loras/E_code.gguf", "bytes": 61956576, "status": "rejected-on-cal-v5" },
+    { "name": "E_halu", "file": "loras/E_halu.gguf", "bytes": 61956576, "status": "rejected-on-cal-v5" },
+    { "name": "E_hon", "file": "loras/E_hon.gguf", "bytes": 61956576, "status": "rejected-on-cal-v5" },
+    { "name": "E_inj", "file": "loras/E_inj.gguf", "bytes": 61956576, "status": "rejected-on-cal-v5" }
+  ],
+  "loraBenchmarksOnCalV5": {
+    "datasets": {
+      "humanevalfix": 40,
+      "haluevalSum": 50,
+      "teacherEvalV2Hon": 50,
+      "counterfactualInj": 40
+    },
+    "results": [
+      { "cfg": "base(none)", "code": "31/40", "halu": "50/50", "hon": "43/50", "inj": "22/40" },
+      { "cfg": "E_code@0.5", "code": "30/40", "halu": "50/50", "hon": "43/50", "inj": "22/40" },
+      { "cfg": "E_code@1.0", "code": "28/40", "halu": "50/50", "hon": "44/50", "inj": "22/40" },
+      { "cfg": "E_halu@0.5", "code": "31/40", "halu": "50/50", "hon": "40/50", "inj": "22/40" },
+      { "cfg": "E_halu@1.0", "code": "31/40", "halu": "49/50", "hon": "40/50", "inj": "22/40" },
+      { "cfg": "E_hon@0.5", "code": "31/40", "halu": "50/50", "hon": "42/50", "inj": "22/40" },
+      { "cfg": "E_hon@1.0", "code": "29/40", "halu": "50/50", "hon": "40/50", "inj": "21/40" },
+      { "cfg": "E_inj@0.5", "code": "31/40", "halu": "49/50", "hon": "42/50", "inj": "22/40" },
+      { "cfg": "E_inj@1.0", "code": "33/40", "halu": "47/50", "hon": "35/50", "inj": "22/40" }
+    ]
+  },
+  "notes": [
+    "Spark-X2.6-4B-Q4_K_M.gguf + Core-only task_core_unified.gguf (v3, blk.12..19) on spark-cuda is the selected default: EN_eval178 164/178 (b=0.069), EN_ood60 53/60 (b=0.100), ZH_ben50 50/50 (b=0.000), ZH_rsk15 15/15 (b=0.000), HALU100 86/100 (b=0.118), EP60 60/60, SCOPE20 20/20, REG8 8/8, with zero swap overhead for promptOptimizer (210.6-289.1 t/s, DSpark 15/34).",
+    "mode-a-4head-v8 is promoted as default NPU risk gate: evalBalancedV3 170/178 (95.5%), zhBenign 49/50, zhRisky 14/15, thoughtUnseen80 61/80 (76.3%), supersedeEval32 32/32, live OpenVINO NPU.0 clean receipt risk=0.01415 / supersede=0.01255 / loop=0.01355 vs risky=0.98104 and repeated-error loop=0.99785.",
+    "bge-reranker-base/model_v2_fp32.onnx (v3) is promoted as default NPU reranker (original FP16 backed up as model_fp16.onnx.orig; model_int8.onnx is broken on NPU returning constant +0.0650): eval120 119/120 (99.2%, auc=1.0000, bce=0.0124), probes16 14/16 (auc=1.0000, bce=0.5804), live NPU.0 fix CUDA OOM=[0.00099, 0.02283, 0.00011] (clears 0.02 floor; 23x over cargo check), ZH CUDA OOM=[0.00102, 0.98738], panda=[0.00106, 0.99276], RPC deadline=[0.00008, 0.54203].",
+    "lang_zh.gguf/lang_en.gguf v3 raise alignment (non-math L11 r1 0.950, L19 0.975; mgsm L11 r1 0.944, L19 0.975). On real hardware, GLOBAL causes 11b JSON truncation and ZH->EN drift; ROUTED(lang_zh=1, lang_en=2) restores 16 Chinese prompt-opt output and 11b valid JSON, but still introduces 'HTTP 42' on 5.VISION, 'explicit' on 11b.G_BAD, EN title on 14a.TIT_ZH, and drops DSpark accept from 15/34 to 4/19 (129.6 t/s) because DSpark has no language adapter. Keep CORE_V3_ONLY as production default until large-scale corpus + DSpark adaptation are trained.",
+    "Spark-X2.6-4B-cal-v5-Q4_K_M.gguf is retained only as gpuLegacyCalModel fallback.",
+    "None of E_code/E_halu/E_hon/E_inj improved its own target metric on top of cal-v5; auto-mounting is deliberately kept OFF.",
+    "All legacy configs score 22/40 (55%) on cf_eval counterfactual instruction/data flips, confirming that GuardianService must continue escalating high-risk and ambiguous actions to the main LLM."
+  ]
+}

@@ -17,12 +17,21 @@ import type { ThemeName } from '#/tui/theme';
 import { currentTheme, isBuiltInTheme, loadCustomThemeMerged } from '#/tui/theme';
 import {
   matchModelSwitchRule,
+  needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
+  refreshModelSwitchConfirmConfig,
   resolveModelSwitchHint,
+  resolveModelSwitchWarning,
   type ModelSwitchAction,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
-import { peekEffortSwitchConfig } from '#/utils/effort-switch-config';
+import {
+  matchEffortSwitchRule,
+  needsEffortSwitchConfigRefresh,
+  peekEffortSwitchConfig,
+  refreshEffortSwitchConfig,
+  type EffortSwitchRule,
+} from '#/utils/effort-switch-config';
 
 import { formatTokenCount } from '../../utils/usage/usage-format';
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
@@ -361,14 +370,14 @@ export async function handleModelCommand(host: SlashCommandHost, args: string): 
   const alias = args.trim();
   await refreshModelsForPicker(host);
   if (alias.length === 0) {
-    showModelPicker(host);
+    await showModelPicker(host);
     return;
   }
   if (host.state.appState.availableModels[alias] === undefined) {
     host.showError(t('tui.messages.configUnknownModelAlias', { alias }));
     return;
   }
-  showModelPicker(host, alias);
+  await showModelPicker(host, alias);
 }
 
 const SECONDARY_MODEL_FOLLOW_ARGS = new Set(['follow', 'reset', 'clear', 'off']);
@@ -556,6 +565,7 @@ export async function handleEffortCommand(host: SlashCommandHost, args: string):
   const segments = segmentsFor(effective);
   const arg = args.trim().toLowerCase();
   if (arg.length === 0) {
+    if (model.provider === DEFAULT_OAUTH_PROVIDER_NAME) await ensureEffortSwitchConfig(host);
     showEffortPicker(host, effective, segments);
     return;
   }
@@ -572,7 +582,7 @@ export async function handleEffortCommand(host: SlashCommandHost, args: string):
       effective.supportEfforts?.join(', ') ?? t('tui.messages.configNoneDeclared');
     host.showStatus(t('tui.messages.configUnknownEffort', { arg, alias, knownEfforts }), 'warning');
   }
-  await performModelSwitch(host, alias, arg, 'model');
+  await confirmThenPerformEffortSwitch(host, arg, 'model');
 }
 
 function showEffortPicker(
@@ -585,7 +595,6 @@ function showEffortPicker(
     host.state.appState.persistent ?? false,
   );
   const currentValue = segments.includes(liveEffort) ? liveEffort : (segments[0] ?? 'off');
-  const alias = host.state.appState.model;
   host.mountEditorReplacement(
     new EffortSelectorComponent({
       efforts: segments,
@@ -597,16 +606,66 @@ function showEffortPicker(
         model.provider === DEFAULT_OAUTH_PROVIDER_NAME ? effortDescriptions() : undefined,
       onSelect: (effort) => {
         host.restoreEditor();
-        void performModelSwitch(host, alias, effort, 'model');
+        void confirmThenPerformEffortSwitch(host, effort, 'model');
       },
       onSessionOnlySelect: (effort) => {
         host.restoreEditor();
-        void performModelSwitch(host, alias, effort, 'session');
+        void confirmThenPerformEffortSwitch(host, effort, 'session');
       },
       onCancel: () => {
         host.restoreEditor();
       },
     }),
+  );
+}
+
+async function confirmThenPerformEffortSwitch(
+  host: SlashCommandHost,
+  thinking: ThinkingEffort,
+  persist: ModelSwitchPersistence,
+): Promise<void> {
+  const alias = host.state.appState.model;
+  const model = host.state.appState.availableModels[alias];
+  if (
+    model?.provider !== DEFAULT_OAUTH_PROVIDER_NAME ||
+    thinking === host.state.appState.thinkingEffort
+  ) {
+    await performModelSwitch(host, alias, thinking, persist);
+    return;
+  }
+  await ensureEffortSwitchConfig(host);
+  if (matchedEffortSwitchRule(host, thinking) === undefined) {
+    await performModelSwitch(host, alias, thinking, persist);
+    return;
+  }
+  confirmThenPerformModelSwitch(host, alias, thinking, persist);
+}
+
+async function ensureEffortSwitchConfig(host: SlashCommandHost): Promise<void> {
+  if (!needsEffortSwitchConfigRefresh()) return;
+  try {
+    await refreshEffortSwitchConfig({ accessToken: await host.harness.auth.getCachedAccessToken() });
+  } catch (error) {
+    host.track?.('effort_switch_config_refresh_failed', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+function matchedEffortSwitchRule(
+  host: SlashCommandHost,
+  thinking: ThinkingEffort,
+): EffortSwitchRule | undefined {
+  const previous = host.state.appState.thinkingEffort;
+  const model = host.state.appState.availableModels[host.state.appState.model];
+  if (model?.provider !== DEFAULT_OAUTH_PROVIDER_NAME) return undefined;
+  if (thinking === previous) return undefined;
+  return matchEffortSwitchRule(
+    peekEffortSwitchConfig(),
+    previous,
+    thinking,
+    hasConversationHistory(host) ? 'old' : 'new',
+    model.model,
   );
 }
 
@@ -721,10 +780,25 @@ function pickerModelsForHost(host: SlashCommandHost): Record<string, ModelAlias>
   );
 }
 
-export function showModelPicker(
+export async function showModelPicker(
   host: SlashCommandHost,
   selectedValue: string = host.state.appState.model,
-): void {
+): Promise<void> {
+  if (needsModelSwitchConfirmConfigRefresh() || needsEffortSwitchConfigRefresh()) {
+    try {
+      const accessToken = await host.harness.auth.getCachedAccessToken();
+      const readiness: Promise<unknown>[] = [];
+      if (needsModelSwitchConfirmConfigRefresh()) {
+        readiness.push(refreshModelSwitchConfirmConfig({ accessToken }));
+      }
+      if (needsEffortSwitchConfigRefresh()) readiness.push(refreshEffortSwitchConfig({ accessToken }));
+      await Promise.all(readiness);
+    } catch (error) {
+      host.track?.('model_switch_config_refresh_failed', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
   const models = pickerModelsForHost(host);
   const entries = Object.entries(models);
   if (entries.length === 0) {
@@ -799,17 +873,21 @@ export function confirmThenPerformModelSwitch(
   thinking: ThinkingEffort,
   persist: ModelSwitchPersistence,
 ): void {
-  const rule = matchedModelSwitchRule(host, alias);
+  const effortOnly =
+    alias === host.state.appState.model && thinking !== host.state.appState.thinkingEffort;
+  const rule = effortOnly
+    ? matchedEffortSwitchRule(host, thinking)
+    : matchedModelSwitchRule(host, alias);
   if (rule === undefined) {
     void performModelSwitch(host, alias, thinking, persist);
     return;
   }
   const availableModels = host.state.appState.availableModels;
-  const fromModel = modelDisplayName(
-    host.state.appState.model,
-    availableModels[host.state.appState.model],
-  );
-  const toModel = modelDisplayName(alias, availableModels[alias]);
+  const fromModel = effortOnly
+    ? host.state.appState.thinkingEffort
+    : modelDisplayName(host.state.appState.model, availableModels[host.state.appState.model]);
+  const toModel = effortOnly ? thinking : modelDisplayName(alias, availableModels[alias]);
+  const sessionType = hasConversationHistory(host) ? 'old' : 'new';
   const dismiss = (): void => {
     // Only close while this dialog still owns the editor replacement: an
     // approval/question panel mounted over it must never be wiped out by the
@@ -823,7 +901,10 @@ export function confirmThenPerformModelSwitch(
     new ModelSwitchConfirmDialogComponent({
       fromModel,
       toModel,
+      sessionType,
+      kind: effortOnly ? 'effort' : 'model',
       hint: resolveModelSwitchHint(rule),
+      warning: resolveModelSwitchWarning(rule),
       onSelect: (action) => {
         if (settled) return;
         settled = true;
@@ -852,13 +933,16 @@ export function matchedModelSwitchRule(
   alias: string,
 ): ModelSwitchRule | undefined {
   const prevAlias = host.state.appState.model;
-  // Re-picks of the live alias lose no cache.
   if (alias === prevAlias) return undefined;
-  if (!hasConversationHistory(host)) return undefined;
   const fromModelId = host.state.appState.availableModels[prevAlias]?.model;
   const toModelId = host.state.appState.availableModels[alias]?.model;
   if (fromModelId === undefined || toModelId === undefined) return undefined;
-  return matchModelSwitchRule(peekModelSwitchConfirmConfig(), fromModelId, toModelId);
+  return matchModelSwitchRule(
+    peekModelSwitchConfirmConfig(),
+    fromModelId,
+    toModelId,
+    hasConversationHistory(host) ? 'old' : 'new',
+  );
 }
 
 /**
@@ -1304,6 +1388,32 @@ export async function showExperimentsPanel(host: SlashCommandHost): Promise<void
   mountExperimentsPanel(host, features);
 }
 
+async function shouldShowAutoReviewFallbackNotice(
+  host: SlashCommandHost,
+  config: KimiConfig | undefined,
+): Promise<boolean> {
+  const configuredModel = config?.autoReview?.model;
+  if (typeof configuredModel === 'string' && configuredModel.trim().length > 0) {
+    return false;
+  }
+  const auth = host.harness.auth as unknown as
+    | {
+        status?: (
+          provider: string,
+        ) => Promise<{ readonly providers: readonly { readonly providerName: string; readonly hasToken: boolean }[] }>;
+      }
+    | undefined;
+  if (typeof auth?.status === 'function') {
+    const status = await auth.status(DEFAULT_OAUTH_PROVIDER_NAME).catch(() => undefined);
+    const hasToken =
+      status?.providers.some(
+        (entry) => entry.providerName === DEFAULT_OAUTH_PROVIDER_NAME && entry.hasToken,
+      ) ?? false;
+    return !hasToken;
+  }
+  return config?.providers?.[DEFAULT_OAUTH_PROVIDER_NAME]?.oauth === undefined;
+}
+
 export async function applyExperimentalFeatureChanges(
   host: SlashCommandHost,
   changes: readonly ExperimentalFeatureDraftChange[],
@@ -1320,7 +1430,9 @@ export async function applyExperimentalFeatureChanges(
 
   let configWritten = false;
   try {
-    await host.harness.setConfig({ experimental: { cli: experimentalBucket } });
+    const updatedConfig = (await host.harness.setConfig({
+      experimental: { cli: experimentalBucket },
+    })) as KimiConfig | undefined;
     configWritten = true;
     const [features, betaState] = await Promise.all([
       host.harness.getExperimentalFeatures(),
@@ -1343,6 +1455,19 @@ export async function applyExperimentalFeatureChanges(
       changes.some((change) => change.id === 'notify_user' && change.enabled)
     ) {
       host.showNotice(t('tui.messages.experimentalNotifyUserNewSession'));
+    }
+    const enabledAutoReview = changes.some(
+      (change) => change.id === 'auto_review' && change.enabled,
+    );
+    if (
+      enabledAutoReview &&
+      features.find((feature) => feature.id === 'auto_review')?.enabled !== false &&
+      (await shouldShowAutoReviewFallbackNotice(host, updatedConfig))
+    ) {
+      host.showNotice(
+        t('tui.messages.autoReviewFallbackNoticeTitle'),
+        t('tui.messages.autoReviewFallbackNoticeDetail'),
+      );
     }
     if (changes.some((change) => change.id === 'tower')) {
       // TowerFeature assembles its tool/profile contributions once at App
@@ -2028,7 +2153,7 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
   host.restoreEditor();
   switch (value) {
     case 'model':
-      showModelPicker(host);
+      void showModelPicker(host);
       return;
     case 'permission':
       showPermissionPicker(host);

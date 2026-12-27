@@ -510,8 +510,8 @@ describe('prompt queue', () => {
       prompt_id: expect.any(String),
       state: 'running',
       steered: true,
-      turn_id: 0,
     });
+    expect(result).not.toHaveProperty('turn_id');
     rejectFirst(new Error('stale gate'));
     await loop.settled();
     expect(gateStarts).toEqual([1, 2]);
@@ -558,8 +558,8 @@ describe('prompt queue', () => {
       prompt_id: expect.any(String),
       state: 'running',
       steered: true,
-      turn_id: 0,
     });
+    expect(result).not.toHaveProperty('turn_id');
     expect(signals[0]?.aborted).toBe(true);
     expect(calls).toBe(2);
     expect(turnStarts).toHaveLength(1);

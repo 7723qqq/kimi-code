@@ -138,12 +138,12 @@ describe('SessionActivityView and SessionOutcomeMirror (engine)', () => {
       await next();
     });
     try {
-      await expect(
-        loop.submit({
-          input: [{ type: 'text', text: 'blocked by gate' }],
-          promptId: 'blocked-prompt',
-        }),
-      ).resolves.toBeUndefined();
+      const submitted = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'blocked by gate' }],
+        attributes: { promptId: 'blocked-prompt' },
+      });
+      expect(submitted).toEqual({ id: 'blocked-prompt', acceptedAs: 'turn' });
       await expect(loop.promptHandle('blocked-prompt')!.completion).resolves.toMatchObject({
         state: 'blocked',
       });

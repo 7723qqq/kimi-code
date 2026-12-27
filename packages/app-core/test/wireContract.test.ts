@@ -1,18 +1,39 @@
+import {
+  capabilityChangedEventSchema,
+  configChangedEventSchema,
+  modelCatalogChangedEventSchema,
+  pluginChangedEventSchema,
+  sessionCreatedEventSchema,
+  sessionWorkChangedEventSchema,
+  workspaceCreatedEventSchema,
+  workspaceDeletedEventSchema,
+  workspaceUpdatedEventSchema,
+} from '@moonshot-ai/kap-server/protocol/events-zod';
+import { mcpServerLocatorSchema } from '@moonshot-ai/kap-server/protocol/rest-mcp';
 import { questionResponseSchema } from '@moonshot-ai/kap-server/protocol/question';
+import { listModelsResponseSchema } from '@moonshot-ai/kap-server/protocol/rest-modelCatalog';
+import { pluginMarketplaceEntrySchema } from '@moonshot-ai/kap-server/protocol/rest-plugin';
+import { promptSubmissionSchema } from '@moonshot-ai/kap-server/protocol/rest-prompt';
 import { inspectWorktreesResponseSchema } from '@moonshot-ai/kap-server/protocol/rest-worktree';
 import { sessionWorktreeSchema, worktreeSetupRequestSchema } from '@moonshot-ai/kap-server/protocol/worktree';
-import { goalStateSchema } from '@moonshot-ai/kap-server/protocol/ws-agent';
+import { goalStateSchema, queuedInputSchema } from '@moonshot-ai/kap-server/protocol/ws-agent';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 
 import {
+  toAppEvent,
   toAppGoal,
+  toAppModel,
+  toAppPluginMarketplaceEntry,
+  toAppQueuedInput,
   toAppSessionWorktree,
+  toWireMcpServerLocator,
+  toWirePromptSubmission,
   toWireQuestionResponse,
   toWireWorktreeSetupRequest,
   toWorktreeInspection,
 } from '../src/api/daemon/mappers';
-import type { WireQueuedInput, WireSessionWorktree } from '../src/api/daemon/wire';
+import type { WireEvent, WireQueuedInput, WireSessionWorktree } from '../src/api/daemon/wire';
 import type { AppGoalStatus, AppMessageContent, QuestionAnswer } from '../src/api/types';
 
 const AT = '2026-01-01T00:00:00.000Z';
@@ -69,6 +90,33 @@ const ATTACHMENTS: { app: AppMessageContent; wire: WireQueuedInput['content'] }[
 ];
 const APP_CONTENT = ATTACHMENTS.map((part) => part.app);
 const WIRE_CONTENT = ATTACHMENTS.flatMap((part) => part.wire ?? []);
+
+describe('a prompt with attachments', () => {
+  it('sends text, image, video and file in the order the user arranged them', () => {
+    const body = toWirePromptSubmission({
+      promptId: 'prompt-1', content: APP_CONTENT, delivery: 'queue', skills: [{ name: 'review', args: '--fast' }],
+    });
+    expect(sent(promptSubmissionSchema, body)).toEqual({
+      delivery: 'queue', content: WIRE_CONTENT, skills: [{ name: 'review', args: '--fast' }],
+    });
+  });
+
+  it('shows the same attachments and skills while the prompt waits in the queue', () => {
+    const wire = queuedInputSchema.parse({
+      prompt_id: 'prompt-1', content: WIRE_CONTENT, skills: [{ name: 'review' }],
+      client_metadata: { draft: 'a' }, created_at: AT,
+    });
+    expect(toAppQueuedInput(wire as WireQueuedInput)).toEqual({
+      promptId: 'prompt-1', content: APP_CONTENT, skills: [{ name: 'review' }],
+      clientMetadata: { draft: 'a' }, createdAt: AT,
+    });
+  });
+
+  it('lists a queued prompt whose content was withheld', () => {
+    const wire = queuedInputSchema.parse({ prompt_id: 'prompt-1', created_at: AT });
+    expect(toAppQueuedInput(wire as WireQueuedInput)).toEqual({ promptId: 'prompt-1', content: [], createdAt: AT });
+  });
+});
 
 describe('session worktrees', () => {
   it.each([true, false])('sends the choice to carry local changes and use the remote as %s', (choice) => {
@@ -128,3 +176,150 @@ describe('goal progress', () => {
   });
 });
 
+const SESSION = {
+  id: 'session-1', workspace_id: 'wd_app_0123456789ab', cwd: '/work/app', title: 'Fix it',
+  created_at: AT, updated_at: AT, busy: false, metadata: { cwd: '/work/app' }, agent_config: { model: 'kimi/k2' },
+  usage: {
+    input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, context_tokens: 0,
+  },
+  permission_rules: [], message_count: 0,
+};
+const WORKSPACE = {
+  id: 'wd_app_0123456789ab', root: '/work/app', name: 'app', kind: 'managed', additional_dirs: [],
+  created_at: AT, last_opened_at: AT, session_count: 1,
+};
+
+function received(
+  schema: { parse(value: unknown): { type: string } },
+  event: unknown,
+  sessionId = '__global__',
+): ReturnType<typeof toAppEvent> {
+  const payload = schema.parse(event);
+  return toAppEvent({ type: payload.type, session_id: sessionId, timestamp: AT, payload } as unknown as WireEvent);
+}
+
+describe('events that refresh other windows', () => {
+  it('adds a session created elsewhere', () => {
+    const event = received(sessionCreatedEventSchema, { type: 'event.session.created', session: SESSION });
+    expect(event).toMatchObject({
+      type: 'sessionCreated', session: { id: 'session-1', workspaceId: 'wd_app_0123456789ab', busy: false },
+    });
+  });
+
+  it('shows a turn the user stopped as cancelled, not as failed', () => {
+    const legacy = {
+      type: 'session', change: 'updated', event_created_at: AT,
+      session: { ...SESSION, activity: 'idle', archived: false, last_turn_outcome: 'interrupted' },
+    } as unknown as WireEvent;
+    expect(toAppEvent(legacy)).toMatchObject({ type: 'sessionWorkChanged', lastTurnReason: 'cancelled' });
+    expect(received(
+      sessionWorkChangedEventSchema,
+      { type: 'event.session.work_changed', busy: false, last_turn_reason: 'cancelled' },
+      'session-1',
+    )).toMatchObject({ type: 'sessionWorkChanged', lastTurnReason: 'cancelled' });
+  });
+
+  it.each([
+    {
+      change: 'created',
+      schema: workspaceCreatedEventSchema,
+      event: { type: 'event.workspace.created', workspace: WORKSPACE },
+      expected: { type: 'workspaceCreated', workspace: { root: '/work/app' } },
+    },
+    {
+      change: 'updated',
+      schema: workspaceUpdatedEventSchema,
+      event: { type: 'event.workspace.updated', workspace: WORKSPACE },
+      expected: { type: 'workspaceUpdated', workspace: { root: '/work/app' } },
+    },
+    {
+      change: 'deleted',
+      schema: workspaceDeletedEventSchema,
+      event: { type: 'event.workspace.deleted', workspace_id: WORKSPACE.id, root: '/work/app' },
+      expected: { type: 'workspaceDeleted', workspaceId: WORKSPACE.id, root: '/work/app' },
+    },
+  ])('follows a workspace being $change', ({ schema, event, expected }) => {
+    expect(received(schema, event)).toMatchObject(expected);
+  });
+
+  it('applies a settings change with its warnings', () => {
+    const event = received(configChangedEventSchema, {
+      type: 'event.config.changed', changedFields: ['providers'],
+      config: { providers: {}, default_provider: 'kimi', default_model: 'kimi/k2' },
+      warnings: [{ domain: 'hooks', message: 'Unknown hook' }],
+    });
+    expect(event).toMatchObject({
+      type: 'configChanged', changedFields: ['providers'], config: { defaultModel: 'kimi/k2' },
+      warnings: [{ domain: 'hooks', message: 'Unknown hook' }],
+    });
+  });
+
+  it.each([
+    {
+      kind: 'plugins',
+      schema: pluginChangedEventSchema,
+      payload: { type: 'event.plugin.changed' },
+      type: 'pluginsChanged',
+    },
+    {
+      kind: 'models',
+      schema: modelCatalogChangedEventSchema,
+      payload: { type: 'event.model_catalog.changed', changed: [], unchanged: [], failed: [] },
+      type: 'modelCatalogChanged',
+    },
+  ])('reloads $kind when they change', ({ schema, payload, type: expected }) => {
+    expect(received(schema, payload)).toMatchObject({ type: expected });
+  });
+
+  it('keeps the request to confirm when a capability install must stop running processes', () => {
+    const event = received(capabilityChangedEventSchema, {
+      type: 'event.capability.changed', capability_id: 'browser',
+      install: { running: false, step: 'replace', confirmationRequired: 'stop-processes' },
+    });
+    expect(event).toMatchObject({
+      type: 'capabilityChanged', capabilityId: 'browser',
+      install: { running: false, step: 'replace', confirmationRequired: 'stop-processes' },
+    });
+  });
+});
+
+describe('catalog entries', () => {
+  it('keeps the thinking levels a model offers', () => {
+    const wire = listModelsResponseSchema.parse({
+      items: [{
+        provider: 'kimi', model: 'kimi/k2', display_name: 'K2', max_context_size: 256_000,
+        capabilities: ['image'], support_efforts: ['low', 'high'], default_effort: 'high',
+      }],
+    }).items[0]!;
+    expect(toAppModel(wire)).toEqual({
+      id: 'kimi/k2', provider: 'kimi', model: 'kimi/k2', displayName: 'K2', maxContextSize: 256_000,
+      capabilities: ['image'], supportEfforts: ['low', 'high'], defaultEffort: 'high',
+    });
+  });
+
+  it('keeps every translation of a marketplace plugin', () => {
+    const wire = pluginMarketplaceEntrySchema.parse({
+      id: 'docs', classification: 'official', tier: 'official', displayName: 'Docs', source: 'market', defaultLocale: 'en',
+      locale: {
+        defaultLocale: 'en',
+        zh: { displayName: '文档', shortDescription: '写文档', longDescription: '写文档和改文档', cliDescription: '文档工具' },
+      },
+    });
+    expect(toAppPluginMarketplaceEntry(wire)).toMatchObject({
+      defaultLocale: 'en',
+      locale: {
+        defaultLocale: 'en',
+        zh: { displayName: '文档', shortDescription: '写文档', longDescription: '写文档和改文档', cliDescription: '文档工具' },
+      },
+    });
+  });
+
+  it('addresses a user MCP server and a plugin MCP server separately', () => {
+    expect(sent(mcpServerLocatorSchema, toWireMcpServerLocator({ source: 'global', name: 'linear' }))).toEqual({
+      source: 'global', name: 'linear',
+    });
+    expect(
+      sent(mcpServerLocatorSchema, toWireMcpServerLocator({ source: 'plugin', pluginId: 'docs', serverName: 'linear' })),
+    ).toEqual({ source: 'plugin', pluginId: 'docs', serverName: 'linear' });
+  });
+});

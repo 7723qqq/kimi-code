@@ -23,6 +23,7 @@ const ACCEPTED: Record<string, readonly string[]> = {
   'font-terminal': ['same', 'system', 'kimi', 'custom'],
   'font-terminal-size': ['default', '9', '13', '20', '32'],
   'running-send-mode': ['steer', 'queue'],
+  'auto-review': ['on', 'off'],
   'browser-tab-title': [
     'workspace-session',
     'session-workspace',
@@ -43,6 +44,7 @@ const REJECTED: Record<string, readonly unknown[]> = {
   'font-code': ['Fira Code'],
   'font-terminal-size': ['8', '33', '13.5', '013', 13, 'Menlo'],
   'running-send-mode': ['auto', ''],
+  'auto-review': ['yes', true],
   'browser-tab-title': ['custom', ''],
 };
 

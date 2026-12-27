@@ -30,7 +30,14 @@ import { resolveServiceRoute } from '@moonshot-ai/agent-core-v2';
 import type { ResolvedRouteScope } from '@moonshot-ai/agent-core-v2';
 import { agentContextOf } from '@moonshot-ai/agent-core-v2';
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2';
-import type { PromptWithSkillsInput, SkillActivationInput } from '@moonshot-ai/agent-core-v2';
+import type { PromptPayload, PromptWithSkillsInput, SkillActivationInput } from '@moonshot-ai/agent-core-v2';
+import {
+  IBootstrapService,
+  ISessionContext,
+  ISessionMetadata,
+  recordPromptVisibility,
+  visibilityClientKind,
+} from '@moonshot-ai/agent-core-v2';
 import { Error2 } from '@moonshot-ai/agent-core-v2';
 import type { SkillActivationOrigin } from '@moonshot-ai/agent-core-v2';
 import { IAgentSkillService } from '@moonshot-ai/agent-core-v2';
@@ -206,11 +213,57 @@ function questionServiceView(sessionId: string): Record<string, unknown> {
  * kernel into a per-agent DI service: the view forwards to the agent's
  * `IAgentSkillService` resolved straight from the agent scope handle.
  */
+interface SkillSubmission {
+  readonly promptId?: string;
+  readonly controller: AbortController;
+}
+
+const skillSubmissionsByLoop = new WeakMap<object, Set<SkillSubmission>>();
+
+function skillSubmissionsOf(agent: IAgentScopeHandle): Set<SkillSubmission> {
+  const loop = agent.accessor.get(IAgentLoopService);
+  let submissions = skillSubmissionsByLoop.get(loop);
+  if (submissions === undefined) {
+    submissions = new Set();
+    skillSubmissionsByLoop.set(loop, submissions);
+  }
+  return submissions;
+}
+
+async function trackSkillSubmission<T>(
+  agent: IAgentScopeHandle,
+  promptId: string | undefined,
+  submit: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const submissions = skillSubmissionsOf(agent);
+  const submission: SkillSubmission = { promptId, controller: new AbortController() };
+  submissions.add(submission);
+  try {
+    return await submit(submission.controller.signal);
+  } finally {
+    submissions.delete(submission);
+  }
+}
+
+function stopSkillSubmission(agent: IAgentScopeHandle, promptId?: string): boolean {
+  for (const submission of skillSubmissionsOf(agent)) {
+    if (submission.controller.signal.aborted) continue;
+    if (promptId !== undefined && submission.promptId !== promptId) continue;
+    submission.controller.abort();
+    return true;
+  }
+  return false;
+}
+
 function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const skill = agent.accessor.get(IAgentSkillService);
   return {
-    activate: (input: SkillActivationInput) => skill.activate(input),
-    promptWithSkills: (input: PromptWithSkillsInput) => skill.promptWithSkills(input),
+    activate: (input: SkillActivationInput) =>
+      trackSkillSubmission(agent, input.promptId, (signal) => skill.activate(input, { signal })),
+    promptWithSkills: (input: PromptWithSkillsInput) =>
+      trackSkillSubmission(agent, input.promptId, (signal) =>
+        skill.promptWithSkills(input, { signal }),
+      ),
     recordModelToolActivation: (origin: SkillActivationOrigin) => {
       skill.recordModelToolActivation(origin);
     },
@@ -220,6 +273,32 @@ function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown
 function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const loop = agent.accessor.get(IAgentLoopService);
   return {
+    submit: (input: PromptPayload) => {
+      if (input.rejectIfBusy === true && !loop.canDispatchImmediately()) {
+        throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
+      }
+      const result = loop.submit({
+        role: 'user',
+        content: [...input.input],
+        attributes: {
+          origin: { kind: 'user' },
+          ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
+        },
+      });
+      if (agentContextOf(agent).agentId === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
+          metadata: agent.accessor.get(ISessionMetadata),
+          eventService: agent.accessor.get(IEventService),
+          sessionId: agent.accessor.get(ISessionContext).sessionId,
+          clientKind: visibilityClientKind(agent.accessor.get(IBootstrapService).clientKind),
+        });
+      }
+      return {
+        prompt_id: result.id,
+        submitted: true as const,
+        accepted_as: result.acceptedAs,
+      };
+    },
     notifyClient: (input: Parameters<IAgentLoopService['notifyClient']>[0]) => loop.notifyClient(input),
     cancelFromUser: (turnId?: number) => {
       const snapshot = loop.snapshot();
@@ -229,10 +308,21 @@ function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown>
           trace_id: snapshot.activeRequestId,
         });
       }
-      loop.cancel(turnId === undefined ? undefined : { turnId });
+      if (loop.cancel(turnId === undefined ? undefined : { turnId }) || turnId !== undefined) return;
+      stopSkillSubmission(agent);
     },
     cancelPrompt: (promptId: string) => {
-      loop.cancel({ promptId });
+      try {
+        loop.cancel({ promptId });
+      } catch (error) {
+        if (
+          !(error instanceof Error2) ||
+          error.code !== ErrorCodes.PROMPT_NOT_FOUND ||
+          !stopSkillSubmission(agent, promptId)
+        ) {
+          throw error;
+        }
+      }
     },
   };
 }
@@ -585,7 +675,7 @@ export function createMemoryDispatcher(
           throw new RPCError(PROMPT_ID_CONFLICT, error.message, error.details);
         }
         if (
-          service === 'agentPromptService' &&
+          service === 'agentLoopService' &&
           method === 'submit' &&
           error instanceof Error2 &&
           error.code === ErrorCodes.TURN_AGENT_BUSY

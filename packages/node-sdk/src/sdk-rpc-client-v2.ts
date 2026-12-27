@@ -183,7 +183,6 @@ import {
   IAgentPermissionRulesService,
   IAgentPluginCommandService,
   IAgentProfileService,
-  IAgentSkillService,
   IAgentSwarmService,
   IAgentHelloWorldService,
   IAgentTaskService,
@@ -490,14 +489,12 @@ export interface SDKRpcClientV2Options {
 const MAX_TIMER_DELAY_MS = 0x7fffffff;
 
 function promptSubmissionResult(result: {
-  readonly turn_id?: number;
   readonly prompt_id: string;
   readonly created_at: string;
   readonly state: 'running' | 'queued' | 'blocked';
   readonly steered?: boolean;
 }): PromptSubmissionResult {
   return {
-    turnId: result.turn_id,
     promptId: result.prompt_id,
     createdAt: result.created_at,
     state: result.state,
@@ -708,6 +705,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   async close(): Promise<void> {
     this.closed = true;
+    const sessionIds = [...this.sessionWirings.keys()];
     for (const wiring of this.sessionWirings.values()) {
       wiring.dispose();
     }
@@ -718,8 +716,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await this.klient.close();
     const sessions = this.app.accessor.get(ISessionManager);
     await Promise.all(
-      sessions.list().map(async (handle) => {
-        await sessions.close(handle.id).catch(() => { return; });
+      sessionIds.map(async (sessionId) => {
+        await sessions.close(sessionId).catch(() => { return; });
       }),
     );
     // Same shutdown order as kap-server: drain the session-index mirror while
@@ -3009,14 +3007,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Facade (`agentPromptService.submit`). The launch result (`{turn_id}`, or
-   * `undefined` when the prompt queued behind a running turn) is dropped —
-   * v1's RPC returns void. The pre-provider surface matches v1: the metadata
-   * update (title/lastPrompt) runs through the same shared helpers before the
-   * turn launches, and a model-less turn fails asynchronously exactly like
-   * v1's. One enqueue-semantics gap vs v1, pinned in the migration tracker:
-   * v1 drops a prompt submitted while a turn is active (error event only)
-   * where v2 queues it FIFO.
+   * Facade (`agentLoopService.submit`) — resolves once the prompt is admitted
+   * to the core mailbox, without waiting for prompt hooks or first-step
+   * activation. v1's RPC returns void, so the submission receipt is dropped and
+   * `turnId` arrives later on `turn.started` events. The pre-provider surface
+   * matches v1: the metadata update (title/lastPrompt) runs through the same
+   * shared helpers before the turn launches, and a model-less turn fails
+   * asynchronously exactly like v1's. One enqueue-semantics gap vs v1, pinned
+   * in the migration tracker: v1 drops a prompt submitted while a turn is
+   * active (error event only) where v2 queues it FIFO.
    */
   override async prompt(input: SessionPromptRpcInput): Promise<void> {
     await this.withStaleReload(input.sessionId, async () => {
@@ -3096,20 +3095,26 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the target agent's `IAgentSkillService` — the direct call
-   * keeps v1's semantics: validate first (`skill.not_found` /
-   * `skill.type_unsupported` reject synchronously), then render the skill
-   * prompt and launch a turn with it. The engine updates title/lastPrompt for
-   * the MAIN agent only, matching v1's session layer. Busy-turn behavior now
-   * matches v1 too: the activation steers into the running turn at the next
-   * step boundary (v1's `SkillManager.recordActivation` steer; v2 queues a
-   * fresh prompt turn only when idle).
+   * Through the klient facade (`agentSkillService.activate`): validate first
+   * (`skill.not_found` / `skill.type_unsupported` reject before admission),
+   * then render the skill prompt and enqueue it, resolving with the submission
+   * receipt; `turnId` arrives on later `turn.started` events. The engine
+   * updates title/lastPrompt for the MAIN agent only, once the prompt is
+   * consumed. Busy-turn behavior matches v1: the activation steers into the
+   * running turn at the next step boundary (v2 queues a fresh prompt turn only
+   * when idle).
    */
-  override async activateSkill(input: ActivateSkillRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    await agent.accessor
-      .get(IAgentSkillService)
-      .activate({ name: input.name, path: input.path, args: input.args });
+  override async activateSkill(input: ActivateSkillRpcInput): Promise<PromptSubmissionResult> {
+    return this.withStaleReload(input.sessionId, async () => {
+      const agent = await this.agentFacade(input.sessionId);
+      const result = await agent.activateSkill({
+        name: input.name,
+        path: input.path,
+        args: input.args,
+        promptId: input.promptId,
+      });
+      return promptSubmissionResult(result);
+    });
   }
 
   /**

@@ -54,6 +54,49 @@ function parseWroteLines(text: string): number | undefined {
   return undefined;
 }
 
+function normalizeShellTarget(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .replaceAll('\\', '/')
+    .replace(/^\.\//, '');
+}
+
+function relativeToRoot(raw: string, workspaceRoot: string | undefined): string {
+  const normalized = normalizeShellTarget(raw);
+  if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return normalized;
+  const root = normalizeShellTarget(workspaceRoot).replace(/\/$/, '');
+  const foldedRoot = process.platform === 'win32' ? root.toLowerCase() : root;
+  const folded = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  if (folded === foldedRoot) return '';
+  if (folded.startsWith(`${foldedRoot}/`)) return normalized.slice(root.length + 1);
+  return normalized;
+}
+
+function targetsMatch(left: string, right: string, workspaceRoot: string | undefined): boolean {
+  const a = relativeToRoot(left, workspaceRoot).toLowerCase();
+  const b = relativeToRoot(right, workspaceRoot).toLowerCase();
+  if (a.length === 0 || b.length === 0) return false;
+  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+}
+
+function collectDeletedShellTargets(cmd: string): string[] {
+  const out: string[] = [];
+  const re = /\b(?:(?:git\s+rm)|(?:remove-item)|rm|unlink|del|erase)\b([^;&|\n]*)/gi;
+  for (const match of cmd.matchAll(re)) {
+    const segment = match[1] ?? '';
+    for (const rawToken of segment.split(/\s+/)) {
+      const token = rawToken.trim();
+      if (token.length === 0) continue;
+      if (token.startsWith('-') || token.startsWith('/')) continue;
+      if (token.includes('*') || token.includes('?') || token.includes('$')) continue;
+      if (!/\.[A-Za-z0-9]+$/.test(token)) continue;
+      out.push(normalizeShellTarget(token));
+    }
+  }
+  return out;
+}
+
 function collectShellReadPaths(cmd: string): string[] {
   const paths: string[] = [];
   if (/\b(?:cat|sed|head|tail|type|get-content|for\s+%f)\b/i.test(cmd)) {
@@ -202,6 +245,21 @@ export function deriveWorkState(
 
         const sig = normalizeActionSignature(call.name, call.arguments);
         const beforeWatermark = watermarkSeq !== undefined && seq <= watermarkSeq;
+        if (!isEdit && checks.shellToolNames.has(nameLower)) {
+          const cmd = extractShellCommand(args);
+          const deleted = cmd === undefined ? [] : collectDeletedShellTargets(cmd);
+          if (deleted.length > 0 && !beforeWatermark) {
+            for (const target of [...editedFiles]) {
+              if (!deleted.some((candidate) => targetsMatch(target, candidate, workspaceRoot))) continue;
+              editedFiles.delete(target);
+              blindWrites.delete(target);
+              unverifiedLinesByTarget.delete(target);
+            }
+            let remaining = 0;
+            for (const file of editedFiles) remaining += unverifiedLinesByTarget.get(file) ?? 0;
+            unverifiedLines = remaining;
+          }
+        }
         if (isEdit) {
           const targets =
             shellEdits !== undefined && shellEdits.targets.length > 0

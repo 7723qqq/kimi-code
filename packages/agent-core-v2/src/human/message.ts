@@ -1,3 +1,4 @@
+import type { MediaMetadata } from '@moonshot-ai/core/llm/media-metadata';
 import {
   hasPassthrough,
   type ContentPart as CoreContentPart,
@@ -58,16 +59,19 @@ export interface ImageURLPart {
     dimensions?: ImageDimensions;
     detail?: string;
   };
+  media?: MediaMetadata;
 }
 
 export interface AudioURLPart {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
+  media?: MediaMetadata;
 }
 
 export interface VideoURLPart {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
+  media?: MediaMetadata;
 }
 
 export interface DocumentURLPart {
@@ -374,11 +378,23 @@ export function toCorePart(part: ContentPart): CoreContentPart {
           ...(part.blockIndex === undefined ? {} : { blockIndex: part.blockIndex }),
         };
       case 'image_url':
-        return { type: 'image_url', imageUrl: { ...part.imageUrl } };
+        return {
+          type: 'image_url',
+          imageUrl: { ...part.imageUrl },
+          ...(part.media === undefined ? {} : { media: part.media }),
+        };
       case 'audio_url':
-        return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
+        return {
+          type: 'audio_url',
+          audioUrl: { ...part.audioUrl },
+          ...(part.media === undefined ? {} : { media: part.media }),
+        };
       case 'video_url':
-        return { type: 'video_url', videoUrl: { ...part.videoUrl } };
+        return {
+          type: 'video_url',
+          videoUrl: { ...part.videoUrl },
+          ...(part.media === undefined ? {} : { media: part.media }),
+        };
       case 'document_url':
         return { type: 'text', text: `[document] ${part.documentUrl.url}` };
     }

@@ -1,4 +1,5 @@
 import {
+  hasDesktopBridge,
   mainViewFromLocation,
   mainViewPath,
   readSessionIdFromLocation,
@@ -10,6 +11,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
+import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { filesStore } from '../stores/files';
 import { hostsStore } from '../stores/hosts';
 import { promptStore } from '../stores/prompt';
@@ -52,6 +54,15 @@ function onDraftPath(): boolean {
   return mainViewFromLocation(location) === 'chat' && readSessionIdFromLocation(location) === undefined;
 }
 
+function canOpenSessionAdmin(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return true;
+  return !isMobileDeviceFamily({
+    userAgent: navigator.userAgent ?? '',
+    maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    hasDesktopBridge: hasDesktopBridge(),
+  });
+}
+
 export interface SessionRouteDeps {
   selectSession: (
     sessionId: string,
@@ -86,6 +97,12 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       if (listening) stepNavigation = deps.beginNavigation();
     });
     r.beforeResolve(async (to) => {
+      if (
+        mainViewFromLocation({ pathname: stripRcDevicePrefix(to.path) }) === 'sessionAdmin' &&
+        !canOpenSessionAdmin()
+      ) {
+        return replaceWith(rawState.activeSessionId);
+      }
       if (!listening) return true;
       const id = readSessionIdFromLocation({ pathname: stripRcDevicePrefix(to.path) });
       if (id === undefined || rawState.sessions.some((s) => s.id === id)) return true;
@@ -223,6 +240,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function openMainView(view: StandaloneMainView): void {
+    if (view === 'sessionAdmin' && !canOpenSessionAdmin()) return;
     const path = mainViewPath(view);
     if (path === undefined) return;
     rawState.mainView = view;

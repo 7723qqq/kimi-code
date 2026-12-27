@@ -39,6 +39,12 @@ export interface RunSparkToolLoopOptions {
   readonly maxTokens?: number;
   readonly maxToolRounds?: number;
   readonly toolOutputMaxChars?: number;
+  readonly temperature?: number;
+  readonly topP?: number;
+  readonly repeatPenalty?: number;
+  readonly loopEscape?: boolean;
+  readonly escapeTemp?: number;
+  readonly escapeBurst?: number;
   readonly loras?: readonly NativeLoraSpec[];
   readonly onToolEvidence?: (evidence: string) => void;
 }
@@ -177,7 +183,12 @@ export async function runSparkToolLoop(
     }
     const generated = await sparkGenerate(prompt, {
       maxTokens,
-      temperature: 0,
+      temperature: options.temperature ?? 0,
+      loopEscape: options.loopEscape ?? true,
+      ...(options.topP === undefined ? {} : { topP: options.topP }),
+      ...(options.repeatPenalty === undefined ? {} : { repeatPenalty: options.repeatPenalty }),
+      ...(options.escapeTemp === undefined ? {} : { escapeTemp: options.escapeTemp }),
+      ...(options.escapeBurst === undefined ? {} : { escapeBurst: options.escapeBurst }),
       ...(options.loras === undefined ? {} : { loras: options.loras }),
     });
     const split = stripSparkThink(generated.text);

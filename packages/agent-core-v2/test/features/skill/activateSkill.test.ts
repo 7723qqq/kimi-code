@@ -5,6 +5,7 @@ import { coreTurnStart } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { IAgentSkillService } from '#/features/skill/skillService';
 
 import { openTestAgent, skillServices, type TestAgentContext } from '../../harness';
 import { stubSkill } from './catalog/stubs';
@@ -32,7 +33,9 @@ describe('activateSkill', () => {
     ctx.mockNextResponse({ type: 'text', text: 'committed' });
 
     const launched = await ctx.rpc.activateSkill({ name: 'commit', args: '-m fix' });
-    expect(launched?.turn_id).toBe(0);
+    expect(launched.prompt_id).toBeTruthy();
+    expect(launched.state).toBe('running');
+    expect(launched.steered).toBe(false);
 
     await ctx.untilTurnEnd();
     const llmInput = JSON.stringify(ctx.llmInputs().inputs[0]);
@@ -66,7 +69,7 @@ describe('promptWithSkills', () => {
     return openTestAgent(skillServices(catalog));
   }
 
-  async function exerciseSkillPromptAdmissionCancel(directed: boolean): Promise<void> {
+  async function exerciseSkillPromptCallerCancel(): Promise<void> {
     ctx = await agentWithSkills();
     const loop = ctx.get(IAgentLoopService);
     const catalog = ctx.get(ISessionSkillCatalog);
@@ -88,20 +91,18 @@ describe('promptWithSkills', () => {
       configurable: true,
     });
     try {
-      const launching = ctx.rpc.promptWithSkills({
+      const caller = new AbortController();
+      const launching = ctx.get(IAgentSkillService).promptWithSkills({
         input: [{ type: 'text', text: 'Review this.' }],
         skills: [{ name: 'review' }],
         promptId: 'skill-admitting',
-      });
+      }, { signal: caller.signal });
       await enteredPromise;
-      expect(directed ? loop.cancel({ promptId: 'skill-admitting' }) : loop.cancel()).toBe(true);
+      expect(loop.promptSnapshot('skill-admitting')).toBeUndefined();
+      caller.abort();
       release();
-      const admitted = await launching;
-      expect(admitted).toMatchObject({ prompt_id: 'skill-admitting', state: 'queued' });
-      expect(admitted.turn_id).toBeUndefined();
-      expect(await loop.promptHandle('skill-admitting')!.completion).toMatchObject({
-        state: 'cancelled',
-      });
+      await expect(launching).rejects.toThrow();
+      expect(loop.promptSnapshot('skill-admitting')).toBeUndefined();
 
       ctx.mockNextResponse({ type: 'text', text: 'kept' });
       const next = await ctx.rpc.promptWithSkills({
@@ -109,7 +110,7 @@ describe('promptWithSkills', () => {
         skills: [{ name: 'review' }],
         promptId: 'next-prompt',
       });
-      expect(next.turn_id).toEqual(expect.any(Number));
+      expect(next).toMatchObject({ prompt_id: 'next-prompt', state: 'running', steered: false });
       await ctx.untilTurnEnd();
       expect(ctx.llmCalls).toHaveLength(1);
       expect(JSON.stringify(ctx.llmInputs())).toContain('Keep this.');
@@ -154,9 +155,10 @@ describe('promptWithSkills', () => {
       input: [{ type: 'text', text: 'Review this change.' }],
       skills: [{ name: 'review' }, { name: 'security' }],
     });
-    expect(launched.turn_id).toBe(0);
+    expect(launched).not.toHaveProperty('turn_id');
     expect(launched.prompt_id).toBeTruthy();
     expect(launched.state).toBe('running');
+    expect(launched.steered).toBe(false);
     await ctx.untilTurnEnd();
 
     expect(ctx.llmCalls).toHaveLength(1);
@@ -216,7 +218,6 @@ describe('promptWithSkills', () => {
       skills: [{ name: 'review', args: 'src/app.ts' }],
       steerIfActive: true,
     });
-    expect(steered.turn_id).toBe(0);
     expect(steered.state).toBe('running');
     expect(steered.steered).toBe(true);
     expect(steered.prompt_id).toBeTruthy();
@@ -323,7 +324,6 @@ describe('promptWithSkills', () => {
       });
       expect(queued.state).toBe('queued');
       expect(queued.steered).toBe(false);
-      expect(queued.turn_id).toBeUndefined();
 
       hold.release();
       await promptPromise;
@@ -400,8 +400,9 @@ describe('promptWithSkills', () => {
       skills: [{ name: 'review', args: 'src/app.ts' }],
       steerIfActive: true,
     });
-    expect(launched.turn_id).toBe(0);
+    expect(launched.prompt_id).toBeTruthy();
     expect(launched.state).toBe('running');
+    expect(launched.steered).toBe(false);
     await ctx.untilTurnEnd();
 
     expect(ctx.llmCalls).toHaveLength(1);
@@ -492,15 +493,12 @@ describe('promptWithSkills', () => {
       input: [{ type: 'text', text: 'again' }],
       promptId: launched.prompt_id,
     });
-    expect(reused).toEqual({ turn_id: 1 });
+    expect(reused).toEqual({ id: launched.prompt_id, acceptedAs: 'turn' });
     await ctx.untilTurnEnd();
+    expect(ctx.llmCalls).toHaveLength(2);
   });
 
-  it('cancels a skill prompt admitted after a targetless cancel while the catalog loads', async () => {
-    await exerciseSkillPromptAdmissionCancel(false);
-  });
-
-  it('cancels a skill prompt admitted after a directed cancel while the catalog loads', async () => {
-    await exerciseSkillPromptAdmissionCancel(true);
+  it('rejects a bundled skill prompt whose caller aborts while the catalog loads', async () => {
+    await exerciseSkillPromptCallerCancel();
   });
 });

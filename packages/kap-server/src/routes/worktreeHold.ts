@@ -16,13 +16,13 @@ export async function holdSubmissionForWorktree(
   core: Scope,
   sessionId: string,
   promptId: string,
-  body: PromptSubmission,
+  submission: PromptSubmission,
   clientKind?: ClientKind,
   stoppedBeforeHold?: () => boolean,
 ): Promise<PromptItem | undefined> {
   if (!(await mayHold(core, sessionId))) return undefined;
-  await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
-  await assertPromptPathRefs(body.content);
+  await assertPromptFileRefs(submission.content, core.accessor.get(IFileService));
+  await assertPromptPathRefs(submission.content);
   const createdAt = new Date().toISOString();
   const held = await holdPromptForWorktree(
     core,
@@ -31,11 +31,11 @@ export async function holdSubmissionForWorktree(
       prompt_id: promptId,
       kind: 'prompt',
       created_at: createdAt,
-      content: body.content,
-      skills: body.skills,
-      metadata: body.metadata,
+      content: submission.content,
+      skills: submission.skills,
+      metadata: submission.metadata,
     },
-    { route: 'prompts', body: { ...body, prompt_id: promptId }, client_kind: clientKind },
+    { route: 'prompts', body: { ...submission, prompt_id: promptId }, client_kind: clientKind },
     stoppedBeforeHold,
   );
   if (!held) return undefined;
@@ -43,9 +43,9 @@ export async function holdSubmissionForWorktree(
     prompt_id: promptId,
     user_message_id: promptId,
     status: 'queued',
-    content: body.content,
+    content: submission.content,
     created_at: createdAt,
-    metadata: body.metadata,
+    metadata: submission.metadata,
   };
 }
 

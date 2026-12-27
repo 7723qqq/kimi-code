@@ -576,6 +576,8 @@ slug = "acme-dev"        # 可选
 disabled = ["WebSearch", "FetchURL", "mcp__github__*"]
 ```
 
+`disabled` 也可以用环境变量 `KIMI_CODE_TOOLS_DISABLED` 设置（逗号分隔，语义相同）；设置时整体替换本字段且不写回配置文件，适合不便改配置的容器和 CI 场景，见 [环境变量](./env-vars.md#运行时开关)。
+
 ::: warning 注意
 与 Agent 文件中的 `tools` / `disallowedTools` 一样，本节不仅决定模型能"看到"哪些工具，还会在执行前再次强制检查。[权限规则](#permission)仍是独立的控制层，用于决定哪些操作需要审批。
 :::
@@ -728,6 +730,18 @@ mode = "read-only"
 | `top_p` | `number` | — | 默认核采样概率质量 |
 | `thinking_keep` | `string` | — | 默认 thinking-keep 行为；优先级高于 `[thinking] keep` |
 | `max_completion_tokens` | `integer` | — | 限制每次请求的补全长度 |
+| `stream` | `boolean` | `true` | 是否以流式发送模型请求；设为 `false` 时使用非流式（每次请求等待完整响应而不是增量分块），支持 OpenAI、Anthropic、OpenAI Responses 与 Google GenAI 协议 |
+
+```toml
+[model_overrides]
+stream = false
+```
+
+每个字段都有优先级更高的环境变量对应项：`stream` 对应 `KIMI_CODE_MODEL_STREAM`，其余对应 `KIMI_MODEL_TEMPERATURE`、`KIMI_MODEL_TOP_P`、`KIMI_MODEL_THINKING_KEEP`、`KIMI_MODEL_MAX_COMPLETION_TOKENS`，详见[环境变量](./env-vars.md#运行时开关)。
+
+::: warning 注意
+Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请求（例如 `max_tokens` 超过约 `21333` 或超出模型的非流式上限）。对 Anthropic 协议开启 `stream = false` 时，请通过模型的 `max_output_size` 或 `max_completion_tokens` 将输出上限控制在允许范围内；长时间思考的超时可配合 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS` 调整。
+:::
 
 `thinking_keep` 的解析顺序是：`model_overrides.thinking_keep`，其次 `[thinking] keep`，最后 `all`；当 thinking effort 为 `off` 时该值完全不起作用。
 

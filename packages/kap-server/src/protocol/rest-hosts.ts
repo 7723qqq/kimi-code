@@ -13,7 +13,7 @@ export const hostWireObjectSchema = z
   .strict();
 export type HostWireObject = z.input<typeof hostWireObjectSchema>;
 
-export const hostIdBodySchema = z.object({ id: z.string() });
+export const hostIdBodySchema = z.object({ id: z.string() }).strict();
 
 export const hostTestResultSchema = z.object({
   connected: z.boolean(),

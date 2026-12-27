@@ -107,6 +107,11 @@ export default {
     promptPrediction: 'Prompt prediction',
     promptPredictionHint:
       'After a turn completes, predict what you might type next and show it as the composer placeholder. Press Tab or Right Arrow to insert it.',
+    autoReview: 'Tool approval review',
+    autoReviewHint: 'In Ask When Needed and Never Ask modes, use a model to review agent tool calls. May use your Kimi Code subscription quota.',
+    autoReviewFallbackNoticeTitle: 'Using main model for tool approval review',
+    autoReviewFallbackNoticeMessage: 'Sign in to Kimi Code to use the default review setup, or customize it in your config file.',
+    autoReviewFallbackNoticeConfirm: 'Got it',
     tower: 'Tower multi-agent mode',
     towerHint:
       'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
@@ -122,6 +127,10 @@ export default {
     promptOptimizerTimeout: 'Timeout (s, 10–3600)',
     promptOptimizerSave: 'Save optimizer settings',
     features: {
+      wait_for: {
+        title: 'Wait for background tasks',
+        description: 'Wait for background tasks to finish without ending the current turn.',
+      },
       context_inspector: {
         title: 'Context usage',
         description:

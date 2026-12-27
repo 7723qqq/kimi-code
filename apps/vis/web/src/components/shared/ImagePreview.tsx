@@ -12,7 +12,7 @@ function safeHostname(url: string): string {
   try {
     return new URL(url, window.location.href).hostname || url.slice(0, 32);
   } catch {
-    return 'invalid URL';
+    return t('imagePreview.invalidUrl');
   }
 }
 

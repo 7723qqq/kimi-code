@@ -286,6 +286,7 @@ describe('ToolCallComponent', () => {
         'Press Ctrl+B to run in background',
       );
 
+      component.markForegroundTaskRunning();
       clock.advance(10_000);
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
@@ -305,6 +306,7 @@ describe('ToolCallComponent', () => {
       );
 
       // No timer advancement — Agents advertise Ctrl+B immediately.
+      component.markForegroundTaskRunning();
       expect(strip(component.render(100).join('\n'))).toContain(
         'Press Ctrl+B to run in background',
       );
@@ -340,6 +342,7 @@ describe('ToolCallComponent', () => {
         clock,
       );
 
+      component.markForegroundTaskRunning();
       clock.advance(5_000);
       component.setResult({ tool_call_id: 'call_bash_short', output: 'hi', is_error: false });
       clock.advance(10_000);

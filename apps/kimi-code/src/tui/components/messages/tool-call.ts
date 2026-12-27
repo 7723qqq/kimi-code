@@ -68,6 +68,7 @@ import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/type
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
 import { createMarkdownOptions, shouldRenderToolResultsAsMarkdown } from '#/tui/utils/markdown-options';
 import { hasDetailLayoutWidth, hasLayoutWidth } from '#/tui/utils/component-capabilities';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { notifyResultState } from '#/tui/utils/notify-result';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -330,6 +331,7 @@ export interface ToolCallSubagentSnapshot {
   /** Thinking effort, present only for concrete levels (on/off hidden). */
   readonly effort?: string;
   readonly phase: SubagentPhase | undefined;
+  readonly foregroundTaskRunning: boolean;
   readonly toolCount: number;
   readonly elapsedSeconds: number | undefined;
   readonly tokens: number;
@@ -1276,7 +1278,6 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
     this.syncAdvisorTimer();
-    this.startDetachHintTimer();
   }
 
   private renderCache:
@@ -1714,8 +1715,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.progressLines = [];
     this.progressStatusRows = 0;
     this.liveOutput = '';
-    this.detachHintVisible = false;
-    this.stopDetachHintTimer();
+    this.resetForegroundHintState();
     this.finalizeSubagentElapsedIfNeeded();
     this.syncStreamingProgressTimer();
     this.syncSubagentElapsedTimer();
@@ -1930,6 +1930,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       model: this.subagentModel,
       effort: this.subagentEffort,
       phase: derivedPhase,
+      foregroundTaskRunning: this.foregroundTaskStartMs !== undefined,
       toolCount: finished,
       elapsedSeconds: this.getSubagentElapsedSeconds(),
       tokens,
@@ -1974,6 +1975,10 @@ export class ToolCallComponent extends Container implements DomComponent {
   /** The finished result, or undefined while the call still runs. */
   get toolResultView(): Readonly<ToolResultBlockData> | undefined {
     return this.result;
+  }
+
+  get foregroundTaskStartedAtMs(): number | undefined {
+    return this.foregroundTaskStartMs;
   }
 
   /** How long the call took; unknown for replayed cards. */
@@ -2077,46 +2082,61 @@ export class ToolCallComponent extends Container implements DomComponent {
     handle.unref?.();
   }
 
-  /** Only foreground Bash/Agent calls can be detached via Ctrl+B. */
-  markForegroundTaskRunning(startedAtMs: number = Date.now()): void {
-    if (this.result !== undefined || !this.isDetachHintEligible() || this.foregroundTaskStartMs !== undefined) return;
-    this.foregroundTaskStartMs = startedAtMs;
-    this.startDetachHintTimer();
-    this.rebuildBody();
+  private isDetachHintEligible(): boolean {
+    return isDetachableForegroundToolCall(this.toolCall);
   }
 
-  clearForegroundTaskRunning(): void {
+  private showDetachHint(): void {
+    if (this.result !== undefined) return;
+    if (!this.isDetachHintEligible()) return;
     if (this.foregroundTaskStartMs === undefined) return;
-    this.foregroundTaskStartMs = undefined;
+    if (this.detachHintVisible) return;
+    this.detachHintVisible = true;
+    this.projectionVersion += 1;
     this.rebuildBody();
+    this.notifySnapshotChange();
     this.ui?.requestRender();
   }
 
-  private isDetachHintEligible(): boolean {
-    return this.toolCall.name === 'Bash' || this.toolCall.name === 'Agent';
-  }
-
-  private startDetachHintTimer(): void {
-    if (!this.isDetachHintEligible()) return;
+  markForegroundTaskRunning(startedAtMs: number = this.clock.now()): void {
     if (this.result !== undefined) return;
+    if (!this.isDetachHintEligible()) return;
+    if (this.foregroundTaskStartMs !== undefined) return;
     if (this.ui === undefined) return;
+    this.foregroundTaskStartMs = startedAtMs;
+    this.projectionVersion += 1;
     if (this.toolCall.name === 'Agent') {
-      // Subagents are long-running by nature; advertise Ctrl+B immediately
-      // instead of waiting out the delay used for short Bash commands.
-      if (this.detachHintVisible) return;
-      this.detachHintVisible = true;
-      this.rebuildBody();
-      this.ui?.requestRender();
+      this.showDetachHint();
       return;
     }
-    if (this.detachHintTimer !== undefined) return;
+    const remaining = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS - this.clock.now();
+    if (remaining <= 0) {
+      this.showDetachHint();
+      return;
+    }
     this.detachHintTimer = this.clock.setTimeout(() => {
       this.detachHintTimer = undefined;
-      if (this.result !== undefined) return;
-      this.detachHintVisible = true;
-      this.rebuildBody();
-      this.ui?.requestRender();
-    }, FOREGROUND_BASH_HINT_DELAY_MS);
+      this.showDetachHint();
+    }, remaining);
+  }
+
+  clearForegroundTaskRunning(): void {
+    if (!this.resetForegroundHintState()) return;
+    this.rebuildBody();
+    this.notifySnapshotChange();
+    this.ui?.requestRender();
+  }
+
+  private resetForegroundHintState(): boolean {
+    const hadState =
+      this.foregroundTaskStartMs !== undefined ||
+      this.detachHintVisible ||
+      this.detachHintTimer !== undefined;
+    this.foregroundTaskStartMs = undefined;
+    this.detachHintVisible = false;
+    this.stopDetachHintTimer();
+    if (hadState) this.projectionVersion += 1;
+    return hadState;
   }
 
   private stopDetachHintTimer(): void {
@@ -2368,6 +2388,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   markBackgrounded(): void {
     if (this.detachedFromForeground) return;
     this.detachedFromForeground = true;
+    this.resetForegroundHintState();
     this.subagentPhase = 'backgrounded';
     this.headerText.setText(this.buildHeader());
     this.rebuildContent();

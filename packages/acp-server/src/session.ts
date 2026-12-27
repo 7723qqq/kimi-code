@@ -34,10 +34,13 @@ import type {
 import { RequestError } from '@agentclientprotocol/sdk';
 import {
   onCoreLoopEvent,
+  toKimiErrorPayload,
+  turnOutcomeReason,
   type ContextMessage,
   type IEventBus,
   type IImageLimitsService,
 } from '@moonshot-ai/agent-core-v2';
+import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type {
   ToolCallDeltaEvent,
@@ -54,7 +57,6 @@ import {
   type ContentPart,
   type IDisposable,
   type Klient,
-  type PromptLaunchResult,
   type SessionEventPayloads,
   type SessionHandle,
   type SkillSummary,
@@ -210,9 +212,10 @@ interface ResolvedCommands {
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
   | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
-  | { readonly kind: 'interaction'; readonly dispatch: () => void };
+  | { readonly kind: 'unscoped'; readonly dispatch: () => void };
 
 interface TurnDriver {
+  readonly promptId: string;
   resolve(response: PromptResponse): void;
   reject(error: unknown): void;
   /**
@@ -367,7 +370,7 @@ export class AcpSession {
       sessionId,
       elicitationForm,
       (dispatch) => {
-        this.dispatchInteraction(dispatch);
+        this.dispatchUnscoped(dispatch);
       },
     );
   }
@@ -448,6 +451,10 @@ export class AcpSession {
         if (event['code'] !== 'compaction.failed') return;
         this.emitLocalChunk(t('acp.session.compactionFailed', { message: event.message }));
       }),
+      events.on('warning', (event) => {
+        if (event.code !== 'auto_review_unavailable') return;
+        this.emitLocalChunk(`\n\nWarning: ${event.message}\n\n`);
+      }),
     );
     try {
       const bus = this.resolveMainAgentBus(this.sessionId);
@@ -478,6 +485,34 @@ export class AcpSession {
             }
           });
         }),
+        onCoreLoopEvent(bus, 'turn.started', (event) => {
+          this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
+        }),
+        onCoreLoopEvent(bus, 'turn.resumed', (event) => {
+          this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
+        }),
+        onCoreLoopEvent(bus, 'message.appended', (event) => {
+          if (event.source !== 'notify' || event.message === undefined) return;
+          const { promptId } = event;
+          if (promptId === undefined) return;
+          const driver = this.driver;
+          if (driver === undefined || driver.settled || !driver.steeredPromptIds.has(promptId)) return;
+          this.attachSteeredTurn(driver, event.turnId, promptId);
+        }),
+        onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
+          this.handleCoreTurnEnded(event, envelope.committed);
+        }),
+        onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
+          if (!event.canceled) return;
+          const driver = this.driver;
+          if (driver === undefined || driver.settled) return;
+          if (driver.steeredPromptIds.delete(event.promptId)) {
+            this.settleAbandonedSteerDriver(driver);
+            return;
+          }
+          if (event.promptId !== driver.promptId || driver.turnId !== undefined) return;
+          this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+        }),
       );
       // Session-scope stream: title changes surface as `session_info_update`.
       this.subscriptions.push(
@@ -496,7 +531,9 @@ export class AcpSession {
       // App-scope holder) announces every terminal it creates so this session
       // can attach it to the matching in-flight Bash tool call.
       const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-        this.onTerminalCreated(event);
+        this.dispatchUnscoped(() => {
+          this.onTerminalCreated(event);
+        });
       });
       this.subscriptions.push({ dispose: unsubscribeTerminal });
       try {
@@ -700,19 +737,11 @@ export class AcpSession {
     targetDriver.steeredPromptIds.add(promptId);
     try {
       const result = await this.agent.steer({ input: content, promptId });
-      if (
-        result.turn_id !== undefined &&
-        (result.steered === true || (result.state === 'running' && this.isSteerableDriver(targetDriver)))
-      ) {
-        this.attachSteeredTurn(targetDriver, result.turn_id, promptId);
+      if (result.steered || (result.state === 'running' && this.isSteerableDriver(targetDriver))) {
         return { outcome: 'injected' };
       }
       targetDriver.steeredPromptIds.delete(promptId);
-      if (result.turn_id !== undefined) {
-        void this.agent.cancel({ turnId: result.turn_id }).catch(() => { return; });
-      } else if (result.state === 'queued') {
-        void this.agent.cancel({ promptId }).catch(() => { return; });
-      }
+      void this.agent.cancel({ promptId }).catch(() => { return; });
       this.settleAbandonedSteerDriver(targetDriver);
       return promptRequired;
     } catch (error) {
@@ -775,8 +804,9 @@ export class AcpSession {
    */
   private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(
-      this.agent.activateSkill({ name: skillName, args: args.length > 0 ? args : undefined }),
+    const promptId = randomUUID();
+    return this.driveLaunch(promptId, () =>
+      this.agent.activateSkill({ name: skillName, ...(args.length > 0 ? { args } : {}), promptId }),
     );
   }
 
@@ -876,20 +906,23 @@ export class AcpSession {
    */
   private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(this.agent.prompt({ input, rejectIfBusy: true }));
+    const promptId = randomUUID();
+    return this.driveLaunch(promptId, () =>
+      this.agent.prompt({ input, promptId, rejectIfBusy: true }),
+    );
   }
 
   /**
    * Shared turn settlement for every launch path (`agent.prompt`,
-   * `agent.activateSkill`): the returned turn id attributes subsequent events
-   * to this driver; `undefined` means no turn launched (hook-blocked / not
-   * runnable — the busy case never gets this far, see
-   * {@link assertNoActiveTurn}), so the prompt settles gracefully with
-   * `end_turn`.
+   * `agent.activateSkill`): the admission ack carries `prompt_id`, and
+   * `CoreLoopEvent` `turn.started`/`turn.resumed` binds it to the emitted
+   * turn id via {@link bindCoreTurnPromptIds}. A rejected launch settles with
+   * the mapped error.
    */
-  private driveLaunch(launch: Promise<PromptLaunchResult>): Promise<PromptResponse> {
+  private driveLaunch(promptId: string, launch: () => Promise<unknown>): Promise<PromptResponse> {
     return new Promise<PromptResponse>((resolve, reject) => {
       const driver: TurnDriver = {
+        promptId,
         resolve,
         reject,
         settled: false,
@@ -898,51 +931,70 @@ export class AcpSession {
         early: [],
       };
       this.driver = driver;
-      launch.then(
-        (launched) => {
-          if (driver.settled) return;
-          if (launched === undefined) {
-            // No turn will emit `turn.ended`, so settle gracefully. The engine
-            // publishes a `prompt.completed` with reason 'blocked' for the
-            // hook-blocked case; the wire carries no blocking message to
-            // surface, matching the old `PromptHandle`-based behavior.
-            this.settleDriver(driver, () => {
-              resolve({ stopReason: driver.cancelRequested === true ? 'cancelled' : 'end_turn' });
-            });
-            return;
-          }
-          if (driver.turnId !== undefined) return;
-          const nextSteered = driver.pendingSteeredTurnIds.values().next().value;
-          if (!driver.awaitingSteer || nextSteered !== undefined) {
-            this.assignDriverTurn(driver, nextSteered ?? launched.turn_id);
-          }
-          if (driver.cancelRequested === true) {
-            // A cancel arrived before the id was known (see `cancel()`): the
-            // unaddressed cancel may have predated the turn's activation, so
-            // re-issue it now precisely addressed. Idempotent.
-            void this.agent.cancel({ turnId: launched.turn_id }).catch((error) => {
-              log.warn('acp: deferred cancel failed', {
-                sessionId: this.sessionId,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            });
-          }
-          // Replay the events the turn emitted before its id arrived (a fast
-          // turn can outrun the launch round-trip — `activateSkill` returns
-          // only after the prompt-metadata update), and the interactions held
-          // behind them. Arrival order is load-bearing: a tool call must be
-          // shown before the editor is asked about it.
-          for (const early of driver.early.splice(0)) {
-            if (early.kind !== 'turnEvent' || early.turnId === driver.turnId) early.dispatch();
-          }
-        },
-        (error) => {
+      let launchPromise: Promise<unknown>;
+      try {
+        launchPromise = launch();
+      } catch (error) {
+        this.settleDriver(driver, () => {
+          reject(mapPromptLaunchError(error, this.sessionId));
+        });
+        return;
+      }
+      launchPromise.then(
+        () => undefined,
+        (error: unknown) => {
           this.settleDriver(driver, () => {
             reject(mapPromptLaunchError(error, this.sessionId));
           });
         },
       );
     });
+  }
+
+  private bindCoreTurnPromptIds(turnId: number, promptIds: readonly string[]): void {
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return;
+    for (const promptId of promptIds) {
+      if (!driver.steeredPromptIds.has(promptId)) continue;
+      this.attachSteeredTurn(driver, turnId, promptId);
+      return;
+    }
+    if (
+      driver.turnId !== undefined ||
+      driver.awaitingSteer === true ||
+      !promptIds.includes(driver.promptId)
+    ) {
+      return;
+    }
+    const nextSteered = driver.pendingSteeredTurnIds.values().next().value;
+    this.assignDriverTurn(driver, nextSteered ?? turnId);
+  }
+
+  private handleCoreTurnEnded(
+    event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+    committed: TurnEndedPayload | undefined,
+  ): void {
+    if (committed !== undefined) return;
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return;
+    const ids = coreEventPromptIds(event);
+    const steered = ids.filter((id) => driver.steeredPromptIds.has(id));
+    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId) && steered.length === 0) {
+      return;
+    }
+    for (const id of steered) driver.steeredPromptIds.delete(id);
+    if (driver.turnId !== event.turnId && !ids.includes(driver.promptId)) {
+      this.settleAbandonedSteerDriver(driver);
+      return;
+    }
+    const reason = turnOutcomeReason(event.outcome);
+    const error =
+      event.outcome.type === 'failed' && event.outcome.error !== undefined
+        ? toKimiErrorPayload(event.outcome.error)
+        : undefined;
+    const answer: TurnEndAnswer =
+      driver.cancelRequested === true ? { stopReason: 'cancelled' } : answerForTurnEnd(reason, error);
+    this.finishDriverTurn(driver, answer, error);
   }
 
   private attachSteeredTurn(driver: TurnDriver, turnId: number, promptId: string): void {
@@ -966,6 +1018,14 @@ export class AcpSession {
     driver.awaitingSteer = false;
     driver.deferredEnd = undefined;
     driver.turnId = turnId;
+    if (driver.cancelRequested === true) {
+      void this.agent.cancel({ turnId }).catch((error) => {
+        log.warn('acp: deferred cancel failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     const remaining: EarlyDispatch[] = [];
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent' || early.turnId === turnId) {
@@ -1021,24 +1081,24 @@ export class AcpSession {
   }
 
   /**
-   * Route an editor-facing interaction (approval / question) the same way as
-   * turn events. Until the prompt reports its turn id the turn's tool events
-   * are held, so sending the request right away would ask the editor about a
-   * call it has not been shown yet. The bridge keeps the interaction pending
-   * and withdraws it if it resolves before it is sent.
+   * Route an editor-facing interaction (approval / question) or terminal
+   * announcement that is not tied to a known turn. Until the prompt binds
+   * its turn id they are held so a tool call is shown before its approval
+   * question and so events keep arrival order. The bridge keeps the
+   * interaction pending and withdraws it if it resolves before it is sent.
    */
-  private dispatchInteraction(dispatch: () => void): void {
+  private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
     if (driver === undefined || driver.settled || driver.turnId !== undefined) {
       dispatch();
       return;
     }
-    driver.early.push({ kind: 'interaction', dispatch });
+    driver.early.push({ kind: 'unscoped', dispatch });
   }
 
   /**
    * Settle the driver exactly once and detach it from the session so later
-   * events of its turn are ignored. Held interactions go out first: if the
+   * events of its turn are ignored. Held unscoped work goes out first: if the
    * prompt ends without ever reporting a turn, the agent is still waiting for
    * the editor's answer.
    */
@@ -1047,7 +1107,7 @@ export class AcpSession {
     driver.settled = true;
     if (this.driver === driver) this.driver = undefined;
     for (const early of driver.early.splice(0)) {
-      if (early.kind === 'interaction') early.dispatch();
+      if (early.kind !== 'turnEvent') early.dispatch();
     }
     action();
   }
@@ -1687,6 +1747,18 @@ export class AcpSession {
  * Render the client-facing summary of a finished compaction (mirrors the
  * legacy adapter's wording).
  */
+function coreEventPromptIds(event: {
+  readonly promptId?: string;
+  readonly promptIds?: readonly string[];
+  readonly message?: { readonly attributes?: { readonly promptId?: string } };
+}): string[] {
+  const ids = [...(event.promptIds ?? [])];
+  if (event.promptId !== undefined) ids.push(event.promptId);
+  const messagePromptId = event.message?.attributes?.promptId;
+  if (typeof messagePromptId === 'string') ids.push(messagePromptId);
+  return ids;
+}
+
 function formatCompactionCompleted(result: {
   readonly compactedCount: number;
   readonly tokensBefore: number;

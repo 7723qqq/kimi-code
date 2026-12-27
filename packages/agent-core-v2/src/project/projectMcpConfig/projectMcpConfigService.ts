@@ -9,9 +9,13 @@ import { IConfigService } from "#/app/config/config";
 import { MANAGED_MCP_SOURCE_ID } from "#/app/managedPolicy/managedPolicy";
 import { MCP_SECTION, mcpTunablesFromSection, type McpSection } from "#/features/mcp/app/mcpConfig/configSection";
 import { IMcpConfigStore } from "#/features/mcp/app/mcpConfig/configStore";
+import { IMcpOAuthService } from "#/features/mcp/app/mcpConfig/oauthService";
 import { IPluginService } from "#/features/plugin/app/plugin";
+import type { PluginMcpServerEntry } from "#/features/plugin/app/types";
 import type { McpServerConfig } from "#/mcpCore/config-schema";
 import type { McpServerConfigEntry } from "#/mcpCore/config-override";
+import type { McpOAuthService } from "#/mcpCore/oauth/service";
+import { mcpOAuthStoreKey } from "#/mcpCore/oauth/store";
 import { IHostFileSystem } from "#/os/interface/hostFileSystem";
 import { IProjectDirs } from "#/project/projectDirs/projectDirs";
 import type { McpDirs } from '#/project/projectMcpConfig/projectMcpConfig';
@@ -34,7 +38,11 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
   readonly ready: Promise<void>;
   private mutationTail: Promise<void> = Promise.resolve();
   private layers: SourceEntriesMap = emptySourceEntries();
+  private pluginServers = new Map<string, McpServerConfig>();
+  private disabledOAuthServers = new Map<string, McpServerConfig>();
+  private disposed = false;
   private current: Readonly<Record<string, McpServerConfig>> = {};
+  private untrustedOAuthServers: Readonly<Record<string, McpServerConfig>> | undefined;
   private initializationComplete = false;
   private readonly watchDebounce = this._register(new TimeoutTimer());
   private readonly changeEmitter = this._register(new AsyncEmitter<McpServersChangeEvent>());
@@ -58,8 +66,16 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     @IHostFileSystem private readonly fs: IHostFileSystem,
     @IProjectTrust private readonly trust: IProjectTrust,
     @IMcpConfigStore mcpConfigStore: IMcpConfigStore,
+    @IMcpOAuthService private readonly oauth: McpOAuthService,
   ) {
     super();
+    this.oauth.setConfigurationSource(this, []);
+    this._register({
+      dispose: () => {
+        this.disposed = true;
+        this.oauth.removeConfigurationSource(this);
+      },
+    });
     this.ready = this.initialize().catch((error: unknown) => {
       this.log.error('mcp config initial load failed', { error });
     });
@@ -155,22 +171,30 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     return next;
   }
 
-  private async initialize(publish = false): Promise<void> {
+  private async initialize(publish = false, preserveOAuthCredentials = false): Promise<void> {
     await this.config.ready;
     const trusted = await this.trust.get();
-    const [layers, pluginServers, managedPluginServers] = await Promise.all([
+    const [layers, pluginServers, managedPluginServers, entries] = await Promise.all([
       this.loadLayers(trusted),
       this.plugins.enabledMcpServers(),
       this.plugins.enabledManagedMcpServers(),
+      this.plugins.mcpServerEntries(),
     ]);
     layers.plugin = pluginServers;
     layers['managed-plugin'] = managedPluginServers;
+    this.disabledOAuthServers = retainedDisabledOAuthServers(
+      entries,
+      this.pluginServers,
+      this.disabledOAuthServers,
+    );
+    this.pluginServers = new Map(Object.entries(pluginServers));
     this.initializationComplete = true;
     if (publish) {
-      await this.publishIfChanged(layers);
+      await this.publishIfChanged(layers, preserveOAuthCredentials);
     } else {
       this.layers = layers;
       this.current = this.merged();
+      this.syncOAuthConfiguration();
     }
   }
 
@@ -178,16 +202,44 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     await this.ready;
     await this.mutate(async () => {
       if (!this.initializationComplete) {
-        await this.initialize(true);
+        await this.initialize(true, true);
         return;
       }
-      const layers = await this.loadLayers(this.trust.isTrusted());
-      await this.publishIfChanged(layers);
+      const trusted = this.trust.isTrusted();
+      if (!trusted && this.untrustedOAuthServers === undefined) {
+        this.untrustedOAuthServers = this.mergedFiles();
+      }
+      const layers = await this.loadLayers(trusted);
+      if (trusted) await this.reconcileUntrustedOAuthServers(this.mergedFiles(layers));
+      await this.publishIfChanged(layers, true);
     });
+  }
+
+  private async reconcileUntrustedOAuthServers(
+    fresh: Readonly<Record<string, McpServerConfig>>,
+  ): Promise<void> {
+    const previousServers = this.untrustedOAuthServers;
+    this.untrustedOAuthServers = undefined;
+    if (previousServers === undefined) return;
+    for (const [name, previous] of Object.entries(previousServers)) {
+      if (!('url' in previous)) continue;
+      const next = fresh[name];
+      const identityChanged =
+        next === undefined ||
+        !('url' in next) ||
+        mcpOAuthStoreKey(name, previous.url) !== mcpOAuthStoreKey(name, next.url);
+      if (!identityChanged) continue;
+      await this.cancelAuthorization(name, previous);
+      await this.invalidateAuthorization(name, previous);
+    }
   }
 
   private merged(): Record<string, McpServerConfig> {
     return mergeMcpServerEntries(MCP_PROJECT_SOURCE_IDS.map((id) => this.layers[id]));
+  }
+
+  private mergedFiles(layers: SourceEntriesMap = this.layers): Record<string, McpServerConfig> {
+    return mergeMcpServerEntries([layers.user, layers['project-root'], layers.workspace]);
   }
 
   private async refreshPrimary(): Promise<void> {
@@ -262,20 +314,56 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
   private async reloadPluginServers(): Promise<void> {
     await this.ready;
     await this.mutate(async () => {
-      const [fresh, managedFresh] = await Promise.all([
+      const [fresh, managedFresh, entries] = await Promise.all([
         this.plugins.enabledMcpServers(),
         this.plugins.enabledManagedMcpServers(),
+        this.plugins.mcpServerEntries(),
       ]);
+      const previousDisabled = this.disabledOAuthServers;
+      const retained = retainedDisabledOAuthServers(
+        entries,
+        this.pluginServers,
+        previousDisabled,
+      );
+      this.disabledOAuthServers = retained;
+      this.pluginServers = new Map(Object.entries(fresh));
       const layers: SourceEntriesMap = {
         ...this.layers,
         plugin: fresh,
         'managed-plugin': managedFresh,
       };
-      await this.publishIfChanged(layers);
+      for (const [name, previous] of previousDisabled) {
+        if (retained.has(name) || !('url' in previous)) continue;
+        const next = entries.find((entry) => entry.name === name)?.config;
+        if (
+          next !== undefined &&
+          'url' in next &&
+          mcpOAuthStoreKey(name, previous.url) === mcpOAuthStoreKey(name, next.url)
+        ) {
+          continue;
+        }
+        const identityStillConfigured = [
+          this.current[name],
+          this.untrustedOAuthServers?.[name],
+        ].some(
+          (config) =>
+            config !== undefined &&
+            'url' in config &&
+            mcpOAuthStoreKey(name, previous.url) === mcpOAuthStoreKey(name, config.url),
+        );
+        if (identityStillConfigured) continue;
+        await this.cancelAuthorization(name, previous);
+        await this.invalidateAuthorization(name, previous);
+      }
+      await this.publishIfChanged(layers, false, new Set(retained.keys()));
     });
   }
 
-  private async publishIfChanged(nextLayers: SourceEntriesMap): Promise<void> {
+  private async publishIfChanged(
+    nextLayers: SourceEntriesMap,
+    preserveOAuthCredentials = false,
+    preservedOAuthServers?: ReadonlySet<string>,
+  ): Promise<void> {
     const previousLayers = this.layers;
     const next = mergeMcpServerEntries(MCP_PROJECT_SOURCE_IDS.map((id) => nextLayers[id]));
     const upsert: Record<string, McpServerConfig> = Object.create(null);
@@ -289,8 +377,29 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
     for (const name of Object.keys(this.current)) {
       if (!Object.hasOwn(next, name)) remove.push(name);
     }
+    for (const name of remove) {
+      await this.cancelAuthorization(name, this.current[name]);
+      if (!preserveOAuthCredentials && preservedOAuthServers?.has(name) !== true) {
+        await this.invalidateAuthorization(name, this.current[name]);
+      }
+    }
+    for (const [name, config] of Object.entries(upsert)) {
+      const previous = this.current[name];
+      const remoteIdentityChanged =
+        previous !== undefined &&
+        'url' in previous &&
+        (!('url' in config) ||
+          mcpOAuthStoreKey(name, previous.url) !== mcpOAuthStoreKey(name, config.url));
+      if (config.enabled === false || remoteIdentityChanged) {
+        await this.cancelAuthorization(name, previous);
+      }
+      if (remoteIdentityChanged && !preserveOAuthCredentials) {
+        await this.invalidateAuthorization(name, previous);
+      }
+    }
     this.layers = nextLayers;
     this.current = next;
+    this.syncOAuthConfiguration();
     if (Object.keys(upsert).length > 0 || remove.length > 0) {
       await this.changeEmitter.fireAsync({ upsert, remove }, NO_ABORT);
     }
@@ -312,6 +421,58 @@ export class WorkspaceMcpConfigService extends Disposable implements IProjectMcp
       );
     }
   }
+
+  private syncOAuthConfiguration(): void {
+    if (this.disposed) return;
+    const retained = this.untrustedOAuthServers ?? {};
+    this.oauth.setConfigurationSource(
+      this,
+      [
+        ...Object.entries(this.current),
+        ...Object.entries(retained),
+        ...this.disabledOAuthServers,
+      ].flatMap(([name, config]) => ('url' in config ? [[name, config.url] as const] : [])),
+    );
+  }
+
+  private async cancelAuthorization(
+    name: string,
+    config: McpServerConfig | undefined,
+  ): Promise<void> {
+    if (config === undefined || !('url' in config)) return;
+    try {
+      await this.oauth.cancelAuthorizationFromConfiguration(this, name, config.url);
+    } catch (error) {
+      this.log.warn('mcp oauth authorization cleanup failed', { name, error });
+    }
+  }
+
+  private async invalidateAuthorization(
+    name: string,
+    config: McpServerConfig | undefined,
+  ): Promise<void> {
+    if (config === undefined || !('url' in config)) return;
+    try {
+      await this.oauth.invalidateFromConfiguration(this, name, config.url);
+    } catch (error) {
+      this.log.warn('mcp oauth credential cleanup failed', { name, error });
+    }
+  }
+}
+
+function retainedDisabledOAuthServers(
+  entries: readonly PluginMcpServerEntry[],
+  previousPlugins: ReadonlyMap<string, McpServerConfig>,
+  previousDisabled: ReadonlyMap<string, McpServerConfig>,
+): Map<string, McpServerConfig> {
+  const retained = new Map<string, McpServerConfig>();
+  for (const entry of entries) {
+    if (entry.config.enabled !== false) continue;
+    const previous = previousPlugins.get(entry.name) ?? previousDisabled.get(entry.name);
+    const config = previous ?? entry.config;
+    if ('url' in config) retained.set(entry.name, config);
+  }
+  return retained;
 }
 
 const NO_ABORT = new AbortController().signal;

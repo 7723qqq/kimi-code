@@ -19,6 +19,8 @@ export function canShowStartupPrompt(host: SlashCommandHost): boolean {
   return (
     host.state.activeDialog === null &&
     !host.state.editorReplacementMounted &&
+    (host.state.livePane?.pendingApproval ?? null) === null &&
+    (host.state.livePane?.pendingQuestion ?? null) === null &&
     !host.sessionReplacementInFlight &&
     !host.state.appState.isCompacting &&
     !host.state.appState.isReplaying &&

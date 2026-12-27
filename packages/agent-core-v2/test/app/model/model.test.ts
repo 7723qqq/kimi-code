@@ -445,20 +445,24 @@ describe('kimiModelEnvOverlay', () => {
   });
 
   it('maps extended model metadata and request overrides', () => {
-    const { changed, effective } = applyKimiModelEnvOverlay({
-      KIMI_MODEL_NAME: 'env-model',
-      KIMI_MODEL_MAX_CONTEXT_SIZE: '1000000',
-      KIMI_MODEL_MAX_OUTPUT_SIZE: '8192',
-      KIMI_MODEL_CAPABILITIES: 'Image_In, thinking , tool_use',
-      KIMI_MODEL_DISPLAY_NAME: 'Custom Model',
-      KIMI_MODEL_REASONING_KEY: 'reasoning',
-      KIMI_MODEL_ADAPTIVE_THINKING: 'true',
-      KIMI_MODEL_TEMPERATURE: '0.3',
-      KIMI_MODEL_TOP_P: ' 0.95 ',
-      KIMI_MODEL_THINKING_KEEP: 'all',
-      KIMI_MODEL_MAX_COMPLETION_TOKENS: '4096',
-      KIMI_MODEL_MAX_TOKENS: '2048',
-    });
+    const { changed, effective } = applyKimiModelEnvOverlay(
+      {
+        KIMI_MODEL_NAME: 'env-model',
+        KIMI_MODEL_MAX_CONTEXT_SIZE: '1000000',
+        KIMI_MODEL_MAX_OUTPUT_SIZE: '8192',
+        KIMI_MODEL_CAPABILITIES: 'Image_In, thinking , tool_use',
+        KIMI_MODEL_DISPLAY_NAME: 'Custom Model',
+        KIMI_MODEL_REASONING_KEY: 'reasoning',
+        KIMI_MODEL_ADAPTIVE_THINKING: 'true',
+        KIMI_MODEL_TEMPERATURE: '0.3',
+        KIMI_MODEL_TOP_P: ' 0.95 ',
+        KIMI_MODEL_THINKING_KEEP: 'all',
+        KIMI_MODEL_MAX_COMPLETION_TOKENS: '4096',
+        KIMI_MODEL_MAX_TOKENS: '2048',
+        KIMI_CODE_MODEL_STREAM: 'false',
+      },
+      { modelOverrides: { temperature: 0.1, topP: 0.5, stream: true } },
+    );
 
     expect(changed).toEqual(['models', 'providers', 'defaultModel', 'modelOverrides']);
     expect((effective['models'] as Record<string, unknown>)[ENV_MODEL_ALIAS_KEY]).toEqual({
@@ -476,7 +480,18 @@ describe('kimiModelEnvOverlay', () => {
       topP: 0.95,
       thinkingKeep: 'all',
       maxCompletionTokens: 4096,
+      stream: false,
     });
+  });
+
+  it('keeps file-only modelOverrides fields when KIMI_MODEL_NAME is set', () => {
+    const { changed, effective } = applyKimiModelEnvOverlay(
+      { KIMI_MODEL_NAME: 'env-model', KIMI_CODE_MODEL_STREAM: 'no' },
+      { modelOverrides: { temperature: 0.4, stream: true } },
+    );
+
+    expect(changed).toEqual(['models', 'providers', 'defaultModel', 'modelOverrides']);
+    expect(effective['modelOverrides']).toEqual({ temperature: 0.4, stream: false });
   });
 
   it('falls back to legacy KIMI_MODEL_MAX_TOKENS for completion overrides', () => {
@@ -493,6 +508,7 @@ describe('kimiModelEnvOverlay', () => {
     ['KIMI_MODEL_MAX_CONTEXT_SIZE', '1.5'],
     ['KIMI_MODEL_MAX_OUTPUT_SIZE', 'nope'],
     ['KIMI_MODEL_ADAPTIVE_THINKING', 'maybe'],
+    ['KIMI_CODE_MODEL_STREAM', 'maybe'],
     ['KIMI_MODEL_TEMPERATURE', 'abc'],
     ['KIMI_MODEL_TEMPERATURE', '1.2.3'],
     ['KIMI_MODEL_TOP_P', 'NaN'],
@@ -525,7 +541,22 @@ describe('kimiModelEnvOverlay', () => {
         default_model: 'user',
       }),
     ).toBe('user');
-    expect(kimiModelEnvOverlay.strip?.('modelOverrides', { temperature: 0.3 }, {})).toBeUndefined();
+    const env: EnvMap = { KIMI_MODEL_TEMPERATURE: '0.3', KIMI_CODE_MODEL_STREAM: 'false' };
+    const getEnv = (name: string) => env[name];
+    expect(
+      kimiModelEnvOverlay.strip?.('modelOverrides', { temperature: 0.3 }, {}, getEnv),
+    ).toBeUndefined();
+    expect(
+      kimiModelEnvOverlay.strip?.(
+        'modelOverrides',
+        { temperature: 0.3, topP: 0.8, stream: false },
+        {},
+        getEnv,
+      ),
+    ).toEqual({ topP: 0.8 });
+    expect(
+      kimiModelEnvOverlay.strip?.('modelOverrides', { temperature: 0.3, stream: false }, {}),
+    ).toEqual({ temperature: 0.3, stream: false });
   });
 
   it('self-registers into ConfigRegistry without ModelService instantiation', () => {

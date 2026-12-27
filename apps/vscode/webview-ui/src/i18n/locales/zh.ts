@@ -232,6 +232,10 @@ export default {
     fileFallback: '文件',
     patternFallback: '匹配模式',
   },
+  commandDialog: {
+    title: '命令面板',
+    description: '搜索要运行的命令…',
+  },
   common: {
     retry: '重试',
     loading: '加载中…',

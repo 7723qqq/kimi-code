@@ -78,7 +78,7 @@ const USAGE_SYNTAX_RE = /<\w[\w-]*>|(?:^|\s)-{1,2}[a-zA-Z][\w-]*|^\[[^\]]*\]/;
  * is a stylesheet, not copy.
  */
 const CLASSISH_TOKEN_RE = /[-:[{*\\]/;
-const UTILITY_CHARS_RE = /^[-a-z0-9:[\]{}()#./%*&=,!<>~_$@\\]+$/i;
+const UTILITY_CHARS_RE = /^[-a-z0-9:[\]{}()#./%*&=,!+<>~_$@\\]+$/i;
 
 function looksLikeClassList(trimmed) {
   const tokens = trimmed.split(/\s+/);

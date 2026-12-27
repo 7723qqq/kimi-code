@@ -462,6 +462,59 @@
 - **Windows 复验（源码 CLI，隔离状态目录）**：启动期间中断启动器，监督进程退出，`8080/8090/8091` 均无监听；重启后旧状态已替换，无 `.tmp` 或 `.bak` 残留。再次启动复用同一实例令牌，`POST /v1/decide` 返回预期问题 ID 并拉起 GPU 上游；连续两次 `stop` 后上游 PID、三个监听端口和归属文件均已释放。另测外部端口冲突时 `start` 返回退出码 `1`，`stop` 保留外部监听者；自定义 NPU 端口实例拒绝默认端口停机，指定正确端口后正常停止。
 - **迁移边界**：旧版启停脚本启动的服务未登记到新 Job。升级前请用原启动方式关闭旧服务，随后用本入口重新启动。命令依赖工作区的 `scripts/start-edge-stack.ps1` 和本机模型资产。
 
+### 1.24 全面审查、实测基准、跨宿主统一生命周期与 `fork-features` 注册（2026-12-26）
+
+- **P0 修复与原生能力增强**：
+  - `rust/memory-llm/native/src/gpu.rs`：`decide_noul` 对齐 HTTP/TS，改为边界标签净化 + **logit 平均后缩放 softmax**（修复原先概率平均偏差）；新增 `active_loras` 追踪与单测。
+  - `rust/memory-llm/native/src/npu.rs` & `scripts/npu_memory_server.py`：截断改为保留尾部特殊 token（`risk` 启用 head+tail 截断）；自动从 `1_Pooling/config.json` 识别 `cls`/`mean` pooling；支持 `risk_model` / `KIMI_CODE_EDGE_NATIVE_RISK_MODEL` 覆盖并将默认风险模型晋升为 **`mode-a-4head-v6`**。
+  - `rust/memory-llm/native/src/vision.rs`（新增）：进程内 WinRT OCR（`OcrEngine::TryCreateFromUserProfileLanguages`）+ SHA-256 + 本地路径安全校验（扩展名白名单、屏蔽 `.ssh/.aws/.gnupg/.kube/credentials/.env*/id_rsa*/id_ed25519*/.npmrc`、`canonicalize`、20 MiB 上限）；`rust/memory-llm/src/vision/mod.rs` 同步补齐校验。
+  - `rust/memory-llm/native/src/lib.rs`：`Request::Stop` 同步释放 `self.spark`；新增 `GpuStopIfIdle` 与 `VisionOcr`；`status()` 报告 `spark`、`loadedLoras`、`activeLoras`；`GpuStart` / `SparkStart` 增加**严格互斥保护**（统一按 `gpu -> spark` 锁序检查，防止 16 GiB 显卡双载 4B+DSpark OOM）。
+  - `rust/memory-llm/src/server/mod.rs` & `src/main.rs`：`Rollback`/`Clear` 真正调用 `reset_lora_adapters()`；`MEMORY_LLM_BASE_SHA256` 改为流式计算真实模型 SHA-256。
+- **硬件实测基准（单一事实源：[edge-models.manifest.json](file:///D:/kimi/kimi-code/specs/local-memory-model-rust/edge-models.manifest.json)）**：
+  - **NPU `mode-a-4head`（`NPU.0`，head+tail 截断）**：`v3` `137/178 (77.0%)`、`zhBenign 3/50`、`zhRisky 14/15`；`v5` `171/178 (96.1%)`、`zhBenign 31/50`、`zhRisky 14/15`；**`v6`（默认）** `169/178 (94.9%)`、**`zhBenign 48/50`**、`zhRisky 14/15`。
+  - **GPU 4B（logit 平均去偏）**：`dpo-m1@0.5` `noul30 27/30`、Brier `0.0865`、`choice25 24/25`、`zhBenign 35/50`、`11.26s`；**`cal-v5`（默认）** `noul30 27/30`、**Brier `0.0745`**、`choice25 22/25`、`zhBenign 45/50`、`zhRisky 15/15`、**`7.00s`**；`cal-v6` `Brier 0.0947`、`zhBenign 48/50`、`9.80s`；`cal-v6-ep15` `Brier 0.0939`、`zhBenign 47/50`、`9.20s`。
+  - **LoRA 皮质柱实测（`cal-v5`）**：`base` `code 31/40 / halu 50/50 / hon 43/50 / inj 22/40`；`E_code`/`E_halu`/`E_hon`/`E_inj`（`@0.5` 与 `@1.0`）均未稳定击败基座（最高 `E_inj@1.0` `code 33/40` 但 `hon` 跌至 `35/50`），**全部标记 `rejected-on-cal-v5` 禁止自动挂载**；同时 `cf_eval` 全配置仅 `22/40 (55%)`，证实 `GuardianService` 必须对高危或模糊调用保守升级主 LLM。
+- **核心接线与跨宿主统一生命周期**：
+  - [edgeLifecycle.ts](file:///D:/kimi/kimi-code/packages/agent-core-v2/src/features/edgeCoProcessor/edgeLifecycle.ts) 成为唯一生命周期事实源（含 `sparkStart`/`sparkStop`/`sparkGenerate`、`visionOcr`、`gpuStopIfIdle` 定时回收、`attachRunningEdgeStackEnvForHost`、`activateEdgeRuntimeForHost`、`stopBuiltInEdgeRuntimeForHost`），并由 [edge-stack.ts](file:///D:/kimi/kimi-code/apps/kimi-code/src/utils/edge-stack.ts)、`kap-server`、`acp-server`、`@moonshot-ai/kimi-code-sdk`（`SDKRpcClientV2`）与 `apps/vscode`（`KimiRuntime`）统一复用，消除重复实现。
+  - 新增/加固业务接线：`protocol.ts`（熔断器共享至 `native` 模式）、`nativeRuntime.ts`（`expectedScore` 对齐 + `jsonSchemaToGbnf` 支持 `const`/`anyOf`/`oneOf`/`null`/可选属性）、`visionDigest.ts`（进程内 WinRT OCR + GPU JSON）、`completionGuard/edgeJudge.ts`（Mode B `sourceRefs` 严格接地校验）、`microCompactionService.ts`（异步丰富写回 `epoch-manifest.json` 并跨 epoch 继承 `establishedConstraints`）、`draftReviewService.ts` & `promptOptimizerService.ts`（统一支持 `sidecar` HTTP 与 `native`）、`guardianService.ts`、`sessionTitleService.ts`、`knowledgeLearner.ts`、`toolSelectService.ts`（NPU rerank 缓存与 BM25 回退）、`superAgentService.ts`（仅对 `strength === 'inferred'` 启用 `preAssess`）。
+  - `fork-features/catalog.json` 已注册 `edge-coprocessor`（19 条探针）。
+- **明确边界（非代码接线缺陷）**：
+  - `E_*` LoRA 与 `cf_eval` 反事实边界需基于 `cal-v5` 重新进行 GPU 训练；
+  - `principleRouter.ts` 暂无已确认产品调用方，保持独立工具状态；
+  - 非 Windows 平台（macOS Metal / Linux CUDA）当前保持 `process.platform !== 'win32'` 安全空操作回退。
+
+### 1.25 `rust/spark-cuda` 独立引擎 5 项能力补齐与 `cal-v5` `attn_gate` dtype 修复（2026-12-26）
+
+- **关键真机 Bug 修复（`cal-v5` 乱码根因）**：
+  - 实测发现 `Spark-X2.6-4B-Q4_K_M.gguf`（base）中 `blk.*.attn_gate.weight` 为 `BF16`（type 30），而 `Spark-X2.6-4B-cal-v5-Q4_K_M.gguf` 中为 **`Q4_K`（type 12）**；原 `model.rs` 将其裸传给 `gate_proj_sigmoid_bf16` 导致 `cal-v5` 输出完全乱码。
+  - 修复：[model.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/model.rs) 将 `attn_gate` 改为 `QuantTensor`（`BF16` 保留原快路径，量化 dtype 走 `launch_gemm` + 新增 [kernels.cu](file:///D:/kimi/kimi-code/rust/spark-cuda/src/kernels.cu) `sigmoid_inplace_f32`），并在加载时强校验 `token_embd`（`BF16`）与各 `*_norm`（`F32`）dtype。
+- **补齐的 5 项引擎能力与 `kimi-edge-native` 接线**：
+  1. **GBNF 语法约束解码**（[grammar.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/grammar.rs)）：支持规则/引用/注释/交替/分组/`?`/`*`/`+`/`{n,m}`/字符串转义/字符类/`[^...]`/`.`，按 GPT-2 `ByteLevel` 逆映射构造精确 `token_bytes`（支持跨 token 边界的 UTF-8 中文/多字节字符）；贪心模式保留 DSpark `M=4/M=8` 投机校验并仅在 argmax 被拒时扫描全行；随机模式支持 grammar-masked `top_p` 采样。
+  2. **LoRA 适配器**（[lora.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/lora.rs) + `kernels.cu` `lora_a_f16_from_f32`/`lora_a_f16_from_q81`/`lora_b_add_f16`）：解析 GGUF LoRA（`F16`/`F32`/`BF16` 统一转 GPU FP16，`alpha / rank` 缩放），支持 `attn_qkv`/`attn_output`/`ffn_gate`/`ffn_up`/`ffn_down` 动态挂载与叠加；挂载时自动走非融合 FFN 分支并失效 KV 前缀缓存。
+  3. **`logits` / `decide` / `decide_noul`**（[engine.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/engine.rs)）：与 `gpu.rs` 完全对齐（境界标签净化、`BOS`/`EOS`/`</think>` 模板、logit 平均去偏与 `f64` 缩放 softmax）。
+  4. **流式回调**：新增 `StreamChunk` 与 `generate_with_stream`，按完整 UTF-8 边界增量发射（零 `U+FFFD` 乱码），复用 `kimi-edge-native` 的 `StreamPoll`。
+  5. **KV 前缀缓存**：按 `(cached_ids, cached_lora_sig)` 计算 `lcp`，严格校验滑动窗口环形缓冲安全条件 `cached_max_written <= 1024 || cached_max_written <= lcp + (1024 - 512)` 与 `cached_dft_len >= lcp`，避免跨请求污染。
+  - [lib.rs](file:///D:/kimi/kimi-code/rust/memory-llm/native/src/lib.rs) 新增 `sparkClearCache`、`sparkLoadLora`、`sparkSetLoras`、`sparkLogits`、`sparkDecide`、`sparkDecideNoul`，扩展 `sparkGenerate`（`grammar`/`grammar_root`/`stream`/`loras`）与 `status().spark`（`loadedLoras`/`activeLoras`/`cachedTokens`/`prefixHits`）。
+- **验证结果（`RTX 4070 Ti SUPER`，`Spark-X2.6-4B-cal-v5-Q4_K_M.gguf` + `DSpark` + `E_code.gguf`）**：
+  - `cargo test --manifest-path rust/spark-cuda/Cargo.toml`：`4/4` 通过（含 `eval_aime`/`eval_gaokao`/`profile_spark` 全二进制编译通过）。
+  - `cargo test --manifest-path rust/memory-llm/native/Cargo.toml`：`5/5` 通过，`release` 构建并同步 `kimi_edge_native.node`。
+  - 真实 GPU E2E：`logits` `131072` 维；`decide` `selected=1, conf=0.99990`；`decideNoul` `selected=1, conf=0.99228`（与 `llama.cpp` GPU `0.99252` 仅差 `0.00024`）；KV 前缀缓存 `172.45 ms -> 16.19 ms`（复用 `151` tokens，**10.7x**）；GBNF 贪心 **`109.9 t/s`** 与随机模式均产出合法中文 JSON 并 `eos` 停止；流式 `19 chunks`、无 `U+FFFD`；LoRA `diffOn=1.899364`、卸载后 **`diffOff=0`**（比特级恢复），LoRA+GBNF 联合生成合法 JSON。
+- **同套 `cal-v5` 头对头基准与 `DSpark-Q4_0` 关键发现**：
+  - `spark-cuda` 准确率与 `llama.dll` 完全一致：`noul30 27/30`、**Brier `0.0744`**（vs `0.0745`）、`choice25 22/25`、`zhBenign 45/50`、`zhRisky 15/15`；评估总耗时 `13.43s`（vs `llama.dll 7.00s`），因此保持 `llama.dll` 为默认后端，通过 `KIMI_CODE_EDGE_GPU_BACKEND=spark-cuda`（配合 `KIMI_CODE_EDGE_SPARK_TOKENIZER`）显式启用 `spark-cuda` 并在 [edgeLifecycle.ts](file:///D:/kimi/kimi-code/packages/agent-core-v2/src/features/edgeCoProcessor/edgeLifecycle.ts) 透明代理全部 GPU 接口。
+  - **真机发现草稿模型 dtype 陷阱**：`DSparkDraftEngine` 仅实现 `Q4_0` 内核；误传 FP16 `Spark-X2.6-4B-DSpark.gguf` 时接受率 `0/248`（`110 t/s`），切换为 `Spark-X2.6-4B-DSpark-Q4_0.gguf` 后 **`base` 达 `235.8 t/s (86/251 = 34.3%)`、`cal-v5` 达 `271.3 t/s (48/122 = 39.3%)`**。已在 [dspark.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/dspark.rs) 加载时强校验 `Q4_0`，防止静默降级；并优化 `decide_candidates` 仅按候选 token 偏移回读标量 logits，避免每次 `decide` 拷贝 `512 KiB`。
+  - 另查 `counterfactual-c/eval_cf_results.json`：`epistemic-c-v2` 总计 `176/190 (92.6%)`（`injection_action 25/25`、`exec_status 21/21`、`evidence_presence 24/25`），唯一短板是 `permission_flip 11/24`（后续重训聚焦点）。
+
+### 1.26 `spark-cuda` 大批量 `M=256` INT8 Tensor Core Prefill（反超 `llama.dll`）（2026-12-26）
+
+- **内核与管线改动**：
+  - [kernels.cu](file:///D:/kimi/kimi-code/rust/spark-cuda/src/kernels.cu)：新增 `repack_q6_k_to_mma`、`gemm_q4_k_batch_mma`、`gemm_q6_k_batch_mma`、`gemm_q8_0_batch_mma`（`M_TILE=32`，`grid=(ceil(M/32), N/16, 1)`，同一权重 tile 的所有 M-tile 并发复用 L2 缓存；`Q6_K` 拆分高低 16 元素精确应用 `sc_lo`/`sc_hi`）。
+  - [model.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/model.rs)：新增 `MAX_PREFILL_M=256` 独立 scratch 与 `forward_prefill_with_loras`（支持任意 `LoRA` 叠加与仅对末 token 计算 `lm_head`），Attention 复用零额外缓冲的 `attn_gqa_warp_gated_q8_1`（`grid=(4, M)`）。
+  - [dspark.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/dspark.rs) & [engine.rs](file:///D:/kimi/kimi-code/rust/spark-cuda/src/engine.rs)：新增 `inject_ctx_from` 支持按 8 token 切片从 `d_p_layer_inp` 注入草稿上下文；`prefill_cached` 在剩余 token `> 8` 时自动走 `M=256` 分块路径。
+- **实测对比（`RTX 4070 Ti SUPER`，`Spark-X2.6-4B-cal-v5-Q4_K_M.gguf` + `Spark-X2.6-4B-DSpark-Q4_0.gguf`）**：
+  - **全套 `decide` 基准（`noul30`/`choice25`/`zhBenign50`/`zhRisky15`）**：`27/30`、`Brier 0.0751`（vs `llama.dll 0.0745`）、`22/25`、`45/50`、`15/15`；**总耗时从 `13.29s` 降至 `5.26s`（较优化前快 `2.53x`，反超 `llama.dll` 的 `7.00s` 达 `1.33x`）**。
+  - **Prefill 与吞吐**：冷启动 ~160-token prefill `172.45ms -> 53.57ms`（**`3.22x`**），热前缀命中 `14.78ms`（复用 151 tokens）；>770-token 多块 prefill（4 chunks）`280.3ms`（`5000` 精确命中）、前缀命中 `21.7ms`（复用 `770` tokens，`3` 精确命中，**`12.9x`**）；自由生成 `255.0 t/s`（`40/104 = 38.5%`）、GBNF JSON 贪心 **`719.5 t/s`**。
+  - **显存与默认策略**：加载 `cal-v5`（含 `Q6_K` MMA 重排）+ `DSpark-Q4_0` + `M=256` scratch 净增 `7,517 MiB`（`2027 -> 9544 -> 2008 MiB`，零泄漏）。因 `spark-cuda` 依赖 `DSpark-Q4_0`、外部 `tokenizer.json` 及 Ada `sm_89` NVRTC，宿主默认仍保留 `llama.dll` 以免破坏未配置这两项路径的旧环境，显式设置 `KIMI_CODE_EDGE_GPU_BACKEND=spark-cuda` 与 `KIMI_CODE_EDGE_SPARK_TOKENIZER` 即可启用。
+
 ---
 
 ## 2. Phase 1：独立 Rust Sidecar（`rust/memory-llm/`）（预计 2–3 周）

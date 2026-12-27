@@ -110,6 +110,8 @@ fn main() -> Result<(), String> {
         escape_burst: 64,
         repeat_penalty: 1.08,
         stop_strings: vec!["<｜end▁of▁sentence｜>".to_string()],
+        grammar: None,
+        grammar_root: None,
     };
 
     let mut correct = 0usize;

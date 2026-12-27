@@ -1,11 +1,26 @@
 import { createRenderer, defineComponent, h, nextTick, ref, ssrContextKey } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import type { BrowserOverlayMenuRegistration } from '../../src/renderer/lib/browserOverlayMenu';
 const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(k:string)=>k})}));
-vi.mock('../../src/renderer/lib/browserOverlayMenu',()=>({registerBrowserOverlayMenu:(r: BrowserOverlayMenuRegistration)=>{mocks.registration=r;return {available:true,open:ref(false),close(){},refresh(){}}}}));
+const overlayOpen = ref(false);
+const showOverlay = vi.fn<(labels: string[]) => void>();
+vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
+  registerBrowserOverlayMenu(registration: BrowserOverlayMenuRegistration) {
+    mocks.registration = registration;
+    return {
+      available: true,
+      open: overlayOpen,
+      close() { overlayOpen.value = false; },
+      refresh() {
+        if (overlayOpen.value) showOverlay(registration.items().flatMap(item => item.kind === 'item' ? [item.label] : []));
+      },
+    };
+  },
+}));
 vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
 vi.mock('@moonshot-ai/app-core',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('@moonshot-ai/app-components',()=>({OpenInMenu:{}}));
@@ -138,4 +153,148 @@ it('reloads the session from the menu and hides the item when archived', async (
   await nextTick();
   expect(reloadId()).toBeUndefined();
   app.unmount();
+});
+
+function mountHeaderForActions() {
+  const emit = vi.fn();
+  const fork = vi.fn();
+  const exportSession = vi.fn();
+  const client = {
+    activeSessionId: ref('A'), activeSessionArchived: ref(false),
+    status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null),
+    activePullRequest: ref(null), archiveSessionWithToast: mocks.archive, reloadSession: mocks.reload,
+    forkSession: fork, exportSessionWithToast: exportSession,
+  };
+  mocks.client = client;
+  vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
+  const app = renderer.createApp(defineComponent(() => {
+    (ChatHeader as unknown as { setup: (props: unknown, context: unknown) => unknown }).setup({}, { expose() {}, emit });
+    return () => h('div');
+  }));
+  app.provide(ssrContextKey, {});
+  app.mount({ children: [], props: {} });
+  return { app, emit, fork, exportSession, menu: mocks.registration!, activeSessionId: client.activeSessionId };
+}
+
+function actionId(menu: BrowserOverlayMenuRegistration, label: string) {
+  const item = menu.items().find(item => item.kind === 'item' && item.label === label);
+  if (item?.kind !== 'item') throw new Error(`Missing menu action ${label}`);
+  return item.id;
+}
+
+it('dispatches the action selected by its label in the current session', async () => {
+  const { app, menu, activeSessionId, emit, fork, exportSession } = mountHeaderForActions();
+  const select = (label: string) => menu.onSelect(actionId(menu, label));
+  try {
+    activeSessionId.value = 'B';
+    await nextTick();
+    select('header.pinSession');
+    select('header.forkSession');
+    expect(fork).toHaveBeenCalledExactlyOnceWith('B');
+    select('header.exportSession');
+    expect(exportSession).toHaveBeenCalledExactlyOnceWith('B');
+    select('header.copyAll');
+    select('header.copyFinalSummary');
+    expect(emit.mock.calls).toEqual([
+      ['togglePin', 'B'],
+      ['copyAll', expect.any(Function)],
+      ['copyFinalSummary', expect.any(Function)],
+    ]);
+    overlayOpen.value = true;
+    await nextTick();
+    select('header.renameSession');
+    expect(overlayOpen.value).toBe(false);
+  } finally {
+    app.unmount();
+  }
+});
+
+it('copies the raw ID and link separately and ignores obsolete ID actions after switching sessions', async () => {
+  vi.mocked(copyTextToClipboard).mockResolvedValue(true);
+  const { app, menu, activeSessionId } = mountHeaderForActions();
+  vi.useFakeTimers();
+  try {
+    const oldId = actionId(menu, 'header.copySessionId');
+    activeSessionId.value = 'B';
+    await nextTick();
+    menu.onSelect(oldId);
+    await vi.runAllTimersAsync();
+    expect(copyTextToClipboard).not.toHaveBeenCalled();
+    menu.onSelect(actionId(menu, 'header.copySessionId'));
+    await vi.runAllTimersAsync();
+    expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('B');
+    menu.onSelect(actionId(menu, 'header.copySessionLink'));
+    await vi.runAllTimersAsync();
+    expect(vi.mocked(copyTextToClipboard).mock.calls).toEqual([['B'], ['kimi-code://sessions/B']]);
+
+    activeSessionId.value = 'A';
+    await nextTick();
+    menu.onSelect(oldId);
+    await vi.runAllTimersAsync();
+    expect(copyTextToClipboard).toHaveBeenCalledTimes(2);
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
+  }
+});
+
+it('copies the current session link and ignores old menu selections across A → B → A', async () => {
+  vi.mocked(copyTextToClipboard).mockResolvedValue(true);
+  const { app, menu, activeSessionId } = mountHeaderForActions();
+  const copyAction = () => actionId(menu, 'header.copySessionLink');
+  try {
+    const originalA = copyAction();
+    activeSessionId.value = 'B';
+    await nextTick();
+    const fromB = copyAction();
+    menu.onSelect(originalA);
+    expect(copyTextToClipboard).not.toHaveBeenCalled();
+    menu.onSelect(fromB);
+    expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('kimi-code://sessions/B');
+
+    activeSessionId.value = 'A';
+    await nextTick();
+    const reopenedA = copyAction();
+    menu.onSelect(fromB);
+    menu.onSelect(originalA);
+    expect(copyTextToClipboard).toHaveBeenCalledTimes(1);
+    menu.onSelect(reopenedA);
+    expect(vi.mocked(copyTextToClipboard).mock.calls).toEqual([
+      ['kimi-code://sessions/B'],
+      ['kimi-code://sessions/A'],
+    ]);
+  } finally {
+    app.unmount();
+  }
+});
+
+it('does not tell B that its link was copied when the clipboard finishes copying A', async () => {
+  const copyingA = deferred<boolean>();
+  vi.mocked(copyTextToClipboard).mockReturnValueOnce(copyingA.promise).mockResolvedValueOnce(true);
+  const { app, menu, activeSessionId } = mountHeaderForActions();
+  const copyLink = () => menu.onSelect(actionId(menu, 'header.copySessionLink'));
+  vi.useFakeTimers();
+  try {
+    overlayOpen.value = true;
+    await nextTick();
+    copyLink();
+    activeSessionId.value = 'B';
+    await nextTick();
+    overlayOpen.value = true;
+    await nextTick();
+
+    showOverlay.mockClear();
+    copyingA.resolve(true);
+    await vi.runAllTimersAsync();
+    expect(showOverlay).not.toHaveBeenCalledWith(expect.arrayContaining(['header.copied']));
+
+    copyLink();
+    await vi.runAllTimersAsync();
+    expect(showOverlay).toHaveBeenCalledWith(expect.arrayContaining(['header.copied']));
+    expect(copyTextToClipboard).toHaveBeenLastCalledWith('kimi-code://sessions/B');
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
+  }
 });

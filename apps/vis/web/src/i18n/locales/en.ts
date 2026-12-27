@@ -328,6 +328,8 @@ export default {
     activeExecTitle: 'active execution time',
   },
   wireRenderer: {
+    inheritedInstructions: 'instructions ·',
+    callDecisions: 'call decisions',
     sessionForked: 'session forked',
     interruptionRequested: 'interruption requested · turn {{turnId}}',
     permissionRulesAdded: 'permission rules added · {{count}}',
@@ -458,6 +460,7 @@ export default {
     noTime: '--:--:--',
   },
   imagePreview: {
+    invalidUrl: 'invalid URL',
     unsupportedScheme: '(unsupported scheme)',
     copyUrl: 'copy url',
     openInTab: 'open in tab ↗',

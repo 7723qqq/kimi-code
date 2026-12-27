@@ -24,7 +24,7 @@ function parsePort(value: string): number {
 function parseModeOption(value: string): EdgeGuardMode {
   const parsed = parseEdgeGuardMode(value);
   if (parsed === undefined) {
-    throw new InvalidArgumentError(`Invalid mode: ${value} (expected off|shadow|warn|block)`);
+    throw new InvalidArgumentError(t('cli.edge.invalidMode', { value }));
   }
   return parsed;
 }
@@ -35,10 +35,10 @@ export function registerEdgeCommand(parent: Command): void {
   edge
     .command('start')
     .description(t('cli.commandDescriptions.edgeStart'))
-    .option('--mode <mode>', 'Guard mode (off|shadow|warn|block)', parseModeOption, DEFAULT_EDGE_GUARD_MODE)
-    .option('--npu-port <number>', 'NPU server port', parsePort, DEFAULT_EDGE_NPU_PORT)
-    .option('--gpu-port <number>', 'GPU sidecar port', parsePort, DEFAULT_EDGE_GPU_PORT)
-    .option('--build', 'Rebuild memory-llm release binary before starting', false)
+    .option('--mode <mode>', t('cli.edge.guardModeOption'), parseModeOption, DEFAULT_EDGE_GUARD_MODE)
+    .option('--npu-port <number>', t('cli.edge.npuPortOption'), parsePort, DEFAULT_EDGE_NPU_PORT)
+    .option('--gpu-port <number>', t('cli.edge.gpuPortOption'), parsePort, DEFAULT_EDGE_GPU_PORT)
+    .option('--build', t('cli.edge.buildOption'), false)
     .action(async (options: { mode: EdgeGuardMode; npuPort: number; gpuPort: number; build: boolean }) => {
       try {
         const status = await startEdgeStack({
@@ -57,8 +57,8 @@ export function registerEdgeCommand(parent: Command): void {
   edge
     .command('stop')
     .description(t('cli.commandDescriptions.edgeStop'))
-    .option('--npu-port <number>', 'NPU server port', parsePort, DEFAULT_EDGE_NPU_PORT)
-    .option('--gpu-port <number>', 'GPU sidecar port', parsePort, DEFAULT_EDGE_GPU_PORT)
+    .option('--npu-port <number>', t('cli.edge.npuPortOption'), parsePort, DEFAULT_EDGE_NPU_PORT)
+    .option('--gpu-port <number>', t('cli.edge.gpuPortOption'), parsePort, DEFAULT_EDGE_GPU_PORT)
     .action(async (options: { npuPort: number; gpuPort: number }) => {
       try {
         const status = await stopEdgeStack({
@@ -75,9 +75,9 @@ export function registerEdgeCommand(parent: Command): void {
   edge
     .command('status')
     .description(t('cli.commandDescriptions.edgeStatus'))
-    .option('--npu-port <number>', 'NPU server port', parsePort, DEFAULT_EDGE_NPU_PORT)
-    .option('--gpu-port <number>', 'GPU sidecar port', parsePort, DEFAULT_EDGE_GPU_PORT)
-    .option('--json', 'Output JSON', false)
+    .option('--npu-port <number>', t('cli.edge.npuPortOption'), parsePort, DEFAULT_EDGE_NPU_PORT)
+    .option('--gpu-port <number>', t('cli.edge.gpuPortOption'), parsePort, DEFAULT_EDGE_GPU_PORT)
+    .option('--json', t('cli.edge.outputJsonOption'), false)
     .action(async (options: { npuPort: number; gpuPort: number; json: boolean }) => {
       try {
         const status = await probeEdgeStackStatus({

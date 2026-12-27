@@ -419,6 +419,7 @@ export type WireImageSource =
 
 export interface WirePromptSubmission {
   prompt_id?: string;
+  delivery?: 'queue' | 'steer';
   content: WireMessageContent[];
   metadata?: Record<string, unknown>;
   agent_id?: string;
@@ -438,7 +439,10 @@ export interface WirePromptSubmitResult {
   prompt_id: string;
   user_message_id: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
+  status?: 'running' | 'queued' | 'blocked' | 'failed';
+  accepted_as?: 'turn' | 'steer' | 'queue';
+  submitted?: boolean;
+  aborted?: true;
 }
 
 export interface WirePromptSteerResult {
@@ -502,7 +506,8 @@ interface WireInteractionBase<K extends string, Req, Res> {
 export type WireInteraction =
   | WireInteractionBase<
       'approval',
-      { tool_name: string; action: string; tool_input_display?: unknown; expires_at: string },
+      { tool_name: string; action: string; tool_input_display?: unknown;
+    approval_detail?: unknown; expires_at: string },
       WireApprovalResponse
     >
   | WireInteractionBase<
@@ -556,6 +561,7 @@ export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   compacting_started_at?: string;
+  pending_compaction?: { prompt_id: string; instruction?: string };
   model?: string;
   thinking?: string;
   permission_mode?: 'manual' | 'yolo' | 'auto' | 'unrestricted';
@@ -636,12 +642,28 @@ export interface WireTodoFrame extends WireAgentFrameBase {
   items: { title: string; status: 'pending' | 'in_progress' | 'done' }[];
 }
 
+export interface WireQueuedInput {
+  prompt_id: string;
+  user_message_id?: string;
+  content?: WireMessageContent[];
+  skills?: { name: string; path?: string; args?: string }[];
+  client_metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface WireQueueFrame extends WireAgentFrameBase {
+  type: 'queue';
+  inputs: WireQueuedInput[];
+  canceled_prompt_ids?: string[];
+}
+
 export type WireAgentFeedFrame =
   | WireAgentStateFrame
   | WireContextFrame
   | WireUsageFrame
   | WireGoalFrame
-  | WireTodoFrame;
+  | WireTodoFrame
+  | WireQueueFrame;
 
 export type WireFsKind = 'file' | 'directory' | 'symlink';
 
@@ -823,6 +845,7 @@ export interface WireConfig {
   default_provider?: string;
   default_model?: string;
   secondary_model?: unknown;
+  auto_review?: unknown;
   tools?: { enabled?: string[]; disabled?: string[] };
   models?: Record<string, unknown>;
   thinking?: unknown;

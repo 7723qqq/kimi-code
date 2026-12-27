@@ -13,6 +13,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService, type ConfigSectionChangedEvent } from '#/app/config/config';
 import { MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
 import { IMcpConfigStore, type McpConfigWriteEvent } from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
@@ -145,6 +146,12 @@ describe('WorkspaceMcpConfigService', () => {
           onDidChange: trustFlips.event,
         });
         reg.definePartialInstance(IMcpConfigStore, { onDidWrite: storeWrites.event });
+        reg.definePartialInstance(IMcpOAuthService, {
+          setConfigurationSource: () => {},
+          removeConfigurationSource: () => {},
+          cancelAuthorizationFromConfiguration: async () => {},
+          invalidateFromConfiguration: async () => {},
+        });
         reg.define(IProjectMcpConfigService, WorkspaceMcpConfigService);
       },
     });

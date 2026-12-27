@@ -38,7 +38,7 @@ it('runs under jsdom with the isolated home and the files testkit ships', () => 
   expect(existsSync(TEST_GIT_CONFIG)).toBe(true);
   expect(existsSync(FAKE_MCP_SERVER)).toBe(true);
   expect(existsSync(fileURLToPath(NETWORK_GUARD_PRELOAD))).toBe(true);
-  expect(existsSync(repoPath('pnpm-workspace.yaml'))).toBe(true);
+  expect(existsSync(repoPath('package.json'))).toBe(true);
 });
 
 it('sends fetch to a non-loopback host', async () => {

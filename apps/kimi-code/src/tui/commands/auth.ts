@@ -37,24 +37,29 @@ import {
 // ---------------------------------------------------------------------------
 
 export async function handleLoginCommand(host: SlashCommandHost): Promise<void> {
-  const platformId = await promptPlatformSelection(host);
-  if (platformId === undefined) return;
+  const releaseAuthBlock = host.beginAuthBlock();
+  try {
+    const platformId = await promptPlatformSelection(host);
+    if (platformId === undefined) return;
 
-  if (platformId === 'google-ai-plan') {
-    await handleGoogleAIPlanLogin(host);
-    return;
+    if (platformId === 'google-ai-plan') {
+      await handleGoogleAIPlanLogin(host);
+      return;
+    }
+
+    if (platformId === 'kimi-code' || platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE) {
+      const region: KimiRegion =
+        platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE ? 'global' : 'mainland-cn';
+      await handleKimiCodeOAuthLogin(host, region);
+      return;
+    }
+
+    const platform = getOpenPlatformById(platformId);
+    if (platform === undefined) return;
+    await handleOpenPlatformLogin(host, platform);
+  } finally {
+    releaseAuthBlock();
   }
-
-  if (platformId === 'kimi-code' || platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE) {
-    const region: KimiRegion =
-      platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE ? 'global' : 'mainland-cn';
-    await handleKimiCodeOAuthLogin(host, region);
-    return;
-  }
-
-  const platform = getOpenPlatformById(platformId);
-  if (platform === undefined) return;
-  await handleOpenPlatformLogin(host, platform);
 }
 
 async function handleGoogleAIPlanLogin(host: SlashCommandHost): Promise<void> {
@@ -143,6 +148,7 @@ async function handleKimiCodeOAuthLogin(host: SlashCommandHost, region: KimiRegi
       },
     });
     refreshKimiRegion();
+    if (host.state.appState.model.trim().length > 0) host.setAuthRequired?.(false);
     host.authFlow.clearManagedWorkspace();
     let appliedProfile: ManagedAccountProfile | undefined;
     if (typeof host.harness.auth.getAccountProfile === 'function') {

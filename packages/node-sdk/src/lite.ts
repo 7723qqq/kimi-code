@@ -69,6 +69,7 @@ export {
 } from '@moonshot-ai/agent-core-v2/features/plugin/app/marketplace';
 export { isRemoteOrGitPluginSource } from '@moonshot-ai/agent-core-v2/features/plugin/app/source';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/features/plugin/app/availability';
+export { formatApprovalReviewTitle } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 export { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/agent-core-v2/features/plugin/app/nodeFallback';
 export { removeProviderFromConfig } from '#/v2/config-mapper';
 export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/home';

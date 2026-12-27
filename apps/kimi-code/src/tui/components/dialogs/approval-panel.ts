@@ -37,6 +37,7 @@ import type {
   PendingApproval,
 } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { DialogMouse } from '#/tui/utils/mouse';
 
 export interface ApprovalPanelResponse {
@@ -51,6 +52,7 @@ function truncateOneLine(text: string, max: number): string {
 }
 
 const DIFF_SUMMARY_MAX_LINES = 10;
+const REVIEW_DETAIL_MAX_LINES = 2;
 const CONTENT_SUMMARY_MAX_LINES = 10;
 /**
  * How many display blocks the body draws before summarising the rest.
@@ -74,6 +76,7 @@ interface BlockStyles {
   accent: (s: string) => string;
   gutter: (s: string) => string;
   errorBold: (s: string) => string;
+  warning: (s: string) => string;
 }
 
 function makeBlockStyles(): BlockStyles {
@@ -83,6 +86,7 @@ function makeBlockStyles(): BlockStyles {
     accent: (s) => currentTheme.fg('accent', s),
     gutter: (s) => currentTheme.fg('diffGutter', s),
     errorBold: (s) => currentTheme.boldFg('error', s),
+    warning: (s) => currentTheme.fg('warning', s),
   };
 }
 
@@ -227,6 +231,10 @@ function renderDisplayBlock(block: DisplayBlock, s: BlockStyles, contentWidth: n
       }
       return lines;
     }
+    case 'review':
+      return block.title === undefined
+        ? reviewDetail(block.detail, contentWidth, s.warning)
+        : [s.warning(block.title), ...reviewDetail(block.detail, contentWidth, s.dim)];
     case 'brief':
       return block.text
         ? block.text.split('\n').map((line) => (line.length > 0 ? s.strong(line) : ''))
@@ -247,6 +255,17 @@ function renderDisplayBlock(block: DisplayBlock, s: BlockStyles, contentWidth: n
     default:
       return [];
   }
+}
+
+function reviewDetail(detail: string, contentWidth: number, dim: (text: string) => string): string[] {
+  const width = Math.max(1, contentWidth);
+  const wrapped = wrapTextWithAnsi(sanitizeShellOutput(detail), width);
+  const shown = wrapped.slice(0, REVIEW_DETAIL_MAX_LINES);
+  if (wrapped.length > REVIEW_DETAIL_MAX_LINES && shown.length > 0) {
+    const last = shown.length - 1;
+    shown[last] = `${truncateToWidth(shown[last] ?? '', width - 1, '')}…`;
+  }
+  return shown.map((line) => dim(line));
 }
 
 function normalizeApprovalText(text: string): string {
@@ -736,8 +755,9 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
             ),
           );
         }
-      } else if (data.description) {
-        body.push('');
+      }
+      if (data.description && visibleBlocks.every((block) => block.type === 'review')) {
+        if (body.length === 0) body.push('');
         for (const descLine of data.description.split('\n')) {
           body.push(indent(dim(descLine)));
         }

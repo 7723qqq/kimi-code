@@ -21,6 +21,7 @@ import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { mouseDispatch } from '#/tui/utils/mouse';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 export type FeedbackInputDialogResult =
   | { readonly kind: 'ok'; readonly value: string; readonly contact?: string }
@@ -107,7 +108,7 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
   private contactError: string | undefined;
   private pendingContent = '';
   private inputFrame = { row: -1, endRow: -1, column: 3 };
-  private contactFrame = { row: -1, endRow: -1, column: 3 };
+  private contactFrame = { row: -1, endRow: -1, column: 3, width: 1 };
 
   constructor(tui: TUI, onDone: (result: FeedbackInputDialogResult) => void) {
     super();
@@ -118,8 +119,10 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
     };
     this.input.onChange = () => {
       this.emptyHinted = false;
+      this.pendingContent = this.input.getExpandedText().trim();
     };
     this.input.onArrowDownAtLastLine = () => {
+      this.captureContentDraft();
       this.activeField = 'contact';
     };
     this.contactInput = new Input({
@@ -130,6 +133,10 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
     this.contactInput.onSubmit = () => {
       this.submit(this.pendingContent);
     };
+  }
+
+  private captureContentDraft(): void {
+    this.pendingContent = this.input.getExpandedText().trim();
   }
 
   handleInput(data: string): void {
@@ -144,6 +151,7 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
       return;
     }
     if (matchesKey(key, Key.tab) || matchesKey(key, Key.shift('tab'))) {
+      if (this.activeField === 'content') this.captureContentDraft();
       this.activeField = this.activeField === 'content' ? 'contact' : 'content';
       return;
     }
@@ -168,25 +176,59 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
 
   override handleMouse(event: TuiMouseEvent): TuiMouseDispatchResult | undefined {
     if (this.done) return undefined;
+    if (event.type === 'wheel' || event.type === 'move') return undefined;
+    if (event.button !== 'left') return undefined;
     if (this.contactFrame.row >= 0 && event.y >= this.contactFrame.row && event.y < this.contactFrame.endRow) {
+      const switched = this.activeField !== 'contact';
+      if (switched) this.captureContentDraft();
+      const wasFocused = this.focused;
       this.focused = true;
       this.activeField = 'contact';
       this.input.focused = false;
       this.contactInput.focused = true;
-      return mouseDispatch(this, event, { handled: true, render: true });
+      let positioned = false;
+      if (event.y === this.contactFrame.row + 1) {
+        positioned =
+          this.contactInput.handleMouse({
+            ...event,
+            type: 'press',
+            x: Math.max(0, event.x - this.contactFrame.column),
+            y: 0,
+            width: this.contactFrame.width,
+            height: 1,
+          }) !== undefined;
+      }
+      return mouseDispatch(this, event, {
+        handled: true,
+        focus: true,
+        render: switched || !wasFocused || positioned,
+      });
     }
-    if (this.inputFrame.row < 0 || event.y < this.inputFrame.row || event.y >= this.inputFrame.endRow) {
-      return undefined;
+    if (this.inputFrame.row >= 0 && event.y >= this.inputFrame.row && event.y < this.inputFrame.endRow) {
+      const wasFocused = this.focused;
+      const switched = this.activeField !== 'content';
+      if (!switched && wasFocused && event.type === 'press') return undefined;
+      this.focused = true;
+      this.activeField = 'content';
+      this.input.focused = true;
+      this.contactInput.focused = false;
+      const result = this.input.handleMouse({
+        ...event,
+        type: event.type === 'press' ? 'click' : event.type,
+        x: Math.max(0, event.x - this.inputFrame.column),
+        y: event.y - this.inputFrame.row + 1,
+      });
+      if (result === undefined && event.type !== 'press' && event.type !== 'click') return undefined;
+      return mouseDispatch(this, event, {
+        handled: true,
+        focus: true,
+        render: switched || !wasFocused || result !== undefined,
+        ...result,
+      });
     }
-    this.focused = true;
-    this.activeField = 'content';
-    this.input.focused = true;
-    this.contactInput.focused = false;
-    const result = this.input.handleMouse({
-      ...event,
-      x: Math.max(0, event.x - this.inputFrame.column),
-      y: event.y - this.inputFrame.row + 1,
-    });
+    if (this.focused) return undefined;
+    const result = focusOnUnfocusedMouse(event);
+    if (result?.focus === true) this.focused = true;
     return mouseDispatch(this, event, result);
   }
 
@@ -267,11 +309,11 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
 
     if (safeWidth < 4) {
       this.inputFrame = { row: 1 + bodyIndex, endRow: 1 + bodyIndex + bodyLines.length, column: 0 };
-      this.contactFrame = { row: 1 + contactIndex, endRow: 1 + contactEndIndex, column: 0 };
+      this.contactFrame = { row: 1 + contactIndex, endRow: 1 + contactEndIndex, column: 0, width: safeWidth };
       return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, '…'))];
     }
     this.inputFrame = { row: 3 + bodyIndex, endRow: 3 + bodyIndex + bodyLines.length, column: 3 };
-    this.contactFrame = { row: 3 + contactIndex, endRow: 3 + contactEndIndex, column: 3 };
+    this.contactFrame = { row: 3 + contactIndex, endRow: 3 + contactEndIndex, column: 3, width: innerWidth };
 
     const lines: string[] = [
       '',
@@ -294,13 +336,17 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
 
   private advanceToContact(value: string): void {
     if (this.done) return;
+    this.input.setText(value);
     const trimmed = value.trim();
     if (trimmed.length === 0) {
       this.emptyHinted = true;
+      this.activeField = 'content';
       return;
     }
+    const parsedContact = parseFeedbackContact(this.contactInput.getValue());
     this.emptyHinted = false;
     this.pendingContent = trimmed;
+    this.contactError = parsedContact.ok ? undefined : getContactInvalid();
     this.activeField = 'contact';
   }
 

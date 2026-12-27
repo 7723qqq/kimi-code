@@ -43,7 +43,7 @@ export interface GoalHooks {
     prompt: PromptEnvelope,
     editText?: string,
     opts?: { recoverConflicts?: boolean; forceQueue?: boolean },
-  ) => Promise<'ok' | 'rejected' | 'queued'>;
+  ) => Promise<'ok' | 'rejected' | 'queued' | 'stopped'>;
   steerPromptDirect?: (
     prompt: PromptEnvelope,
     targetSid?: string,
@@ -51,7 +51,7 @@ export interface GoalHooks {
   submitPromptInternal: (
     sessionId: string,
     prompt: PromptEnvelope,
-  ) => Promise<'ok' | 'rejected'>;
+  ) => Promise<'ok' | 'rejected' | 'queued' | 'stopped'>;
   flushQueueHead: (sessionId: string) => void;
 }
 

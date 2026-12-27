@@ -1,12 +1,50 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach } from 'bun:test';
+
+import {
+  KimiOAuthToolkit,
+  type TokenInfo,
+  type TokenStorage,
+} from '@moonshot-ai/kimi-code-account';
+import type { ManagedAccountProfileResult } from '@moonshot-ai/kimi-code-sdk';
+import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { AuthFlowController, type AuthFlowHost } from '#/tui/controllers/auth-flow';
+import type { ManagedWorkspaceSummary } from '#/tui/types';
 import {
   refreshModelSwitchConfirmConfig,
   resetModelSwitchConfirmConfigCache,
 } from '#/utils/model-switch-confirm-config';
 
 import { waitForAssertion, waitUntil } from '../../helpers/waitFor';
+
+type MockFn = ReturnType<typeof jest.fn>;
+
+const BUSINESS_CHOSEN: ManagedWorkspace = {
+  kind: 'business' as const,
+  key: 'business:biz-1',
+  target: { kind: 'business' as const, businessId: 'biz-1' },
+  businessId: 'biz-1',
+  name: 'Acme Corp',
+  status: 'STATUS_ACTIVE' as const,
+  kindLabel: 'Business workspace',
+  current: false,
+  disabled: false,
+  switchable: true,
+  roles: ['member'] as const,
+};
+
+const PERSONAL_CHOSEN: ManagedWorkspace = {
+  kind: 'personal' as const,
+  key: 'personal',
+  target: { kind: 'personal' as const },
+  name: 'Alice',
+  kindLabel: 'Personal workspace',
+  current: false,
+  disabled: false,
+  switchable: true,
+  roles: ['owner'] as const,
+};
 
 function makeHost(
   options: {
@@ -15,7 +53,14 @@ function makeHost(
     boundModel?: string;
   } = {},
 ) {
-  const appState = {
+  const appState: {
+    workDir: string;
+    additionalDirs: string[];
+    planMode: boolean;
+    model: string;
+    thinkingEffort: string;
+    managedWorkspace?: ManagedWorkspaceSummary | null;
+  } = {
     workDir: '/tmp/work',
     additionalDirs: [] as string[],
     planMode: false,
@@ -32,10 +77,19 @@ function makeHost(
         }
       : undefined;
   const host = {
-    state: { appState, transcriptEntries: [] },
+    state: { appState, transcriptEntries: [] as unknown[], activeDialog: null as string | null },
     session,
     harness: {
       createSession: jest.fn(async () => ({ id: 'ses-new', summary: { title: null } })),
+      getConfig: jest.fn(async () => ({
+        defaultModel: options.defaultModel,
+        models: {
+          k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 200_000 },
+        },
+        providers: {},
+      })),
+      track: jest.fn(),
+      setConfig: jest.fn(async () => {}),
       auth: {
         status: jest.fn(async () => ({ providers: [] })),
         getAccountProfile: jest.fn(async () => ({
@@ -46,41 +100,132 @@ function makeHost(
         switchWorkspace: jest.fn(async () => ({ providerName: 'managed:kimi-code', ok: true as const })),
         getCachedAccessToken: jest.fn(async () => {}),
       },
-      getConfig: jest.fn(async () => ({
-        defaultModel: options.defaultModel,
-        models: {
-          k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 200_000 },
-        },
-        providers: {},
-      })),
     },
     options: { startup: {} },
     setAppState: jest.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),
+    setAuthRequired: jest.fn(),
     setStartupReady: jest.fn(),
     resetSessionRuntime: jest.fn(),
     setSession: jest.fn(async (next: unknown) => {
-      (host as { session: unknown }).session = next;
+      (host as unknown as { session: unknown }).session = next;
     }),
     syncRuntimeState: jest.fn(async () => {}),
     appendStartupNotice: jest.fn(),
     hydrateLazyConfigDefaults: jest.fn(async () => {}),
+    waitForSessionAssembly: jest.fn(async () => {}),
     sessionEventHandler: { startSubscription: jest.fn() },
     fetchSessions: jest.fn(async () => {}),
     updateTerminalTitle: jest.fn(),
     refreshSkillCommands: jest.fn(async () => {}),
     refreshPluginCommands: jest.fn(async () => {}),
+    mountEditorReplacement: jest.fn(),
+    restoreEditor: jest.fn(),
+    showStatus: jest.fn(),
+    showError: jest.fn(),
+    showNotice: jest.fn(),
+    track: jest.fn(),
+    createNewSession: jest.fn(async () => {}),
+    enqueueModelSwitch: jest.fn(),
+    resetLivePane: jest.fn(),
+    drainQueueIfIdle: jest.fn(),
   } as unknown as AuthFlowHost & {
     session: unknown;
+    authFlow: AuthFlowController;
     harness: {
-      createSession: ReturnType<typeof jest.fn>;
-      getConfig: ReturnType<typeof jest.fn>;
+      createSession: MockFn;
+      getConfig: MockFn;
+      track: MockFn;
+      setConfig: MockFn;
+      refreshProviderModels?: MockFn;
+      auth: Record<string, MockFn>;
     };
-    setAppState: ReturnType<typeof jest.fn>;
+    state: Record<string, unknown> & {
+      appState: Record<string, unknown>;
+      transcriptEntries: unknown[];
+      activeDialog: string | null;
+    };
+    setAppState: MockFn;
+    setAuthRequired: MockFn;
+    resetSessionRuntime: MockFn;
+    hydrateLazyConfigDefaults: MockFn;
+    waitForSessionAssembly: MockFn;
+    appendStartupNotice: MockFn;
+    setStartupReady: MockFn;
+    mountEditorReplacement: MockFn;
+    restoreEditor: MockFn;
+    showStatus: MockFn;
+    showError: MockFn;
+    showNotice: MockFn;
+    track: MockFn;
   };
+  host.authFlow = new AuthFlowController(host);
   return { host, appState, session };
 }
 
+function modelSwitchFetch(config: { enable: boolean; rules: readonly Record<string, unknown>[] }) {
+  return jest.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          name: 'model_switch_confirm',
+          config,
+        }),
+      ),
+  );
+}
+
+beforeEach(() => {
+  resetModelSwitchConfirmConfigCache();
+  jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  resetModelSwitchConfirmConfigCache();
+});
+
+describe('login-required startup', () => {
+  it('resets the session runtime and seeds the login notice state', () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    authFlow.enterLoginRequiredStartupState();
+
+    expect(host.resetSessionRuntime).toHaveBeenCalledTimes(1);
+    expect(appState).toMatchObject({
+      sessionId: '',
+      model: '',
+      thinkingEffort: 'off',
+      contextTokens: 0,
+      maxContextTokens: 0,
+      contextUsage: 0,
+      sessionTitle: null,
+      managedWorkspace: null,
+    });
+    expect(host.appendStartupNotice).toHaveBeenCalledTimes(1);
+    expect(host.setStartupReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the application as blocked until authentication is resolved', () => {
+    const { host } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    authFlow.enterLoginRequiredStartupState();
+
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+  });
+});
+
 describe('activateModelAfterLogin', () => {
+  it('clears auth required after a model is activated', async () => {
+    const { host } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    await authFlow.activateModelAfterLogin('k2', 'high');
+
+    expect(host.setAuthRequired).toHaveBeenCalledWith(false);
+  });
+
   it('reports an engine-tracked switch when the pick changes the bound alias', async () => {
     const { host, session } = makeHost({ withSession: true });
     const authFlow = new AuthFlowController(host);
@@ -143,12 +288,12 @@ describe('refreshConfigAfterLogin', () => {
 });
 
 describe('refreshConfigAfterLogin with a matching cloud rule', () => {
-  afterEach(() => {
-    resetModelSwitchConfirmConfigCache();
-  });
-
-  async function makeGateHost() {
-    const { host, session, appState } = makeHost({ withSession: true, defaultModel: 'k2' });
+  async function makeGateHost(
+    options: { withSession?: boolean; sessionType?: 'old' | 'new' | 'all' } = {},
+  ) {
+    const withSession = options.withSession ?? true;
+    const sessionType = options.sessionType ?? 'old';
+    const { host, session, appState } = makeHost({ withSession, defaultModel: 'k2' });
     (appState as Record<string, unknown>)['streamingPhase'] = 'idle';
     host.harness.getConfig = jest.fn(async () => ({
       defaultModel: 'k2',
@@ -158,35 +303,26 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
           model: 'upstream-old',
           maxContextSize: 200_000,
         },
-        k2: { provider: 'managed:kimi-code', model: 'upstream-new', maxContextSize: 200_000 },
+        k2: {
+          provider: 'managed:kimi-code',
+          model: 'upstream-new',
+          maxContextSize: 200_000,
+          capabilities: ['thinking'],
+          supportEfforts: ['low', 'high'],
+          defaultEffort: 'high',
+        },
       },
       providers: {},
     }));
-    (host as unknown as { state: Record<string, unknown> }).state['transcriptEntries'] = [
-      { kind: 'user', bullet: 'hi' },
-    ];
-    const mountEditorReplacement = jest.fn();
-    (host as unknown as Record<string, unknown>)['mountEditorReplacement'] = mountEditorReplacement;
-    (host as unknown as Record<string, unknown>)['restoreEditor'] = jest.fn();
-    (host as unknown as Record<string, unknown>)['showStatus'] = jest.fn();
-    (host as unknown as Record<string, unknown>)['showError'] = jest.fn();
-    (host as unknown as Record<string, unknown>)['showNotice'] = jest.fn();
-    (host as unknown as Record<string, unknown>)['track'] = jest.fn();
+    host.state.transcriptEntries = withSession ? [{ kind: 'user', bullet: 'hi' }] : [];
     await refreshModelSwitchConfirmConfig({
-      fetchImpl: jest.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              name: 'model_switch_confirm',
-              config: {
-                enable: true,
-                rules: [{ from: 'upstream-old', to: 'upstream-new' }],
-              },
-            }),
-          ),
-      ) as unknown as typeof fetch,
+      fetchImpl: modelSwitchFetch({
+        enable: true,
+        rules: [{ from: 'upstream-old', to: 'upstream-new', session_type: sessionType }],
+      }) as unknown as typeof fetch,
     });
-    return { host, session, appState, mountEditorReplacement };
+    host.authFlow = new AuthFlowController(host);
+    return { host, session, appState, mountEditorReplacement: host.mountEditorReplacement };
   }
 
   it('gates the activation through the confirmation dialog and skips setModel', async () => {
@@ -212,6 +348,30 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
     expect(result).toBe('gated');
     expect(session!.setModel).not.toHaveBeenCalled();
     expect(mountEditorReplacement).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrates non-model defaults and uses the target effort after a session-less confirmation', async () => {
+    const { host, appState, mountEditorReplacement } = await makeGateHost({
+      withSession: false,
+      sessionType: 'new',
+    });
+
+    const result = await new AuthFlowController(host).refreshConfigAfterLogin();
+
+    expect(result).toBe('gated');
+    expect(host.hydrateLazyConfigDefaults).toHaveBeenCalledWith(false);
+    expect(appState.model).toBe('old-model');
+    const dialog = mountEditorReplacement.mock.calls[0]?.[0] as unknown as {
+      opts: { onSelect: (action: string) => void };
+    };
+    dialog.opts.onSelect('continue');
+    await waitForAssertion(() => {
+      expect(appState).toMatchObject({
+        model: 'k2',
+        thinkingEffort: 'high',
+        lazySessionThinking: 'high',
+      });
+    });
   });
 
   it('forwards the caller picked effort to the gated dialog', async () => {
@@ -253,6 +413,503 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
       });
     });
   });
+});
+
+describe('managed workspace state sync', () => {
+  it('revokes auth and clears badge when getAccountProfile reports business membership removed', async () => {
+    const { host, appState } = makeHost();
+    appState.managedWorkspace = {
+      hasBusinessWorkspace: true,
+      planLabel: 'Premium',
+    };
+    host.harness.auth['status'] = jest.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = jest.fn(async () => ({
+      kind: 'error' as const,
+      status: 401,
+      errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+      message: 'removed',
+    }));
+
+    await new AuthFlowController(host).refreshManagedWorkspaceInBackground();
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+  });
+
+  it('discards an older background workspace refresh that finishes after logout', async () => {
+    const { host, appState } = makeHost();
+    let resolveProfile!: (value: ManagedAccountProfileResult) => void;
+    host.harness.auth['status'] = jest.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = jest.fn(
+      () =>
+        new Promise<ManagedAccountProfileResult>((resolve) => {
+          resolveProfile = resolve;
+        }),
+    );
+
+    const authFlow = new AuthFlowController(host);
+    const pendingRefresh = authFlow.refreshManagedWorkspaceInBackground();
+    await waitForAssertion(() => {
+      expect(host.harness.auth['getAccountProfile']).toHaveBeenCalledTimes(1);
+    });
+
+    await authFlow.refreshConfigAfterLogout();
+    expect(appState.managedWorkspace).toBeNull();
+
+    resolveProfile({
+      kind: 'ok',
+      profile: {
+        userId: 'u1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaces: [],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Corp',
+        statusWorkspaceLine: 'Alice · Acme Corp',
+        planLabel: 'Premium',
+      },
+    });
+    await pendingRefresh;
+
+    expect(appState.managedWorkspace).toBeNull();
+  });
+
+  it('applies switched workspace profile without firing a redundant background profile fetch', async () => {
+    const { host, appState } = makeHost({ defaultModel: 'k2' });
+    const getAccountProfile = jest.fn();
+    host.harness.auth['getAccountProfile'] = getAccountProfile;
+    host.harness.auth['switchWorkspace'] = jest.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'business' as const, businessId: 'biz-1' },
+      profile: {
+        userId: 'u1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaceName: 'Acme Corp',
+        workspaces: [],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Corp',
+        statusWorkspaceLine: 'Alice · Acme Corp',
+        planLabel: 'Premium',
+      },
+    }));
+
+    const summary = await new AuthFlowController(host).switchWorkspace(
+      { kind: 'business', businessId: 'biz-1' },
+      BUSINESS_CHOSEN,
+    );
+
+    expect(summary).toEqual({ displayName: 'Acme Corp' });
+    expect(appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+    expect(getAccountProfile).not.toHaveBeenCalled();
+  });
+
+  it('clears stale workspace badge when switchWorkspace commits without profile and background fetch fails', async () => {
+    const { host, appState } = makeHost({ defaultModel: 'k2' });
+    appState.managedWorkspace = {
+      hasBusinessWorkspace: true,
+      statusWorkspaceLine: 'Alice · Old Corp',
+      planLabel: 'Premium',
+    };
+    host.harness.auth['status'] = jest.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = jest.fn(async () => ({
+      kind: 'error' as const,
+      status: 502,
+      message: 'Failed to fetch profile: HTTP 502',
+    }));
+    host.harness.auth['switchWorkspace'] = jest.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'personal' as const },
+      warning: 'Failed to fetch profile: HTTP 502',
+    }));
+
+    const summary = await new AuthFlowController(host).switchWorkspace(
+      { kind: 'personal' },
+      PERSONAL_CHOSEN,
+    );
+
+    expect(summary).toEqual({
+      displayName: 'Alice · Personal workspace',
+      warning: 'Failed to fetch profile: HTTP 502',
+    });
+    expect(appState.managedWorkspace).toBeNull();
+  });
+
+  it('activates the new default model during a streaming workspace switch when the current alias was removed', async () => {
+    const { host, session, appState } = makeHost({ withSession: true, defaultModel: 'k2-next' });
+    (appState as Record<string, unknown>)['streamingPhase'] = 'streaming';
+    appState.model = 'enterprise-only-model';
+    host.harness.getConfig = jest.fn(async () => ({
+      defaultModel: 'k2-next',
+      models: {
+        'k2-next': {
+          provider: 'managed:kimi-code',
+          model: 'kimi-for-coding',
+          maxContextSize: 256_000,
+        },
+      },
+      providers: {},
+    }));
+    host.harness.auth['switchWorkspace'] = jest.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'personal' as const },
+    }));
+
+    await new AuthFlowController(host).switchWorkspace(
+      { kind: 'personal' },
+      PERSONAL_CHOSEN,
+    );
+
+    expect(session!.setModel).toHaveBeenCalledWith('k2-next');
+    expect(appState.model).toBe('k2-next');
+  });
+
+  it('falls back to config.defaultModel on both streaming and idle workspace switches when startup --model was removed', async () => {
+    for (const streamingPhase of ['streaming', 'idle'] as const) {
+      const { host, session, appState } = makeHost({ withSession: true, defaultModel: 'k2-next' });
+      (host.options.startup as { model?: string }).model = 'enterprise-only-model';
+      (appState as Record<string, unknown>)['streamingPhase'] = streamingPhase;
+      appState.model = 'enterprise-only-model';
+      host.harness.getConfig = jest.fn(async () => ({
+        defaultModel: 'k2-next',
+        models: {
+          'k2-next': {
+            provider: 'managed:kimi-code',
+            model: 'kimi-for-coding',
+            maxContextSize: 256_000,
+          },
+        },
+        providers: {},
+      }));
+      host.harness.auth['switchWorkspace'] = jest.fn(async () => ({
+        providerName: 'managed:kimi-code',
+        ok: true as const,
+        target: { kind: 'personal' as const },
+      }));
+
+      await new AuthFlowController(host).switchWorkspace(
+        { kind: 'personal' },
+        PERSONAL_CHOSEN,
+      );
+
+      expect(session!.setModel).toHaveBeenCalledWith('k2-next');
+      expect(appState.model).toBe('k2-next');
+    }
+  });
+
+  it('preserves a manually selected model on an idle workspace switch when it remains in the refreshed catalog', async () => {
+    const { host, session, appState } = makeHost({
+      withSession: true,
+      defaultModel: 'k2-default',
+      boundModel: 'k2-custom-choice',
+    });
+    (appState as Record<string, unknown>)['streamingPhase'] = 'idle';
+    appState.model = 'k2-custom-choice';
+    host.harness.getConfig = jest.fn(async () => ({
+      defaultModel: 'k2-default',
+      models: {
+        'k2-default': {
+          provider: 'managed:kimi-code',
+          model: 'kimi-k2',
+          maxContextSize: 200_000,
+        },
+        'k2-custom-choice': {
+          provider: 'managed:kimi-code',
+          model: 'kimi-for-coding',
+          maxContextSize: 256_000,
+        },
+      },
+      providers: {},
+    }));
+    host.harness.auth['switchWorkspace'] = jest.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'business' as const, businessId: 'biz-1' },
+    }));
+
+    await new AuthFlowController(host).switchWorkspace(
+      { kind: 'business', businessId: 'biz-1' },
+      BUSINESS_CHOSEN,
+    );
+
+    expect(session!.setModel).not.toHaveBeenCalled();
+    expect(appState.model).toBe('k2-custom-choice');
+  });
+
+  it('clears workspace without setting authRequired when handleBusinessMembershipRevoked runs while a custom provider is active', async () => {
+    const { host, appState } = makeHost({ defaultModel: 'custom-gpt' });
+    appState.model = 'custom-gpt';
+    (appState as Record<string, unknown>)['availableModels'] = {
+      'custom-gpt': {
+        provider: 'custom-openai',
+        model: 'gpt-4o',
+        maxContextSize: 128_000,
+      },
+    };
+    appState.managedWorkspace = {
+      hasBusinessWorkspace: true,
+      statusWorkspaceLine: 'Alice · Old Corp',
+    };
+
+    await new AuthFlowController(host).handleBusinessMembershipRevoked();
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(host.setAuthRequired).not.toHaveBeenCalled();
+  });
+
+  it('clears stale workspace without setting authRequired when active model uses a custom provider', async () => {
+    const { host, appState } = makeHost({ defaultModel: 'custom-gpt' });
+    appState.model = 'custom-gpt';
+    (appState as Record<string, unknown>)['availableModels'] = {
+      'custom-gpt': {
+        provider: 'custom-openai',
+        model: 'gpt-4o',
+        maxContextSize: 128_000,
+      },
+    };
+    appState.managedWorkspace = {
+      hasBusinessWorkspace: true,
+      statusWorkspaceLine: 'Alice · Old Corp',
+    };
+    host.harness.auth['status'] = jest.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = jest.fn(async () => ({
+      kind: 'error' as const,
+      status: 401,
+      errorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
+      message: 'Removed',
+    }));
+
+    await new AuthFlowController(host).refreshManagedWorkspaceInBackground();
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(host.setAuthRequired).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale applyAccountProfile calls when generation has advanced', () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+    const beforeLogoutGen = authFlow.captureWorkspaceGeneration();
+    authFlow.clearManagedWorkspace();
+
+    authFlow.applyAccountProfile(
+      {
+        userId: 'u1',
+        nickname: 'Alice',
+        userLevelName: 'Premium',
+        workspaces: [],
+        hasBusinessWorkspace: true,
+        activeWorkspaceName: 'Acme Corp',
+        statusWorkspaceLine: 'Alice · Acme Corp',
+        planLabel: 'Premium',
+      },
+      beforeLogoutGen,
+    );
+
+    expect(appState.managedWorkspace).toBeNull();
+  });
+
+  it('populates workspaceName for business workspaces and omits it for personal workspaces', () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    const businessSummary = authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          target: { kind: 'personal' },
+          name: 'Alice',
+          kindLabel: 'Personal workspace',
+          current: false,
+          disabled: false,
+          switchable: true,
+          roles: ['owner'],
+        },
+        {
+          kind: 'business',
+          key: 'business:biz-1',
+          target: { kind: 'business', businessId: 'biz-1' },
+          businessId: 'biz-1',
+          name: 'Acme Corp',
+          status: 'STATUS_ACTIVE',
+          kindLabel: 'Business workspace',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['member'],
+        },
+      ],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+
+    expect(businessSummary).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+    expect(appState.managedWorkspace).toEqual(businessSummary);
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
+
+    const personalSummary = authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Pro',
+      workspaceName: 'Acme Corp',
+      workspaces: [
+        {
+          kind: 'personal',
+          key: 'personal',
+          target: { kind: 'personal' },
+          name: 'Alice',
+          kindLabel: 'Personal workspace',
+          current: true,
+          disabled: false,
+          switchable: true,
+          roles: ['owner'],
+        },
+        {
+          kind: 'business',
+          key: 'business:biz-1',
+          target: { kind: 'business', businessId: 'biz-1' },
+          businessId: 'biz-1',
+          name: 'Acme Corp',
+          status: 'STATUS_ACTIVE',
+          kindLabel: 'Business workspace',
+          current: false,
+          disabled: false,
+          switchable: true,
+          roles: ['member'],
+        },
+      ],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Personal workspace',
+      statusWorkspaceLine: 'Alice · Personal workspace',
+      planLabel: 'Pro',
+    });
+
+    expect(personalSummary).toEqual({
+      hasBusinessWorkspace: true,
+      statusWorkspaceLine: 'Alice · Personal workspace',
+      planLabel: 'Pro',
+    });
+    expect('workspaceName' in personalSummary).toBe(false);
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('preserves lastBusinessWorkspaceName across handleBusinessMembershipRevoked and clears it on reset or logout', async () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+      planLabel: 'Premium',
+    });
+
+    await authFlow.handleBusinessMembershipRevoked();
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
+
+    authFlow.clearManagedWorkspace();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+
+    await authFlow.handleBusinessMembershipRevoked('Beta Studio');
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+
+    authFlow.clearManagedWorkspace();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Beta Studio',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Beta Studio',
+    });
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+
+    await authFlow.refreshConfigAfterLogout();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+    });
+    authFlow.enterLoginRequiredStartupState();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('retains chosen business workspace name when switchWorkspace succeeds without a profile', async () => {
+    const { host, appState } = makeHost({ defaultModel: 'k2' });
+    host.harness.auth['status'] = jest.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = jest.fn(async () => ({
+      kind: 'error' as const,
+      status: 502,
+      message: 'Failed to fetch profile: HTTP 502',
+    }));
+    host.harness.auth['switchWorkspace'] = jest.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'business' as const, businessId: 'biz-2' },
+      warning: 'Failed to fetch profile: HTTP 502',
+    }));
+
+    const authFlow = new AuthFlowController(host);
+    await authFlow.switchWorkspace(
+      { kind: 'business', businessId: 'biz-2' },
+      {
+        ...BUSINESS_CHOSEN,
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: 'Beta Studio',
+      },
+    );
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+  });
+
   it('returns "Not set" as displayName when switching to an unnamed business workspace without a profile', async () => {
     const { host } = makeHost({ defaultModel: 'k2' });
     const auth = {
@@ -295,4 +952,255 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
     expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
   });
 
+  it('clears lastBusinessWorkspaceName when background refresh sees no OAuth token', async () => {
+    const { host, appState } = makeHost();
+    const authFlow = new AuthFlowController(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+    });
+    host.harness.auth['status'] = jest.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false }],
+    }));
+    host.harness.auth['getAccountProfile'] = jest.fn();
+
+    await authFlow.refreshManagedWorkspaceInBackground();
+
+    expect(appState.managedWorkspace).toBeNull();
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+  });
+
+  it('overwrites or clears lastBusinessWorkspaceName with useFallbackOnly, logs out managed OAuth, reloads config, and marks auth required', async () => {
+    const { host, appState } = makeHost();
+    const logout = jest.fn(async () => ({ providerName: 'managed:kimi-code', ok: true as const }));
+    host.harness.auth['logout'] = logout;
+    host.harness.getConfig.mockImplementation(async () => ({
+      models: {
+        'custom-gpt': {
+          provider: 'custom-openai',
+          model: 'gpt-4o',
+          maxContextSize: 128_000,
+        },
+      },
+      providers: {
+        'custom-openai': { type: 'openai' },
+      },
+    }));
+    const authFlow = new AuthFlowController(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    await authFlow.handleBusinessMembershipRevoked('Beta Studio', { useFallbackOnly: true });
+
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(host.harness.getConfig).toHaveBeenCalledWith({ reload: true });
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+    expect(appState.managedWorkspace).toBeNull();
+    expect((appState as Record<string, unknown>)['availableModels']).toEqual({
+      'custom-gpt': {
+        provider: 'custom-openai',
+        model: 'gpt-4o',
+        maxContextSize: 128_000,
+      },
+    });
+    expect((appState as Record<string, unknown>)['availableProviders']).toEqual({
+      'custom-openai': { type: 'openai' },
+    });
+
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+    await authFlow.handleBusinessMembershipRevoked(undefined, { useFallbackOnly: true });
+
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
+    expect(appState.managedWorkspace).toBeNull();
+    expect(logout).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces concurrent revocation logouts without skipping config reload and drops superseded reloads', async () => {
+    const { host, appState } = makeHost();
+    let resolveLogout!: () => void;
+    const logout = jest.fn(
+      () =>
+        new Promise<{ providerName: string; ok: true }>((resolve) => {
+          resolveLogout = () => {
+            resolve({ providerName: 'managed:kimi-code', ok: true });
+          };
+        }),
+    );
+    host.harness.auth['logout'] = logout;
+    host.harness.getConfig.mockImplementation(async () => ({
+      models: {},
+      providers: {},
+    }));
+    const authFlow = new AuthFlowController(host);
+
+    const first = authFlow.handleBusinessMembershipRevoked('Acme Corp');
+    const second = authFlow.handleBusinessMembershipRevoked('Acme Corp');
+    expect(second).toBe(first);
+    await waitForAssertion(() => {
+      expect(logout).toHaveBeenCalledTimes(1);
+    });
+
+    resolveLogout();
+    await authFlow.waitForRevocationLogout();
+    await first;
+
+    expect(host.harness.getConfig).toHaveBeenCalledTimes(1);
+    expect(host.harness.getConfig).toHaveBeenCalledWith({ reload: true });
+    expect(appState.managedWorkspace).toBeNull();
+
+    let resolveSupersededLogout!: () => void;
+    logout.mockImplementationOnce(
+      () =>
+        new Promise<{ providerName: string; ok: true }>((resolve) => {
+          resolveSupersededLogout = () => {
+            resolve({ providerName: 'managed:kimi-code', ok: true });
+          };
+        }),
+    );
+    const superseded = authFlow.handleBusinessMembershipRevoked('Acme Corp');
+    authFlow.applyAccountProfile({
+      userId: 'u2',
+      nickname: 'Bob',
+      userLevelName: 'Premium',
+      workspaceName: 'Gamma Labs',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Gamma Labs',
+      statusWorkspaceLine: 'Bob · Gamma Labs',
+      planLabel: 'Premium',
+    });
+    await waitForAssertion(() => {
+      expect(logout).toHaveBeenCalledTimes(2);
+    });
+    resolveSupersededLogout();
+    await superseded;
+
+    expect(host.harness.getConfig).toHaveBeenCalledTimes(1);
+    expect(appState.managedWorkspace).toEqual({
+      hasBusinessWorkspace: true,
+      workspaceName: 'Gamma Labs',
+      statusWorkspaceLine: 'Bob · Gamma Labs',
+      planLabel: 'Premium',
+    });
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Gamma Labs');
+  });
+
+  it('clears credentials via KimiOAuthToolkit on revocation so auth.status reports hasToken false for re-login', async () => {
+    const tokens = new Map<string, TokenInfo>([
+      [
+        'kimi-code',
+        {
+          accessToken: 'revoked-access',
+          refreshToken: 'revoked-refresh',
+          expiresAt: 10_000,
+          scope: '',
+          tokenType: 'Bearer',
+          expiresIn: 3600,
+        },
+      ],
+    ]);
+    const storage: TokenStorage = {
+      load: async (name) => tokens.get(name),
+      save: async (name, value) => {
+        tokens.set(name, value);
+      },
+      remove: async (name) => {
+        tokens.delete(name);
+      },
+      list: async () => [...tokens.keys()],
+    };
+    const persistedConfig: {
+      providers: Record<string, { type: 'kimi' }>;
+      models: Record<string, { provider: string; model: string; maxContextSize: number }>;
+    } = {
+      providers: {
+        'managed:kimi-code': { type: 'kimi' },
+      },
+      models: {
+        'kimi-code/kimi-for-coding': {
+          provider: 'managed:kimi-code',
+          model: 'kimi-for-coding',
+          maxContextSize: 262_144,
+        },
+      },
+    };
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: '/tmp/kimi-auth-flow-revocation-test',
+      storage,
+      now: () => 100,
+      configAdapter: {
+        read: () => persistedConfig,
+        write: () => {},
+        apply: () => ({
+          defaultModel: 'kimi-code/kimi-for-coding',
+          defaultThinking: true,
+        }),
+        remove: (cfg) => {
+          delete cfg.providers['managed:kimi-code'];
+          delete cfg.models['kimi-code/kimi-for-coding'];
+        },
+      },
+    });
+
+    await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    });
+
+    const { host, appState } = makeHost();
+    host.harness.auth['logout'] = jest.fn((providerName?: string) => toolkit.logout(providerName));
+    host.harness.auth['status'] = jest.fn((providerName?: string) => toolkit.status(providerName));
+    host.harness.getConfig = jest.fn(async () => ({
+      providers: { ...persistedConfig.providers },
+      models: { ...persistedConfig.models },
+    }));
+
+    const authFlow = new AuthFlowController(host);
+    authFlow.applyAccountProfile({
+      userId: 'u1',
+      nickname: 'Alice',
+      userLevelName: 'Premium',
+      workspaceName: 'Acme Corp',
+      workspaces: [],
+      hasBusinessWorkspace: true,
+      activeWorkspaceName: 'Acme Corp',
+      statusWorkspaceLine: 'Alice · Acme Corp',
+    });
+
+    void authFlow.handleBusinessMembershipRevoked();
+    await authFlow.waitForRevocationLogout();
+
+    await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false }],
+    });
+    expect(persistedConfig.providers).toEqual({});
+    expect((appState as Record<string, unknown>)['availableProviders']).toEqual({});
+    expect((appState as Record<string, unknown>)['availableModels']).toEqual({});
+    expect(appState.managedWorkspace).toBeNull();
+    expect(host.setAuthRequired).toHaveBeenCalledWith(true);
+    expect(authFlow.lastBusinessWorkspaceName()).toBe('Acme Corp');
+  });
 });

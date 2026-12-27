@@ -232,6 +232,10 @@ export default {
     fileFallback: 'file',
     patternFallback: 'pattern',
   },
+  commandDialog: {
+    title: 'Command Palette',
+    description: 'Search for a command to run…',
+  },
   common: {
     retry: 'Retry',
     loading: 'Loading…',

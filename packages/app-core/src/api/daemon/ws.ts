@@ -5,6 +5,7 @@ import { CONVERSATION_FRAME_TYPES, type ConversationFrame } from '../../conversa
 import type { TaskCommandResult } from '../types';
 import type {
   WireAgentFeedFrame,
+  WireQueueFrame,
   WireEvent,
   WireInteraction,
   WireServerFrame,
@@ -353,6 +354,12 @@ export class DaemonEventSocket {
     if (rawType === 'task') {
       const task = frame as WireTaskEvent;
       this.opts.handlers.onTask?.(task.session_id, task.agent_id, task);
+      return;
+    }
+    if (rawType === 'queue') {
+      const queueFrame = frame as WireQueueFrame;
+      if (this.conversationSubscriptions.get(queueFrame.session_id)?.has(queueFrame.agent_id) !== true) return;
+      this.opts.handlers.onAgentFeedFrame?.(queueFrame);
       return;
     }
     if (rawType === 'agent' || rawType === 'context' || rawType === 'usage' || rawType === 'goal' || rawType === 'todo') {

@@ -6,6 +6,7 @@ export interface ModelOverrides {
   topP?: number;
   thinkingKeep?: string;
   maxCompletionTokens?: number;
+  stream?: boolean;
 }
 
 export interface ResolvedModelAuthMaterial {

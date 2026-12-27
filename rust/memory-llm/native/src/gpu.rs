@@ -23,6 +23,75 @@ const LLAMA_PROCESS_TYPE_DECODE: i32 = 1;
 const BOS: &str = "<｜start▁of▁sentence｜>";
 const EOS: &str = "<｜end▁of▁sentence｜>";
 
+const SPARK_BOUNDARY_REPLACEMENTS: &[(&str, &str)] = &[
+    ("<｜start▁of▁sentence｜>", ""),
+    ("<｜end▁of▁sentence｜>", ""),
+    ("<|System|>", "[System]"),
+    ("<|User|>", "[User]"),
+    ("<|Bot|>", "[Bot]"),
+    ("<|Tool|>", "[Tool]"),
+    ("<think>", "[think]"),
+    ("</think>", "[/think]"),
+    ("<tool_call>", "[tool_call]"),
+    ("</tool_call>", "[/tool_call]"),
+    ("<tool_response>", "[tool_response]"),
+    ("</tool_response>", "[/tool_response]"),
+];
+
+fn truncate_preserving_system(
+    tokens: &[i32],
+    max_in: usize,
+    is_eos: impl Fn(i32) -> bool,
+) -> Vec<i32> {
+    if max_in == 0 || tokens.len() <= max_in {
+        return tokens.to_vec();
+    }
+    let half = max_in / 2;
+    let sys_end = tokens
+        .iter()
+        .take(half)
+        .position(|&t| is_eos(t))
+        .map(|pos| pos + 1);
+    let head_len = sys_end.unwrap_or_else(|| (max_in / 4).max(1)).min(max_in.saturating_sub(1));
+    let tail_len = max_in.saturating_sub(head_len);
+    let mut out = Vec::with_capacity(max_in);
+    out.extend_from_slice(&tokens[..head_len]);
+    if tail_len > 0 {
+        out.extend_from_slice(&tokens[tokens.len() - tail_len..]);
+    }
+    out
+}
+
+fn sanitize_boundary_tags(input: &str) -> String {
+    let mut out = input.to_string();
+    for (needle, replacement) in SPARK_BOUNDARY_REPLACEMENTS {
+        if out.contains(needle) {
+            out = out.replace(needle, replacement);
+        }
+    }
+    out
+}
+
+fn softmax_scaled_f64(logits: &[f64], temp_scale: f64) -> Vec<f64> {
+    let scale = if temp_scale > 0.0 && temp_scale.is_finite() {
+        temp_scale
+    } else {
+        1.0
+    };
+    let max_l = logits
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
+        / scale;
+    let exps: Vec<f64> = logits.iter().map(|v| ((*v / scale) - max_l).exp()).collect();
+    let sum: f64 = exps.iter().sum();
+    if sum <= 0.0 || !sum.is_finite() {
+        let u = 1.0 / (logits.len().max(1) as f64);
+        return vec![u; logits.len()];
+    }
+    exps.into_iter().map(|e| e / sum).collect()
+}
+
 unsafe extern "C" fn silent_log(_level: i32, _text: *const c_char, _user_data: *mut c_void) {}
 
 #[repr(C)]
@@ -199,6 +268,7 @@ pub struct Gpu {
     vocab: NonNull<Vocab>,
     draft: Option<DraftState>,
     loras: BTreeMap<String, NonNull<AdapterLora>>,
+    active_loras: Vec<(String, f32)>,
     n_batch: usize,
     n_ubatch: usize,
     n_ctx: usize,
@@ -494,6 +564,7 @@ impl Gpu {
             vocab,
             draft,
             loras: BTreeMap::new(),
+            active_loras: Vec::new(),
             n_batch: n_batch as usize,
             n_ubatch: n_ubatch as usize,
             n_ctx: context_size as usize,
@@ -509,6 +580,10 @@ impl Gpu {
 
     pub fn loaded_loras(&self) -> Vec<String> {
         self.loras.keys().cloned().collect()
+    }
+
+    pub fn active_loras(&self) -> Vec<(String, f32)> {
+        self.active_loras.clone()
     }
 
     pub fn load_lora(&mut self, name: &str, path: &Path) -> NpuResult<()> {
@@ -531,6 +606,7 @@ impl Gpu {
                 );
                 (self.api.adapter_lora_free)(old.as_ptr());
             }
+            self.active_loras.clear();
         }
         Ok(())
     }
@@ -565,6 +641,7 @@ impl Gpu {
         if rc != 0 {
             return Err(format!("llama_set_adapters_lora failed: {rc}").into());
         }
+        self.active_loras = active.to_vec();
         Ok(())
     }
 
@@ -713,8 +790,9 @@ impl Gpu {
             return Err("llama.cpp context too small".into());
         }
         if tokens.len() > max_in {
-            let start = tokens.len() - max_in;
-            tokens = tokens.split_off(start);
+            let vocab = self.vocab.as_ptr();
+            let is_eog = self.api.vocab_is_eog;
+            tokens = truncate_preserving_system(&tokens, max_in, |tok| unsafe { is_eog(vocab, tok) });
         }
         let mut pos = 0_usize;
         while pos < tokens.len() {
@@ -813,27 +891,35 @@ impl Gpu {
         temp_scale: f64,
         debias: bool,
     ) -> NpuResult<(Vec<f64>, usize, f64)> {
+        let safe_state = sanitize_boundary_tags(state);
+        let safe_question = sanitize_boundary_tags(question);
+        let safe_false = sanitize_boundary_tags(false_label);
+        let safe_true = sanitize_boundary_tags(true_label);
         let fmt_prompt = |t1: &str, t2: &str| {
             format!(
-                "{BOS}<|System|>\nyou are a helpful assistant.\n\nBinary classifier. Output {t1} or {t2} only.{EOS}{BOS}<|User|>{state}\n{question}\nAnswer {t1} or {t2}.{EOS}{BOS}<|Bot|></think>"
+                "{BOS}<|System|>\nyou are a helpful assistant.\n\nBinary classifier. Output exactly one label from the final line.{EOS}{BOS}<|User|>{safe_state}\n{safe_question}\nAnswer {t1} or {t2}.{EOS}{BOS}<|Bot|></think>"
             )
         };
-        let p_fwd = fmt_prompt(true_label, false_label);
-        let (_, probs_fwd, _, _) =
-            self.decide_candidates(&p_fwd, &[false_label.to_string(), true_label.to_string()], temp_scale)?;
+        let p_fwd = fmt_prompt(&safe_true, &safe_false);
+        let cands = [safe_false.clone(), safe_true.clone()];
+        let (logits_fwd, probs_fwd, _, _) =
+            self.decide_candidates(&p_fwd, &cands, temp_scale)?;
         if !debias {
             let sel = if probs_fwd[1] >= probs_fwd[0] { 1 } else { 0 };
             let conf = probs_fwd[sel];
             return Ok((probs_fwd, sel, conf));
         }
-        let p_rev = fmt_prompt(false_label, true_label);
-        let (_, probs_rev, _, _) =
-            self.decide_candidates(&p_rev, &[false_label.to_string(), true_label.to_string()], temp_scale)?;
-        let p_false = 0.5 * (probs_fwd[0] + probs_rev[0]);
-        let p_true = 0.5 * (probs_fwd[1] + probs_rev[1]);
-        let sel = if p_true >= p_false { 1 } else { 0 };
-        let conf = if sel == 1 { p_true } else { p_false };
-        Ok((vec![p_false, p_true], sel, conf))
+        let p_rev = fmt_prompt(&safe_false, &safe_true);
+        let (logits_rev, _, _, _) =
+            self.decide_candidates(&p_rev, &cands, temp_scale)?;
+        let avg_logits = [
+            0.5 * (f64::from(logits_fwd[0]) + f64::from(logits_rev[0])),
+            0.5 * (f64::from(logits_fwd[1]) + f64::from(logits_rev[1])),
+        ];
+        let probs = softmax_scaled_f64(&avg_logits, temp_scale);
+        let sel = if probs[1] >= probs[0] { 1 } else { 0 };
+        let conf = probs[sel];
+        Ok((probs, sel, conf))
     }
 
     fn argmax_slice(lgs: &[f32]) -> (i32, f32) {
@@ -1080,7 +1166,9 @@ impl Gpu {
             return Err("llama.cpp context too small for DSpark".into());
         }
         if tokens.len() > max_in {
-            tokens = tokens.split_off(tokens.len() - max_in);
+            let vocab = self.vocab.as_ptr();
+            let is_eog = self.api.vocab_is_eog;
+            tokens = truncate_preserving_system(&tokens, max_in, |tok| unsafe { is_eog(vocab, tok) });
         }
         let n_in = tokens.len();
         let max_gen = budget.min(self.n_ctx.saturating_sub(n_in + block_size + 1) as u32).max(1);
@@ -1345,5 +1433,32 @@ impl Drop for Gpu {
             (self.api.context_free)(self.context.as_ptr());
             (self.api.model_free)(self.model.as_ptr());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sanitize_boundary_tags, softmax_scaled_f64, truncate_preserving_system};
+
+    #[test]
+    fn sanitizes_spark_boundary_tags_and_averages_logits() {
+        let cleaned = sanitize_boundary_tags("<|System|>x<think>y</think><｜end▁of▁sentence｜>");
+        assert_eq!(cleaned, "[System]x[think]y[/think]");
+
+        let fwd = [-0.6_f64, -0.9_f64];
+        let rev = [-2.0_f64, -0.15_f64];
+        let avg = [0.5 * (fwd[0] + rev[0]), 0.5 * (fwd[1] + rev[1])];
+        let probs = softmax_scaled_f64(&avg, 1.0);
+        assert!(probs[1] > probs[0]);
+        assert!((probs[0] + probs[1] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn truncates_preserving_system_segment() {
+        let tokens = [10, 11, 1, 20, 21, 22, 23, 24];
+        assert_eq!(
+            truncate_preserving_system(&tokens, 6, |t| t == 1),
+            vec![10, 11, 1, 22, 23, 24]
+        );
     }
 }

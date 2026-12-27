@@ -121,7 +121,12 @@ export interface ConfigEffectiveOverlay {
     getEnv: (name: string) => string | undefined,
     validate: (domain: string, value: unknown) => unknown,
   ): readonly string[];
-  strip?(domain: string, value: unknown, rawSnake: Record<string, unknown>): unknown;
+  strip?(
+    domain: string,
+    value: unknown,
+    rawSnake: Record<string, unknown>,
+    getEnv?: (name: string) => string | undefined,
+  ): unknown;
 }
 
 export interface IConfigRegistry {

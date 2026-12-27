@@ -5418,8 +5418,7 @@ watch(
 }
 
 .ph :deep(.mention-pill:not(.mention-missing).ProseMirror-selectednode),
-.ph
-  :deep(.attachment-pill:not(.attachment-missing):not(.attachment-error).ProseMirror-selectednode),
+.ph :deep(.attachment-pill:not(.attachment-missing):not(.attachment-error).ProseMirror-selectednode),
 .ph :deep(.quote-pill.ProseMirror-selectednode) {
   color: var(--color-link-hover);
 }

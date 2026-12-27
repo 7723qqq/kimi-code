@@ -1,5 +1,7 @@
 import type { QuestionRequest as CoreQuestionRequest } from '@moonshot-ai/agent-core-v2/features/interaction/question';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/contract';
+import type { ApprovalReviewDetail } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
+export { formatApprovalReviewTitle, type ApprovalReviewDetail } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 import type { ContentPart } from '@moonshot-ai/core';
 
 export type { ApprovalDecision, ApprovalResponse } from '@moonshot-ai/agent-core-v2/contract';
@@ -21,6 +23,7 @@ export interface ApprovalRequest {
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly approvalDetail?: ApprovalReviewDetail;
 }
 
 export interface QuestionRequest extends CoreQuestionRequest {

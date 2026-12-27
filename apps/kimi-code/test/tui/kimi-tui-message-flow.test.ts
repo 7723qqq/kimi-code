@@ -6752,14 +6752,14 @@ command = "vim"
         steer: mock(
           () =>
             new Promise<PromptSubmissionResult>((resolve) => {
-              resolveSteer = () =>{ 
+              resolveSteer = () => {
                 resolve({
                   promptId: 'prompt-transformed',
                   createdAt: '2026-01-01T00:00:00.000Z',
                   state: 'running',
                   steered: true,
-                  turnId: 1,
-                }); };
+                });
+              };
             }),
         ),
       });

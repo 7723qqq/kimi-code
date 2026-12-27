@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
+import { t } from '#/i18n';
 import {
   applyEdgeStackEnvForHost,
   applyEdgeStackEnvIfUnsetForHost,
@@ -266,7 +267,7 @@ async function defaultRunPowerShell(
       });
       child.once('exit', (exitCode) => {
         clearTimeout(timer);
-        if (timedOut) rejectPromise(new Error(`edge stack script timed out after ${timeoutSeconds}s`));
+        if (timedOut) rejectPromise(new Error(t('cli.edge.scriptTimeout', { seconds: timeoutSeconds })));
         else resolvePromise(exitCode ?? 1);
       });
     });
@@ -405,17 +406,17 @@ export async function startEdgeStack(
   deps: EdgeStackDeps = {},
 ): Promise<EdgeStackStatus> {
   if (process.platform !== 'win32' && deps.runPowerShell === undefined) {
-    throw new Error('Local edge stack launcher currently supports Windows only.');
+    throw new Error(t('cli.edge.windowsOnly'));
   }
   const scriptPath = resolveEdgeScriptPath(options.scriptPath);
   if (scriptPath === undefined) {
-    throw new Error('Could not find scripts/start-edge-stack.ps1.');
+    throw new Error(t('cli.edge.scriptMissing'));
   }
   const runner = deps.runPowerShell ?? defaultRunPowerShell;
   const result = await runner(scriptPath, buildStartEdgeScriptArgs(options));
   if (result.code !== 0) {
     const detail = result.stderr.trim() || result.stdout.trim() || `exit ${String(result.code)}`;
-    throw new Error(`Failed to start edge stack: ${detail}`);
+    throw new Error(t('cli.edge.startFailed', { detail }));
   }
   const env = deps.env ?? process.env;
   const wantsNative = hasExplicitNativeEdgeEnv(env);
@@ -431,17 +432,17 @@ export async function stopEdgeStack(
   deps: EdgeStackDeps = {},
 ): Promise<EdgeStackStatus> {
   if (process.platform !== 'win32' && deps.runPowerShell === undefined) {
-    throw new Error('Local edge stack launcher currently supports Windows only.');
+    throw new Error(t('cli.edge.windowsOnly'));
   }
   const scriptPath = resolveEdgeScriptPath(options.scriptPath);
   if (scriptPath === undefined) {
-    throw new Error('Could not find scripts/start-edge-stack.ps1.');
+    throw new Error(t('cli.edge.scriptMissing'));
   }
   const runner = deps.runPowerShell ?? defaultRunPowerShell;
   const result = await runner(scriptPath, buildStopEdgeScriptArgs(options));
   if (result.code !== 0) {
     const detail = result.stderr.trim() || result.stdout.trim() || `exit ${String(result.code)}`;
-    throw new Error(`Failed to stop edge stack: ${detail}`);
+    throw new Error(t('cli.edge.stopFailed', { detail }));
   }
   await stopBuiltInEdgeRuntimeForHost();
   clearEdgeStackEnvForHost(deps.env ?? process.env);
@@ -450,15 +451,32 @@ export async function stopEdgeStack(
 
 export function formatEdgeStackStatus(status: EdgeStackStatus): string {
   const npuLine = status.npuRunning
-    ? `NPU (${String(status.npuPort)}): running [${status.npuDevices.join(', ') || 'NPU'}] (embed=${String(status.npuEmbedCalls)}, riskGate=${String(status.npuRiskGateCalls)})`
-    : `NPU (${String(status.npuPort)}): stopped`;
+    ? t('cli.edge.npuRunning', {
+        port: status.npuPort,
+        devices: status.npuDevices.join(', ') || 'NPU',
+        embed: status.npuEmbedCalls,
+        riskGate: status.npuRiskGateCalls,
+      })
+    : t('cli.edge.npuStopped', { port: status.npuPort });
   const gpuLine = status.gpuRunning
-    ? `GPU (${String(status.gpuPort)}): ${status.gpuState} (upstreamRunning=${String(status.gpuUpstreamRunning)}, dspark=${String(status.gpuDspark)})`
-    : `GPU (${String(status.gpuPort)}): stopped`;
-  const modeLine = `Guard mode: ${status.guardMode} (sessionEnv=${status.envActive ? 'active' : 'inactive'})`;
+    ? t('cli.edge.gpuRunning', {
+        port: status.gpuPort,
+        state: status.gpuState,
+        upstream: String(status.gpuUpstreamRunning),
+        dspark: String(status.gpuDspark),
+      })
+    : t('cli.edge.gpuStopped', { port: status.gpuPort });
+  const modeLine = t('cli.edge.guardModeStatus', {
+    mode: status.guardMode,
+    env: status.envActive ? 'active' : 'inactive',
+  });
   if (status.nativeRunning === true) {
     const loraText = (status.nativeLoadedLoras ?? []).join(', ') || 'none';
-    const nativeLine = `Native: running (gpu=${String(status.nativeGpuRunning === true)}, spark=${String(status.nativeSparkRunning === true)}, loras=[${loraText}])`;
+    const nativeLine = t('cli.edge.nativeRunning', {
+      gpu: String(status.nativeGpuRunning === true),
+      spark: String(status.nativeSparkRunning === true),
+      loras: loraText,
+    });
     return [npuLine, gpuLine, nativeLine, modeLine].join('\n');
   }
   return [npuLine, gpuLine, modeLine].join('\n');

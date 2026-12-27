@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  toAppConfig,
   toAppAgentState,
   toAppEvent,
   toAppGoal,
@@ -342,12 +343,14 @@ describe('toAppEvent envelope frames', () => {
           changedFields: ['providers'],
           changed_fields: ['providers'],
           config: { providers: {}, default_provider: 'kimi', default_model: 'k2' },
+          warnings: [{ domain: 'hooks', message: 'Unknown hook' }],
         }),
       ),
     ).toMatchObject({
       type: 'configChanged',
       changedFields: ['providers'],
       config: { defaultProvider: 'kimi', defaultModel: 'k2' },
+      warnings: [{ domain: 'hooks', message: 'Unknown hook' }],
     });
 
     expect(
@@ -436,6 +439,35 @@ describe('toAppInteractionEvent', () => {
   it('falls back to the interaction id when an approval has no tool call id', () => {
     const event = toAppInteractionEvent({ ...approval, tool_call_id: undefined });
     expect(event.type === 'approvalRequested' && event.approval.toolCallId).toBe('a1');
+  });
+
+  it('maps Auto Review approval_detail into the approval request', () => {
+    const approvalDetail = {
+      outcome: 'escalated',
+      risk: 'medium',
+      reason: 'Clean scope was not specified.',
+    } as const;
+    const event = toAppInteractionEvent({
+      type: 'interaction',
+      session_id: 's1',
+      agent_id: 'main',
+      event_created_at: '2026-01-01T00:00:00.000Z',
+      interaction_id: 'a2',
+      kind: 'approval',
+      status: 'pending',
+      tool_call_id: 'tc-2',
+      request: {
+        tool_name: 'Bash',
+        action: 'run',
+        tool_input_display: { kind: 'command' },
+        approval_detail: approvalDetail,
+        expires_at: '2026-01-02T00:00:00.000Z',
+      },
+    } satisfies WireInteraction);
+    expect(event).toMatchObject({
+      type: 'approvalRequested',
+      approval: { approvalId: 'a2', approvalDetail },
+    });
   });
 
   it('maps a pending question', () => {
@@ -631,5 +663,28 @@ describe('goal prompt and queue criterion mapping', () => {
         updatedAt: 'y',
       },
     ]);
+  });
+});
+
+describe('auto review config mapping', () => {
+  it('maps auto_review fields on WireConfig into AppConfig.autoReview', () => {
+    expect(
+      toAppConfig({
+        providers: {},
+        auto_review: { model: 'custom/fast', effort: 'low', timeoutMs: 25000 },
+      } as never).autoReview,
+    ).toEqual({
+      model: 'custom/fast',
+      effort: 'low',
+      timeoutMs: 25000,
+    });
+    expect(
+      toAppConfig({
+        providers: {},
+        auto_review: { timeout_ms: 15000 },
+      } as never).autoReview,
+    ).toEqual({ timeoutMs: 15000 });
+    expect(toAppConfig({ providers: {}, auto_review: {} } as never).autoReview).toEqual({});
+    expect(toAppConfig({ providers: {} } as never).autoReview).toBeUndefined();
   });
 });

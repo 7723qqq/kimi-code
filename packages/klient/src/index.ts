@@ -79,6 +79,7 @@ export type {
   McpServerEntry,
   PlanData,
   PromptLaunchResult,
+  PromptSubmitAck,
   PromptWithSkillsInput,
   PromptWithSkillsResult,
   SetModelResult,

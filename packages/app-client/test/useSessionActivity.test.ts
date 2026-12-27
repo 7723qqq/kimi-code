@@ -116,3 +116,31 @@ describe('useSessionActivity', () => {
     expect(perf.close).toHaveBeenCalled();
   });
 });
+
+describe('useSessionActivity deferred behavior', () => {
+  it('counts a continue-turn start as work', () => {
+    const { working, activity } = useSessionActivity();
+    sessionsStore().setActiveSessionId(SID);
+    try {
+      expect(working.value).toBe(false);
+      promptStore().beginContinueTurnStart(SID);
+      expect(working.value).toBe(true);
+      expect(activity.value).toBe('running');
+    } finally {
+      promptStore().settleContinueTurnStart(SID);
+    }
+    expect(working.value).toBe(false);
+  });
+
+  it('counts a starting compaction as work while no turn is running', () => {
+    const { working } = useSessionActivity();
+    sessionsStore().setActiveSessionId(SID);
+    try {
+      promptStore().beginCompactStart(SID);
+      expect(working.value).toBe(true);
+    } finally {
+      promptStore().settleCompactStart(SID);
+    }
+    expect(working.value).toBe(false);
+  });
+});

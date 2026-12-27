@@ -521,7 +521,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         Promise.resolve({ summary: 'child result' });
       return {
         agentId: agent.agentId,
-        turn: {} as AgentRunHandle['turn'],
         completion,
         partialOutput: () => options.partialOutput?.(agent.agentId) ?? '',
       };
@@ -2619,7 +2618,6 @@ describe('Agent tool execution contract', () => {
       requester,
       {
         agentId: 'agent-child',
-        turn: {} as AgentRunHandle['turn'],
         completion: Promise.resolve({
           summary: 'child result',
           usage: { inputOther: 100, inputCacheRead: 40, inputCacheCreation: 10, output: 25 },
@@ -5422,8 +5420,11 @@ describe('Agent tools', () => {
               "event": {
                 "finishReason": "tool_use",
                 "messageId": "mock-1",
+                "model": "mock-model",
+                "provider": "openai",
                 "providerFinishReason": "tool_calls",
                 "rawFinishReason": "tool_calls",
+                "requestId": undefined,
                 "step": 1,
                 "turnId": "0",
                 "type": "step.end",
@@ -5899,8 +5900,11 @@ describe('Agent tools', () => {
               "event": {
                 "finishReason": "end_turn",
                 "messageId": "mock-2",
+                "model": "mock-model",
+                "provider": "openai",
                 "providerFinishReason": "completed",
                 "rawFinishReason": "stop",
+                "requestId": undefined,
                 "step": 2,
                 "turnId": "0",
                 "type": "step.end",
@@ -6059,7 +6063,7 @@ describe('Agent tools', () => {
         [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 8, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "No lookup tool is available." }, "startedAt": "<time>" }, "time": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
         [wire] turn.ended                   { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptId": "<msg-2>", "promptIds": [ "<msg-2>" ], "origin": { "kind": "user" }, "stopReason": "completed", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
       `);

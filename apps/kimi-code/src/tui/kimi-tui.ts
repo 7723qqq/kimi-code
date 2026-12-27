@@ -107,6 +107,7 @@ import { SuperAgentAttentionDialogComponent } from './components/dialogs/superag
 import { TrustPromptComponent, type TrustPromptChoice } from './components/dialogs/trust-prompt';
 import {
   FileMentionProvider,
+  resolveMentionDirectory,
   type MentionFileSuggest,
   type SlashAutocompleteCommand,
 } from './components/editor/file-mention-provider';
@@ -237,6 +238,7 @@ import {
 } from './types';
 import { hasDispose } from './utils/component-capabilities';
 import { isDeadTerminalError } from './utils/dead-terminal';
+import { isGitBashMissingError } from './utils/git-bash-error';
 import { formatErrorMessage } from './utils/event-payload';
 import { pickForegroundTasks } from './utils/foreground-task';
 import {
@@ -554,6 +556,7 @@ export class KimiTUI {
   private startupNotice: string | undefined;
   private startupResume?: { readonly target: SessionSummary; readonly plan: ResumePlan };
   private resolvedStartupAdditionalDirs?: readonly string[];
+  private creationEnvironment?: { readonly environmentId: string; readonly cwd?: string };
   private lastActivityMode: string | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
@@ -1105,6 +1108,8 @@ export class KimiTUI {
     // Signal handlers must be installed before raw mode to avoid EIO loops.
     this.registerSignalHandlers();
     const releaseResume = this.programResume.hold();
+    let trustPromptStartedLoop = false;
+    let msys2PromptStartedLoop = false;
     // Outer try rolls back signal listeners on startup failure.
     try {
       // The workspace trust gate must run before anything else in startup —
@@ -1114,16 +1119,17 @@ export class KimiTUI {
       // (cross-worktree `kimi -S`), so the trust prompt must see the final one.
       startupTrace('trustPrompt:begin');
       await this.locateStartupSession();
-      const trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
+      trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
       startupTrace('trustPrompt:end');
-      const msys2PromptStartedLoop = await this.maybeRunMsys2Prompt(trustPromptStartedLoop);
+      msys2PromptStartedLoop = await this.maybeRunMsys2Prompt(trustPromptStartedLoop);
+      const eventLoopStarted = trustPromptStartedLoop || msys2PromptStartedLoop;
 
       if (this.migrationPlan !== null) {
         // Migration needs the event loop running first (pi-tui component).
         // When the trust prompt already started it, starting it again would
         // re-run pi-tui's terminal.start() — stacking a second Kitty
         // keyboard-protocol push and duplicate stdin listeners.
-        if (!trustPromptStartedLoop && !msys2PromptStartedLoop) this.startEventLoop();
+        if (!eventLoopStarted) this.startEventLoop();
         try {
           const migrationResult = await this.runMigrationScreen(this.migrationPlan);
           if (this.migrateOnly) {
@@ -1134,27 +1140,53 @@ export class KimiTUI {
             await this.onExit?.(failed ? 1 : 0);
             return;
           }
-          const shouldReplayHistory = await this.initMainTui();
+          const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
+          const shouldReplayHistory = await this.initMainTui().then(
+            (result) => {
+              startupSpinner.dismiss();
+              return result;
+            },
+            (error: unknown) => {
+              startupSpinner.stop({
+                ok: false,
+                label: t('tui.chrome.hints.startupFailed'),
+              });
+              throw error;
+            },
+          );
           this.startBackgroundFdAutocomplete();
           await this.finishStartup(shouldReplayHistory);
         } catch (error) {
-          this.disposeTerminalTracking();
-          this.state.ui.stop();
+          if (!eventLoopStarted) {
+            this.disposeTerminalTracking();
+            this.state.ui.stop();
+          }
           throw error;
         }
         return;
       }
 
       startupTrace('initMainTui:begin');
-      const shouldReplayHistory = await this.initMainTui();
+      if (!eventLoopStarted) this.startEventLoop();
+      const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
+      let shouldReplayHistory: boolean;
+      try {
+        shouldReplayHistory = await this.initMainTui();
+      } catch (error) {
+        startupSpinner.stop({
+          ok: false,
+          label: t('tui.chrome.hints.startupFailed'),
+        });
+        if (!eventLoopStarted) {
+          this.disposeTerminalTracking();
+          this.state.ui.stop();
+        }
+        throw error;
+      }
+      startupSpinner.dismiss();
       startupTrace('initMainTui:end');
       // Debug-only input→render latency overlay (KIMI_TUI_INPUT_LATENCY=1).
       if (process.env['KIMI_TUI_INPUT_LATENCY']) installInputLatencyProbe(this.state.ui);
-      // When the trust prompt already started the event loop, starting it
-      // again would re-run pi-tui's terminal.start() — stacking a second
-      // Kitty keyboard-protocol push (leaking CSI-u mode past exit) and
-      // duplicate stdin listeners.
-      if (!trustPromptStartedLoop && !msys2PromptStartedLoop) this.startEventLoop();
       startupTrace('eventLoop:started');
       try {
         this.startBackgroundFdAutocomplete();
@@ -1162,12 +1194,18 @@ export class KimiTUI {
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
       } catch (error) {
-        this.disposeTerminalTracking();
-        this.state.ui.stop();
+        if (!eventLoopStarted) {
+          this.disposeTerminalTracking();
+          this.state.ui.stop();
+        }
         throw error;
       }
     } catch (error) {
       this.programResume.preserveForSignal();
+      if (trustPromptStartedLoop || msys2PromptStartedLoop) {
+        this.disposeTerminalTracking();
+        this.state.ui.stop();
+      }
       this.unregisterSignalHandlers();
       throw error;
     } finally {
@@ -1216,19 +1254,32 @@ export class KimiTUI {
 
     if (this.session === undefined) {
       const workDir = this.state.appState.workDir;
-      const workspaceAdditionalDirs = await Promise.resolve()
-        .then(() => this.harness.getWorkspaceAdditionalDirs(workDir))
+      const pendingAdditionalDirs = this.state.appState.additionalDirs;
+      const workspaceAdditionalDirs = await this.harness
+        .getWorkspaceAdditionalDirs(workDir)
         .catch((error: unknown) => {
+          if (!isGitBashMissingError(error)) throw error;
           this.appendStartupNotice(getWorkspaceDirsUnavailableNotice(formatErrorMessage(error)));
           return [];
         });
-      if (workspaceAdditionalDirs.length > 0) {
-        this.setAppState({
-          additionalDirs: [
-            ...new Set([...workspaceAdditionalDirs, ...this.state.appState.additionalDirs]),
-          ],
-        });
-      }
+      const normalizedWorkDir = workDir.replaceAll('\\', '/').replace(/\/+$/, '');
+      const normalizeAdditionalDir = (dir: string): string => {
+        const normalizedDir = dir.replaceAll('\\', '/');
+        if (
+          normalizedDir === normalizedWorkDir ||
+          normalizedDir.startsWith(`${normalizedWorkDir}/`)
+        ) {
+          return normalizedDir;
+        }
+        return resolveMentionDirectory(workDir, dir);
+      };
+      this.setAppState({
+        additionalDirs: [
+          ...new Set(
+            [...workspaceAdditionalDirs, ...pendingAdditionalDirs].map(normalizeAdditionalDir),
+          ),
+        ],
+      });
     }
 
     // Mount only after init() succeeds; see mountFooter().
@@ -1257,6 +1308,18 @@ export class KimiTUI {
       this.clipboardImageHintController?.recoverTerminalFocus();
     });
     this.refreshTerminalThemeTracking();
+  }
+
+  private startupProgressLabel(): string {
+    const { startup } = this.options;
+    if (startup.sessionFlag !== undefined || startup.continueLast) {
+      return t('tui.chrome.hints.startupRestoringSession');
+    }
+    const environmentId = this.creationEnvironment?.environmentId ?? startup.environment;
+    if (environmentId !== undefined && environmentId !== 'local') {
+      return t('tui.chrome.hints.startupConnecting', { environment: environmentId });
+    }
+    return t('tui.chrome.hints.startupPreparing');
   }
 
   private startClipboardImageHintController(): void {
@@ -1624,17 +1687,17 @@ export class KimiTUI {
         // shows the config defaults the engine would apply at createSession
         // time (model, permission, plan mode, thinking effort, context cap).
         await this.hydrateLazyConfigDefaults();
-        this.appendStartupNotice(getSessionlessStartupNotice());
+        if (
+          this.creationEnvironment?.environmentId !== undefined &&
+          this.creationEnvironment.environmentId !== 'local'
+        ) {
+          void this.ensureSession();
+        } else {
+          this.appendStartupNotice(getSessionlessStartupNotice());
+        }
       }
       if (session !== undefined && shouldReplayHistory) {
-        await this.applyStartupModesToResumedSession(session);
-        if (startup.model !== undefined) {
-          try {
-            await session.setModel(startup.model);
-          } catch (error) {
-            this.showError(formatErrorMessage(error));
-          }
-        }
+        await this.applyStartupOverridesToResumedSession(session);
       }
     } catch (error) {
       if (!isOAuthLoginRequiredError(error)) throw error;
@@ -1744,8 +1807,23 @@ export class KimiTUI {
       this.staging.releaseAll();
       this.staging.deleteStaged(this.imageStore.clear());
       await this.staging.drain();
+      const panelDeleteLabel = this.worktreePanel.pendingDeleteLabel;
+      if (panelDeleteLabel !== undefined) {
+        this.setShutdownHint(
+          `${panelDeleteLabel}${t('tui.chrome.hints.forceQuitSuffix')}`,
+        );
+      }
       await this.worktreePanel.waitForPendingDeletes();
+      const exitDeleteName = this.worktreeExit.pendingDeleteName;
+      if (exitDeleteName !== undefined) {
+        this.setShutdownHint(
+          `${t('tui.worktree.status.deletingWorktreeOne', { name: exitDeleteName })}${t('tui.chrome.hints.forceQuitSuffix')}`,
+        );
+      }
       await this.worktreeExit.finishShutdown();
+      if (panelDeleteLabel !== undefined || exitDeleteName !== undefined) {
+        this.setShutdownHint(t('tui.chrome.hints.shuttingDownPlain'));
+      }
       await this.harness.close();
     } finally {
       this.state.footer.setTransientHint(null);
@@ -3153,7 +3231,10 @@ export class KimiTUI {
           fallback)
         : fallback;
       if (this.session === session) {
-        await this.applyWorkLocation(location);
+        await this.applyWorkLocation(location, {
+          resolveEnvironment: exists,
+          environmentId: 'local',
+        });
       }
     }
     await this.reloadCurrentSessionView(
@@ -3809,7 +3890,11 @@ export class KimiTUI {
    * else the one the TUI was started for.
    */
   private environmentIdOf(environment: AppState['environment']): string {
-    return environment?.environmentId ?? this.options.startup.environment ?? 'local';
+    return (
+      (environment ?? this.creationEnvironment)?.environmentId ??
+      this.options.startup.environment ??
+      'local'
+    );
   }
 
   /**
@@ -3879,7 +3964,10 @@ export class KimiTUI {
     this.state.ui.requestRender();
   }
 
-  async applyWorkLocation(location: WorkLocation): Promise<void> {
+  async applyWorkLocation(
+    location: WorkLocation,
+    options: { readonly resolveEnvironment?: boolean; readonly environmentId?: string } = {},
+  ): Promise<void> {
     const workDirChanged = !sameDir(location.cwd, this.state.appState.workDir);
     this.setAppState({
       workDir: location.cwd,
@@ -3887,6 +3975,9 @@ export class KimiTUI {
       isGitRepo: location.isGitRepo,
       worktree: location.worktree,
     });
+    if (options.resolveEnvironment !== false) {
+      await this.resolveCreationEnvironment(options.environmentId);
+    }
     this.setupAutocomplete();
     await this.refreshSkillCommands(this.session);
     if (workDirChanged) {
@@ -3905,31 +3996,49 @@ export class KimiTUI {
     };
   }
 
-  private async applyWorkLocationOrRollback(location: WorkLocation): Promise<boolean> {
+  private async applyWorkLocationOrRollback(
+    location: WorkLocation,
+    options?: { readonly resolveEnvironment?: boolean; readonly environmentId?: string },
+  ): Promise<boolean> {
     const previous = this.currentWorkLocation();
     try {
-      await this.applyWorkLocation(location);
+      await this.applyWorkLocation(location, options);
       return true;
     } catch (error) {
-      await this.applyWorkLocation(previous).catch(() => {});
+      await this.applyWorkLocation(previous, {
+        resolveEnvironment:
+          options?.resolveEnvironment === false ? false : await isDirectoryAsync(previous.cwd),
+        environmentId: options?.environmentId,
+      }).catch((rollbackError: unknown) => {
+        this.showError(formatErrorMessage(rollbackError));
+      });
       this.showError(formatErrorMessage(error));
       return false;
     }
   }
 
-  async startSessionAt(location: WorkLocation): Promise<boolean> {
-    await this.waitForSessionAssembly();
-    const previous = this.currentWorkLocation();
-    const replaced = this.session;
-    if (replaced === undefined && !sameDir(previous.cwd, location.cwd)) {
-      this.resolveStartupPathsForLocationChange(previous.cwd);
-    }
-    if (!(await this.applyWorkLocationOrRollback(location))) return false;
-    if (replaced === undefined) return true;
-    await this.createNewSession({ environmentId: 'local' });
-    if (this.session !== replaced) return true;
-    await this.applyWorkLocation(previous).catch(() => {});
-    return false;
+  startSessionAt(location: WorkLocation): Promise<boolean> {
+    return this.programResume.runHeld(async () => {
+      await this.waitForSessionAssembly();
+      const previous = this.currentWorkLocation();
+      const replaced = this.session;
+      if (replaced === undefined && !sameDir(previous.cwd, location.cwd)) {
+        this.resolveStartupPathsForLocationChange(previous.cwd);
+      }
+      if (!(await this.applyWorkLocationOrRollback(location, { environmentId: 'local' }))) {
+        return false;
+      }
+      if (replaced === undefined) return true;
+      await this.createNewSession({ environmentId: 'local' });
+      if (this.session !== replaced) return true;
+      await this.applyWorkLocation(previous, {
+        resolveEnvironment: await isDirectoryAsync(previous.cwd),
+        environmentId: 'local',
+      }).catch((rollbackError: unknown) => {
+        this.showError(formatErrorMessage(rollbackError));
+      });
+      return false;
+    });
   }
 
   canMoveSessionToWorktree(): boolean {
@@ -3976,7 +4085,7 @@ export class KimiTUI {
         workDir: location.cwd,
       });
       try {
-        await this.applyWorkLocation(location);
+        await this.applyWorkLocation(location, { environmentId: 'local' });
         await this.reloadCurrentSessionView(moved);
         this.syncAdditionalDirs(moved);
       } catch (error) {
@@ -4031,13 +4140,13 @@ export class KimiTUI {
    * while still session-less, so externally edited defaults take effect
    * before the first lazy-created session.
    */
-  async hydrateLazyConfigDefaults(): Promise<void> {
+  async hydrateLazyConfigDefaults(includeModel = true): Promise<void> {
     const { startup } = this.options;
     const config = await this.harness.getConfig({ reload: true });
-    const patch: Partial<AppState> = lazyModelSelection(
-      config,
-      startup.model ?? config.defaultModel,
-    );
+    await this.resolveCreationEnvironment();
+    const patch: Partial<AppState> = includeModel
+      ? lazyModelSelection(config, startup.model ?? config.defaultModel)
+      : {};
     // CLI --auto/--yolo/--plan win over config defaults; the flags are
     // re-applied by applyStartupPermissionAndPlanToAppState at startup.
     if (!startup.auto && !startup.yolo) {
@@ -4087,6 +4196,16 @@ export class KimiTUI {
     };
   }
 
+  private async resolveCreationEnvironment(environmentId?: string): Promise<void> {
+    const { startup } = this.options;
+    const resolvedEnvironmentId = environmentId ?? startup.environment;
+    this.creationEnvironment = await this.harness.resolveSessionEnvironment({
+      workDir: this.state.appState.workDir,
+      environmentId: resolvedEnvironmentId,
+      environmentCwd: resolvedEnvironmentId === 'local' ? undefined : startup.environmentCwd,
+    });
+  }
+
   private async createSessionFromCurrentState(
     bindStartupAgent = false,
     inherited?: { readonly environmentId: string; readonly environmentCwd?: string },
@@ -4121,8 +4240,12 @@ export class KimiTUI {
       permission: this.state.appState.permissionMode,
       planMode: explicitPlanMode ? true : undefined,
     };
-    if (this.state.appState.additionalDirs.length > 0) {
-      options.additionalDirs = [...this.state.appState.additionalDirs];
+    const additionalDirs =
+      this.session === undefined && this.state.appState.sessionId === '' && !this.hasSessionContent()
+        ? (this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [])
+        : this.state.appState.additionalDirs;
+    if (additionalDirs.length > 0) {
+      options.additionalDirs = [...additionalDirs];
     }
     if (bindStartupAgent) {
       // The --agent/--agent-file startup binding is consumed by the first
@@ -4332,14 +4455,31 @@ export class KimiTUI {
   // session may already be in plan mode from its persisted records, and
   // re-entering plan mode throws, so only enable it when it is not active yet.
   // A flag the session refuses is recorded so the footer does not claim it.
-  async applyStartupModesToResumedSession(session: Session): Promise<void> {
+  async applyStartupOverridesToResumedSession(
+    session: Session,
+    report: (message: string) => void = (message) => this.showError(message),
+  ): Promise<void> {
+    await this.applyStartupModesToResumedSession(session, report);
+    const { model } = this.options.startup;
+    if (model === undefined) return;
+    try {
+      await session.setModel(model);
+    } catch (error) {
+      report(formatErrorMessage(error));
+    }
+  }
+
+  async applyStartupModesToResumedSession(
+    session: Session,
+    report: (message: string) => void = (message) => this.showError(message),
+  ): Promise<void> {
     const { startup } = this.options;
     if (startup.auto || startup.yolo) {
       try {
         await session.setPermission(startup.auto ? 'auto' : 'yolo');
       } catch (error) {
         this.rejectedStartupModes.permission = true;
-        this.showError(formatErrorMessage(error));
+        report(formatErrorMessage(error));
       }
     }
     if (!startup.plan) return;
@@ -4350,7 +4490,7 @@ export class KimiTUI {
       }
     } catch (error) {
       this.rejectedStartupModes.plan = true;
-      this.showError(formatErrorMessage(error));
+      report(formatErrorMessage(error));
     }
   }
 
@@ -4667,7 +4807,11 @@ export class KimiTUI {
     }
   }
 
-  resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean> {
+  resumeSession(
+    targetSessionId: string,
+    plan?: ResumePlan,
+    beforeSwitch?: (session: Session) => Promise<void>,
+  ): Promise<boolean> {
     return this.programResume.runHeld(async () => {
       // A first-use lazy creation may still be in flight: wait it out so the
       // checks below see settled state — the pending prompt would otherwise
@@ -4712,16 +4856,22 @@ export class KimiTUI {
       }
 
       if (plan?.kind === 'switch') {
-        if (!(await this.applyWorkLocationOrRollback(plan.location))) {
+        if (
+          !(await this.applyWorkLocationOrRollback(plan.location, {
+            resolveEnvironment: false,
+          }))
+        ) {
           await Promise.resolve(session.close?.()).catch(() => {});
           return false;
         }
+        await beforeSwitch?.(session);
         await this.switchToSession(session, switchedNotice(plan.location.cwd));
         if (plan.missing) {
           this.showStatus(missingWorkdirNotice(plan.location.cwd), 'warning');
         }
         return true;
       }
+      await beforeSwitch?.(session);
       await this.switchToSession(
         session,
         t('tui.statusMessages.resumedSession', { sessionId: session.id }),
@@ -4879,6 +5029,7 @@ export class KimiTUI {
         projectRoot,
         isGitRepo: this.state.appState.isGitRepo ?? false,
       },
+      { environmentId: 'local' },
     );
     return true;
   }
@@ -5525,13 +5676,21 @@ export class KimiTUI {
     return this.showProgressSpinner(label);
   }
 
-  showProgressSpinner(label: string): LoginProgressSpinnerHandle {
+  showProgressSpinner(label: string): LoginProgressSpinnerHandle & { dismiss(): void } {
     const tint = (s: string): string => currentTheme.fg('primary', s);
     const spinner = new MoonLoader(this.state.ui, 'braille', tint, label);
-    this.state.transcriptContainer.addChild(new Spacer(1));
+    const spacer = new Spacer(1);
+    this.state.transcriptContainer.addChild(spacer);
     this.state.transcriptContainer.addChild(spinner);
     this.state.ui.requestRender();
     return {
+      dismiss: () => {
+        spinner.stop();
+        this.state.transcriptContainer.removeChild(spacer);
+        this.state.transcriptContainer.removeChild(spinner);
+        this.state.transcriptContainer.invalidate();
+        this.state.ui.requestRender();
+      },
       stop: ({ ok, label: finalLabel }) => {
         spinner.stop();
         const tone = ok ? 'success' : 'error';
@@ -5916,6 +6075,10 @@ export class KimiTUI {
     return this.programStatus.beginAuthBlock();
   }
 
+  setAuthRequired(required: boolean): void {
+    this.programStatus.setAuthRequired(required);
+  }
+
   promptSshPassword(environmentId: string): Promise<string | undefined> {
     return promptSshPassword(this, environmentId);
   }
@@ -5989,50 +6152,74 @@ export class KimiTUI {
     return result;
   }
 
+  private async sessionToResumeHere(): Promise<string | undefined> {
+    const { sessionFlag } = this.options.startup;
+    if (sessionFlag === undefined || sessionFlag === '') return undefined;
+    const session =
+      this.startupResume?.target ?? (await this.harness.listSessions({ sessionId: sessionFlag }))[0];
+    return session !== undefined && sameDir(session.workDir, this.state.appState.workDir)
+      ? session.id
+      : undefined;
+  }
+
   /**
    * agent-core-v2 startup gate: before any session is created, ask whether to
    * trust this folder when the workspace is not trusted yet (project-level MCP
-   * servers stay disabled while untrusted). A failed trust-info read is treated
-   * as untrusted and still prompts. Choosing "don't trust" (or Esc) exits the
-   * program before any session is created. A failed trust write still enters
-   * the TUI for this process and re-asks on the next launch. Returns true when
-   * the prompt started the event loop (the caller must not start it again).
+   * servers stay disabled while untrusted). Choosing "don't trust" (or Esc)
+   * exits the program before any session is created. A failed trust write
+   * still enters the TUI for this process and re-asks on the next launch.
+   * Returns true when the prompt started the event loop (the caller must not
+   * start it again).
    */
   private async maybeRunWorkspaceTrustPrompt(): Promise<boolean> {
     const workDir = this.state.appState.workDir;
+    let sessionId: string | undefined;
     let info: WorkspaceTrustInfo;
     try {
+      sessionId = await this.sessionToResumeHere();
       info = await this.harness.getWorkspaceTrustInfo(workDir, {
+        sessionId,
         additionalDirs: this.state.appState.additionalDirs,
+        environmentId: this.options.startup.environment,
+        environmentCwd: this.options.startup.environmentCwd,
       });
-    } catch {
-      info = {
-        trusted: false,
-        gatedMcpServers: [],
-        gatedAdditionalDirs: [],
-        additionalDirSources: [],
-        warnings: [t('tui.statusMessages.couldNotInspectProjectSettings')],
-        instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
-      };
+    } catch (error) {
+      if (isKimiError(error) && error.code === ErrorCodes.SESSION_NOT_FOUND) return false;
+      if (isGitBashMissingError(error)) return false;
+      throw new Error(
+        t('tui.statusMessages.cannotCheckProjectTrust', {
+          error: formatErrorMessage(error),
+          homeDir: this.harness.homeDir ?? '',
+        }),
+        { cause: error },
+      );
     }
     if (info.trusted) {
       return false;
     }
     this.startEventLoop();
-    const choice = await new Promise<TrustPromptChoice>((resolve) => {
-      this.state.activeDialog = 'trust-prompt';
-      this.mountEditorReplacement(
-        new TrustPromptComponent({
-          workDir,
-          info,
-          getAvailableRows: () =>
-            this.state.terminal.rows - (isViewportTUI(this.state.ui) ? 1 : 0),
-          onSelect: (c) => {
-            resolve(c);
-          },
-        }),
-      );
+    const interaction = this.programStatus.startInteraction({
+      kind: 'permission',
+      message: t('tui.programStatus.approvalRequired'),
     });
+    let choice: TrustPromptChoice;
+    try {
+      choice = await new Promise<TrustPromptChoice>((resolve) => {
+        this.state.activeDialog = 'trust-prompt';
+        this.mountEditorReplacement(
+          new TrustPromptComponent({
+            info,
+            getAvailableRows: () =>
+              this.state.terminal.rows - (isViewportTUI(this.state.ui) ? 1 : 0),
+            onSelect: (c) => {
+              resolve(c);
+            },
+          }),
+        );
+      });
+    } finally {
+      this.programStatus.endInteraction(interaction);
+    }
     this.state.activeDialog = null;
     if (choice !== 'trust') {
       // Declining trust exits the program (Claude Code's "No, exit" semantics):
@@ -6044,7 +6231,8 @@ export class KimiTUI {
     }
     this.restoreEditor();
     try {
-      await this.harness.trustWorkspace(workDir);
+      if (sessionId === undefined) await this.harness.trustWorkspace(workDir);
+      else await this.harness.trustWorkspace(workDir, { sessionId });
     } catch (error) {
       this.track('workspace_trust_failed', { message: formatErrorMessage(error) });
     }
@@ -6207,6 +6395,7 @@ export class KimiTUI {
   }
 
   private showApprovalPanel(payload: ApprovalPanelData): void {
+    if (this.state.editorReplacementMounted) this.restoreEditor();
     this.dialogController.showApprovalPanel(payload);
   }
 

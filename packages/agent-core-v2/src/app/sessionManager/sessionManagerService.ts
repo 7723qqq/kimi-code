@@ -30,6 +30,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { encodeSessionMeta } from '#/session/sessionMetadata/sessionMetadataService';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -244,7 +245,9 @@ export class SessionManager implements ISessionManager {
           environmentId,
           environmentCwd:
             options.environmentCwd === undefined
-              ? undefined
+              ? workDir === undefined || typeof lease.instance.root !== 'string'
+                ? undefined
+                : workDirToPin(workDir, lease.instance.root)
               : normalizeDir(options.environmentCwd),
           lease,
         };

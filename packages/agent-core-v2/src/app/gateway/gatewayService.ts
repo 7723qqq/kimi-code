@@ -7,7 +7,7 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { Error2, ErrorCodes } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 
-import { IRestGateway, IWSGateway } from './gateway';
+import { IRestGateway, IWSGateway, type PromptSubmissionAck } from './gateway';
 
 export class RestGateway implements IRestGateway {
   declare readonly _serviceBrand: undefined;
@@ -42,39 +42,41 @@ export class RestGateway implements IRestGateway {
     sessionId: string,
     agentId: string,
     input: string,
-  ): Promise<{ readonly turn_id: number } | undefined> {
+  ): Promise<PromptSubmissionAck> {
     const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
     await loop.ready();
-    const { id } = loop.submit(
+    const { id, acceptedAs } = loop.submit(
       loopUserEntry({
         message: { role: 'user', content: [{ type: 'text', text: input }] },
         meta: { origin: { kind: 'user' }, tracked: true },
       }),
     );
-    const turn = await loop.waitPrompt(id, 'launched');
-    if (turn === undefined) return undefined;
-    await turn.ready.catch(() => undefined);
-    await turn.started.catch(() => undefined);
-    return turn.id === undefined ? undefined : { turn_id: turn.id };
+    return {
+      promptId: id,
+      submitted: true,
+      acceptedAs,
+      steered: acceptedAs === 'steer',
+    };
   }
   async steer(
     sessionId: string,
     agentId: string,
     content: string,
-  ): Promise<{ readonly turn_id: number } | undefined> {
+  ): Promise<PromptSubmissionAck> {
     const service = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
-    const { id } = service.submit(
+    const { id, acceptedAs } = service.submit(
       loopUserEntry({
         message: { role: 'user', content: [{ type: 'text', text: content }] },
         meta: { origin: { kind: 'user' }, tracked: true },
       }),
       { steerIfActive: true },
     );
-    const turn = await service.waitPrompt(id, 'launched');
-    if (turn === undefined) return undefined;
-    await turn.ready.catch(() => undefined);
-    await turn.started.catch(() => undefined);
-    return turn.id === undefined ? undefined : { turn_id: turn.id };
+    return {
+      promptId: id,
+      submitted: true,
+      acceptedAs,
+      steered: acceptedAs === 'steer',
+    };
   }
   cancel(sessionId: string, agentId: string, reason?: string): Promise<void> {
     this.agent(sessionId, agentId).accessor.get(IAgentLoopService).cancel(undefined, reason);

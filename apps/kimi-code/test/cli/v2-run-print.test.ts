@@ -130,6 +130,7 @@ interface FakeScope {
   readonly id: string;
   readonly accessor: { readonly get: (token: unknown) => unknown };
   readonly dispose: ReturnType<typeof jest.fn>;
+  readonly instantiation: { readonly disposeAsync: ReturnType<typeof jest.fn> };
 }
 
 function fakeScope(id: string, services: Map<unknown, unknown>): FakeScope {
@@ -142,6 +143,7 @@ function fakeScope(id: string, services: Map<unknown, unknown>): FakeScope {
       },
     },
     dispose: jest.fn(),
+    instantiation: { disposeAsync: jest.fn(async () => {}) },
   };
 }
 
@@ -181,6 +183,13 @@ function makeFakeHarness() {
     readonly type?: string;
     readonly handler: (event: Event2<any>) => void;
   }>();
+  const emitCoreEvent = (event: ConstructorParameters<typeof CoreLoopEvent>[0]['event']): void => {
+    const envelope = new CoreLoopEvent({ agentId: 'main', event });
+    for (const listener of [...eventListeners]) {
+      if (listener.type !== undefined && listener.type !== envelope.type) continue;
+      listener.handler(envelope);
+    }
+  };
   const profileState: { profileName: string | undefined; modelAlias?: string } = {
     profileName: undefined,
   };
@@ -248,56 +257,33 @@ function makeFakeHarness() {
         setModel: jest.fn((model: string) => Promise.resolve(profile.setModel(model))),
         rawHistory: () => [],
         submit: jest.fn(() => {
-          const emit = (event: Event2<any>): void => {
-            for (const listener of [...eventListeners]) {
-              if (listener.type !== undefined && listener.type !== event.type) continue;
-              listener.handler(event);
-            }
-          };
-          emit(
-            new CoreLoopEvent({
-              agentId: 'main',
-              event: {
-                type: 'turn.started',
-                turnId: 1,
-                trigger: 'normal',
-                message: {
-                  role: 'user',
-                  content: [{ type: 'text', text: 'hello world' }],
-                }, promptIds: [],
-              } as never,
-            }),
-          );
-          emit(
-            new CoreLoopEvent({
-              agentId: 'main',
-              event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
-            }),
-          );
-          emit(
-            new CoreLoopEvent({
-              agentId: 'main',
-              event: {
-                type: 'llm.delta.part',
-                turnId: 1,
-                step: 1,
-                block: 0,
-                part: { type: 'text', text: 'hello world' },
-              },
-            }),
-          );
-          return { id: 'p1' };
+          queueMicrotask(() => {
+            emitCoreEvent({
+              type: 'turn.started',
+              turnId: 1,
+              trigger: 'normal',
+              promptId: 'p1',
+              promptIds: ['p1'],
+            });
+            emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+            emitCoreEvent({
+              type: 'llm.delta.part',
+              turnId: 1,
+              step: 1,
+              block: 0,
+              part: { type: 'text', text: 'hello world' },
+            });
+            emitCoreEvent({
+              type: 'turn.ended',
+              turnId: 1,
+              promptId: 'p1',
+              promptIds: ['p1'],
+              outcome: { type: 'done' },
+              continuation: 'none',
+            });
+          });
+          return { id: 'p1', acceptedAs: 'turn' as const };
         }),
-        promptHandle: jest.fn(() => ({
-          launched: Promise.resolve({
-            id: 1,
-            result: Promise.resolve({ type: 'completed' }),
-          }),
-        })),
-        waitPrompt: jest.fn(async () => ({
-          id: 1,
-          result: Promise.resolve({ type: 'completed' }),
-        })),
         snapshot: jest.fn(() => ({
           state: 'idle',
           activeTurnId: undefined,
@@ -379,6 +365,7 @@ function makeFakeHarness() {
         resume: jest.fn(async () => session),
         get: jest.fn(() => session),
         list: jest.fn(() => [session]),
+        close: jest.fn(async () => {}),
       } as unknown as ISessionManager,
     ],
     [
@@ -471,6 +458,7 @@ function makeFakeHarness() {
     profileState,
     trustState,
     planState,
+    emitCoreEvent,
   };
 }
 
@@ -1138,17 +1126,25 @@ describe('runV2Print', () => {
   it('flushes the wire journal when the turn fails', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices } = makeFakeHarness();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      waitPrompt: ReturnType<typeof jest.fn>;
+      submit: ReturnType<typeof jest.fn>;
     };
-    promptService.waitPrompt.mockResolvedValueOnce({
-      id: 1,
-      result: Promise.resolve({
-        type: 'failed',
-        error: { code: 'provider.overloaded', message: 'llm request failed' },
-      }),
+    promptService.submit.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 1,
+          promptId: 'p1',
+          promptIds: ['p1'],
+          outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
+          continuation: 'none',
+        });
+      });
+      return { id: 'p1', acceptedAs: 'turn' as const };
     });
 
     mocks.bootstrap.mockReturnValue({ app });
@@ -1167,20 +1163,58 @@ describe('runV2Print', () => {
     expect(disposeOrder).toBeGreaterThan(flushOrder!);
   });
 
+  it('rejects with the hook-blocked message when the turn is blocked at turn.starting after turn.started', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
+
+    const promptService = agentServices.get(IAgentLoopService) as {
+      submit: ReturnType<typeof jest.fn>;
+    };
+    promptService.submit.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 0,
+          promptId: 'p1',
+          promptIds: ['p1'],
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+        });
+      });
+      return { id: 'p1', acceptedAs: 'turn' as const };
+    });
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await expect(runV2Print(opts() as never, '1.2.3-test', { stdout, stderr })).rejects.toThrow(
+      'Prompt hook blocked the request.',
+    );
+  });
+
   it('does not let a wire flush failure mask the turn outcome', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices } = makeFakeHarness();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      waitPrompt: ReturnType<typeof jest.fn>;
+      submit: ReturnType<typeof jest.fn>;
     };
-    promptService.waitPrompt.mockResolvedValueOnce({
-      id: 1,
-      result: Promise.resolve({
-        type: 'failed',
-        error: { code: 'provider.overloaded', message: 'llm request failed' },
-      }),
+    promptService.submit.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 1,
+          promptId: 'p1',
+          promptIds: ['p1'],
+          outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
+          continuation: 'none',
+        });
+      });
+      return { id: 'p1', acceptedAs: 'turn' as const };
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
       flush: ReturnType<typeof jest.fn>;
@@ -1199,7 +1233,7 @@ describe('runV2Print', () => {
   it('cancels and settles the active turn before flushing on a termination signal', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices } = makeFakeHarness();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
 
     const order: string[] = [];
     const loop = agentServices.get(IAgentLoopService) as {
@@ -1245,17 +1279,11 @@ describe('runV2Print', () => {
     // A turn still in flight when the signal arrives: the queue snapshot reports
     // the pending item, then the running prompt, then goes empty.
     const promptService = agentServices.get(IAgentLoopService) as {
-      waitPrompt: ReturnType<typeof jest.fn>;
+      submit: ReturnType<typeof jest.fn>;
       snapshot: ReturnType<typeof jest.fn>;
       cancel: ReturnType<typeof jest.fn>;
     };
-    let settleTurn!: (result: unknown) => void;
-    promptService.waitPrompt.mockResolvedValueOnce({
-      id: 1,
-      result: new Promise((resolve) => {
-        settleTurn = resolve;
-      }),
-    });
+    promptService.submit.mockImplementationOnce(() => ({ id: 'p1', acceptedAs: 'turn' as const }));
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';
     promptService.snapshot = jest.fn(() => {
       if (promptPhase === 'launching') {
@@ -1321,7 +1349,14 @@ describe('runV2Print', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const onSigint = handlers.get('SIGINT')!;
-    settleTurn({ type: 'cancelled', steps: 0, reason: new Error('aborted') });
+    emitCoreEvent({
+      type: 'turn.ended',
+      turnId: 1,
+      promptId: 'p1',
+      promptIds: ['p1'],
+      outcome: { type: 'aborted', reason: new Error('aborted') },
+      continuation: 'none',
+    });
     const sigintRun = onSigint();
     // The flush must wait for the prompt queue to empty, even with idle loops.
     for (let i = 0; i < 100 && !order.includes('settled'); i++) {

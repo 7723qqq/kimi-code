@@ -22,7 +22,10 @@ export interface SessionActionsDeps {
   updateSession: (id: string, update: (session: AppSession) => AppSession) => void;
   selectSession: (sessionId: string, opts?: { skipTrack?: boolean }) => Promise<void>;
   upsertSessionSorted: (session: AppSession) => void;
-  promptBacklog: (sessionId: string) => 'busy' | 'lined-up' | 'clear';
+  promptBacklog: (
+    sessionId: string,
+    ignoreModelSwitchHold?: boolean,
+  ) => 'busy' | 'lined-up' | 'clear';
   isCompactionRunning: (sessionId: string) => boolean;
   flushQueue: (sessionId: string) => void;
 }
@@ -114,7 +117,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return undefined;
     if (deps.isCompactionRunning(sid)) return 'compacting';
-    const backlog = deps.promptBacklog(sid);
+    const backlog = deps.promptBacklog(sid, true);
     if (backlog !== 'clear') {
       const store = promptStore();
       if (store.hasQueuedCompact(sid)) return 'duplicate';
@@ -125,7 +128,17 @@ export function createSessionActions(deps: SessionActionsDeps) {
     const store = promptStore();
     store.beginCompactStart(sid);
     void retryWhileOccupied(sid, () => getKimiWebApi().compactSession(sid, instruction)).then(
-      () => store.holdCompactStartGrace(sid),
+      (result) => {
+        if (result.acceptedAs === 'queue') {
+          store.settleCompactStart(sid);
+          store.setPendingCompaction(sid, {
+            promptId: result.promptId,
+            ...(instruction === undefined ? {} : { instruction }),
+          });
+          return;
+        }
+        store.holdCompactStartGrace(sid);
+      },
       (err) => {
         store.settleCompactStart(sid);
         hooks?.onRequestRejected?.(err);

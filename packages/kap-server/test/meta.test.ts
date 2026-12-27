@@ -331,8 +331,12 @@ describe('/api/v1/meta features', () => {
     const base = await boot();
     const res = await authedFetch(server as RunningServer, base, '/api/v1/meta');
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { code: number; data: { product?: string } };
+    const body = (await res.json()) as {
+      code: number;
+      data: { product?: string; capabilities?: Record<string, boolean> };
+    };
     expect(body.code).toBe(0);
     expect(body.data.product).toBe(TEST_HOST_IDENTITY.productName);
+    expect(body.data.capabilities?.['prompt_submit_ack']).toBe(true);
   });
 });

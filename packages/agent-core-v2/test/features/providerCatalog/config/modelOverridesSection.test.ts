@@ -13,25 +13,28 @@ describe('modelOverrides config section', () => {
     expect(section?.defaultValue).toEqual({});
   });
 
-  it('validates temperature / topP / thinkingKeep / maxCompletionTokens', () => {
+  it('validates temperature / topP / thinkingKeep / maxCompletionTokens / stream', () => {
     expect(
       ModelOverridesSchema.parse({
         temperature: 0.3,
         topP: 0.95,
         thinkingKeep: 'all',
         maxCompletionTokens: 8192,
+        stream: false,
       }),
     ).toEqual({
       temperature: 0.3,
       topP: 0.95,
       thinkingKeep: 'all',
       maxCompletionTokens: 8192,
+      stream: false,
     });
 
     expect(ModelOverridesSchema.parse({ temperature: 0.3 })).toEqual({ temperature: 0.3 });
     expect(() => ModelOverridesSchema.parse({ temperature: 'hot' })).toThrow();
     expect(() => ModelOverridesSchema.parse({ maxCompletionTokens: 1.5 })).toThrow();
     expect(() => ModelOverridesSchema.parse({ maxCompletionTokens: 0 })).toThrow();
+    expect(() => ModelOverridesSchema.parse({ stream: 'false' })).toThrow();
     expect(ModelOverridesSchema.parse({ bogus: 1 })).toEqual({});
   });
 
@@ -44,6 +47,7 @@ describe('modelOverrides config section', () => {
           top_p: 0.95,
           thinking_keep: 'all',
           max_completion_tokens: 8192,
+          stream: false,
         },
       },
       registry,
@@ -54,6 +58,7 @@ describe('modelOverrides config section', () => {
       topP: 0.95,
       thinkingKeep: 'all',
       maxCompletionTokens: 8192,
+      stream: false,
     });
   });
 });

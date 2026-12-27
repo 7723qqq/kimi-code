@@ -112,6 +112,40 @@ function replayedToolCallPath(
   return undefined;
 }
 
+function holdEditorTurnBinding(): { release: () => void; restore: () => void } {
+  const pending: Array<{ owner: AcpSession; turnId: number; promptIds: readonly string[] }> = [];
+  let holding = true;
+  const sessions = AcpSession.prototype as unknown as {
+    bindCoreTurnPromptIds(this: AcpSession, turnId: number, promptIds: readonly string[]): void;
+  };
+  const bindCoreTurnPromptIds = sessions.bindCoreTurnPromptIds;
+  const spy = spyOn(sessions, 'bindCoreTurnPromptIds').mockImplementation(function (
+    this: AcpSession,
+    turnId,
+    promptIds,
+  ) {
+    if (!holding) {
+      bindCoreTurnPromptIds.call(this, turnId, promptIds);
+      return;
+    }
+    pending.push({ owner: this, turnId, promptIds });
+  });
+  const release = (): void => {
+    if (!holding) return;
+    holding = false;
+    for (const item of pending.splice(0)) {
+      bindCoreTurnPromptIds.call(item.owner, item.turnId, item.promptIds);
+    }
+  };
+  return {
+    release,
+    restore: () => {
+      release();
+      spy.mockRestore();
+    },
+  };
+}
+
 describe('acp-server real prompt turn (scripted LLM)', () => {
   let homeDir: string | undefined;
   let client: TestClient | undefined;
@@ -313,11 +347,11 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       });
     await submitted.seen;
     submitted.dispose();
-    expect(steerSettled).toBe(false);
+    await expect(steerPromise).resolves.toEqual({ outcome: 'injected' });
+    expect(steerSettled).toBe(true);
 
     c.notify('session/cancel', { sessionId: created.sessionId });
     expect(await promptPromise).toEqual({ stopReason: 'cancelled' });
-    expect(await steerPromise).toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
     expect(model!.requests()).toHaveLength(1);
 
     model!.script(say('fresh turn after cancel'));
@@ -1255,30 +1289,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       };
     }
 
-    function holdLaunch(
-      react: ReactToPending,
-      land: (launched: unknown) => unknown = (launched) => launched,
-    ): () => void {
-      let releaseLaunch!: () => void;
-      const launchHeld = new Promise<void>((resolve) => {
-        releaseLaunch = resolve;
-      });
-      const sessions = AcpSession.prototype as unknown as {
-        driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
-      };
-      const driveLaunch = sessions.driveLaunch;
-      const heldLaunch = spyOn(sessions, 'driveLaunch').mockImplementation(function (
-        this: AcpSession,
-        launch,
-      ) {
-        return driveLaunch.call(
-          this,
-          launch.then(async (launched) => {
-            await launchHeld;
-            return land(launched);
-          }),
-        );
-      });
+    function holdLaunch(react: ReactToPending): () => void {
+      const binding = holdEditorTurnBinding();
       const bridges = AcpInteractionBridge.prototype as unknown as {
         onPendingChanged(this: AcpInteractionBridge, pending: readonly Interaction[]): void;
       };
@@ -1288,10 +1300,10 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         pending,
       ) {
         onPendingChanged.call(this, pending);
-        react(pending, releaseLaunch);
+        react(pending, binding.release);
       });
       return () => {
-        heldLaunch.mockRestore();
+        binding.restore();
         watchedBridge.mockRestore();
       };
     }
@@ -1397,9 +1409,42 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     }, 30_000);
 
     it('still asks the editor to approve the call when the prompt fails before the editor learns the turn id', async () => {
-      const restore = holdLaunch(releaseOnceAnInteractionIsPending, () => {
-        throw new Error('the prompt launch was lost');
+      const binding = holdEditorTurnBinding();
+      let releaseLaunch!: () => void;
+      const launchHeld = new Promise<void>((resolve) => {
+        releaseLaunch = resolve;
       });
+      const sessions = AcpSession.prototype as unknown as {
+        driveLaunch(this: AcpSession, promptId: string, launch: () => Promise<unknown>): Promise<unknown>;
+      };
+      const driveLaunch = sessions.driveLaunch;
+      const heldLaunch = spyOn(sessions, 'driveLaunch').mockImplementation(function (
+        this: AcpSession,
+        promptId,
+        launch,
+      ) {
+        return driveLaunch.call(this, promptId, async () => {
+          void launch().catch(() => undefined);
+          await launchHeld;
+          throw new Error('the prompt launch was lost');
+        });
+      });
+      const bridges = AcpInteractionBridge.prototype as unknown as {
+        onPendingChanged(this: AcpInteractionBridge, pending: readonly Interaction[]): void;
+      };
+      const onPendingChanged = bridges.onPendingChanged;
+      const watchedBridge = spyOn(bridges, 'onPendingChanged').mockImplementation(function (
+        this: AcpInteractionBridge,
+        pending,
+      ) {
+        onPendingChanged.call(this, pending);
+        releaseOnceAnInteractionIsPending(pending, releaseLaunch);
+      });
+      const restore = () => {
+        heldLaunch.mockRestore();
+        watchedBridge.mockRestore();
+        binding.restore();
+      };
       try {
         const c = await boot();
         model!.script(write({ path: 'lost-launch.txt', content: 'written after approval\n' }, { id: 'call_w' }));
@@ -1920,31 +1965,12 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
   }, 30_000);
 
   it('attaches the terminal to a command that runs before the editor learns which turn it belongs to', async () => {
-    let releaseLaunch!: () => void;
-    const launchHeld = new Promise<void>((resolve) => {
-      releaseLaunch = resolve;
-    });
-    const sessions = AcpSession.prototype as unknown as {
-      driveLaunch(this: AcpSession, launch: Promise<unknown>): Promise<unknown>;
-    };
-    const driveLaunch = sessions.driveLaunch;
-    const heldLaunch = spyOn(sessions, 'driveLaunch').mockImplementation(function (
-      this: AcpSession,
-      launch,
-    ) {
-      return driveLaunch.call(
-        this,
-        launch.then(async (launched) => {
-          await launchHeld;
-          return launched;
-        }),
-      );
-    });
+    const binding = holdEditorTurnBinding();
     try {
       const c = await boot({ terminal: true }, { defaultPermissionMode: 'yolo' });
       const terminals = fakeTerminalClient(c, 'hello_from_terminal\n');
       c.onRequest('terminal/wait_for_exit', async () => {
-        releaseLaunch();
+        binding.release();
         await c.waitForSessionUpdate('tool_call', 10_000);
         return { exitCode: 0, signal: null };
       });
@@ -1969,7 +1995,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
       const completed = updates.find((u) => u.status === 'completed');
       expect(completed?.content).toEqual([{ type: 'terminal', terminalId: t.id }]);
     } finally {
-      heldLaunch.mockRestore();
+      binding.restore();
     }
   }, 30_000);
 

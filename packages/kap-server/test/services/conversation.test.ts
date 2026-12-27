@@ -446,6 +446,37 @@ function foldRecords(records: readonly WireRecord[]): ReturnType<typeof createCo
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 
+describe('conversation fold unrecorded turn ends', () => {
+  it('shows a prompt whose hook gate failed before its turn as an ended failed turn carrying the hook error and its prompt ids', () => {
+    const state = foldRecords([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'failed',
+        error: { code: 'internal', message: 'gate exploded', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'error'],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { message: 'gate exploded' },
+      items: [],
+    });
+    expect(state.trailingRejectedPrompt).toBe(true);
+    expect(state.anchors).toHaveLength(1);
+  });
+});
+
 describe('orphan turns', () => {
   const unfinished = (): WireRecord[] => [
     turnPrompt(1, 'p2'),

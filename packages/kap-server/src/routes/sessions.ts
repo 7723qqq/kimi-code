@@ -47,7 +47,6 @@ import {
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
-  interactions,
   isTowerFeatureAssembled,
   programForSession,
   readTowerStatusSummary,
@@ -84,6 +83,7 @@ import { projectGoalStatus } from '../protocol/goal';
 import { booleanQueryParam } from '../protocol/query-params';
 import { type PendingInteraction } from '../protocol/interaction';
 import { listPendingInteractions } from '../protocol/interaction-wire';
+import { watchSessionStopPoint } from '../services/sessionWait/sessionStopPoint';
 import {
   advanceHelloWorldRequestSchema,
   archiveSessionResponseSchema,
@@ -1509,7 +1509,6 @@ async function readWaitSnapshot(
 ): Promise<{
   session: Session;
   pendingInteractions: PendingInteraction[];
-  settled: boolean;
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
@@ -1537,11 +1536,7 @@ async function readWaitSnapshot(
     pendingInteractions.length > 0 && baseSession.pending_interaction === 'none'
       ? { ...baseSession, pending_interaction: pendingInteractions[0]!.kind }
       : baseSession;
-  const settled =
-    session.activity !== 'turn' ||
-    session.pending_interaction !== 'none' ||
-    pendingInteractions.length > 0;
-  return { session, pendingInteractions, settled, live };
+  return { session, pendingInteractions, live };
 }
 
 async function persistSessionWrites(live: ISessionScopeHandle | undefined): Promise<void> {
@@ -1558,144 +1553,117 @@ async function waitSessionAction(
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
   const timeoutMs = body.timeout_ms ?? DEFAULT_SESSION_WAIT_TIMEOUT_MS;
-  const initial = await readWaitSnapshot(core, id);
-  if (initial.settled) {
-    await persistSessionWrites(initial.live);
-    reply.send(
-      okEnvelope(
-        {
-          session: initial.session,
-          pending_interactions: initial.pendingInteractions,
-          timed_out: false,
-        },
-        req.id,
-      ),
-    );
-    return;
-  }
-  const external =
-    initial.live === undefined
-      ? externalWatcherForCore(core)?.inspectExternalHolder(id)
-      : undefined;
-  if (timeoutMs === 0 || (initial.live === undefined && external === undefined)) {
-    reply.send(
-      okEnvelope(
-        {
-          session: initial.session,
-          pending_interactions: initial.pendingInteractions,
-          timed_out: initial.live !== undefined || external !== undefined,
-        },
-        req.id,
-      ),
-    );
-    return;
-  }
-
-  const raw = (reply as unknown as DisconnectObservableReply).raw;
-  const outcome =
-    initial.live !== undefined
-      ? await waitForLiveSession(core, id, initial.live, timeoutMs, raw)
-      : await waitForExternalSession(core, id, timeoutMs, raw);
-
-  if (outcome === 'aborted') {
-    return;
-  }
-
-  const after = await readWaitSnapshot(core, id);
-  if (after.settled) await persistSessionWrites(after.live);
-  reply.send(
-    okEnvelope(
-      {
-        session: after.session,
-        pending_interactions: after.pendingInteractions,
-        timed_out: outcome === 'timeout' && !after.settled,
-      },
-      req.id,
-    ),
-  );
-}
-
-function waitForLiveSession(
-  core: Scope,
-  id: string,
-  liveHandle: ISessionScopeHandle,
-  timeoutMs: number,
-  raw: DisconnectObservableReply['raw'],
-): Promise<'settled' | 'timeout' | 'aborted'> {
-  return new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
-    let done = false;
-    const disposables: IDisposable[] = [];
-    const onClose = (): void => {
-      if (raw?.writableFinished === true) return;
-      finish('aborted');
-    };
-    const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
-      if (done) return;
-      done = true;
-      raw?.off('close', onClose);
-      for (const disposable of disposables.splice(0)) disposable.dispose();
-      resolve(result);
-    };
-
-    raw?.once('close', onClose);
-    if (raw?.destroyed === true && !raw.writableFinished) {
-      finish('aborted');
-      return;
-    }
-
-    try {
-      disposables.push(
-        liveHandle.accessor.get(ISessionActivityView).onDidChange(({ state }) => {
-          if (!state.mainTurnActive || state.pendingInteraction !== 'none') {
-            finish('settled');
-          }
-        }),
-      );
-    } catch {
-      finish('settled');
-      return;
-    }
-
-    disposables.push(
-      toDisposable(
-        interactions.onDidChangePending(() => {
-          if (listPendingInteractions(id).length > 0) {
-            finish('settled');
-          }
-        }),
-      ),
-      followSessionLifecycles(core.accessor, (service) => {
-        const closeSub = service.onDidCloseSession((event) => {
-          if (event.sessionId === id) finish('settled');
-        });
-        const archiveSub = service.onDidArchiveSession((event) => {
-          if (event.sessionId === id) finish('settled');
-        });
-        return {
-          dispose: () => {
-            closeSub.dispose();
-            archiveSub.dispose();
+  let onStopPoint: () => void = () => undefined;
+  const watchedSession = getLiveSessionById(core.accessor, id);
+  const stopPoint =
+    watchedSession === undefined
+      ? undefined
+      : watchSessionStopPoint(watchedSession, id, () => onStopPoint());
+  const atStopPoint = (pendingInteractions: readonly PendingInteraction[]): boolean =>
+    stopPoint === undefined || stopPoint.reached() || pendingInteractions.length > 0;
+  try {
+    const initial = await readWaitSnapshot(core, id);
+    if (atStopPoint(initial.pendingInteractions)) {
+      await persistSessionWrites(initial.live);
+      reply.send(
+        okEnvelope(
+          {
+            session: initial.session,
+            pending_interactions: initial.pendingInteractions,
+            timed_out: false,
           },
-        };
-      }),
-    );
-    const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
-      if (event.sessionId === id) finish('settled');
-    });
-    if (deleteSub !== undefined) disposables.push(deleteSub);
-
-    const timer = setTimeout(() => finish('timeout'), timeoutMs);
-    disposables.push(toDisposable(() => clearTimeout(timer)));
-
-    const recheck = resolveSessionFacts(core, id);
-    if (
-      !recheck.mainTurnActive ||
-      recheck.pendingInteraction !== 'none' ||
-      listPendingInteractions(id).length > 0
-    ) {
-      finish('settled');
+          req.id,
+        ),
+      );
+      return;
     }
-  });
+    const external =
+      initial.live === undefined
+        ? externalWatcherForCore(core)?.inspectExternalHolder(id)
+        : undefined;
+    if (timeoutMs === 0 || (initial.live === undefined && external === undefined)) {
+      reply.send(
+        okEnvelope(
+          {
+            session: initial.session,
+            pending_interactions: initial.pendingInteractions,
+            timed_out: initial.live !== undefined || external !== undefined,
+          },
+          req.id,
+        ),
+      );
+      return;
+    }
+
+    const raw = (reply as unknown as DisconnectObservableReply).raw;
+    let outcome: 'settled' | 'timeout' | 'aborted';
+    if (initial.live === undefined) {
+      outcome = await waitForExternalSession(core, id, timeoutMs, raw);
+    } else {
+      outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
+        let done = false;
+        const disposables: IDisposable[] = [];
+        const onClose = (): void => {
+          if (raw?.writableFinished === true) return;
+          finish('aborted');
+        };
+        const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
+          if (done) return;
+          done = true;
+          onStopPoint = () => undefined;
+          raw?.off('close', onClose);
+          for (const disposable of disposables.splice(0)) disposable.dispose();
+          resolve(result);
+        };
+        raw?.once('close', onClose);
+        if (raw?.destroyed === true && !raw.writableFinished) {
+          finish('aborted');
+          return;
+        }
+        onStopPoint = () => finish('settled');
+        disposables.push(
+          followSessionLifecycles(core.accessor, (service) => {
+            const closeSub = service.onDidCloseSession((event) => {
+              if (event.sessionId === id) finish('settled');
+            });
+            const archiveSub = service.onDidArchiveSession((event) => {
+              if (event.sessionId === id) finish('settled');
+            });
+            return {
+              dispose: () => {
+                closeSub.dispose();
+                archiveSub.dispose();
+              },
+            };
+          }),
+        );
+        const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
+          if (event.sessionId === id) finish('settled');
+        });
+        if (deleteSub !== undefined) disposables.push(deleteSub);
+        const timer = setTimeout(() => finish('timeout'), timeoutMs);
+        disposables.push(toDisposable(() => clearTimeout(timer)));
+        if (atStopPoint(listPendingInteractions(id))) finish('settled');
+      });
+    }
+
+    if (outcome === 'aborted') return;
+    const after = await readWaitSnapshot(core, id);
+    const settled = outcome === 'settled' || atStopPoint(after.pendingInteractions);
+    if (settled) await persistSessionWrites(after.live);
+    reply.send(
+      okEnvelope(
+        {
+          session: after.session,
+          pending_interactions: after.pendingInteractions,
+          timed_out: !settled,
+        },
+        req.id,
+      ),
+    );
+  } finally {
+    stopPoint?.dispose();
+  }
 }
 
 const EXTERNAL_WAIT_POLL_MS = 200;

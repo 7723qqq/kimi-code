@@ -19,6 +19,8 @@ export default {
     turnCancelled: '对话已取消',
     turnEnded: '对话已结束',
     providerRetry: 'Provider 重试 {{attempt}}/{{maxAttempts}}，{{delayMs}}ms 后',
+    closeRejectedSessionFailed: '关闭被拒绝的会话失败',
+    stopEdgeRuntimeFailed: '停止内置 edge 运行时失败',
   },
   turn: {
     endedWithReason: '对话结束，原因：{{reason}}',

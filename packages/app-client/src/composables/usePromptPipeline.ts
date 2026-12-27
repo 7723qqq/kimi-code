@@ -1,7 +1,5 @@
-import { reactive } from 'vue';
-import { findPromptMessage } from '@moonshot-ai/app-core/conversation';
-import type { ExtendedState } from '../client/types';
-import { usePromptPipeline as createPromptPipeline } from '../client/usePromptPipeline';
+import { findPromptMessage, findPromptTurn } from '@moonshot-ai/app-core/conversation';
+import { createPromptPipeline } from '../client/usePromptPipeline';
 import { sessionsStore } from '../stores/sessions';
 import { useMainConversation } from './useMainConversation';
 import { useChatGate, useModelProvider } from './useModelProvider';
@@ -9,12 +7,14 @@ import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { useSessionActivity } from './useSessionActivity';
 import { useSessionProfile } from './useSessionProfile';
 import { useSessionRoute, useSessionSelection } from './useSessionSelection';
+import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { useSideChat } from './useSideChat';
 
 function createSharedPromptPipeline() {
   const { upsertSessionSorted } = sessionsStore();
   const {
     mainConversationOf,
+    mainTurnsOf,
     mainTurnRunning,
     isMainCompactingOrStarting,
     mainWaitForWaiting,
@@ -26,7 +26,7 @@ function createSharedPromptPipeline() {
   const { mapSendAuthFailure } = useChatGate();
   const { selectSession } = useSessionSelection();
   const { watchDraftEntry } = useSessionRoute();
-  return createPromptPipeline(reactive({}) as ExtendedState, {
+  return createPromptPipeline({
     sideChat: useSideChat(),
     modelProvider: useModelProvider(),
     activity,
@@ -37,12 +37,16 @@ function createSharedPromptPipeline() {
     isMainTurnRunning: mainTurnRunning,
     hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
     transcriptHasPrompt: (sessionId, promptId) => {
+      if (findPromptTurn(mainTurnsOf(sessionId), promptId) !== undefined) return true;
       const entry = mainConversationOf(sessionId);
       return entry !== undefined && findPromptMessage(entry.view.turns, promptId) !== undefined;
     },
     isCompacting: isMainCompactingOrStarting,
+    isQueueHeld: (sessionId) => modelSwitchConfirmStore().holdsPromptQueue(sessionId),
     isMainWaitForWaiting: mainWaitForWaiting,
     promptIdToAbort: mainPromptIdToAbort,
+    lastAgentTurnId: (sessionId) =>
+      mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
     selectSession,
     upsertSessionSorted,
     watchDraftEntry,

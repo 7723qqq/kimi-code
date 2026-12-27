@@ -25,25 +25,13 @@ import {
   operationRecordSchema,
   setModelResultSchema,
   shellCommandResultSchema,
-  steerPayloadSchema,
   steerEntrySchema,
   steerResultSchema,
   usageStatusSchema,
 } from './schemas.js';
 
-export const agentPromptContract = {
-  submit: {
-    input: z.tuple([promptPayloadSchema]),
-    output: maybe(promptLaunchResultSchema),
-  },
-  submitSteer: {
-    input: z.tuple([steerPayloadSchema]),
-    output: steerResultSchema,
-  },
-} satisfies ServiceContract;
-
 export const agentSkillContract = {
-  activate: { input: z.tuple([activateSkillPayloadSchema]), output: promptLaunchResultSchema },
+  activate: { input: z.tuple([activateSkillPayloadSchema]), output: promptWithSkillsResultSchema },
   promptWithSkills: {
     input: z.tuple([promptWithSkillsPayloadSchema]),
     output: promptWithSkillsResultSchema,
@@ -51,6 +39,10 @@ export const agentSkillContract = {
 } satisfies ServiceContract;
 
 export const agentLoopContract = {
+  submit: {
+    input: z.tuple([promptPayloadSchema]),
+    output: promptLaunchResultSchema,
+  },
   notifyClient: {
     input: z.tuple([steerEntrySchema]),
     output: steerResultSchema,

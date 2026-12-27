@@ -61,6 +61,7 @@ export type {
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 
 export type { ToolUpdate } from '@moonshot-ai/agent-core-v2';
+export type { AutoReviewCompletedEvent } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
 export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
 
 export type { ToolCallRequest, ToolCallResponse } from '#/interaction';
@@ -74,7 +75,8 @@ export type {
   McpServerStatusPayload,
 } from '@moonshot-ai/agent-core-v2/contract';
 
-export type { ApprovalRequest, ApprovalScope } from '#/interaction';
+export { formatApprovalReviewTitle } from '#/interaction';
+export type { ApprovalRequest, ApprovalReviewDetail, ApprovalScope } from '#/interaction';
 export type { ApprovalDecision, ApprovalResponse } from '#/interaction';
 
 export type {

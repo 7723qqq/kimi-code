@@ -30,6 +30,7 @@ import {
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
 import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
+import { TOOLS_DISABLED_ENV, TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import {
   TOKEN_COUNTING_SECTION,
   TOKEN_COUNTING_STRATEGY_ENV,
@@ -607,8 +608,11 @@ describe('Agent config', () => {
             "event": {
               "finishReason": "tool_use",
               "messageId": "mock-1",
+              "model": "mock-model",
+              "provider": "openai",
               "providerFinishReason": "tool_calls",
               "rawFinishReason": "tool_calls",
+              "requestId": undefined,
               "step": 1,
               "turnId": "0",
               "type": "step.end",
@@ -1302,8 +1306,11 @@ describe('Agent config', () => {
             "event": {
               "finishReason": "end_turn",
               "messageId": "mock-2",
+              "model": "mock-model",
+              "provider": "openai",
               "providerFinishReason": "completed",
               "rawFinishReason": "stop",
+              "requestId": undefined,
               "step": 2,
               "turnId": "0",
               "type": "step.end",
@@ -1457,7 +1464,7 @@ describe('Agent config', () => {
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 7, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "Now the changed config is active." } ], "toolCalls": [], "providerMessageId": "mock-3", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "Now the changed config is active." }, "startedAt": "<time>" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "changed-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptId": "<msg-2>", "promptIds": [ "<msg-2>" ], "origin": { "kind": "user" }, "stopReason": "completed", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
     `);
@@ -1490,6 +1497,42 @@ describe('ConfigService env overlay (live)', () => {
     expect(config.get<CronConfig>('cron').disabled).toBe(true);
     env['KIMI_DISABLE_CRON'] = '0';
     expect(config.get<CronConfig>('cron').disabled).toBe(false);
+
+    disposables.dispose();
+  });
+
+  it('overlays KIMI_CODE_MODEL_STREAM per field, warns on invalid values, and strips only env-bound fields on write', async () => {
+    const env: Record<string, string> = {
+      KIMI_CODE_MODEL_STREAM: '0',
+      KIMI_MODEL_TEMPERATURE: '0.7',
+    };
+    const disposables = new DisposableStore();
+    const ix = disposables.add(new TestInstantiationService());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    const config = ix.get(IConfigService);
+    await config.ready;
+
+    await config.set('modelOverrides', { topP: 0.9, stream: true });
+    expect(config.get('modelOverrides')).toEqual({
+      temperature: 0.7,
+      topP: 0.9,
+      stream: false,
+    });
+    expect(config.inspect('modelOverrides').userValue).toEqual({ topP: 0.9 });
+
+    env['KIMI_CODE_MODEL_STREAM'] = 'maybe';
+    await config.reload();
+    expect(config.diagnostics().map((item) => item.message).join('\n')).toContain(
+      'KIMI_CODE_MODEL_STREAM must be a boolean',
+    );
+
+    await config.set('modelOverrides', { stream: false });
+    expect(config.inspect('modelOverrides').userValue).toEqual({ topP: 0.9, stream: false });
 
     disposables.dispose();
   });
@@ -1856,6 +1899,72 @@ describe('services config section env bindings', () => {
     );
 
     disposables.dispose();
+  });
+});
+
+describe('tools config section env bindings', () => {
+  function createConfig(env: Record<string, string>): {
+    config: IConfigService;
+    disposables: DisposableStore;
+  } {
+    const disposables = new DisposableStore();
+    const ix = disposables.add(new TestInstantiationService());
+    ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-cfg', env));
+    ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    return { config: ix.get(IConfigService), disposables };
+  }
+
+  it('parses comma-separated KIMI_CODE_TOOLS_DISABLED and replaces [tools].disabled', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent, Bash ,mcp__github__*,';
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual([
+      'Agent',
+      'Bash',
+      'mcp__github__*',
+    ]);
+
+    for (const blank of ['', '   ', ' , , ']) {
+      env[TOOLS_DISABLED_ENV] = blank;
+      expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+    }
+
+    delete env[TOOLS_DISABLED_ENV];
+    expect(config.get<ToolsConfig>(TOOLS_SECTION)?.disabled).toEqual(['Read']);
+
+    disposables.dispose();
+  });
+
+  it('strips env-derived disabled list before persisting a round-tripped effective value', async () => {
+    const env: Record<string, string> = {};
+    const { config, disposables } = createConfig(env);
+    await config.ready;
+    await config.set(TOOLS_SECTION, { enabled: ['Read', 'Bash'], disabled: ['Read'] });
+
+    env[TOOLS_DISABLED_ENV] = 'Agent,mcp__github__*';
+    const effective = config.get<ToolsConfig>(TOOLS_SECTION);
+    expect(effective?.disabled).toEqual(['Agent', 'mcp__github__*']);
+
+    await config.replace(TOOLS_SECTION, effective);
+    await config.set(TOOLS_SECTION, { enabled: ['Read'] });
+    expect(config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toEqual({
+      enabled: ['Read'],
+      disabled: ['Read'],
+    });
+    disposables.dispose();
+
+    const empty = createConfig({ [TOOLS_DISABLED_ENV]: 'Agent,mcp__github__*' });
+    await empty.config.ready;
+    await empty.config.set(TOOLS_SECTION, empty.config.get<ToolsConfig>(TOOLS_SECTION));
+    expect(empty.config.inspect<ToolsConfig>(TOOLS_SECTION).userValue).toBeUndefined();
+    empty.disposables.dispose();
   });
 });
 

@@ -19,6 +19,10 @@ function parse(chunks: readonly string[]): ContentPart[] {
   return accumulator.finish().content;
 }
 
+const NL = String.fromCharCode(10);
+const OPEN_THINK = String.fromCharCode(60) + 'think>';
+const CLOSE_THINK = String.fromCharCode(60) + '/think>';
+
 const fixtures: readonly [string, ContentPart[]][] = [
   [
     '<thinking>reasoning</thinking>answer',
@@ -125,6 +129,74 @@ const fixtures: readonly [string, ContentPart[]][] = [
     '<thinking>code `</thinking>` stays here</thinking>answer',
     [
       { type: 'think', think: 'code `</thinking>` stays here' },
+      { type: 'text', text: 'answer' },
+    ],
+  ],
+  [
+    OPEN_THINK +
+      'prefill `thinking`; another stray ` here.' +
+      NL +
+      NL +
+      'For thinking mode tests, model should generate reasoning then `' +
+      CLOSE_THINK +
+      '` . Need support.' +
+      CLOSE_THINK +
+      'answer',
+    [
+      {
+        type: 'think',
+        think:
+          'prefill `thinking`; another stray ` here.' +
+          NL +
+          NL +
+          'For thinking mode tests, model should generate reasoning then `' +
+          CLOSE_THINK +
+          '` . Need support.',
+      },
+      { type: 'text', text: 'answer' },
+    ],
+  ],
+  [
+    OPEN_THINK +
+      '- first item `stray' +
+      NL +
+      '- second item then `' +
+      CLOSE_THINK +
+      '` . Need support.' +
+      CLOSE_THINK +
+      'answer',
+    [
+      {
+        type: 'think',
+        think:
+          '- first item `stray' +
+          NL +
+          '- second item then `' +
+          CLOSE_THINK +
+          '` . Need support.',
+      },
+      { type: 'text', text: 'answer' },
+    ],
+  ],
+  [
+    OPEN_THINK +
+      '1. first item `stray' +
+      NL +
+      '2. second item then `' +
+      CLOSE_THINK +
+      '` . Need support.' +
+      CLOSE_THINK +
+      'answer',
+    [
+      {
+        type: 'think',
+        think:
+          '1. first item `stray' +
+          NL +
+          '2. second item then `' +
+          CLOSE_THINK +
+          '` . Need support.',
+      },
       { type: 'text', text: 'answer' },
     ],
   ],

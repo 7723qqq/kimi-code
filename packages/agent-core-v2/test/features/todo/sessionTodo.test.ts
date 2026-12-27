@@ -478,9 +478,12 @@ describe('AgentTodoService turn lifecycle (engine)', () => {
       });
       try {
         await todo.replace([todoItem('T1', 'write tests', 'done')]);
-        await expect(
-          loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-todo' }),
-        ).resolves.toBeUndefined();
+        const submitted = loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'blocked' }],
+          attributes: { promptId: 'blocked-todo' },
+        });
+        expect(submitted).toEqual({ id: 'blocked-todo', acceptedAs: 'turn' });
         await expect(loop.promptHandle('blocked-todo')!.completion).resolves.toMatchObject({
           state: 'blocked',
         });

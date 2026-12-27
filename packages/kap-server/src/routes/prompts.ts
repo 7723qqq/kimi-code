@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 import {
+  CoreLoopEvent,
   IBootstrapService,
   getOrRestoreAgent,
   IAgentLoopService,
+  ISessionManager,
   IAgentPermissionModeService,
   IAgentProfileService,
   IAgentEnvironmentBindingService,
@@ -61,7 +64,7 @@ import {
 } from '../lib/promptMedia';
 import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
+import { defineRoute } from '../middleware/defineRoute';
 import { sessionIdParamSchema } from '../protocol/common';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -78,12 +81,15 @@ import {
   steerSubmissionSchema,
   type PromptItem,
   type PromptSkillActivation,
+  type PromptStatus,
   type PromptSubmission,
   type PromptSubmitResult,
   type QueueMoveRequest,
-  type LegacyPromptSubmission,
+  type SteerSubmission,
 } from '../protocol/rest-prompt';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { projectPromptContentParts } from '../services/messages/messageProjection';
+import { promptIntake } from '../services/promptIntake/promptIntake';
 import type { TranscriptService } from '../services/transcript/transcriptService';
 import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
@@ -197,21 +203,9 @@ export function registerPromptsRoutes(
   core: Scope,
   transcriptService: TranscriptService,
 ): void {
-  const attempts = new Map<
-    string,
-    {
-      fingerprint: string;
-      response: Promise<unknown>;
-      settledAt?: number;
-      beforeHandOff?: { stopped: boolean };
-    }
-  >();
-  const stopBeforeHandOff = (sessionId: string, promptId: string): boolean => {
-    const attempt = attempts.get(`${sessionId}\0${promptId}`);
-    if (attempt?.beforeHandOff === undefined || attempt.settledAt !== undefined) return false;
-    attempt.beforeHandOff.stopped = true;
-    return true;
-  };
+  core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
+    promptAttempts.delete(event.sessionId);
+  });
   const listRoute = defineRoute(
     {
       method: 'GET',
@@ -239,152 +233,128 @@ export function registerPromptsRoutes(
     listRoute.handler as Parameters<PromptRouteHost['get']>[2],
   );
 
-  type PromptSubmissionHandler = RouteDefinition<
-    typeof legacyPromptSubmissionSchema,
-    typeof sessionIdParamSchema,
-    undefined
-  >['handler'];
-
-  interface SubmissionRequest {
-    readonly id: string;
-    readonly headers: Record<string, unknown>;
-    readonly params: { readonly session_id: string };
-    readonly body: LegacyPromptSubmission;
-  }
-
-  interface SubmissionReply {
-    send(payload: unknown): unknown;
-  }
-
   const runSubmit = async (
-    req: SubmissionRequest,
-    actualReply: SubmissionReply,
+    req: { readonly id: string; readonly headers: Record<string, unknown> },
+    reply: {
+      readonly send: (payload: unknown) => unknown;
+      readonly raw?: {
+        on?(event: 'close', listener: () => void): unknown;
+        removeListener?(event: 'close', listener: () => void): unknown;
+      };
+    },
+    session_id: string,
+    promptId: string | undefined,
+    body: PromptSubmission | SteerSubmission,
     directSteer: boolean,
-    legacy: boolean,
+    legacy = false,
   ): Promise<void> => {
-    const { session_id } = req.params;
-    const key =
-      req.body.prompt_id === undefined ? undefined : `${session_id}\0${req.body.prompt_id}`;
-    const fingerprint = new Bun.CryptoHasher('sha256')
-      .update(
-        JSON.stringify({ route: directSteer, body: req.body }, (key, value: unknown) =>
-          value !== null && typeof value === 'object' && !Array.isArray(value)
-            ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => a.localeCompare(b)))
-            : value,
-        ),
-      )
-      .digest('hex');
-    for (const [id, attempt] of attempts)
-      if (attempt.settledAt !== undefined && Date.now() - attempt.settledAt > 10 * 60 * 1000)
-        attempts.delete(id);
-    const previous = key === undefined ? undefined : attempts.get(key);
-    if (previous !== undefined) {
-      if (previous.fingerprint !== fingerprint) {
-        actualReply.send(
-          errEnvelope(
-            ErrorCode.PROMPT_ID_CONFLICT,
-            'prompt_id is already used by a different request',
-            req.id,
-          ),
-        );
+    let attempt: PromptAttempt;
+    try {
+      attempt = beginPromptAttempt(session_id, promptId, {
+        route: directSteer ? 'steer' : 'prompts',
+        body,
+      });
+      if (attempt.earlier !== undefined) {
+        reply.send(okEnvelope(await attempt.earlier, req.id));
         return;
       }
-      const cached = (await previous.response) as { code: number; data: unknown; msg: string };
-      actualReply.send({ ...cached, request_id: req.id });
+    } catch (error) {
+      sendMappedError(reply, req, error);
       return;
     }
-    let settle: ((payload: unknown) => void) | undefined;
-    const beforeHandOff =
-      key === undefined || directSteer ? undefined : { stopped: false };
-    let record:
-      | {
-          fingerprint: string;
-          response: Promise<unknown>;
-          settledAt?: number;
-          beforeHandOff?: { stopped: boolean };
-        }
-      | undefined;
-    if (key !== undefined) {
-      if (attempts.size >= 1024) {
-        const oldest = [...attempts].find(([, entry]) => entry.settledAt !== undefined)?.[0];
-        if (oldest !== undefined) attempts.delete(oldest);
-        else {
-          actualReply.send(
-            errEnvelope(ErrorCode.SESSION_BUSY, 'too many pending prompt submissions', req.id),
-          );
-          return;
-        }
-      }
-      const response = new Promise<unknown>((resolve) => {
-        settle = resolve;
-      });
-      record = { fingerprint, response, beforeHandOff };
-      attempts.set(key, record);
-    }
-    const reply = {
-      send: (payload: unknown): unknown => {
-        const result = payload as { code: number };
-        const attempt = key === undefined ? undefined : attempts.get(key);
-        if (attempt !== undefined) {
-          attempt.beforeHandOff = undefined;
-          if (result.code === 0) attempt.settledAt = Date.now();
-          else attempts.delete(key!);
-        }
-        settle?.(payload);
-        return actualReply.send(payload);
-      },
-    };
-    let reservation: PromptIdReservation | undefined;
     const clientKind = callerClientKind(core, req.headers);
-    const handOff: PromptHandOff = {
-      handOff: () => {
-        if (record !== undefined) record.beforeHandOff = undefined;
-        return beforeHandOff?.stopped === true;
-      },
-      reopenHandOff: () => {
-        if (record !== undefined) record.beforeHandOff = beforeHandOff;
-      },
-      enqueued: () => {
-        reservation?.submit();
-      },
-    };
+    const intake = directSteer
+      ? undefined
+      : promptIntake.begin(session_id, body.agent_id ?? MAIN_AGENT_ID, attempt.id);
     try {
-      reservation = reservePromptId(session_id, req.body.prompt_id);
-      const held = directSteer
+      const held = intake === undefined
         ? undefined
         : await holdSubmissionForWorktree(
             core,
             session_id,
-            reservation.id,
-            req.body,
+            attempt.id,
+            body as PromptSubmission,
             clientKind,
-            () => handOff.handOff(),
+            () => intake.signal.aborted,
           );
-      if (held !== undefined) handOff.enqueued();
-      const outcome =
-        held !== undefined
-          ? { item: held, acceptedAs: 'queue' as const }
-          : await executePromptSubmission(
-              core,
-              session_id,
-              req.body,
-              reservation.id,
-              directSteer,
-              handOff,
-              { transcriptService, clientKind },
-            );
-      reply.send(okEnvelope(legacy ? outcome.item : projectSubmissionAck(outcome), req.id));
+      let response: unknown;
+      if (held !== undefined) {
+        attempt.enqueued();
+        response = legacy
+          ? held
+          : {
+              prompt_id: held.prompt_id,
+              user_message_id: held.user_message_id,
+              content: held.content,
+              created_at: held.created_at,
+              ...(held.metadata !== undefined ? { metadata: held.metadata } : {}),
+              status: 'queued' as const,
+              accepted_as: 'queue' as const,
+              submitted: true as const,
+            };
+      } else {
+        const outcome = await performPromptSubmission(
+          core,
+          session_id,
+          body as PromptSubmission,
+          attempt.id,
+          directSteer,
+          { signal: intake?.signal, enqueued: () => attempt.enqueued() },
+          clientKind,
+          { transcriptService },
+        );
+        if (legacy) {
+          const statusPromise = waitForLegacyPromptStatus(
+            outcome.prompt,
+            outcome.events,
+            outcome.promptId,
+            outcome.acceptedAs,
+          );
+          void statusPromise.then((status) => {
+            attempt.succeed(projectLegacyPromptItem(outcome, status));
+          });
+          const controller = new AbortController();
+          const onClose = (): void => {
+            controller.abort();
+          };
+          const raw = reply.raw;
+          raw?.on?.('close', onClose);
+          let status: PromptStatus | undefined;
+          try {
+            status = await Promise.race([
+              statusPromise,
+              new Promise<undefined>((resolve) => {
+                controller.signal.addEventListener('abort', () => resolve(undefined), {
+                  once: true,
+                });
+                if (controller.signal.aborted) resolve(undefined);
+              }),
+            ]);
+          } finally {
+            raw?.removeListener?.('close', onClose);
+          }
+          if (status !== undefined) {
+            reply.send(okEnvelope(projectLegacyPromptItem(outcome, status), req.id));
+          }
+          return;
+        }
+        response = projectSubmissionAck(outcome);
+      }
+      attempt.succeed(response);
+      reply.send(okEnvelope(response, req.id));
     } catch (error) {
+      if (intake?.signal.aborted === true) {
+        const response = projectAbortedSubmission(attempt.id, body, legacy);
+        attempt.succeed(response);
+        reply.send(okEnvelope(response, req.id));
+        return;
+      }
+      attempt.fail(error);
       sendMappedError(reply, req, error);
     } finally {
-      reservation?.dispose();
+      if (intake !== undefined) promptIntake.end(intake);
     }
   };
-
-  const submit =
-    (directSteer: boolean): PromptSubmissionHandler =>
-    (req, reply) =>
-      runSubmit(req as SubmissionRequest, reply, directSteer, true);
 
   const promptSubmissionErrors = {
     [ErrorCode.VALIDATION_FAILED]: { detailsSchema: validationDetailsSchema },
@@ -417,13 +387,11 @@ export function registerPromptsRoutes(
     async (req, reply) => {
       const { session_id, prompt_id } = req.params;
       await runSubmit(
-        {
-          id: req.id,
-          headers: req.headers,
-          params: { session_id },
-          body: { ...req.body, prompt_id },
-        },
+        req,
         reply,
+        session_id,
+        prompt_id,
+        req.body,
         req.body.delivery === 'steer',
         false,
       );
@@ -451,7 +419,17 @@ export function registerPromptsRoutes(
       tags: ['prompts'],
       operationId: 'submitPrompt',
     },
-    submit(false),
+    async (req, reply) => {
+      await runSubmit(
+        req,
+        reply,
+        req.params.session_id,
+        req.body.prompt_id,
+        req.body,
+        false,
+        true,
+      );
+    },
   );
   app.post(
     submitRoute.path,
@@ -471,7 +449,17 @@ export function registerPromptsRoutes(
       tags: ['prompts'],
       operationId: 'steerPromptContent',
     },
-    submit(true),
+    async (req, reply) => {
+      await runSubmit(
+        req,
+        reply,
+        req.params.session_id,
+        req.body.prompt_id,
+        req.body,
+        true,
+        true,
+      );
+    },
   );
   app.post(
     directSteerRoute.path,
@@ -549,7 +537,6 @@ export function registerPromptsRoutes(
             session_id,
             req,
             reply,
-            stopBeforeHandOff: (promptId: string) => stopBeforeHandOff(session_id, promptId),
           },
         });
       } catch (error) {
@@ -623,7 +610,6 @@ type PromptActionExtra = {
   readonly session_id: string;
   readonly req: { readonly id: string };
   readonly reply: { readonly send: (payload: unknown) => unknown };
-  readonly stopBeforeHandOff: (promptId: string) => boolean;
 };
 
 type PromptActionCtx = PromptActionExtra & { readonly id: string; readonly body: unknown };
@@ -666,7 +652,7 @@ function abortQueuedAction(ctx: QueueActionCtx): void {
 }
 
 async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
-  const { core, resolved, session_id, req, reply, id, stopBeforeHandOff } = ctx;
+  const { core, resolved, session_id, req, reply, id } = ctx;
   if (!(await withdrawHeldPrompt(core, session_id, id))) {
     try {
       resolved.prompt.cancel({ promptId: id });
@@ -674,7 +660,7 @@ async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
       if (
         !isError2(error) ||
         error.code !== ErrorCodes.PROMPT_NOT_FOUND ||
-        !stopBeforeHandOff(id)
+        !promptIntake.stopPrompt(session_id, id)
       ) {
         throw error;
       }
@@ -750,43 +736,156 @@ export function projectPromptSnapshot(prompt: {
   };
 }
 
-function cancelHandedOffPrompt(prompt: IAgentLoopService, promptId: string): void {
-  try {
-    prompt.cancel({ promptId });
-  } catch (error) {
-    if (!isError2(error) || error.code !== ErrorCodes.PROMPT_NOT_FOUND) throw error;
-  }
-}
-
-export interface PromptHandOff {
-  handOff(): boolean;
-  reopenHandOff(): void;
+export interface PromptSubmissionControl {
+  readonly signal?: AbortSignal;
   enqueued(): void;
 }
 
-const UNSTOPPABLE_HAND_OFF: PromptHandOff = {
-  handOff: () => false,
-  reopenHandOff: () => {
-    return;
-  },
-  enqueued: () => {
-    return;
-  },
+export const UNTRACKED_SUBMISSION: PromptSubmissionControl = {
+  enqueued: () => undefined,
 };
 
-export interface PromptSubmissionOutcome {
-  readonly item: PromptItem;
+interface SubmissionOutcome {
+  readonly promptId: string;
+  readonly userMessageId: string;
+  readonly content: PromptItem['content'];
+  readonly createdAt: string;
+  readonly metadata?: Record<string, unknown>;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  readonly prompt: IAgentLoopService;
+  readonly events: IEventBus;
 }
 
-function projectSubmissionAck(outcome: PromptSubmissionOutcome): PromptSubmitResult {
-  const { status: _status, ...rest } = outcome.item;
+export type PromptSubmissionOutcome = SubmissionOutcome;
+
+function projectSubmissionAck(outcome: SubmissionOutcome): PromptSubmitResult {
   return {
-    ...rest,
+    prompt_id: outcome.promptId,
+    user_message_id: outcome.userMessageId,
+    content: outcome.content,
+    created_at: outcome.createdAt,
+    ...(outcome.metadata !== undefined ? { metadata: outcome.metadata } : {}),
     ...(outcome.acceptedAs === 'queue' ? { status: 'queued' as const } : {}),
     accepted_as: outcome.acceptedAs,
     submitted: true,
   };
+}
+
+function projectAbortedSubmission(
+  promptId: string,
+  body: PromptSubmission | SteerSubmission,
+  legacy: boolean,
+): PromptItem | PromptSubmitResult {
+  const item = {
+    prompt_id: promptId,
+    user_message_id: promptId,
+    content: projectPromptContentParts(contentToCoreParts(body.content)),
+    created_at: new Date().toISOString(),
+    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
+  };
+  if (legacy) return { ...item, status: 'queued' };
+  return { ...item, submitted: false, aborted: true };
+}
+
+function projectLegacyPromptItem(outcome: SubmissionOutcome, status: PromptStatus): PromptItem {
+  return {
+    prompt_id: outcome.promptId,
+    user_message_id: outcome.userMessageId,
+    status,
+    content: outcome.content,
+    created_at: outcome.createdAt,
+    ...(outcome.metadata !== undefined ? { metadata: outcome.metadata } : {}),
+  };
+}
+
+function snapshotPromptStatus(loop: IAgentLoopService, promptId: string): PromptStatus | undefined {
+  const snap = loop.promptSnapshot(promptId);
+  if (snap === undefined) return undefined;
+  if (snap.state === 'running' || snap.state === 'steered') return 'running';
+  if (snap.state === 'blocked') return 'blocked';
+  if (snap.state === 'failed') return 'failed';
+  if (snap.state === 'cancelled') return 'queued';
+  if (snap.state === 'completed') return 'running';
+  return undefined;
+}
+
+function promptEventId(event: { readonly type: string }): string | undefined {
+  const promptId = (event as { readonly promptId?: unknown }).promptId;
+  return typeof promptId === 'string' ? promptId : undefined;
+}
+
+function steeredPromptIds(event: { readonly type: string }): readonly unknown[] {
+  const promptIds = (event as { readonly promptIds?: unknown }).promptIds;
+  return Array.isArray(promptIds) ? promptIds : [];
+}
+
+function turnCarriesPrompt(
+  event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' | 'turn.ended' }>,
+  promptId: string,
+): boolean {
+  return event.promptId === promptId || event.promptIds.includes(promptId);
+}
+
+function legacyEndStatus(outcome: Extract<LoopEmitted, { type: 'turn.ended' }>['outcome']): PromptStatus {
+  if (outcome.type === 'blocked') return outcome.cause.reason === 'blocked' ? 'blocked' : 'failed';
+  return outcome.type === 'failed' ? 'failed' : 'running';
+}
+
+export function waitForLegacyPromptStatus(
+  loop: IAgentLoopService,
+  events: IEventBus,
+  promptId: string,
+  acceptedAs: 'turn' | 'steer' | 'queue',
+): Promise<PromptStatus> {
+  if (acceptedAs === 'queue') return Promise.resolve('queued');
+  return new Promise<PromptStatus>((resolve) => {
+    let active = true;
+    let boundTurnId: number | undefined;
+    const finish = (status: PromptStatus): void => {
+      if (!active) return;
+      active = false;
+      subscription.dispose();
+      resolve(status);
+    };
+    const onCoreEvent = (event: LoopEmitted): void => {
+      if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+        if (turnCarriesPrompt(event, promptId)) boundTurnId = event.turnId;
+        return;
+      }
+      if (event.type === 'message.appended') {
+        if (event.message !== undefined && event.promptId === promptId) finish('running');
+        return;
+      }
+      if (event.type === 'step.started') {
+        if (boundTurnId !== undefined && event.turnId === boundTurnId) finish('running');
+        return;
+      }
+      if (event.type === 'turn.ended') {
+        if (event.turnId === boundTurnId || turnCarriesPrompt(event, promptId)) {
+          finish(legacyEndStatus(event.outcome));
+        }
+        return;
+      }
+      if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) {
+        finish('queued');
+      }
+    };
+    const subscription = events.subscribe((event) => {
+      if (event.type === CoreLoopEvent.type) {
+        onCoreEvent((event as unknown as CoreLoopEvent).event);
+        return;
+      }
+      if (event.type === 'prompt.aborted' && promptEventId(event) === promptId) {
+        finish('queued');
+        return;
+      }
+      if (event.type === 'prompt.steered' && steeredPromptIds(event).includes(promptId)) {
+        finish('running');
+      }
+    });
+    const status = snapshotPromptStatus(loop, promptId);
+    if (status !== undefined) finish(status);
+  });
 }
 
 export async function runPromptSubmission(
@@ -795,38 +894,45 @@ export async function runPromptSubmission(
   submission: PromptSubmission,
   promptId: string,
   directSteer: boolean,
-  attempt: PromptHandOff = UNSTOPPABLE_HAND_OFF,
-  options?: { readonly transcriptService?: TranscriptService; readonly clientKind?: ClientKind },
-): Promise<unknown> {
-  return (
-    await executePromptSubmission(
-      core,
-      session_id,
-      submission,
-      promptId,
-      directSteer,
-      attempt,
-      options,
-    )
-  ).item;
+  control: PromptSubmissionControl = UNTRACKED_SUBMISSION,
+  clientKind?: ClientKind,
+  options?: { readonly transcriptService?: TranscriptService },
+): Promise<PromptSubmitResult> {
+  const outcome = await performPromptSubmission(
+    core,
+    session_id,
+    submission,
+    promptId,
+    directSteer,
+    control,
+    clientKind,
+    options,
+  );
+  return projectSubmissionAck(outcome);
 }
 
-async function executePromptSubmission(
+async function performPromptSubmission(
   core: Scope,
   session_id: string,
   submission: PromptSubmission,
   promptId: string,
   directSteer: boolean,
-  attempt: PromptHandOff = UNSTOPPABLE_HAND_OFF,
-  options?: { readonly transcriptService?: TranscriptService; readonly clientKind?: ClientKind },
-): Promise<PromptSubmissionOutcome> {
+  control: PromptSubmissionControl = UNTRACKED_SUBMISSION,
+  clientKind?: ClientKind,
+  options?: { readonly transcriptService?: TranscriptService },
+): Promise<SubmissionOutcome> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
   const body: PromptSubmission = skills === undefined ? submission : { ...submission, skills };
-  const submitOnce = async (): Promise<PromptSubmissionOutcome> => {
+  const submitOnce = async (): Promise<SubmissionOutcome> => {
     let preparedMedia: PromptMediaPreparation | undefined;
     let enqueued = false;
+    const checkpoint = (): void => {
+      control.signal?.throwIfAborted();
+    };
     try {
+      checkpoint();
       const session = await resolveSession(core, session_id);
+      checkpoint();
       let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
       if (contentHasPathRefs(body.content)) {
         resolved = await resolvePromptFromSession(session, body.agent_id);
@@ -911,6 +1017,7 @@ async function executePromptSubmission(
       } finally {
         environmentMedia.dispose();
       }
+      checkpoint();
       const resolvedContent = preparedMedia.content;
       const promptAttachments =
         preparedMedia.attachments.length > 0 ? preparedMedia.attachments : undefined;
@@ -935,6 +1042,7 @@ async function executePromptSubmission(
         });
       }
       if (body.model !== undefined) await resolved.profile.setModel(body.model);
+      checkpoint();
       if (body.thinking !== undefined) {
         applyThinking(resolved.profile, body.thinking);
       }
@@ -958,6 +1066,7 @@ async function executePromptSubmission(
         }
       }
       await resolved.prompt.ready();
+      checkpoint();
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata =
         body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
@@ -965,38 +1074,34 @@ async function executePromptSubmission(
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
-          const launching = resolved.skill.promptWithSkills({
-            input: parts,
-            promptId: promptId,
-            clientMetadata,
-            skills: body.skills,
-            attachments: promptAttachments,
-            steerIfActive: directSteer || undefined,
-          });
-          if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, promptId);
-          result = await launching;
+          result = await resolved.skill.promptWithSkills(
+            {
+              input: parts,
+              promptId: promptId,
+              clientMetadata,
+              skills: body.skills,
+              attachments: promptAttachments,
+              steerIfActive: directSteer || body.delivery === 'steer' || undefined,
+            },
+            { signal: control.signal },
+          );
         } catch (error) {
           settlement.dispose();
           throw error;
         }
-        attempt.enqueued();
+        control.enqueued();
         enqueued = true;
-        settlement.settle(result.prompt_id, () => preparedMedia?.discard());
+        const staging = preparedMedia;
+        settlement.settle(result.prompt_id, () => staging?.discard());
         return {
-          item: {
-            prompt_id: result.prompt_id,
-            user_message_id: result.prompt_id,
-            status: result.state,
-            content: projectPromptContentParts(parts),
-            created_at: result.created_at,
-            metadata: clientMetadata?.[0],
-          },
-          acceptedAs:
-            result.steered === true
-              ? 'steer'
-              : result.state === 'queued'
-                ? 'queue'
-                : 'turn',
+          promptId: result.prompt_id,
+          userMessageId: result.prompt_id,
+          content: projectPromptContentParts(parts),
+          createdAt: result.created_at.length > 0 ? result.created_at : new Date().toISOString(),
+          ...(clientMetadata?.[0] !== undefined ? { metadata: clientMetadata[0] } : {}),
+          acceptedAs: result.steered ? 'steer' : result.state === 'queued' ? 'queue' : 'turn',
+          prompt: resolved.prompt,
+          events: resolved.events,
         };
       }
       if (body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID) {
@@ -1005,95 +1110,152 @@ async function executePromptSubmission(
           eventService: core.accessor.get(IEventService),
           sessionId: session_id,
           clientKind: visibilityClientKind(
-            options?.clientKind ?? core.accessor.get(IBootstrapService).clientKind,
+            clientKind ?? core.accessor.get(IBootstrapService).clientKind,
           ),
         });
       }
-      const status = resolved.prompt.snapshot();
-      const acceptedAs: 'turn' | 'steer' | 'queue' =
-        directSteer && status.state === 'running'
-          ? 'steer'
-          : status.state === 'running' || status.paused || status.queue.length > 0
-            ? 'queue'
-            : 'turn';
-      const { id } = resolved.prompt.submit(
-        {
-          role: 'user',
-          content: parts,
-          attributes: {
-            promptId: promptId,
-            origin: {
-              kind: 'user',
-              attachments: promptAttachments,
-              clientMetadata,
-            } as PromptOrigin,
-            tracked: true,
+      const settlement = watchPromptSettlements(resolved.events);
+      let submitted: { readonly id: string; readonly acceptedAs: 'turn' | 'steer' | 'queue' };
+      try {
+        submitted = resolved.prompt.submit(
+          {
+            role: 'user',
+            content: parts,
+            attributes: {
+              promptId: promptId,
+              origin: {
+                kind: 'user',
+                attachments: promptAttachments,
+                clientMetadata,
+              } as PromptOrigin,
+              tracked: true,
+            },
           },
-        },
-        { steerIfActive: directSteer || undefined },
-      );
-      if (attempt.handOff()) cancelHandedOffPrompt(resolved.prompt, id);
-      attempt.enqueued();
-      enqueued = true;
-      if (
-        (directSteer && status.state === 'running') ||
-        (status.state === 'idle' && !status.paused && status.queue.length === 0)
-      ) {
-        await resolved.prompt.waitPrompt(id, 'launched-or-completed');
+          { steerIfActive: directSteer || body.delivery === 'steer' || undefined },
+        );
+      } catch (error) {
+        settlement.dispose();
+        throw error;
       }
+      control.enqueued();
+      enqueued = true;
       const staging = preparedMedia;
-      void resolved.prompt.waitPrompt(id, 'launched-or-completed').then(
-        () => staging?.discard(),
-        () => staging?.discard(),
-      );
+      settlement.settle(submitted.id, () => staging?.discard());
+      const snap = resolved.prompt.promptSnapshot(submitted.id);
+      const projected = snap === undefined ? undefined : projectPromptSnapshot(snap);
       return {
-        item: projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!),
-        acceptedAs,
+        promptId: submitted.id,
+        userMessageId: snap?.userMessageId ?? promptId,
+        content: projected?.content ?? projectPromptContentParts(parts),
+        createdAt: snap?.createdAt ?? new Date().toISOString(),
+        ...(projected?.metadata !== undefined
+          ? { metadata: projected.metadata }
+          : clientMetadata?.[0] !== undefined
+            ? { metadata: clientMetadata[0] }
+            : {}),
+        acceptedAs: submitted.acceptedAs,
+        prompt: resolved.prompt,
+        events: resolved.events,
       };
     } catch (error) {
-      if (!enqueued) {
-        attempt.reopenHandOff();
-        await preparedMedia?.discardStaged();
-      }
+      if (!enqueued) await preparedMedia?.discardStaged();
       throw error;
     }
   };
   return reloadOnStale(core.accessor, session_id, submitOnce);
 }
 
-
-export interface PromptIdReservation {
+export interface PromptAttempt {
   readonly id: string;
-  submit(): void;
-  dispose(): void;
+  readonly earlier?: Promise<unknown>;
+  enqueued(): void;
+  succeed(response: unknown): void;
+  fail(error: unknown): void;
 }
 
-const reservedPromptIds = new Map<string, Set<string>>();
+interface PromptAttemptRecord {
+  readonly fingerprint: string;
+  readonly response: Promise<unknown>;
+  settled: boolean;
+}
 
-export function reservePromptId(sessionId: string, promptId?: string): PromptIdReservation {
-  if (promptId !== undefined && promptId.length === 0) {
+const PROMPT_ATTEMPTS_PER_SESSION = 256;
+const promptAttempts = new Map<string, Map<string, PromptAttemptRecord>>();
+const UNTRACKED_ATTEMPT = {
+  enqueued: () => undefined,
+  succeed: () => undefined,
+  fail: () => undefined,
+};
+
+export function beginPromptAttempt(
+  sessionId: string,
+  promptId: string | undefined,
+  request: unknown,
+): PromptAttempt {
+  if (promptId === undefined) return { id: newMessageId(), ...UNTRACKED_ATTEMPT };
+  if (promptId.length === 0) {
     throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_id must not be empty');
   }
-  let reserved = reservedPromptIds.get(sessionId);
-  if (reserved === undefined) {
-    reserved = new Set<string>();
-    reservedPromptIds.set(sessionId, reserved);
+  let attempts = promptAttempts.get(sessionId);
+  if (attempts === undefined) {
+    attempts = new Map();
+    promptAttempts.set(sessionId, attempts);
   }
-  if (promptId !== undefined && reserved.has(promptId)) {
-    throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already in use`);
+  const fingerprint = createHash('sha256').update(canonicalJson(request)).digest('hex');
+  const earlier = attempts.get(promptId);
+  if (earlier !== undefined) {
+    if (earlier.fingerprint !== fingerprint) {
+      throw new Error2(
+        ErrorCodes.PROMPT_ID_CONFLICT,
+        `prompt_id '${promptId}' is already used by a different request`,
+      );
+    }
+    return { id: promptId, earlier: earlier.response, ...UNTRACKED_ATTEMPT };
   }
-  const id = promptId ?? newMessageId();
-  if (promptId !== undefined) reserved.add(promptId);
-  let submitted = false;
+  let resolve!: (response: unknown) => void;
+  let reject!: (error: unknown) => void;
+  const response = new Promise<unknown>((settleOk, settleError) => {
+    resolve = settleOk;
+    reject = settleError;
+  });
+  const record: PromptAttemptRecord = { fingerprint, response, settled: false };
+  const settle = (): void => {
+    record.settled = true;
+  };
+  response.then(settle, settle);
+  attempts.set(promptId, record);
+  for (const [oldest, candidate] of attempts) {
+    if (attempts.size <= PROMPT_ATTEMPTS_PER_SESSION) break;
+    if (candidate.settled) attempts.delete(oldest);
+  }
+  let enqueued = false;
   return {
-    id,
-    submit: () => {
-      submitted = true;
+    id: promptId,
+    enqueued: () => {
+      enqueued = true;
     },
-    dispose: () => {
-      if (!submitted && promptId !== undefined) reserved.delete(promptId);
+    succeed: resolve,
+    fail: (error) => {
+      if (!enqueued && attempts.get(promptId)?.response === response) {
+        attempts.delete(promptId);
+        if (attempts.size === 0 && promptAttempts.get(sessionId) === attempts) {
+          promptAttempts.delete(sessionId);
+        }
+      }
+      reject(error);
     },
   };
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (key, field: unknown) => {
+    void key;
+    return field !== null && typeof field === 'object' && !Array.isArray(field)
+      ? Object.fromEntries(
+          Object.entries(field).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : field;
+  });
 }
 
 export function watchPromptSettlements(events: IEventBus): {
@@ -1101,43 +1263,67 @@ export function watchPromptSettlements(events: IEventBus): {
   dispose(): void;
 } {
   const settledIds = new Set<string>();
+  const turnOf = new Map<string, number>();
+  const endedTurnIds = new Set<number>();
   const parentOf = new Map<string, string>();
   let armed: { id: string; discard: () => void | Promise<void> } | undefined;
+  const isSettled = (promptId: string): boolean => {
+    if (settledIds.has(promptId)) return true;
+    const turnId = turnOf.get(promptId);
+    if (turnId !== undefined && endedTurnIds.has(turnId)) return true;
+    const parentId = parentOf.get(promptId);
+    return parentId !== undefined && parentId !== promptId && isSettled(parentId);
+  };
+  const release = (): void => {
+    if (armed === undefined || !isSettled(armed.id)) return;
+    const { discard } = armed;
+    armed = undefined;
+    subscription.dispose();
+    void discard();
+  };
+  const onCoreEvent = (event: LoopEmitted): void => {
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      for (const id of event.promptIds) turnOf.set(id, event.turnId);
+      if (event.promptId !== undefined) turnOf.set(event.promptId, event.turnId);
+      return;
+    }
+    if (event.type === 'message.appended') {
+      if (event.promptId !== undefined) turnOf.set(event.promptId, event.turnId);
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      endedTurnIds.add(event.turnId);
+      for (const id of event.promptIds) settledIds.add(id);
+      release();
+      return;
+    }
+    if (event.type !== 'prompt.canceled' || !event.canceled) return;
+    settledIds.add(event.promptId);
+    release();
+  };
   const subscription = events.subscribe((event) => {
+    if (event.type === CoreLoopEvent.type) {
+      onCoreEvent((event as unknown as CoreLoopEvent).event);
+      return;
+    }
     if (event.type === 'prompt.steered') {
-      const steered = event as {
-        readonly promptIds?: unknown;
-        readonly activePromptId?: unknown;
-      };
-      if (Array.isArray(steered.promptIds) && typeof steered.activePromptId === 'string') {
-        for (const childId of steered.promptIds) {
-          if (typeof childId === 'string') parentOf.set(childId, steered.activePromptId);
-        }
-        if (armed !== undefined && steered.promptIds.includes(armed.id)) {
-          armed = { id: steered.activePromptId, discard: armed.discard };
-        }
+      const activePromptId = (event as { readonly activePromptId?: unknown }).activePromptId;
+      if (typeof activePromptId !== 'string') return;
+      for (const childId of steeredPromptIds(event)) {
+        if (typeof childId === 'string') parentOf.set(childId, activePromptId);
       }
       return;
     }
-    if (event.type !== 'prompt.completed' && event.type !== 'prompt.aborted') return;
-    const id = (event as { readonly promptId?: unknown }).promptId;
-    if (typeof id !== 'string') return;
+    if (event.type !== 'prompt.aborted') return;
+    const id = promptEventId(event);
+    if (id === undefined) return;
     settledIds.add(id);
-    if (armed !== undefined && armed.id === id) {
-      const { discard } = armed;
-      armed = undefined;
-      subscription.dispose();
-      void discard();
-    }
+    release();
   });
   return {
     settle(promptId: string, discard: () => void | Promise<void>): void {
-      if (settledIds.has(promptId) || settledIds.has(parentOf.get(promptId) ?? '')) {
-        subscription.dispose();
-        void discard();
-        return;
-      }
       armed = { id: promptId, discard };
+      release();
     },
     dispose(): void {
       armed = undefined;
@@ -1145,6 +1331,8 @@ export function watchPromptSettlements(events: IEventBus): {
     },
   };
 }
+
+
 
 function sendMappedError(
   reply: { send(payload: unknown): unknown },

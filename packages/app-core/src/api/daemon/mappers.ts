@@ -13,6 +13,7 @@ import type {
   AppMcpAuthStatus,
   AppMcpServerLocator,
   AppModel,
+  ApprovalReviewDetail,
   AppPluginCapabilities,
   AppPluginInfo,
   AppPluginMarketplaceEntry,
@@ -20,6 +21,7 @@ import type {
   AppPluginSkillInfo,
   AppPluginSummary,
   AppProvider,
+  AppQueuedInput,
   FsEntry,
   ImageSource,
   AppMessageContent,
@@ -79,6 +81,7 @@ import type {
   WireMessageContent,
   WireModel,
   WirePromptSubmission,
+  WireQueuedInput,
   WireProvider,
   WireQuestionAnswer,
   WireQuestionItem,
@@ -586,7 +589,7 @@ export function toWireMessageContent(app: AppMessageContent): WireMessageContent
 
 export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmission {
   return {
-    prompt_id: input.promptId,
+    ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
     content: input.content.map(toWireMessageContent),
     metadata: input.metadata,
     agent_id: input.agentId,
@@ -597,8 +600,18 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     swarm_mode: input.swarmMode,
     goal_objective: input.goalObjective,
     goal_completion_criterion: input.goalCompletionCriterion,
-    goal_control: input.goalControl,
+    goal_control: input.goalControl === 'edit' ? undefined : input.goalControl,
     skills: input.skills,
+  };
+}
+
+export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
+  return {
+    promptId: wire.prompt_id,
+    content: (wire.content ?? []).map(toAppPromptContent),
+    ...(wire.skills === undefined ? {} : { skills: wire.skills }),
+    ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
+    createdAt: wire.created_at,
   };
 }
 
@@ -659,6 +672,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
         toolName: interaction.request.tool_name,
         action: interaction.request.action,
         display: interaction.request.tool_input_display,
+        approvalDetail: interaction.request.approval_detail as ApprovalReviewDetail | undefined,
       },
     };
   }
@@ -777,6 +791,16 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     ...(state.compacting_started_at === undefined
       ? {}
       : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
+    ...(state.pending_compaction === undefined
+      ? {}
+      : {
+          pendingCompaction: {
+            promptId: state.pending_compaction.prompt_id,
+            ...(state.pending_compaction.instruction === undefined
+              ? {}
+              : { instruction: state.pending_compaction.instruction }),
+          },
+        }),
     model: state.model,
     thinking: state.thinking,
     permissionMode: state.permission_mode,
@@ -1231,10 +1255,21 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       const changedFields = Array.isArray(payload['changedFields'])
         ? stringArray(payload['changedFields'])
         : stringArray(payload['changed_fields']);
+      const warnings = Array.isArray(payload['warnings'])
+        ? payload['warnings'].flatMap((entry) => {
+            const record = asRecord(entry);
+            if (record === undefined) return [];
+            const message = recordString(record, 'message');
+            if (message === undefined) return [];
+            const domain = recordString(record, 'domain');
+            return [{ ...(domain === undefined ? {} : { domain }), message }];
+          })
+        : undefined;
       return {
         type: 'configChanged',
         changedFields,
         config: toAppConfig(config as unknown as WireConfig),
+        ...(warnings === undefined ? {} : { warnings }),
       };
     }
 
@@ -1446,6 +1481,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    autoReview: isPlainAutoReview(wire['auto_review']),
     tools: wire.tools,
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
@@ -1483,6 +1519,21 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     updateChannel: wire.update_channel,
     raw: wire.raw,
     warnings: wire.warnings,
+  };
+}
+
+function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const model = typeof record['model'] === 'string' ? record['model'] : undefined;
+  const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
+  const timeoutRaw = record['timeoutMs'] ?? record['timeout_ms'];
+  const timeoutMs = typeof timeoutRaw === 'number' ? timeoutRaw : undefined;
+  if (model === undefined && effort === undefined && timeoutMs === undefined) return {};
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }
 

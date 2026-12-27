@@ -40,6 +40,7 @@ type AssistantDeltaEvent = Extract<Event, { type: 'assistant.delta' }>;
 type ToolCallDeltaEvent = Extract<Event, { type: 'tool.call.delta' }>;
 type ToolCallStartedEvent = Extract<Event, { type: 'tool.call.started' }>;
 type ToolProgressEvent = Extract<Event, { type: 'tool.progress' }>;
+type ToolUpdatedEvent = Extract<Event, { type: 'tool.updated' }>;
 type ToolResultEvent = Extract<Event, { type: 'tool.result' }>;
 type CompactionStartedEvent = Extract<Event, { type: 'compaction.started' }>;
 type CompactionCompletedEvent = Extract<Event, { type: 'compaction.completed' }>;
@@ -104,6 +105,7 @@ import {
   stringValue,
 } from '../utils/event-payload';
 import { buildGoalCompletionMessage } from '../utils/goal-completion';
+import { hasDetachableForegroundTaskFields } from '../utils/foreground-task';
 import { formatHookResultMarkdown } from '../utils/hook-result-format';
 import { McpOAuthAuthorizationUrlOpener } from '../utils/mcp-oauth';
 import {
@@ -434,6 +436,9 @@ export class SessionEventHandler {
         break;
       case 'tool.progress':
         this.handleToolProgress(event);
+        break;
+      case 'tool.updated':
+        this.handleToolUpdated(event);
         break;
       case 'shell.output':
         this.host.handleShellOutput(event);
@@ -950,6 +955,34 @@ export class SessionEventHandler {
       this.host.setAppState({ streamingPhase: 'composing', streamingStartTime: Date.now() });
     }
     streamingUI.scheduleFlush();
+  }
+
+  private handleToolUpdated(event: ToolUpdatedEvent): void {
+    if (
+      event.fields['wait'] !== undefined &&
+      this.host.streamingUI.markTaskOutputWaitRunning(event.toolCallId)
+    ) {
+      this.host.steerQueuedMessagesIntoRunningTurn();
+    }
+    this.syncForegroundTaskState(event);
+  }
+
+  private syncForegroundTaskState(event: ToolUpdatedEvent): void {
+    if (
+      hasDetachableForegroundTaskFields(event.fields) &&
+      event.status === 'running' &&
+      !event.detached
+    ) {
+      if (this.host.streamingUI.markForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+      return;
+    }
+    if (event.detached || event.status !== 'running') {
+      if (this.host.streamingUI.clearForegroundTaskRunning(event.toolCallId)) {
+        this.host.updateActivityPane();
+      }
+    }
   }
 
   private handleToolProgress(event: ToolProgressEvent): void {

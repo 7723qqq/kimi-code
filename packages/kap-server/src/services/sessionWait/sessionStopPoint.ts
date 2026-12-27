@@ -138,24 +138,33 @@ class MainAgentWork {
       return;
     }
     if (event.type === 'prompt.steered') {
-      for (const promptId of event.promptIds) this.receive(promptId);
+      for (const promptId of event.promptIds) {
+        this.receive(promptId);
+        this.attachToActiveTurn([promptId]);
+      }
       return;
     }
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       this.turnActive = true;
       this.activeTurnId = event.turnId;
-      const promptId =
+      const promptIds = new Set<string>(event.promptIds);
+      if (event.promptId !== undefined) promptIds.add(event.promptId);
+      const messagePromptId =
         event.type === 'turn.started' ? promptIdOfMessage(event.message) : undefined;
-      if (promptId !== undefined) this.attach(event.turnId, promptId);
+      if (messagePromptId !== undefined) promptIds.add(messagePromptId);
+      for (const promptId of promptIds) this.attach(event.turnId, promptId);
       return;
     }
     if (event.type === 'message.appended') {
-      const promptId = promptIdOfMessage(event.message);
+      const promptId = promptIdOfMessage(event.message) ?? event.promptId;
       if (promptId !== undefined) this.attach(event.turnId, promptId);
       return;
     }
     if (event.type === 'turn.ended') {
-      for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) this.received.delete(promptId);
+      const promptIds = new Set<string>(event.promptIds);
+      if (event.promptId !== undefined) promptIds.add(event.promptId);
+      for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) promptIds.add(promptId);
+      for (const promptId of promptIds) this.received.delete(promptId);
       this.turnPromptIds.delete(event.turnId);
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
       this.turnActive = event.continuation === 'turn';

@@ -1,12 +1,13 @@
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { describe, expect } from 'bun:test';
 import { poll } from '@moonshot-ai/testkit/bun';
-import { deferred, solidPng, type TestHome } from '@moonshot-ai/testkit/fixtures';
-import { agent, bash, call, held, httpError, say, streamError, think, withUsage } from '@moonshot-ai/testkit/model';
+import { bashPathOf, deferred, slashPathOf, solidPng, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
+import { agent, bash, batch, call, held, httpError, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 
 import { scenarioTest } from './support/scenario';
 
@@ -25,9 +26,22 @@ const visionTest = scenarioTest({
     },
   },
 });
+const thinkingTest = scenarioTest({
+  config: {
+    models: {
+      testkit: {
+        provider: 'testkit',
+        model: 'testkit-model',
+        maxContextSize: 262_144,
+        capabilities: ['thinking'],
+      },
+    },
+  },
+});
+const restartTest = scenarioTest({ env: { KIMI_CODE_SESSION_LOCK: '0' } });
 
 function isMainTurnEnd(frame: Record<string, unknown>, sessionId: string): boolean {
-  return frame['type'] === 'turn.ended' && frame['session_id'] === sessionId;
+  return frame['type'] === 'turn.ended' && frame['session_id'] === sessionId && frame['agent_id'] === 'main';
 }
 
 function turnContinuation(frame: Record<string, unknown>): unknown {
@@ -40,12 +54,21 @@ function turnEndHasContinuation(frame: Record<string, unknown>, sessionId: strin
 
 describe('conversation over KAP', () => {
   test('streams a reply live and persists the same turns', async ({ kap, model }) => {
-    model.script(think('pondering', say(['Hel', 'lo'])));
+    model.script(held('before-final-text', think('pondering', say(['Hel', 'lo'])), 2));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
-    await kap.prompt(session.id, 'hi');
+    const prompt = await kap.prompt(session.id, 'hi');
+    const hold = model.hold('before-final-text');
+    await hold.reached();
+    try {
+      await poll(() => {
+        expect(socket.turns(session.id)[0]?.items.find((item) => item.type === 'assistant_message')?.['text']).toBe('Hel');
+      });
+    } finally {
+      hold.release();
+    }
     await kap.waitIdle(session.id);
     const turnEnd = await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id);
 
@@ -54,12 +77,119 @@ describe('conversation over KAP', () => {
     expect(persisted).toHaveLength(1);
     expect(persisted[0]).toMatchObject({ status: 'ended', outcome: 'completed', continuation: 'none' });
     expect(turnContinuation(turnEnd)).toBe('none');
+    expect(persisted[0]?.items[0]).toMatchObject({ type: 'user_message', prompt_ids: [prompt.prompt_id] });
     expect(persisted[0]?.items.map((item) => [item.type, item['text']])).toEqual([
       ['user_message', 'hi'],
       ['reasoning', 'pondering'],
       ['assistant_message', 'Hello'],
     ]);
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
+  });
+
+  test('reports the model behind each step in the step metrics of its last item', async ({ kap, model }) => {
+    model.script(bash('echo hi'), say('done'));
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+
+    const items = (await kap.turns(session.id))[0]?.items ?? [];
+    const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
+    expect(debugged).toEqual([
+      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+    ]);
+  });
+
+  test('keeps streamed item ids in the persisted turn and reports the agent idle only after the turn ends', async ({ kap, model }) => {
+    model.script(held('second-chunk', withUsage({ input: 10, output: 4 }, say(['hello ', 'world'])), 1));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    expect(snapshotOf(socket, session.id)).toMatchObject({ type: 'turns', session_id: session.id, agent_id: 'main', turns: [], has_more: false });
+
+    const { prompt_id } = await kap.prompt(session.id, 'say hello');
+    await model.hold('second-chunk').reached();
+    await socket.waitFor((frame) => frame.type === 'item.started' && itemOf(frame)?.type === 'assistant_message');
+    model.hold('second-chunk').release();
+    await kap.waitIdle(session.id);
+    const turnEnd = await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+
+    const turns = await kap.turns(session.id);
+    expect(turns).toHaveLength(1);
+    const [turn] = turns;
+    expect(turn).toMatchObject({ ordinal: 0, turn_number: 0, kind: 'agent', status: 'ended', outcome: 'completed', continuation: 'none' });
+    expect(turnOf(turnEnd)).toMatchObject({ continuation: 'none' });
+    expect(turn?.turn_id).toMatch(/^t_[0-9a-f]{12}$/);
+    expect(turn).not.toHaveProperty('end_reason');
+    expect(turn?.['ended_at']).toEqual(expect.any(String));
+    const steps = turn?.['steps'] as ReadonlyArray<Readonly<Record<string, unknown>>> | undefined;
+    expect(steps).toEqual([
+      expect.objectContaining({ index: 1, outcome: 'completed', usage: expect.objectContaining({ input_other: expect.any(Number), output: 4 }) }),
+    ]);
+    expect(turn?.['usage']).toEqual(steps?.[0]?.['usage']);
+    expect(turn?.items[0]).toMatchObject({
+      type: 'user_message',
+      placement: 'opener',
+      prompt_ids: [prompt_id],
+      origin: { kind: 'user' },
+      text: 'say hello',
+      attachments: [],
+      skills: [],
+    });
+    const answer = turn?.items.find((item) => item.type === 'assistant_message');
+    expect(answer).toMatchObject({ status: 'ended', outcome: 'completed', text: 'hello world' });
+    const frames = socket.conversation(session.id);
+    expect(frames.some((frame) => frame.type === 'item.started' && itemOf(frame)?.item_id === answer?.item_id)).toBe(true);
+    expect(frames.some((frame) => frame.type === 'item.delta' && frame['item_id'] === answer?.item_id && frame['field'] === 'text')).toBe(true);
+    expect(frames.filter((frame) => frame.type === 'turn.updated').map((frame) => (frame['step'] as { readonly index?: number } | undefined)?.index)).toEqual([1]);
+    expect(socket.turns(session.id)).toEqual(turns);
+
+    const running = await socket.waitFor((frame) => isMainAgentFrame(frame, session.id) && frame['status'] === 'running');
+    const idle = await socket.waitFor((frame) => isMainAgentFrame(frame, session.id) && frame['status'] === 'idle', {
+      after: socket.frames.indexOf(running) + 1,
+    });
+    expect(socket.frames.indexOf(idle)).toBeGreaterThan(socket.frames.indexOf(turnEnd));
+    const agentFrames = socket.frames.filter((frame) => isMainAgentFrame(frame, session.id));
+    expect(agentFrames.every((frame) => frame['compacting'] === false)).toBe(true);
+    for (const field of ['turn_number', 'prompt_id', 'retry']) {
+      expect(agentFrames.filter((frame) => field in frame)).toEqual([]);
+    }
+  });
+
+  test('shows a client that subscribes mid-turn the running turn and a running agent', async ({ kap, model }) => {
+    model.script(held('slow-answer', say('slow answer')));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'take your time');
+    await model.hold('slow-answer').reached();
+
+    const socket = await kap.connect();
+    await socket.subscribe(session.id);
+    expect(snapshotOf(socket, session.id)?.['turns']).toEqual([expect.objectContaining({ status: 'running', turn_number: 0 })]);
+    expect(await socket.waitFor((frame) => isMainAgentFrame(frame, session.id))).toMatchObject({ status: 'running' });
+    model.hold('slow-answer').release();
+    await kap.waitIdle(session.id);
+
+    await socket.waitFor((frame) => isMainAgentFrame(frame, session.id) && frame['status'] === 'idle');
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    expect(socket.turns(session.id)).toEqual(await kap.turns(session.id));
+  });
+
+  test('gives a client that subscribes after a turn the same turns page as REST', async ({ kap, model }) => {
+    model.script(bash('echo after-turn'), say('done'));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+
+    const page = await kap.rest.get<KapTurnsPage>(`/api/v1/sessions/${session.id}/agents/main/turns`);
+    const socket = await kap.connect();
+    await socket.subscribe(session.id);
+    const snapshot = snapshotOf(socket, session.id);
+    expect(snapshot?.['turns']).toEqual(page.turns);
+    expect(snapshot?.['has_more']).toBe(page.has_more);
+    expect(page.turns.flatMap((turn) => turn.items).filter((item) => item.type === 'tool_call' && item['name'] === 'Bash')).toEqual([
+      expect.objectContaining({ item_id: model.callId(0, 0), status: 'ended' }),
+    ]);
   });
 
   test('runs a tool call and sends its result back to the model', async ({ kap, model }) => {
@@ -73,15 +203,34 @@ describe('conversation over KAP', () => {
     expect(followUp.metadata).toMatchObject({ stepReason: 'tool_results' });
     expect(followUp.view.messages.find((message) => message.role === 'tool')).toMatchObject({
       callId: model.callId(0, 0),
-      text: expect.stringContaining('testkit-ok'),
+      text: expect.stringMatching(/^Wall time: \d+\.\d{3} seconds\ntestkit-ok\n$/),
     });
     const [turn] = await kap.turns(session.id);
     expect(turn?.items.find((item) => item.type === 'tool_call')).toMatchObject({
       item_id: model.callId(0, 0),
       name: 'Bash',
       outcome: 'completed',
-      output: expect.stringContaining('testkit-ok'),
+      output: 'testkit-ok\n',
     });
+  });
+
+  test('runs the lazily created main agent of a session started in a repository subdirectory in that directory', async ({ kap, model }) => {
+    const repository = join(kap.home.workspace, 'app');
+    const subdirectory = join(repository, 'src');
+    await mkdir(join(repository, '.git'), { recursive: true });
+    await writeFile(join(repository, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    await mkdir(subdirectory);
+    model.script(bash('pwd -P'), say('done'));
+    const atRoot = await kap.createSession({ cwd: repository });
+    const pinned = await kap.createSession({ cwd: subdirectory });
+
+    await kap.prompt(pinned.id, 'where am I');
+    await kap.waitIdle(pinned.id);
+
+    expect(pinned.workspace_id).toBe(atRoot.workspace_id);
+    const tool = model.request(1).view.messages.find((message) => message.role === 'tool');
+    expect(tool?.callId).toBe(model.callId(0, 0));
+    expect(tool?.text.replace(/^Wall time: \d+\.\d{3} seconds\n/, '')).toBe(`${bashPathOf(await realpath(subdirectory))}\n`);
   });
 
   test('returns invalid tool arguments as a failed tool result and continues with cache prefix intact', async ({ kap, model }) => {
@@ -128,19 +277,47 @@ describe('conversation over KAP', () => {
 
   test('waits for approval in manual mode, shows it on the tool item and the session, and runs the tool once approved', async ({ kap, model }) => {
     model.script(bash('printf approved-run'), say('done'));
+    const socket = await kap.connect();
     const session = await kap.createSession();
+    await socket.subscribe(session.id);
 
     await kap.prompt(session.id, 'run it', { permissionMode: 'manual' });
     const interaction = await kap.waitForInteraction(session.id);
-    expect(interaction).toMatchObject({ kind: 'approval', tool_call_id: model.callId(0, 0), request: { tool_name: 'Bash' } });
+    const callId = model.callId(0, 0);
+    expect(interaction).toMatchObject({ kind: 'approval', tool_call_id: callId, request: { tool_name: 'Bash' } });
     expect(model.requests()).toHaveLength(1);
+    await socket.waitFor((frame) => frame.type === 'item.started' && itemOf(frame)?.item_id === callId);
+    await socket.waitFor((frame) => frame.type === 'event.session.work_changed' && frame['session_id'] === session.id && (frame['payload'] as { readonly pending_interaction?: unknown }).pending_interaction === 'approval');
 
     await kap.answer(session.id, interaction.interaction_id, { kind: 'approval', decision: 'approved' });
     await kap.waitIdle(session.id);
     expect(model.request(1).view.messages.at(-1)).toMatchObject({
       role: 'tool',
-      text: expect.stringContaining('approved-run'),
+      text: expect.stringMatching(/^Wall time: \d+\.\d{3} seconds\napproved-run$/),
     });
+
+    const turns = await kap.turns(session.id);
+    const tool = turns.flatMap((turn) => turn.items).find((item) => item.type === 'tool_call' && item['name'] === 'Bash');
+    expect(tool).toMatchObject({
+      item_id: callId,
+      status: 'ended',
+      outcome: 'completed',
+      input: { command: 'printf approved-run' },
+      interaction_id: interaction.interaction_id,
+    });
+    expect(tool).not.toHaveProperty('stage');
+    expect(String(tool?.['output'])).toContain('approved-run');
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    const toolFrames = socket.conversation(session.id).filter((frame) => itemOf(frame)?.item_id === callId || frame['item_id'] === callId);
+    expect(toolFrames[0]).toMatchObject({ type: 'item.started', item: { stage: 'input', name: 'Bash' } });
+    expect(toolFrames).toContainEqual(
+      expect.objectContaining({
+        type: 'item.updated',
+        set: expect.objectContaining({ stage: 'awaiting_approval', interaction_id: interaction.interaction_id }),
+      }),
+    );
+    expect(toolFrames.filter((frame) => frame.type === 'item.ended')).toHaveLength(1);
+    expect(socket.turns(session.id)).toEqual(turns);
   });
 
   test('tells the model when the user rejects a tool call', async ({ kap, model }) => {
@@ -163,13 +340,13 @@ describe('conversation over KAP', () => {
     expect(result?.text).toContain('not now');
   });
 
-  test('queues a prompt sent while the model is still replying', async ({ kap, model }) => {
+  test('queues a prompt sent while the model is still replying and runs it as its own turn', async ({ kap, model }) => {
     model.script(held('first-reply', say('first answer')), say('second answer'));
     const socket = await kap.connect();
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
-    await kap.prompt(session.id, 'one');
+    const first = await kap.prompt(session.id, 'one');
     await model.hold('first-reply').reached();
     const queued = await kap.prompt(session.id, 'two');
     expect(queued.status).toBe('queued');
@@ -189,19 +366,36 @@ describe('conversation over KAP', () => {
       ['first answer'],
       ['second answer'],
     ]);
+    expect(turns.map((turn) => [turn['status'], turn.items[0]?.['prompt_ids']])).toEqual([
+      ['ended', [first.prompt_id]],
+      ['ended', [queued.prompt_id]],
+    ]);
   });
 
-  test('cancels a turn while the model request is in flight', async ({ kap, model }) => {
+  test('cancels a turn while the model request is in flight and has nothing to cancel once idle', async ({ kap, model }) => {
     model.script(held('slow', say('never sent')));
+    const socket = await kap.connect();
     const session = await kap.createSession();
+    expect(session).toMatchObject({ cwd: slashPathOf(kap.home.workspace), activity: 'idle' });
+    await socket.subscribe(session.id);
 
     await kap.prompt(session.id, 'wait for it');
     await model.hold('slow').reached();
+    const started = await socket.waitFor((frame) => frame.type === 'turn.started' && frame['session_id'] === session.id);
+    const turnId = turnOf(started)?.turn_id;
     await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: true });
     const idle = await kap.waitIdle(session.id);
 
     expect(idle.last_turn_outcome).toBe('interrupted');
     await poll(() =>{  expect(model.request(0).state).toBe('aborted'); });
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === turnId);
+    expect(socket.turns(session.id).find((turn) => turn.turn_id === turnId)).toMatchObject({
+      status: 'ended',
+      outcome: 'interrupted',
+      end_reason: 'user_cancelled',
+    });
+    await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: false });
+    expect(await kap.session(session.id)).toMatchObject({ activity: 'idle', last_turn_outcome: 'interrupted' });
   });
 
   test('cancels a request while its script is preparing a reply and starts the next turn', async ({ kap, model }) => {
@@ -288,7 +482,7 @@ describe('conversation over KAP', () => {
     expect(JSON.stringify(turn?.['error'])).toContain('testkit rejects this request');
   });
 
-  test('keeps the conversation across a server restart', async ({ kap, model }) => {
+  restartTest('keeps the conversation across a server restart', async ({ kap, model }) => {
     model.script(say('first answer'), say('second answer'));
     const session = await kap.createSession();
     await kap.prompt(session.id, 'one');
@@ -308,7 +502,7 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toHaveLength(2);
   });
 
-  test('orders agent settings with profile_revision', async ({ kap, model }) => {
+  test('orders agent settings across the profile response and agent frames with profile_revision', async ({ kap, model }) => {
     model.script(say('noted'));
     const session = await kap.createSession();
     const socket = await kap.connect();
@@ -318,13 +512,19 @@ describe('conversation over KAP', () => {
     expect(initial['permission_mode']).toBe('yolo');
     expect(initialRevision).toEqual(expect.any(Number));
 
-    await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, {
+    const profilePath = `/api/v1/sessions/${session.id}/profile`;
+    const updated = await kap.rest.post<{ readonly agent: Readonly<Record<string, unknown>> }>(profilePath, {
       agent_config: { permission_mode: 'manual' },
     });
+    expect(updated.agent['permission_mode']).toBe('manual');
+    expect(updated.agent['profile_revision']).toBeGreaterThan(initialRevision as number);
     const pushed = await socket.waitFor((frame) =>
       isMainAgentStateFrame(frame, session.id, { permission_mode: 'manual' }),
     );
-    expect(pushed['profile_revision']).toBeGreaterThan(initialRevision as number);
+    expect(pushed['profile_revision']).toBe(updated.agent['profile_revision']);
+
+    const renamed = await kap.rest.post<{ readonly agent: Readonly<Record<string, unknown>> }>(profilePath, { title: 'renamed' });
+    expect(renamed.agent['profile_revision']).toBe(updated.agent['profile_revision']);
 
     await kap.prompt(session.id, 'one');
     const running = await socket.waitFor((frame) =>
@@ -338,6 +538,29 @@ describe('conversation over KAP', () => {
     const snapshot = await secondSocket.waitFor((frame) => isMainAgentFrame(frame, session.id));
     expect(snapshot['profile_revision']).toBe(pushed['profile_revision']);
     await secondSocket.close();
+  });
+
+  test('closes a side agent with an ended agent frame and refuses to close the main agent', async ({ kap }) => {
+    const session = await kap.createSession();
+    const side = await kap.rest.post<{ readonly agent_id: string }>(`/api/v1/sessions/${session.id}:btw`, {});
+    const sideAgent = `/api/v1/sessions/${session.id}/agents/${encodeURIComponent(side.agent_id)}`;
+    const isSideAgentFrame = (frame: KapFrame) => frame.type === 'agent' && frame['session_id'] === session.id && frame['agent_id'] === side.agent_id;
+    const socket = await kap.connect();
+    await socket.subscribe(session.id, { agentIds: [side.agent_id] });
+    await socket.waitFor(isSideAgentFrame);
+
+    await expect(kap.rest.post(`/api/v1/sessions/${session.id}/agents/main:close`, {})).rejects.toMatchObject({ code: 40949 });
+    expect(await kap.rest.post(`${sideAgent}:close`, {})).toEqual({ closed: true });
+    await socket.waitFor((frame) => isSideAgentFrame(frame) && frame['status'] === 'ended');
+    expect(socket.frames.filter(isSideAgentFrame).at(-1)).toMatchObject({
+      type: 'agent',
+      session_id: session.id,
+      agent_id: side.agent_id,
+      status: 'ended',
+      compacting: false,
+    });
+    await expect(kap.rest.post(`${sideAgent}:close`, {})).rejects.toMatchObject({ code: 40421 });
+    await expect(kap.rest.get(`${sideAgent}/turns`)).rejects.toMatchObject({ code: 40421 });
   });
 
   test('routes subagent requests to their own lane', async ({ kap, model }) => {
@@ -453,11 +676,12 @@ describe('conversation over KAP', () => {
       const mark = socket.mark();
       await kap.prompt(session.id, text);
       expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: mark });
       const frames = socket.frames.slice(mark);
       const failedStepUpdates = countFailedStepUpdates(frames);
       const removed = frames.findIndex((frame) => frame.type === 'item.removed');
       const retry = frames.findIndex(isRetryUpdate);
-      const restarted = findRestartedAssistantIndex(frames, removed);
+      const restarted = findRestartedAssistantIndex(frames, retry);
       return { failedStepUpdates, removed, retry, restarted };
     };
 
@@ -473,6 +697,7 @@ describe('conversation over KAP', () => {
     expect(turn503.retry).toBeGreaterThanOrEqual(0);
     expect(turn503.restarted).toBeGreaterThan(turn503.retry);
 
+    model.expectCacheBreak('recovery retry rewrites the interrupted assistant message', { at: 'history' });
     const turn400 = await runRetryTurn('trigger 400 structure');
     expect(turn400.failedStepUpdates).toBe(0);
     expect(turn400.retry).toBe(-1);
@@ -556,11 +781,13 @@ describe('conversation over KAP', () => {
     await kap.waitIdle(session.id);
 
     const secondTurn = findSecondAgentTurn(await kap.turns(session.id));
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
     await kap.undo(session.id, secondTurn.turn_id);
     await kap.prompt(session.id, 'replacement second question');
     await kap.waitIdle(session.id);
 
     const forked = await kap.fork(session.id, { turn_index: 0, title: 'fork at first turn' });
+    model.expectCacheBreak('the forked session starts a new conversation under the shared session cache key', { at: 'history' });
     await kap.prompt(forked.id, 'forked follow up');
     await kap.waitIdle(forked.id);
 
@@ -571,7 +798,572 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(session.id)).toEqual(beforeRestart);
     expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
   });
+
+  test('asks to approve each of two commands from one reply and runs each once after its approval', async ({ kap, model }) => {
+    model.script(batch(bash("printf 'one\\n'"), bash("printf 'two\\n'")), say('both ran'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'run both', { permissionMode: 'manual' });
+    const asked: (string | undefined)[] = [];
+    await kap.waitIdle(session.id, {
+      onInteraction: async (interaction) => {
+        asked.push(interaction.tool_call_id);
+        await kap.answer(session.id, interaction.interaction_id, { kind: 'approval', decision: 'approved' });
+      },
+    });
+
+    expect(asked).toEqual([model.callId(0, 0), model.callId(0, 1)]);
+    expect(model.requests('main')).toHaveLength(2);
+    expect(model.request(1).view.messages.filter((message) => message.role === 'tool').map((message) => message.callId)).toEqual(asked);
+    const [turn] = await kap.turns(session.id);
+    expect(turn?.items.filter((item) => item.type === 'tool_call').map((item) => [item.item_id, item['outcome'], item['output']])).toEqual([
+      [model.callId(0, 0), 'completed', 'one\n'],
+      [model.callId(0, 1), 'completed', 'two\n'],
+    ]);
+  });
+
+  test('leaves no running item in a turn stopped while its reply was streaming', async ({ kap, model }) => {
+    model.script(held('mid-reply', think('pondering', say(['partial ', 'answer'])), 2));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'explain slowly');
+    await model.hold('mid-reply').reached();
+    await socket.waitFor((frame) => frame.type === 'item.started' && itemOf(frame)?.type === 'assistant_message');
+    await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: true });
+    await poll(() =>{  expect(model.request(0).state).toBe('aborted'); });
+    await kap.waitIdle(session.id);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+
+    const turns = await kap.turns(session.id);
+    expect(turns[0]).toMatchObject({ status: 'ended', outcome: 'interrupted' });
+    expect(turns[0]?.items.filter((item) => item['status'] === 'running')).toEqual([]);
+    expect(socket.turns(session.id)).toEqual(turns);
+  });
+
+  test('keeps what a command printed before the user stopped it on its interrupted tool item, also after a restart', async ({ kap, model }) => {
+    model.script(bash(`${printLine('partial output')}; sleep 30`));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const callId = model.callId(0, 0);
+    const liveOutput = () => {
+      const output = socket.turns(session.id)[0]?.items.find((item) => item.item_id === callId)?.['output'];
+      return typeof output === 'string' ? output : '';
+    };
+    const stoppedCommand = async () => (await kap.turns(session.id)).flatMap((turn) => turn.items).find((item) => item.item_id === callId);
+
+    await kap.prompt(session.id, 'run a long command');
+    await socket.waitFor(() => liveOutput().includes('partial output'));
+    await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: true });
+    expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('interrupted');
+
+    const interrupted = { status: 'ended', outcome: 'interrupted', error: expect.stringContaining('partial output') };
+    expect(await stoppedCommand()).toMatchObject(interrupted);
+    await kap.restart();
+    expect(await stoppedCommand()).toMatchObject(interrupted);
+  });
+
+  test('keeps a background command running on cancel until the client also asks to stop background work, then tells the model it was stopped', async ({ kap, model }) => {
+    model.script(bash({ command: 'sleep 10', description: 'long sleep', run_in_background: true }), say('started it'), say('noted the stop'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'start a long command in the background');
+    const task = await socket.waitFor((frame) => frame.type === 'task' && frame['status'] === 'running' && frame['detached'] === true);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    const lastTaskFrame = () => socket.frames.filter((frame) => frame.type === 'task' && frame['task_id'] === task['task_id']).at(-1);
+
+    await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: false });
+    expect(lastTaskFrame()?.['status']).toBe('running');
+    expect(await kap.session(session.id)).toMatchObject({ activity: 'background' });
+    const beforeStop = socket.mark();
+    await expect(kap.cancel(session.id, { includeBackground: true })).resolves.toEqual({ cancelled: true });
+    await socket.waitFor((frame) => frame.type === 'task' && frame['task_id'] === task['task_id'] && frame['status'] === 'ended');
+    expect(lastTaskFrame()?.['outcome']).toBe('killed');
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: beforeStop });
+    const [, notified] = await kap.turns(session.id);
+    expect(notified?.items.map((item) => item.type)).toEqual(['notification', 'assistant_message']);
+    expect(notified?.items[0]).toMatchObject({
+      type: 'notification',
+      notification_type: 'task.killed',
+      source: { kind: 'background_task', id: task['task_id'] },
+      task_id: task['task_id'],
+    });
+  });
+
+  test('moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output', async ({ kap, model }) => {
+    const stepOne = `step-one ${'x'.repeat(3_000)}`;
+    model.script(bash({ command: [printLine(stepOne), 'until [ -e finish.go ]; do sleep 0.05; done', printLine('step-two')].join('; '), description: 'long job' }), say('moved it'), say('it finished'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const callId = model.callId(0, 0);
+    const commandItem = (turns: readonly KapTurn[]) => turns.flatMap((turn) => turn.items).find((item) => item.item_id === callId);
+    const commandOutput = (turns: readonly KapTurn[]) => {
+      const output = commandItem(turns)?.['output'];
+      return typeof output === 'string' ? output : '';
+    };
+
+    await kap.prompt(session.id, 'run the long job');
+    const task = await socket.waitFor((frame) => frame.type === 'task' && frame['kind'] === 'shell' && frame['status'] === 'running' && frame['detached'] === false);
+    const taskId = String(task['task_id']);
+    await socket.waitFor(() => commandOutput(socket.turns(session.id)).includes('step-one'));
+    await expect(socket.command({ type: 'task.background', session_id: session.id, agent_id: 'main', task_id: taskId })).resolves.toMatchObject({
+      code: 0,
+      task: { task_id: taskId, status: 'running', detached: true },
+    });
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+
+    const beforeFinish = socket.mark();
+    await writeFile(join(kap.home.workspace, 'finish.go'), '');
+    await socket.waitFor((frame) => frame.type === 'task' && frame['task_id'] === taskId && frame['outcome'] === 'completed', { after: beforeFinish });
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: beforeFinish });
+
+    expect(model.requests()).toHaveLength(3);
+    const notice = model.request(2).userTextsSinceReply.join('\n');
+    expect(notice).toContain(`source_id="${taskId}"`);
+    expect(notice).toContain('type="task.completed"');
+    const outputFile = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
+    expect(outputFile).not.toBe('');
+    expect(await readFile(outputFile, 'utf8')).toBe(`${stepOne}\nstep-two\n`);
+    const handedOff = commandOutput(await kap.turns(session.id));
+    expect(commandItem(await kap.turns(session.id))).toMatchObject({ status: 'ended', outcome: 'completed' });
+    expect(handedOff).toContain('step-one');
+    expect(handedOff).not.toContain('step-two');
+    await kap.restart();
+    expect(commandOutput(await kap.turns(session.id))).toBe(handedOff);
+  });
+
+  test('streams background task output to task.watch by byte offset, resumes from since_offset and replays it once the task ended', async ({ kap, model }) => {
+    const ready = '  VITE ready\n';
+    const local = '  ➜  Local: http://localhost:5173/\n';
+    const hmr = '4:42:10 PM [vite] hmr update /src/App.vue\n';
+    const waitForFile = (name: string) => `until [ -e ${name} ]; do sleep 0.05; done`;
+    model.script(
+      bash({
+        command: [printLine(ready), waitForFile('local.go'), printLine(local), waitForFile('hmr.go'), printLine(hmr), 'sleep 30'].join('; '),
+        description: 'npm run dev',
+        run_in_background: true,
+      }),
+      say('dev server started'),
+      say('noted the stop'),
+    );
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const watch = (watcher: KapSocket, agentId: string, taskId: string, sinceOffset?: number) =>
+      watcher.command({ type: 'task.watch', session_id: session.id, agent_id: agentId, task_id: taskId, ...(sinceOffset === undefined ? {} : { since_offset: sinceOffset }) });
+    const nextOutput = (watcher: KapSocket, taskId: string, after: number, minOffset = 0) =>
+      watcher.waitFor((frame) => isTaskOutput(frame, taskId) && frame['text'] !== '' && Number(frame['offset']) >= minOffset, { after });
+    const outputsBefore = (watcher: KapSocket, taskId: string, after: number, offset: number) =>
+      watcher.frames.slice(after).filter((frame) => isTaskOutput(frame, taskId) && Number(frame['offset']) < offset);
+
+    await kap.prompt(session.id, 'start the dev server');
+    const task = await socket.waitFor((frame) => frame.type === 'task' && frame['agent_id'] === 'main' && frame['status'] === 'running' && frame['detached'] === true);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    const taskId = String(task['task_id']);
+
+    const first = await kap.connect();
+    let after = first.mark();
+    await watch(first, 'main', taskId);
+    expect(await nextOutput(first, taskId, after)).toMatchObject({ session_id: session.id, agent_id: 'main', task_id: taskId, offset: 0, text: ready });
+    after = first.mark();
+    await writeFile(join(kap.home.workspace, 'local.go'), '');
+    expect(await nextOutput(first, taskId, after, Buffer.byteLength(ready))).toMatchObject({ offset: Buffer.byteLength(ready), text: local });
+    await first.close();
+
+    await writeFile(join(kap.home.workspace, 'hmr.go'), '');
+    const since = Buffer.byteLength(ready) + Buffer.byteLength(local);
+    const second = await kap.connect();
+    after = second.mark();
+    await watch(second, 'main', taskId, since);
+    expect(await nextOutput(second, taskId, after, since)).toMatchObject({ offset: since, text: hmr });
+    expect(outputsBefore(second, taskId, after, since)).toEqual([]);
+    await expect(watch(second, 'main', 'bash-00000000')).rejects.toMatchObject({ response: { code: 40406 } });
+    await second.close();
+
+    const beforeStop = socket.mark();
+    await expect(kap.cancel(session.id, { includeBackground: true })).resolves.toEqual({ cancelled: true });
+    await socket.waitFor((frame) => frame.type === 'task' && frame['task_id'] === taskId && frame['status'] === 'ended');
+    const third = await kap.connect();
+    after = third.mark();
+    expect(await watch(third, 'main', taskId)).toMatchObject({
+      code: 0,
+      task: { task_id: taskId, kind: 'shell', status: 'ended', outcome: 'killed', description: 'npm run dev' },
+    });
+    expect(await nextOutput(third, taskId, after)).toMatchObject({ offset: 0, text: `${ready}${local}${hmr}` });
+    await third.close();
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: beforeStop });
+  });
+
+  test('lets task.watch read a task only through the agent that owns it', async ({ kap, model }) => {
+    const testRun = ' RUN  v3.2.4\n';
+    model.script(agent({ prompt: 'run the tests in watch mode', description: 'tests' }), say('tests are running'));
+    model.lane('subagent').script(
+      bash({ command: `${printLine(testRun)}; sleep 30`, description: 'pnpm test --watch', run_in_background: true }),
+      held('child-reply', say('watching')),
+      say('the test run was stopped'),
+    );
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'run the tests in the background');
+    await model.hold('child-reply').reached();
+    const delegation = (await kap.turns(session.id)).flatMap((turn) => turn.items).find((item) => item.type === 'tool_call' && item['name'] === 'Agent');
+    const childId = childAgentIdOf(delegation);
+    await socket.subscribe(session.id, { agentIds: [childId] });
+    const childTasks = (await socket.waitFor((frame) => frame.type === 'task.list' && frame['agent_id'] === childId))['tasks'] as readonly { readonly task_id: string; readonly status: string }[];
+    expect(childTasks).toEqual([expect.objectContaining({ status: 'running' })]);
+    const childTaskId = childTasks[0]!.task_id;
+
+    const watcher = await kap.connect();
+    const watch = (agentId: string) => watcher.command({ type: 'task.watch', session_id: session.id, agent_id: agentId, task_id: childTaskId });
+    await expect(watch('main')).rejects.toMatchObject({ response: { code: 40406 } });
+    const after = watcher.mark();
+    await watch(childId);
+    expect(await watcher.waitFor((frame) => isTaskOutput(frame, childTaskId) && frame['text'] !== '', { after })).toMatchObject({
+      session_id: session.id,
+      agent_id: childId,
+      task_id: childTaskId,
+      offset: 0,
+      text: testRun,
+    });
+    await watcher.close();
+
+    model.hold('child-reply').release();
+    await socket.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id && frame['agent_id'] === childId);
+    await expect(kap.cancel(session.id, { agentId: childId, includeBackground: true })).resolves.toEqual({ cancelled: true });
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+  });
+
+  test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
+    model.script(
+      held('interrupted-answer', say(['half-1 ', 'half-2']), 1),
+      say('resumed reply'),
+      httpError(400, { message: 'synthetic upstream error' }),
+      say('resumed reply'),
+      httpError(400, { message: 'synthetic upstream error' }),
+      say('resumed reply'),
+    );
+    model.lane('compaction').script(say('compacted summary'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const resume = () => kap.rest.post<{ readonly continued: boolean }>(`/api/v1/sessions/${session.id}:continue`, {});
+    const lastTurnAfter = async <T>(action: () => Promise<T>): Promise<{ readonly result: T; readonly turn: KapTurn | undefined }> => {
+      const mark = socket.mark();
+      const result = await action();
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: mark });
+      return { result, turn: socket.turns(session.id).at(-1) };
+    };
+
+    await expect(resume()).rejects.toMatchObject({ code: 40950 });
+    await kap.prompt(session.id, 'interrupt me');
+    await model.hold('interrupted-answer').reached();
+    await expect(resume()).rejects.toMatchObject({ code: 40901 });
+    const interrupted = await lastTurnAfter(() => kap.cancel(session.id));
+    expect(interrupted.turn).toMatchObject({ status: 'ended', outcome: 'interrupted' });
+
+    const continued = await lastTurnAfter(resume);
+    expect(continued.result).toEqual({ continued: true });
+    expect(socket.turns(session.id).length).toBeGreaterThanOrEqual(2);
+    expect(continued.turn?.['outcome']).toBe('completed');
+    expect(continued.turn?.items.filter((item) => item.type === 'user_message')).toEqual([]);
+    expect(continued.turn?.items.find((item) => item.type === 'assistant_message')?.['text']).toBe('resumed reply');
+    await expect(resume()).rejects.toMatchObject({ code: 40950 });
+
+    expect((await lastTurnAfter(() => kap.prompt(session.id, 'trigger failure'))).turn).toMatchObject({ status: 'ended', outcome: 'failed' });
+    const afterFailure = await lastTurnAfter(resume);
+    expect(afterFailure.result).toEqual({ continued: true });
+    expect(afterFailure.turn).toMatchObject({ status: 'ended', outcome: 'completed' });
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    await kap.undo(session.id, socket.turns(session.id)[0]!.turn_id);
+    await expect(resume()).rejects.toMatchObject({ code: 40950 });
+
+    expect((await lastTurnAfter(() => kap.prompt(session.id, 'trigger failure before compact'))).turn).toMatchObject({
+      status: 'ended',
+      outcome: 'failed',
+    });
+    expect((await lastTurnAfter(() => kap.compact(session.id))).turn).toMatchObject({ kind: 'system', outcome: 'completed' });
+    const afterCompaction = await lastTurnAfter(resume);
+    expect(afterCompaction.result).toEqual({ continued: true });
+    expect(afterCompaction.turn).toMatchObject({ kind: 'agent', status: 'ended', outcome: 'completed' });
+  });
+
+  test('reports a background subagent as a task and starts a notification turn when it completes', async ({ kap, model }) => {
+    model.script(agent({ prompt: 'bg-answer-42', description: 'bg ans', run_in_background: true }), say('noted'), say('noted'));
+    model.lane('subagent').script(held('background-answer', say('42')));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'spawn one background agent');
+    await model.hold('background-answer').reached();
+    const task = await socket.waitFor((frame) => frame.type === 'task' && frame['kind'] === 'subagent' && frame['status'] === 'running');
+    expect(task).toMatchObject({ session_id: session.id, agent_id: 'main', status: 'running', phase: 'working', detached: true });
+    expect(task['child_agent_id']).toEqual(expect.any(String));
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    model.hold('background-answer').release();
+
+    await socket.waitFor((frame) => frame.type === 'task' && frame['task_id'] === task['task_id'] && frame['outcome'] === 'completed');
+    await kap.waitIdle(session.id);
+    const turns = await kap.turns(session.id);
+    expect(turns.map((turn) => turn['continuation'])).toEqual(['background', 'none']);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === turns.at(-1)?.turn_id);
+    expect(
+      socket.conversation(session.id)
+        .filter((frame) => isMainTurnEnd(frame, session.id))
+        .map((frame) => turnOf(frame)?.['continuation']),
+    ).toEqual(['background', 'none']);
+    const notification = turns.find((turn) => turn.items[0]?.type === 'notification')?.items[0];
+    expect(notification).toMatchObject({
+      type: 'notification',
+      status: 'ended',
+      notification_type: 'task.completed',
+      severity: 'info',
+      source: { kind: 'background_task', id: task['task_id'] },
+      task_id: task['task_id'],
+      agent_id: task['child_agent_id'],
+    });
+    expect(notification?.['title']).toEqual(expect.any(String));
+    expect(notification?.['title']).not.toBe('');
+    expect(JSON.stringify(notification)).not.toContain('<notification');
+    const agentTool = turns.flatMap((turn) => turn.items).find((item) => item.type === 'tool_call' && item['name'] === 'Agent');
+    expect(agentTool?.['agent_refs']).toEqual([expect.objectContaining({ agent_id: task['child_agent_id'], role: 'child' })]);
+    expect(socket.turns(session.id)).toEqual(turns);
+  });
+
+  test('points each background subagent completion notice at a file with that subagent\'s own report and gives each subagent only its own prompt', async ({ kap, model }) => {
+    const lintReport = `lint report: clean ${'l'.repeat(2_100)}`;
+    const auditReport = `audit report: three files ${'a'.repeat(2_100)}`;
+    const lint = { prompt: 'lint the sources', description: 'lint', run_in_background: true };
+    const audit = { prompt: 'audit the files', description: 'audit', run_in_background: true };
+    model.script(batch(agent(lint), agent(audit)), say('both started'), say('lint noted'), say('audit noted'));
+    model.scriptFor(lint.prompt, held('lint-report', say(lintReport)));
+    model.scriptFor(audit.prompt, held('audit-report', say(auditReport)));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+
+    await kap.prompt(session.id, 'lint and audit in the background');
+    await model.hold('lint-report').reached();
+    await model.hold('audit-report').reached();
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id));
+    const finish = async (hold: string) => {
+      const before = socket.mark();
+      model.hold(hold).release();
+      await socket.waitFor((frame) => isMainTurnEnd(frame, session.id), { after: before });
+    };
+    await finish('lint-report');
+    await finish('audit-report');
+
+    const main = model.requests('main');
+    expect(main).toHaveLength(4);
+    const reportIn = async (request: (typeof main)[number] | undefined) => {
+      const notice = request?.userTextsSinceReply.join('\n') ?? '';
+      expect(notice).toContain('type="task.completed"');
+      const outputFile = /<output-file path="([^"]+)"/.exec(notice)?.[1] ?? '';
+      expect(outputFile).not.toBe('');
+      return (await readFile(outputFile, 'utf8')).trim();
+    };
+    expect(await reportIn(main[2])).toBe(lintReport);
+    expect(await reportIn(main[3])).toBe(auditReport);
+    for (const { prompt } of [lint, audit]) {
+      const requests = model.requests().filter((request) => request.firstUserText === prompt);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.texts('user').map(withoutReminders).filter((text) => text !== '')).toEqual([prompt]);
+    }
+  });
+
+  test('sends a new subscriber the idle main agent and its empty todo list, then pushes TodoList writes', async ({ kap, model }) => {
+    model.script(todoList([{ title: 'write tests', status: 'in_progress' }, { title: 'ship', status: 'pending' }]), say('planned'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    const isTodoFrame = (frame: KapFrame) => frame.type === 'todo' && frame['session_id'] === session.id && frame['agent_id'] === 'main';
+    await socket.subscribe(session.id);
+    expect(await socket.waitFor((frame) => isMainAgentFrame(frame, session.id))).toMatchObject({ type: 'agent', session_id: session.id, status: 'idle' });
+    expect(await socket.waitFor(isTodoFrame)).toMatchObject({ type: 'todo', session_id: session.id, items: [] });
+
+    await kap.prompt(session.id, 'plan the work');
+    await kap.waitIdle(session.id);
+    await socket.waitFor((frame) => isTodoFrame(frame) && (frame['items'] as readonly unknown[]).length > 0);
+    expect(socket.frames.filter(isTodoFrame).at(-1)?.['items']).toEqual([
+      { title: 'write tests', status: 'in_progress' },
+      { title: 'ship', status: 'pending' },
+    ]);
+  });
+
+  thinkingTest('aligns compaction tokens_after with the context summary when compaction thinks', async ({ kap, model }) => {
+    model.script(withUsage({ input: 80_000, output: 100 }, say('first reply')));
+    model.lane('compaction').script(
+      withUsage(
+        { input: 80_000, output: 9_000 },
+        think('long internal reasoning discarded from summary', say('Concise session summary.')),
+      ),
+    );
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'build the feature');
+    await kap.waitIdle(session.id);
+    await kap.compact(session.id);
+    await kap.waitIdle(session.id);
+
+    const turns = await kap.turns(session.id);
+    const compactionItem = turns
+      .flatMap((turn) => turn.items)
+      .find((item) => item.type === 'system' && item['kind'] === 'compaction');
+    const contextSummary = await kap.rest.get<{ readonly tokens: { readonly used: number } }>(
+      `/api/v1/sessions/${session.id}/context/summary`,
+    );
+    const tokensAfter = compactionItem?.['tokens_after'] as number | undefined;
+    expect(tokensAfter).toBeDefined();
+    expect(Math.abs((tokensAfter ?? 0) - contextSummary.tokens.used)).toBeLessThan(500);
+  });
+
+  restartTest('undoes a steered turn on REST and WebSocket and gives the resent prompt the same ordinal', async ({ kap, model }) => {
+    model.script(held('original-answer', say('answer before steer')), say('answer after steer'), say('answer after steer'));
+    const session = await kap.createSession();
+    await kap.prompt(session.id, 'original request');
+    await model.hold('original-answer').reached();
+    const socket = await kap.connect();
+    await socket.subscribe(session.id);
+
+    const steer = await kap.prompt(session.id, 'steered request');
+    await kap.rest.post(`/api/v1/sessions/${session.id}/prompts:steer`, { prompt_ids: [steer.prompt_id] });
+    await kap.waitIdle(session.id);
+    const before = await kap.turns(session.id);
+    expect(before).toHaveLength(1);
+    expect(JSON.stringify(before[0])).toContain('answer after steer');
+    const steered = before[0]?.items.find((item) => item.type === 'user_message' && item['placement'] === 'steer');
+    expect(steered?.['prompt_ids']).toContain(steer.prompt_id);
+    const turnIds = before.map((turn) => turn.turn_id);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === turnIds[0]);
+    expect(socket.turns(session.id)).toEqual(before);
+
+    const snapshots = socket.conversation(session.id).filter((frame) => frame.type === 'turns').length;
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    expect((await kap.undo(session.id, before[0]!.turn_id)).removed_turn_ids).toEqual(turnIds);
+    expect(await kap.turns(session.id)).toEqual([]);
+    const removed = await socket.waitFor((frame) => frame.type === 'turns.removed' && frame['session_id'] === session.id);
+    expect(removed['turn_ids']).toEqual(turnIds);
+    expect(socket.conversation(session.id).filter((frame) => frame.type === 'turns')).toHaveLength(snapshots);
+    expect(socket.turns(session.id)).toEqual([]);
+    const reconnected = await kap.connect();
+    await reconnected.subscribe(session.id);
+    expect(snapshotOf(reconnected, session.id)?.['turns']).toEqual([]);
+    await reconnected.close();
+
+    await kap.prompt(session.id, 'steered request');
+    await kap.waitIdle(session.id);
+    const resent = await kap.turns(session.id);
+    expect(resent.map((turn) => turn.items[0]?.['text'])).toEqual(['steered request']);
+    expect(resent[0]?.ordinal).toBe(before[0]?.ordinal);
+    expect(resent[0]?.turn_id).not.toBe(before[0]?.turn_id);
+    await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === resent[0]?.turn_id);
+    expect(socket.turns(session.id)).toEqual(resent);
+
+    await kap.restart();
+    expect(await kap.turns(session.id)).toEqual(resent);
+    await kap.undo(session.id, resent[0]!.turn_id);
+    expect(await kap.turns(session.id)).toEqual([]);
+  });
+
+  restartTest('tells a resumed session about a project folder added while it was closed, with its skills and skill root', async ({ kap, model }) => {
+    const app = join(kap.home.workspace, 'app');
+    const lib = join(kap.home.workspace, 'lib');
+    for (const dir of [app, lib]) await mkdir(join(dir, '.git'), { recursive: true });
+    const libSkill = join(lib, '.agents', 'skills', 'lib-helper');
+    await mkdir(libSkill, { recursive: true });
+    await writeFile(join(libSkill, 'SKILL.md'), '---\nname: lib-helper\ndescription: Helps with the lib folder\n---\n\nUse the lib folder.\n');
+    const project = await kap.rest.post<{ id: string; root: string }>('/api/v1/workspaces', { root: app, idempotency_key: 'resume-added-folder' });
+    const session = await kap.rest.post<{ id: string }>('/api/v1/sessions', { metadata: { cwd: project.root }, workspace_id: project.id });
+    model.script(say('first answer'), say('flushed'), say('second answer'));
+    await kap.prompt(session.id, 'one');
+    await kap.waitIdle(session.id);
+    const seed = join(kap.home.workspace, 'seed-extra');
+    await mkdir(seed, { recursive: true });
+    await kap.rest.patch(`/api/v1/workspaces/${project.id}`, { additional_dirs: [seed] });
+    await kap.rest.patch(`/api/v1/workspaces/${project.id}`, { additional_dirs: [] });
+    await kap.prompt(session.id, 'flush');
+    await kap.waitIdle(session.id);
+
+    await kap.restart();
+    await kap.rest.patch(`/api/v1/workspaces/${project.id}`, { additional_dirs: [lib] });
+    await kap.prompt(session.id, 'two');
+    await kap.waitIdle(session.id);
+
+    const libRoot = await realpath(join(lib, '.agents', 'skills'));
+    expect(model.request(0).view.system).not.toContain(slashPathOf(libRoot));
+    const reminders = model.request(2).remindersSinceReply;
+    const skillListings = reminders.filter((text) => text.includes('The skill catalog changed'));
+    const dirChanges = reminders.filter((text) => text.includes('Project directory configuration changed.'));
+    expect(skillListings).toHaveLength(1);
+    expect(dirChanges).toHaveLength(1);
+    expect(skillListings[0]).toContain('- lib-helper: Helps with the lib folder');
+    expect(skillListings[0]).toContain(`- \`${slashPathOf(libRoot)}\``);
+    expect(dirChanges[0]).toContain(`Added directories: ${slashPathOf(await realpath(lib))}.`);
+  });
+
+  restartTest('resumes a foreground subagent with its prior context after a server restart', async ({ kap, model }) => {
+    model.script(agent({ prompt: 'remember the token quartz-7731 and reply with ok', description: 'child' }), say('noted'));
+    model.lane('subagent').script(say('ok, remembered'));
+    const session = await kap.createSession();
+    const agentCalls = async () => (await kap.turns(session.id)).flatMap((turn) => turn.items).filter((item) => item.type === 'tool_call' && item['name'] === 'Agent');
+
+    await kap.prompt(session.id, 'spawn the child');
+    await kap.waitIdle(session.id);
+    const [spawn] = await agentCalls();
+    expect(spawn?.['agent_refs']).toEqual([expect.objectContaining({ agent_id: expect.any(String), role: 'child' })]);
+    const childId = childAgentIdOf(spawn);
+
+    await kap.restart();
+    model.script(agent({ prompt: 'recall the token', description: 'child again', resume: childId }), say('the child remembered'));
+    model.lane('subagent').script(say('the token is quartz-7731'));
+    await kap.prompt(session.id, 'resume the child');
+    await kap.waitIdle(session.id);
+
+    const resumed = model.requests('subagent')[1];
+    expect(resumed?.texts('user').join('\n')).toContain('remember the token quartz-7731 and reply with ok');
+    expect(resumed?.texts('assistant')).toContain('ok, remembered');
+    expect(resumed?.userTextsSinceReply.join('\n')).toContain('recall the token');
+    const calls = await agentCalls();
+    expect(calls).toHaveLength(2);
+    expect(String(calls[1]?.['output'])).toContain(`agent_id: ${childId}`);
+    expect(String(calls[1]?.['output'])).toContain('the token is quartz-7731');
+    const childTurns = await kap.turns(session.id, childId);
+    expect(childTurns.map((turn) => turn.items[0]?.['text'])).toEqual(['remember the token quartz-7731 and reply with ok', 'recall the token']);
+  });
 });
+
+function snapshotOf(socket: KapSocket, sessionId: string): KapFrame | undefined {
+  return socket.conversation(sessionId).find((frame) => frame.type === 'turns');
+}
+
+function itemOf(frame: KapFrame | Record<string, unknown>): KapItem | undefined {
+  return (frame as Record<string, unknown>)['item'] as KapItem | undefined;
+}
+
+function turnOf(frame: KapFrame): KapTurn | undefined {
+  return frame['turn'] as KapTurn | undefined;
+}
+
+function sessionOf(frame: KapFrame): KapSession | undefined {
+  return frame['session'] as KapSession | undefined;
+}
+
+function isTaskOutput(frame: KapFrame, taskId: string): boolean {
+  return frame.type === 'task.output' && frame['task_id'] === taskId;
+}
+
+function childAgentIdOf(item: KapItem | undefined): string {
+  return String((item?.['agent_refs'] as readonly { readonly agent_id: string }[] | undefined)?.[0]?.agent_id);
+}
 
 function isMainAgentFrame(frame: Record<string, unknown>, sessionId: string): boolean {
   return (
@@ -624,11 +1416,6 @@ async function uploadImageFile(
   return body.data;
 }
 
-function itemOf(frame: Record<string, unknown>): { readonly type?: unknown; readonly item_id?: unknown } | undefined {
-  const item = frame['item'];
-  return typeof item === 'object' && item !== null ? (item as { readonly type?: unknown; readonly item_id?: unknown }) : undefined;
-}
-
 function printLine(line: string): string {
   return `printf '%s\\n' '${line.trimEnd()}'`;
 }
@@ -656,9 +1443,11 @@ function countFailedStepUpdates(frames: readonly Record<string, unknown>[]): num
   }).length;
 }
 
-function findRestartedAssistantIndex(frames: readonly Record<string, unknown>[], removed: number): number {
+function findRestartedAssistantIndex(frames: readonly Record<string, unknown>[], retry: number): number {
   return frames.findIndex(
-    (frame, index) => index > removed && frame['type'] === 'item.started' && itemOf(frame)?.type === 'assistant_message',
+    (frame, index) => index > retry
+      && itemOf(frame)?.type === 'assistant_message'
+      && (frame['type'] === 'item.started' || frame['type'] === 'item.ended'),
   );
 }
 

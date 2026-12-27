@@ -37,10 +37,19 @@ export function networkGuardEnv(log: string, stubs: readonly FetchStub[] = []): 
 
 type Connect = (this: Socket, ...args: unknown[]) => Socket;
 
+interface GuardScope {
+  readonly hosts: ReadonlySet<string>;
+  readonly onViolation?: (target: string) => void;
+}
+
 interface InstalledGuard {
   readonly original: Connect;
+  originalFetch?: typeof fetch;
+  originalWebSocket?: typeof WebSocket;
+  originalXhrOpen?: unknown;
+  originalXhrSend?: unknown;
   readonly violations: string[];
-  readonly scopes: { hosts: ReadonlySet<string>; onViolation?: (target: string) => void }[];
+  readonly scopes: GuardScope[];
 }
 
 let installed: InstalledGuard | undefined;
@@ -68,29 +77,134 @@ export function installNetworkGuard(options: NetworkGuardOptions = {}): NetworkG
       guard.scopes.splice(index, 1);
       if (guard.scopes.length > 0) return;
       Socket.prototype.connect = guard.original as typeof Socket.prototype.connect;
+      if (guard.originalFetch !== undefined) globalThis.fetch = guard.originalFetch;
+      if (guard.originalWebSocket !== undefined) globalThis.WebSocket = guard.originalWebSocket;
+      const xhr = (globalThis as unknown as { XMLHttpRequest?: { prototype: Record<string, unknown> } }).XMLHttpRequest;
+      if (guard.originalXhrOpen !== undefined && guard.originalXhrSend !== undefined && xhr !== undefined) {
+        xhr.prototype['open'] = guard.originalXhrOpen;
+        xhr.prototype['send'] = guard.originalXhrSend;
+      }
       installed = undefined;
     },
   };
 }
 
+function recordViolation(guard: InstalledGuard, target: Target): string {
+  const description = `${target.host}:${target.port ?? '?'}`;
+  guard.violations.push(description);
+  for (const scope of guard.scopes) scope.onViolation?.(description);
+  return description;
+}
+
+function blockedUrlTarget(raw: string, guard: InstalledGuard): Target | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'ws:' && url.protocol !== 'wss:') {
+    return undefined;
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (isLoopback(host) || guard.scopes.some(({ hosts }) => hosts.has(host.toLowerCase()))) return undefined;
+  const port = url.port === '' ? (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80) : Number(url.port);
+  return { host, port };
+}
+
 function install(): InstalledGuard {
   const descriptor = Object.getOwnPropertyDescriptor(Socket.prototype, 'connect');
   const original = descriptor?.value as Connect;
-  const guard: InstalledGuard = { original, violations: [], scopes: [] };
+  const originalFetch = globalThis.fetch;
+  const guard: InstalledGuard = { original, originalFetch, violations: [], scopes: [] };
   const patched: Connect = function guardedConnect(this: Socket, ...args: unknown[]): Socket {
     const target = tcpTargetOf(args);
     if (target === undefined || isLoopback(target.host) || guard.scopes.some(({ hosts }) => hosts.has(target.host.toLowerCase()))) {
       return Reflect.apply(original, this, args) as Socket;
     }
-    const description = `${target.host}:${target.port ?? '?'}`;
-    guard.violations.push(description);
-    for (const scope of guard.scopes) scope.onViolation?.(description);
+    const description = recordViolation(guard, target);
     process.nextTick(() => {
       this.destroy(Object.assign(new Error(`testkit network guard blocked a connection to ${description}`), { code: 'ECONNREFUSED' }));
     });
     return this;
   };
   Socket.prototype.connect = patched as typeof Socket.prototype.connect;
+  const bunDom = typeof Bun !== 'undefined' && (globalThis as { document?: unknown }).document !== undefined;
+  if (bunDom) {
+  globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
+    const raw = input instanceof Request ? input.url : input instanceof URL ? input.href : String(input);
+    const target = blockedUrlTarget(raw, guard);
+    if (target === undefined) return originalFetch(input, init);
+    const description = recordViolation(guard, target);
+    return Promise.reject(
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error(`testkit network guard blocked a connection to ${description}`), { code: 'ECONNREFUSED' }),
+      }),
+    );
+  }) as typeof fetch;
+  const originalWebSocket = (globalThis as { WebSocket?: typeof WebSocket }).WebSocket;
+  if (originalWebSocket !== undefined) {
+    guard.originalWebSocket = originalWebSocket;
+    const GuardedWebSocket = function GuardedWebSocket(url: string | URL, protocols?: string | string[]): unknown {
+      const raw = url instanceof URL ? url.href : String(url);
+      const target = blockedUrlTarget(raw, guard);
+      if (target === undefined) return new originalWebSocket(url, protocols);
+      recordViolation(guard, target);
+      const events = new EventTarget();
+      const socket = Object.assign(events, {
+        url: raw,
+        readyState: 3,
+        close: () => undefined,
+        send: () => undefined,
+      });
+      queueMicrotask(() => {
+        try {
+          events.dispatchEvent(new Event('error'));
+        } catch (error) {
+          void error;
+        }
+      });
+      return socket;
+    } as unknown as typeof WebSocket;
+    Object.setPrototypeOf(GuardedWebSocket, originalWebSocket);
+    GuardedWebSocket.prototype = originalWebSocket.prototype;
+    globalThis.WebSocket = GuardedWebSocket;
+  }
+  const xhr = (globalThis as unknown as { XMLHttpRequest?: { prototype: Record<string, unknown> } }).XMLHttpRequest;
+  if (xhr !== undefined) {
+    const open = xhr.prototype['open'];
+    const send = xhr.prototype['send'];
+    if (typeof open === 'function' && typeof send === 'function') {
+      guard.originalXhrOpen = open;
+      guard.originalXhrSend = send;
+      const blocked = new WeakMap<object, Target>();
+      xhr.prototype['open'] = function guardedXhrOpen(method: unknown, url: unknown, ...rest: unknown[]): unknown {
+        const self = this as object;
+        const raw = url instanceof URL ? url.href : typeof url === 'string' ? url : undefined;
+        const target = raw === undefined ? undefined : blockedUrlTarget(raw, guard);
+        if (target === undefined) blocked.delete(self);
+        else blocked.set(self, target);
+        return Reflect.apply(open, self, [method, url, ...rest]);
+      };
+      xhr.prototype['send'] = function guardedXhrSend(...args: unknown[]): unknown {
+        const self = this as object;
+        const target = blocked.get(self);
+        if (target !== undefined) {
+          recordViolation(guard, target);
+          queueMicrotask(() => {
+            try {
+              (self as unknown as EventTarget).dispatchEvent(new Event('error'));
+            } catch (error) {
+              void error;
+            }
+          });
+          return undefined;
+        }
+        return Reflect.apply(send, self, args);
+      };
+    }
+  }
+  }
   installed = guard;
   return guard;
 }

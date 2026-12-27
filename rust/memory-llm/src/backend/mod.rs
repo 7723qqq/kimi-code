@@ -1,6 +1,9 @@
 pub mod process;
+pub mod spark_cuda;
 
 use self::process::ManagedLlamaProcess;
+pub use self::spark_cuda::{SparkCudaBackend, SparkCudaConfig};
+use crate::adapter::AdapterManifest;
 use crate::mode_decide::calibration::softmax_scaled;
 use crate::mode_decide::{argmax, extract_option_logits, format_spark_no_think, OPTION_LETTERS};
 use crate::mode_edit::{constrain_source_refs_schema, sanitize_boundary_tags, verify_value_grounding};
@@ -125,7 +128,7 @@ impl LlamaServerBackend {
                 let t_tok = true_label.as_deref().unwrap_or("Yes");
                 let fwd = self
                     .post_completion_logits(
-                        &format!("Binary classifier. Output {t_tok} or {f_tok} only."),
+                        "Binary classifier. Output exactly one label from the final line.",
                         &format!("{state}\n{prompt}\nAnswer {t_tok} or {f_tok}."),
                         &[f_tok, t_tok],
                     )
@@ -133,7 +136,7 @@ impl LlamaServerBackend {
                 let combined = if self.cfg.debias_noul {
                     let rev = self
                         .post_completion_logits(
-                            &format!("Binary classifier. Output {f_tok} or {t_tok} only."),
+                            "Binary classifier. Output exactly one label from the final line.",
                             &format!("{state}\n{prompt}\nAnswer {f_tok} or {t_tok}."),
                             &[f_tok, t_tok],
                         )
@@ -391,5 +394,138 @@ impl EdgeCoProcessorBackend for LlamaServerBackend {
             proc.stop().await?;
         }
         Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub enum EdgeBackend {
+    Llama(LlamaServerBackend),
+    SparkCuda(SparkCudaBackend),
+}
+
+impl From<LlamaServerBackend> for EdgeBackend {
+    fn from(value: LlamaServerBackend) -> Self {
+        Self::Llama(value)
+    }
+}
+
+impl From<SparkCudaBackend> for EdgeBackend {
+    fn from(value: SparkCudaBackend) -> Self {
+        Self::SparkCuda(value)
+    }
+}
+
+impl EdgeBackend {
+    pub async fn stop_if_idle(&self, idle_unload: Duration) -> Result<bool, EngineError> {
+        match self {
+            Self::Llama(b) => b.stop_if_idle(idle_unload).await,
+            Self::SparkCuda(b) => b.stop_if_idle(idle_unload).await,
+        }
+    }
+
+    pub fn uses_manifest_stack(&self) -> bool {
+        matches!(self, Self::SparkCuda(_))
+    }
+
+    pub async fn apply_adapter_stack(&self, stack: &[AdapterManifest]) -> Result<(), EngineError> {
+        match self {
+            Self::Llama(_) => Ok(()),
+            Self::SparkCuda(b) => b.apply_adapter_stack(stack).await,
+        }
+    }
+}
+
+impl EdgeCoProcessorBackend for EdgeBackend {
+    fn model_name(&self) -> &str {
+        match self {
+            Self::Llama(b) => b.model_name(),
+            Self::SparkCuda(b) => b.model_name(),
+        }
+    }
+
+    fn upstream_url(&self) -> &str {
+        match self {
+            Self::Llama(b) => b.upstream_url(),
+            Self::SparkCuda(b) => b.upstream_url(),
+        }
+    }
+
+    fn dspark_enabled(&self) -> bool {
+        match self {
+            Self::Llama(b) => b.dspark_enabled(),
+            Self::SparkCuda(b) => b.dspark_enabled(),
+        }
+    }
+
+    fn temperature_scale(&self) -> f32 {
+        match self {
+            Self::Llama(b) => b.temperature_scale(),
+            Self::SparkCuda(b) => b.temperature_scale(),
+        }
+    }
+
+    fn is_managed(&self) -> bool {
+        match self {
+            Self::Llama(b) => b.is_managed(),
+            Self::SparkCuda(b) => b.is_managed(),
+        }
+    }
+
+    async fn upstream_running(&self) -> bool {
+        match self {
+            Self::Llama(b) => b.upstream_running().await,
+            Self::SparkCuda(b) => b.upstream_running().await,
+        }
+    }
+
+    async fn upstream_pid(&self) -> Option<u32> {
+        match self {
+            Self::Llama(b) => b.upstream_pid().await,
+            Self::SparkCuda(b) => b.upstream_pid().await,
+        }
+    }
+
+    async fn decide(
+        &self,
+        slot: &TaskSlot,
+        state: &str,
+        questions: &[DecisionQuestion],
+    ) -> Result<Vec<DecisionAnswer>, EngineError> {
+        match self {
+            Self::Llama(b) => b.decide(slot, state, questions).await,
+            Self::SparkCuda(b) => b.decide(slot, state, questions).await,
+        }
+    }
+
+    async fn edit_short(
+        &self,
+        slot: &TaskSlot,
+        req: &ShortEditRequest,
+    ) -> Result<ShortEditResponse, EngineError> {
+        match self {
+            Self::Llama(b) => b.edit_short(slot, req).await,
+            Self::SparkCuda(b) => b.edit_short(slot, req).await,
+        }
+    }
+
+    async fn reset_lora_adapters(&self) -> Result<(), EngineError> {
+        match self {
+            Self::Llama(b) => b.reset_lora_adapters().await,
+            Self::SparkCuda(b) => b.reset_lora_adapters().await,
+        }
+    }
+
+    async fn apply_lora_adapter(&self, id: usize, scale: f32) -> Result<(), EngineError> {
+        match self {
+            Self::Llama(b) => b.apply_lora_adapter(id, scale).await,
+            Self::SparkCuda(b) => b.apply_lora_adapter(id, scale).await,
+        }
+    }
+
+    async fn unload(&self) -> Result<(), EngineError> {
+        match self {
+            Self::Llama(b) => b.unload().await,
+            Self::SparkCuda(b) => b.unload().await,
+        }
     }
 }

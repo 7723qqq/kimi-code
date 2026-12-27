@@ -25,6 +25,7 @@ import { MCP_AUTHENTICATE_TOOL_SUFFIX } from '#/tui/constant/mcp';
 import { FOREGROUND_BASH_HINT_DELAY_MS } from '#/tui/constant/rendering';
 import { STREAMING_ARGS_PREVIEW_MAX_CHARS, UNNAMED_TOOL_CALL_NAME } from '#/tui/constant/streaming';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { isToolCallId, type ToolCallId } from '#/tui/utils/turn-timeline';
 import { isReadonlyBash } from '#/utils/readonly-bash';
@@ -238,14 +239,15 @@ export function foregroundBashHintAt(
     const toolCall = child.toolCallView;
     if (
       toolCall.name !== 'Bash' ||
-      toolCall.args['run_in_background'] === true ||
-      toolCall.truncated === true ||
+      !isDetachableForegroundToolCall(toolCall) ||
       child.toolResultView !== undefined ||
       !isFolded(child)
     ) {
       continue;
     }
-    const hintAt = child.startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS;
+    const startedAtMs = child.foregroundTaskStartedAtMs;
+    if (startedAtMs === undefined) continue;
+    const hintAt = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS;
     earliest = earliest === undefined ? hintAt : Math.min(earliest, hintAt);
   }
   return earliest;

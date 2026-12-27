@@ -202,8 +202,13 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
       await next();
     });
     try {
-      await loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-goal-turn' });
-      await expect(loop.waitPrompt('blocked-goal-turn', 'settled')).resolves.toMatchObject({
+      const submitted = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'blocked' }],
+        attributes: { promptId: 'blocked-goal-turn' },
+      });
+      expect(submitted).toEqual({ id: 'blocked-goal-turn', acceptedAs: 'turn' });
+      await expect(loop.promptHandle('blocked-goal-turn')!.completion).resolves.toMatchObject({
         state: 'blocked',
       });
     } finally {

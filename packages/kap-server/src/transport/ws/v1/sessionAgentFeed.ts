@@ -15,6 +15,7 @@ import type { GoalChange } from '@moonshot-ai/agent-core-v2/contract';
 import type {
   AgentEventMessage,
   AgentFeedMessage,
+  AgentState,
   GoalEventMessage,
   GoalJudgeState,
   GoalState,
@@ -66,8 +67,11 @@ export class SessionAgentFeed implements IDisposable {
       agents.onDidCreate((agent) => {
         this.watch(agent.agentId, true);
       }),
+      agents.onWillClose((agent) => {
+        this.watches.get(agent.agentId)?.captureBeforeClose();
+      }),
       agents.onDidClose((agent) => {
-        this.unwatch(agent.agentId);
+        this.close(agent.agentId);
       }),
     ];
   }
@@ -108,14 +112,17 @@ export class SessionAgentFeed implements IDisposable {
     );
   }
 
-  private unwatch(agentId: string): void {
-    this.watches.get(agentId)?.dispose();
+  private close(agentId: string): void {
+    const watch = this.watches.get(agentId);
+    if (watch === undefined) return;
     this.watches.delete(agentId);
+    watch.close();
   }
 }
 
 class AgentWatch implements IDisposable {
   private running: boolean;
+  private lastState: AgentState;
   private flushQueued = false;
   private disposed = false;
   private lastAgent?: string;
@@ -139,6 +146,7 @@ class AgentWatch implements IDisposable {
     private readonly logger?: AgentFeedLogger,
   ) {
     this.running = loopRunning(handle);
+    this.lastState = readAgentState(handle, this.running);
     const bus = optionalService(handle, IEventBus);
     if (bus !== undefined) {
       for (const type of TURN_EVENT_TYPES) {
@@ -218,6 +226,29 @@ class AgentWatch implements IDisposable {
 
   refresh(): void {
     this.schedule();
+  }
+
+  captureBeforeClose(): void {
+    if (this.disposed) return;
+    try {
+      this.lastState = readAgentState(this.handle, this.running);
+    } catch {
+      return;
+    }
+  }
+
+  close(): void {
+    if (this.disposed) return;
+    const state = this.lastState;
+    this.dispose();
+    this.send(this.agentId, {
+      type: 'agent',
+      ...this.frameFields(),
+      ...state,
+      status: 'ended',
+      compacting: false,
+      compacting_started_at: undefined,
+    });
   }
 
   private onEvent(event: Event2<unknown>): void {

@@ -60,10 +60,18 @@ export interface DialogHost {
   ): Promise<boolean>;
   drainSessionsForSearch(scope?: SessionsScope, requestToken?: number): Promise<void>;
   planResumeForSession(session: SessionRow): Promise<ResumePlan>;
-  resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean>;
+  resumeSession(
+    targetSessionId: string,
+    plan?: ResumePlan,
+    beforeSwitch?: (session: Session) => Promise<void>,
+  ): Promise<boolean>;
   requireSession(): Session;
   stop(exitCode?: number): Promise<void>;
   applyStartupModesToResumedSession(session: Session): Promise<void>;
+  applyStartupOverridesToResumedSession(
+    session: Session,
+    report?: (message: string) => void,
+  ): Promise<void>;
   applyStartupPermissionAndPlanToAppState(): void;
   showResumeOtherWorkDirHint(session: SessionRow): Promise<void>;
   deleteSessionFromPicker(session: SessionRow): Promise<void>;
@@ -148,6 +156,7 @@ export class DialogHostController {
   }
 
   restoreEditor(): void {
+    const displaced = this.displacedCallback;
     this.displacedCallback = undefined;
     this.host.state.editorReplacementMounted = false;
     setEditorSlot(this.host.state, this.host.state.editor);
@@ -156,6 +165,7 @@ export class DialogHostController {
     // rows above the bottom (blank tail) until the next append, but avoids a
     // destructive full redraw on every dialog close.
     this.host.state.ui.requestRender();
+    displaced?.();
   }
 
   restoreInputText(text: string): void {
@@ -368,12 +378,20 @@ export class DialogHostController {
       return;
     }
 
-    const switched = await this.host.resumeSession(session.id, plan);
+    const rejected: string[] = [];
+    const switched = await this.host.resumeSession(
+      session.id,
+      plan,
+      applyStartupModes
+        ? (resumed) =>
+            this.host.applyStartupOverridesToResumedSession(resumed, (message) =>
+              rejected.push(message),
+            )
+        : undefined,
+    );
+    for (const message of rejected) this.host.showError(message);
     if (!switched) return;
-    if (applyStartupModes) {
-      await this.host.applyStartupModesToResumedSession(this.host.requireSession());
-      this.host.applyStartupPermissionAndPlanToAppState();
-    }
+    if (applyStartupModes) this.host.applyStartupPermissionAndPlanToAppState();
     this.hideSessionPicker();
   }
 

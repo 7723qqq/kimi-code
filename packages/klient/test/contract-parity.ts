@@ -17,10 +17,8 @@ import type { SessionActivityState } from '@moonshot-ai/agent-core-v2/session/se
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 import type { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import type {
-  PromptLaunchResult,
   PromptPayload,
   SteerPayload,
-  SteerResult,
 } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
@@ -299,7 +297,11 @@ import {
 } from '../src/contract/session/question.js';
 import { skillSummarySchema } from '../src/contract/session/skills.js';
 import { sessionTitleContract } from '../src/contract/session/title.js';
-import type { AgentFacade } from '../src/core/facade/agent.js';
+import type {
+  AgentFacade,
+  PromptLaunchResult,
+  SteerResult,
+} from '../src/core/facade/agent.js';
 import type { AssertWire, MutableDeep } from './helpers/typeAssert.js';
 
 /** One-directional: the engine type must be assignable TO the schema's infer. */

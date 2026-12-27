@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
@@ -20,7 +21,7 @@ export interface ClientConfigEnvironment {
 export interface ClientConfigFetchOptions {
   readonly path?: string;
   readonly accessToken?: string;
-  readonly fetchImpl?: typeof fetch;
+  readonly fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
   readonly now?: number;
   readonly timeoutMs?: number;
   readonly cacheFile?: string | null;
@@ -125,7 +126,10 @@ export class ClientConfigClient {
           signal: AbortSignal.timeout(options.timeoutMs ?? FETCH_TIMEOUT_MS),
         },
       );
-      if (!response.ok) return undefined;
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => null);
+        return undefined;
+      }
       const body: unknown = await response.json();
       if (typeof body !== 'object' || body === null) return undefined;
       const envelope = body as Record<string, unknown>;
@@ -144,7 +148,7 @@ export class ClientConfigClient {
   }
 
   private cacheKeyFor(region: KimiRegion, name: string, path: string | undefined): string {
-    return `${region}:${path ?? CLIENT_CONFIGS_PATH}:${name}`;
+    return `${this.baseUrl(region)}\0${region}\0${path ?? CLIENT_CONFIGS_PATH}\0${name}`;
   }
 
   private cacheFileFor(
@@ -156,7 +160,8 @@ export class ClientConfigClient {
     if (options.cacheFile !== undefined) return options.cacheFile;
     const dir = this.environment.cacheDir();
     if (dir === undefined) return undefined;
-    return join(dir, `${encodeURIComponent(this.cacheKeyFor(region, name, options.path))}.json`);
+    const key = this.cacheKeyFor(region, name, options.path);
+    return join(dir, `${createHash('sha256').update(key).digest('hex')}.json`);
   }
 }
 

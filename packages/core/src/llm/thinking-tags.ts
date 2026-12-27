@@ -21,6 +21,9 @@ class ThinkingTagParser {
   private escaped = false;
   private jsonDepth = 0;
   private jsonString = false;
+  private lineBlank = true;
+  private blockCandidate: string | undefined;
+  private previousCarriageReturn = false;
 
   push(part: StreamedMessagePart): StreamedMessagePart[] {
     if (part.type === 'think' && part.think.length === 0 && part.encrypted === undefined)
@@ -117,6 +120,9 @@ class ThinkingTagParser {
     this.escaped = false;
     this.jsonDepth = 0;
     this.jsonString = false;
+    this.lineBlank = true;
+    this.blockCandidate = undefined;
+    this.previousCarriageReturn = false;
     if (pending.length === 0) return [];
     return [thinking ? { type: 'think', think: pending } : { type: 'text', text: pending }];
   }
@@ -149,6 +155,13 @@ class ThinkingTagParser {
       }
     }
     if (character === '\n' || character === '\r') {
+      const continuation = character === '\n' && this.previousCarriageReturn;
+      this.previousCarriageReturn = character === '\r';
+      if (!continuation) {
+        if (this.lineBlank) this.inlineTicks = 0;
+        this.lineBlank = true;
+        this.blockCandidate = undefined;
+      }
       if (this.closingFence) this.fence = undefined;
       this.closingFence = false;
       this.lineIndent = 0;
@@ -156,7 +169,16 @@ class ThinkingTagParser {
       this.escaped = false;
       return;
     }
+    this.previousCarriageReturn = false;
     if (character !== ' ' && character !== '\t') this.closingFence = false;
+    const atLineStart = this.lineIndent >= 0;
+    if (character !== ' ' && character !== '\t') {
+      this.lineBlank = false;
+      if (atLineStart) this.beginBlockCandidate(character);
+      else if (this.blockCandidate !== undefined) this.continueBlockCandidate(character);
+    } else if (!atLineStart && this.blockCandidate !== undefined) {
+      this.continueBlockCandidate(character);
+    }
     if (this.lineIndent >= 0) {
       if (character === ' ') this.lineIndent += 1;
       else if (character === '\t') this.lineIndent += 4;
@@ -166,6 +188,51 @@ class ThinkingTagParser {
       }
     }
     this.escaped = character === '\\' && !this.escaped;
+  }
+
+  private beginBlockCandidate(character: string): void {
+    if (character === '>' || character === '•') {
+      this.inlineTicks = 0;
+      this.blockCandidate = undefined;
+      return;
+    }
+    if (
+      character === '-' ||
+      character === '*' ||
+      character === '+' ||
+      character === '#' ||
+      (character >= '0' && character <= '9')
+    ) {
+      this.blockCandidate = character;
+      return;
+    }
+    this.blockCandidate = undefined;
+  }
+
+  private continueBlockCandidate(character: string): void {
+    const candidate = this.blockCandidate;
+    if (candidate === undefined) return;
+    if (candidate === '#' || candidate === '-' || candidate === '*' || candidate === '+') {
+      if (candidate === '#' && character === '#' && candidate.length < 6) {
+        this.blockCandidate = `${candidate}#`;
+        return;
+      }
+      if (character === ' ' || character === '\t') this.inlineTicks = 0;
+      this.blockCandidate = undefined;
+      return;
+    }
+    if (character >= '0' && character <= '9' && !/[.)]$/.test(candidate) && candidate.length < 9) {
+      this.blockCandidate = `${candidate}${character}`;
+      return;
+    }
+    if ((character === '.' || character === ')') && /^[0-9]+$/.test(candidate)) {
+      this.blockCandidate = `${candidate}${character}`;
+      return;
+    }
+    if ((character === ' ' || character === '\t') && /^[0-9]+[.)]$/.test(candidate)) {
+      this.inlineTicks = 0;
+    }
+    this.blockCandidate = undefined;
   }
 }
 

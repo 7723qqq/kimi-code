@@ -491,6 +491,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     draftEntry,
     draftEntryNonce,
     isStartingFirstPrompt,
+    showQueue,
     restoreConfirmedQueue,
     confirmQueueMove,
     awaitQueueSnapshots,

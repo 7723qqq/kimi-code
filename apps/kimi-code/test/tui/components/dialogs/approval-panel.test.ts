@@ -3,8 +3,11 @@ import { describe, expect, it } from 'bun:test';
 import { CURSOR_MARKER } from '@moonshot-ai/pi-tui';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
+import { adaptApprovalRequest } from '#/tui/reverse-rpc/approval/adapter';
+import { currentTheme } from '#/tui/theme';
 import type {
   DiffDisplayBlock,
+  ReviewDisplayBlock,
   FileContentDisplayBlock,
   PendingApproval,
 } from '#/tui/reverse-rpc/types';
@@ -751,4 +754,97 @@ describe('ApprovalPanelComponent — semantic shell titles and demoted intent', 
     );
     expect(panel.headerText()).toBe('Run this PowerShell command?');
   });
+  it('renders an Auto Review detail block above the approval content in the warning color', () => {
+    const review: ReviewDisplayBlock = {
+      type: 'review',
+      detail: 'Creating remote resources was not explicitly specified.',
+    };
+    const pending: PendingApproval = {
+      data: {
+        id: 'approval_review',
+        tool_call_id: 'tool_review',
+        tool_name: 'Bash',
+        action: 'run',
+        description: 'Run terraform',
+        display: [
+          review,
+          {
+            type: 'shell',
+            command: 'terraform apply',
+            description: undefined,
+          } as never,
+        ],
+        choices: [{ label: 'Approve once', response: 'approved' }],
+      },
+    };
+    const out = strip(new ApprovalPanelComponent(pending, () => {}).render(100).join(String.fromCharCode(10)));
+    expect(out).toContain(review.detail);
+    expect(out.indexOf(review.detail)).toBeLessThan(out.indexOf('terraform apply'));
+  });
+
+  it.each([
+    {
+      detail: { outcome: 'escalated', risk: 'medium', reason: 'Creating remote resources was not explicitly specified.' },
+      title: undefined,
+    },
+    {
+      detail: { outcome: 'failed', reason: 'Review timed out.' },
+      title: "Tool approval review couldn't finish",
+    },
+  ] as const)('renders review $detail.outcome above the pending command', ({ detail, title }) => {
+    const data = adaptApprovalRequest({
+      toolCallId: 'tool_review',
+      toolName: 'Bash',
+      action: 'run',
+      display: { kind: 'command', command: 'terraform apply' },
+      approvalDetail: detail,
+    });
+    const rendered = new ApprovalPanelComponent({ data }, () => {}).render(100).join('\n');
+    const out = strip(rendered);
+    const headline = title ?? detail.reason;
+    expect(out).not.toContain('Auto Review needs confirmation');
+    expect(out).toContain(headline);
+    expect(out).toContain(detail.reason);
+    expect(out.indexOf(headline)).toBeLessThan(out.indexOf('terraform apply'));
+    const headlineLine = rendered.split('\n').find((line) => strip(line).includes(headline));
+    expect(headlineLine).toContain(currentTheme.fg('warning', headline));
+  });
+
+  it('strips terminal escape sequences from Auto Review escalation reasons', () => {
+    const data = adaptApprovalRequest({
+      toolCallId: 'tool_osc',
+      toolName: 'Bash',
+      action: 'run',
+      display: { kind: 'command', command: 'echo hi' },
+      approvalDetail: {
+        outcome: 'escalated',
+        risk: 'low',
+        reason: 'Confirm \u001B]52;c;Ymxh\u0007 clipboard \u001B[31mwrite',
+      },
+    });
+    const rendered = new ApprovalPanelComponent({ data }, () => {}).render(100).join('\n');
+    expect(rendered).not.toContain('52;c;');
+    expect(rendered).not.toContain('\u0007');
+    expect(strip(rendered)).toContain('Confirm  clipboard write');
+  });
+
+  it('keeps generic MCP description visible below an Auto Review failure banner', () => {
+    const data = adaptApprovalRequest({
+      toolCallId: 'tool_mcp_review',
+      toolName: 'mcp__slack__post_message',
+      action: 'Approve mcp__slack__post_message',
+      display: {
+        kind: 'generic',
+        summary: 'Post message to #releases',
+        detail: { channel: '#releases' },
+      },
+      approvalDetail: { outcome: 'failed', reason: 'Review timed out.' },
+    });
+    const out = strip(new ApprovalPanelComponent({ data }, () => {}).render(100).join('\n'));
+    expect(out).toContain("Tool approval review couldn't finish");
+    expect(out).toContain('Review timed out.');
+    expect(out).toContain('Post message to #releases');
+    expect(out.indexOf('Review timed out.')).toBeLessThan(out.indexOf('Post message to #releases'));
+  });
+
 });

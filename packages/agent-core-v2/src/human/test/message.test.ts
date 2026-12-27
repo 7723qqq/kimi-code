@@ -11,6 +11,16 @@ describe('core message conversion', () => {
     expect(legacy.videoUrl.url).toBe(url);
   });
 
+  it('preserves media metadata across core and legacy conversion', () => {
+    const part = {
+      type: 'video_url' as const,
+      videoUrl: { url: 'ms://file-1', id: 'file-1' },
+      media: { durationSeconds: 300, width: 320, height: 240 },
+    };
+    expect(toCorePart(part)).toEqual(part);
+    expect(fromCorePart(part)).toEqual(part);
+  });
+
   it('round-trips passthrough fields on content parts and tool calls separately from extras', () => {
     const key = 'https://relay.example.com/v1#gemini-3-pro';
     const message = {

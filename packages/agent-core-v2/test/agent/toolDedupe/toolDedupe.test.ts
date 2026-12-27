@@ -1176,10 +1176,8 @@ describe('AgentToolDedupeService', () => {
         arguments: JSON.stringify({ command: `printf 'variant-${String(variant)}'`, timeout: 60 }),
       };
     }
-    async function launchedTurn(ctx: TestAgentContext): Promise<Turn> {
+    async function launchedTurn(ctx: TestAgentContext, promptId: string): Promise<Turn> {
   const loop = ctx.get(IAgentLoopService);
-  const promptId = loop.snapshot().activePromptId;
-  if (promptId === undefined) throw new Error('no active prompt');
   const turn = await loop.promptHandle(promptId)?.launched;
   if (turn === undefined) throw new Error('no launched turn');
   return turn;
@@ -1227,8 +1225,8 @@ async function rejectedBashAgent(
         text: 'Handoff: the bash call keeps failing validation.',
       });
       ctx.mockNextResponse({ type: 'text', text: 'must never be generated' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
-      const turn = await launchedTurn(ctx);
+      const admitted = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
+      const turn = await launchedTurn(ctx, admitted.id);
       await ctx.untilTurnEnd();
       expect(exec).not.toHaveBeenCalled();
       expect(ctx.llmCalls).toHaveLength(13);
@@ -1263,8 +1261,8 @@ async function rejectedBashAgent(
         ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
       ctx.mockNextResponse({ type: 'text', text: 'must never be generated' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
-      const turn = await launchedTurn(ctx);
+      const admitted = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
+      const turn = await launchedTurn(ctx, admitted.id);
       await ctx.untilTurnEnd();
       expect(exec).not.toHaveBeenCalled();
       expect(ctx.llmCalls).toHaveLength(13);
@@ -1289,8 +1287,8 @@ async function rejectedBashAgent(
         ctx.mockNextResponse(rejectedBashCallWithId(`call_bad_${String(i)}`));
       }
       ctx.mockNextResponse({ type: 'text', text: 'Handoff: still blocked on the same call.' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
-      const turn = await launchedTurn(ctx);
+      const admitted = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
+      const turn = await launchedTurn(ctx, admitted.id);
       await ctx.untilTurnEnd();
       expect(exec).not.toHaveBeenCalled();
       expect(ctx.llmCalls).toHaveLength(13);
@@ -1307,8 +1305,8 @@ async function rejectedBashAgent(
         ctx.mockNextResponse(varyingBashCallWithId(`call_mal_${String(i)}`, i));
       }
       ctx.mockNextResponse({ type: 'text', text: 'must never be generated' });
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
-      const turn = await launchedTurn(ctx);
+      const admitted = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Repeat the bad call' }] });
+      const turn = await launchedTurn(ctx, admitted.id);
       await ctx.untilTurnEnd();
       expect(exec).not.toHaveBeenCalled();
       expect(ctx.llmCalls).toHaveLength(12);

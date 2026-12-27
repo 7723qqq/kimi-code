@@ -688,10 +688,12 @@ export * from '#/features/interaction/question';
 export * from '#/features/interaction/reviewDecisions';
 export * from '#/features/interaction/engineMessages';
 export {
+  formatApprovalReviewTitle,
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
   type ApprovalResult as SessionApprovalResult,
+  type ApprovalReviewDetail,
 } from '#/features/interaction/approval';
 export * from '#/features/interaction/tools/ask-user-question/ask-user-question';
 import '#/features/interaction/interactionFeature';

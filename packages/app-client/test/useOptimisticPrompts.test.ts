@@ -103,3 +103,62 @@ describe('useOptimisticPrompts', () => {
     expect(second).not.toBe(first);
   });
 });
+
+describe('useOptimisticPrompts deferred behavior', () => {
+  it('filters queued non-steered prompts and keeps steered ones in the transcript', () => {
+    showTranscript([]);
+    promptStore().setQueue(SID, [{ promptId: 'p1' } as never]);
+    promptStore().setOptimisticMessages(SID, [
+      bubble('p1'),
+      bubble('p2', { 'kimiWeb.steered': true }),
+      bubble('p2', { 'kimiWeb.steered': true }),
+    ]);
+    try {
+      const { pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
+      expect(pendingTranscriptOptimisticMessages(SID).map((message) => message.id)).toEqual([
+        'opt-p2',
+      ]);
+    } finally {
+      promptStore().clearQueue(SID);
+    }
+  });
+
+  it('waits for a pending compaction before pruning settled prompts', () => {
+    showTranscript([agentTurn('p0', 'ended')]);
+    promptStore().setPendingCompaction(SID, { promptId: 'p0' } as never);
+    promptStore().setOptimisticMessages(SID, [bubble('p0'), bubble('p9')]);
+    try {
+      const { pruneSettledOptimisticPrompts } = useOptimisticPrompts();
+      pruneSettledOptimisticPrompts(SID);
+      expect(optimisticIds()).toEqual(['p0', 'p9']);
+
+      promptStore().setPendingCompaction(SID, undefined);
+      pruneSettledOptimisticPrompts(SID);
+      expect(optimisticIds()).toEqual(['p0']);
+    } finally {
+      promptStore().setPendingCompaction(SID, undefined);
+    }
+  });
+
+  it('keeps an accepted steer while pruning queued prompts', () => {
+    showTranscript([]);
+    promptStore().setOptimisticMessages(SID, [
+      bubble('p1'),
+      bubble('p2', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted' }),
+    ]);
+    useOptimisticPrompts().keepQueuedOptimisticPrompts(SID);
+    expect(optimisticIds()).toEqual(['p2']);
+  });
+
+  it('does not abort a pending prompt while a compaction is starting', () => {
+    showTranscript([agentTurn('p0', 'ended')]);
+    promptStore().setOptimisticMessages(SID, [bubble('p1')]);
+    promptStore().beginCompactStart(SID);
+    try {
+      expect(useOptimisticPrompts().mainPromptIdToAbort(SID)).toBeUndefined();
+    } finally {
+      promptStore().settleCompactStart(SID);
+    }
+    expect(useOptimisticPrompts().mainPromptIdToAbort(SID)).toBe('p1');
+  });
+});

@@ -58,6 +58,8 @@ export default {
     contextOverflowAction: 'Compact the conversation or retry with fewer tokens.',
     // loop.max_steps_exceeded
     loopMaxStepsExceeded: 'Loop max steps exceeded',
+    // prompt.blocked
+    promptBlocked: 'Prompt hook blocked the request',
     // provider.filtered
     providerFiltered: 'Provider filtered response',
     providerFilteredAction:
@@ -571,6 +573,27 @@ export default {
       serverKill:
         'Deprecated — stop a server started by a version before 0.28.0 (recorded in the legacy server lock). Servers started by `kimi web` run in the foreground — stop them with Ctrl+C.',
     },
+    edge: {
+      guardModeOption: 'Guard mode (off|shadow|warn|block)',
+      npuPortOption: 'NPU server port',
+      gpuPortOption: 'GPU sidecar port',
+      buildOption: 'Rebuild memory-llm release binary before starting',
+      outputJsonOption: 'Output JSON',
+      invalidMode: 'Invalid mode: {{value}} (expected off|shadow|warn|block)',
+      scriptTimeout: 'edge stack script timed out after {{seconds}}s',
+      windowsOnly: 'Local edge stack launcher currently supports Windows only.',
+      scriptMissing: 'Could not find scripts/start-edge-stack.ps1.',
+      startFailed: 'Failed to start edge stack: {{detail}}',
+      stopFailed: 'Failed to stop edge stack: {{detail}}',
+      npuRunning:
+        'NPU ({{port}}): running [{{devices}}] (embed={{embed}}, riskGate={{riskGate}})',
+      npuStopped: 'NPU ({{port}}): stopped',
+      gpuRunning: 'GPU ({{port}}): {{state}} (upstreamRunning={{upstream}}, dspark={{dspark}})',
+      gpuStopped: 'GPU ({{port}}): stopped',
+      guardModeStatus: 'Guard mode: {{mode}} (sessionEnv={{env}})',
+      nativeRunning:
+        'Native: running (gpu={{gpu}}, spark={{spark}}, loras=[{{loras}}])',
+    },
     snapshot: {
       limitOption: 'Maximum rows to print (default 20).',
       previousOption: 'Restore the version the latest write replaced.',
@@ -939,6 +962,7 @@ export default {
           'To resume its last session, use kimi -r. To start a new session in it, use /worktree.',
         checking: 'Checking {{name}}…',
         deletingOne: 'Deleting {{name}}…',
+        deletingWorktreeOne: 'Deleting worktree {{name}}…',
         deletingMany: 'Deleting {{count}} worktrees…',
         deleted: 'Deleted {{name}}.',
         deletedBranch: 'Deleted {{name}} and branch {{branch}}.',
@@ -1047,7 +1071,13 @@ export default {
         oauthLoginExpired: 'OAuth login expired. Send /login to login.',
         sessionlessStartup: 'No session yet — one will be created on your first message.',
         workspaceDirsUnavailable: 'Additional workspace directories could not be loaded: {{error}}',
+        startupRestoringSession: 'Restoring session…',
+        startupConnecting: 'Connecting to {{environment}}…',
+        startupPreparing: 'Preparing Kimi Code…',
+        startupFailed: 'Startup failed.',
+        forceQuitSuffix: ' (Ctrl+C to force quit)',
         shuttingDown: 'Shutting down… (running shutdown hooks)',
+        shuttingDownPlain: 'Shutting down…',
         tuiModeSwitchBlocked:
           'Close the active view and run /reload-tui to switch TUI mode, or restart Kimi Code.',
       },
@@ -1549,6 +1579,7 @@ export default {
       },
       modelSwitchConfirm: {
         title: 'Switch model?',
+        effortTitle: 'Switch effort from {{from}} to {{to}}?',
         keyboardHint: '↑↓ navigate · Enter select · Esc cancel',
         newSessionLabel: 'Start a new session',
         newSessionDescription: 'No extra cost · best for a new task',
@@ -1556,8 +1587,10 @@ export default {
         compactDescription: 'Lower cost and better output quality when continuing this session',
         continueLabel: 'Continue as-is',
         continueDescription: 'Output quality may suffer · cache loss may increase token usage',
+        confirmSwitchLabel: 'Confirm switch',
         cancelLabel: 'Cancel',
         cancelDescription: 'Stay on the current model',
+        cancelEffortDescription: 'Stay on the current effort',
       },
       apiKeyInput: {
         title: 'Enter API key for {{platform}}',
@@ -2171,6 +2204,20 @@ export default {
             title: 'OpenAI Responses API (Beta)',
             description:
               'Enable experimental OpenAI Responses background requests and polling without changing the stable Responses path.',
+          },
+          auto_review: {
+            title: 'Tool approval review',
+            description:
+              'In Ask When Needed and Never Ask modes, use a model to review agent tool calls. May use your Kimi Code subscription quota.',
+          },
+          read_media_merged: {
+            title: 'Merged Read tool',
+            description:
+              'Give the model a single Read tool for text, images, and videos instead of a separate ReadMediaFile tool.',
+          },
+          tui_dom: {
+            title: 'New fullscreen renderer',
+            description: 'Use the new rendering engine for fullscreen mode.',
           },
         },
       },
@@ -2865,6 +2912,8 @@ export default {
       failedToDeleteSession: 'Failed to delete session {{sessionId}}: {{error}}',
       compactAlreadyQueued: 'A /compact is already queued.',
       couldNotInspectProjectSettings: 'Could not inspect project settings.',
+      cannotCheckProjectTrust:
+        'Could not check whether this project is trusted: {{error}}\nThe project was not opened. Fix the problem and run kimi again; trust settings are kept in {{homeDir}}.',
       failedToFetchSessions: 'failed to fetch sessions for picker',
       failedToLoadSessions: 'Failed to load sessions.',
       failedToLoadScopeSessions: 'Failed to load {{scope}} sessions.',
@@ -4105,6 +4154,8 @@ export default {
       experimentalNotifyUserNewSession:
         'Start a new session to use Updates if this session was created with the feature disabled.',
       experimentalLspRestart: 'LSP setting changes take effect after restarting Kimi Code.',
+      autoReviewFallbackNoticeTitle: 'Tool approval review will use your main model',
+      autoReviewFallbackNoticeDetail: 'Run /login to use the default Kimi Code review setup, or customize `[auto_review]` in config.toml.',
       experimentalTowerRestart: 'Tower mode takes effect after restarting Kimi Code.',
       // tui/commands/dispatch.ts
       configInvalidSlashCommand: 'Invalid slash command: /{{name}}',
@@ -4381,6 +4432,10 @@ export default {
       registryHelloWorldPhase: 'Move the dev run to a given stage',
       registryHelloWorldSkip: 'Waive a checklist item and record it',
       registryAddDirShow: 'Show configured additional workspace directories',
+      registryEdgeStatus: 'Show NPU and GPU edge stack status',
+      registryEdgeStart: 'Start NPU memory server and lazy GPU sidecar',
+      registryEdgeStop: 'Stop edge stack and release GPU VRAM',
+      registryEdgeMode: 'Set guard mode (off|shadow|warn|block)',
       registryTowerStatus: 'Report tower status',
       registryTowerTeardown: 'Tear down the tower',
       registryTowerOn: 'Turn tower mode on',

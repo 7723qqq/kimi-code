@@ -28,6 +28,17 @@ describe('approval card shows what the user is about to allow', () => {
     expect(buildApprovalBlock(bash('ls build'))).toMatchObject({ kind: 'shell', danger: undefined });
   });
 
+  it('attaches the Auto Review detail to the approval block', () => {
+    const review = { outcome: 'escalated', risk: 'medium', reason: 'Clean scope was not specified.' } as const;
+    expect(
+      buildApprovalBlock(request('Bash', { kind: 'command', command: 'mkdir -p .tmp/out' }, { approvalDetail: review })),
+    ).toMatchObject({
+      kind: 'shell',
+      command: 'mkdir -p .tmp/out',
+      review,
+    });
+  });
+
   it('shows the content a write will put on disk', () => {
     expect(
       buildApprovalBlock(request('Write', { kind: 'file_io', operation: 'write', path: '/work/a.ts', content: 'export {};\n' })),

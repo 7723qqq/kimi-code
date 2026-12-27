@@ -100,6 +100,7 @@ export const ERROR_CODE_UNION = [
   'profile.not_bound',
   'profile.thinking_alias_conflict',
   'profile.unknown',
+  'prompt.blocked',
   'prompt.id_conflict',
   'prompt.not_found',
   'prompt_optimizer.busy',

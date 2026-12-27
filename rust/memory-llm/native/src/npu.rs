@@ -39,10 +39,68 @@ pub fn add_dll_search_dir(dir: &Path) -> NpuResult<()> {
 
 pub type NpuResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PoolingMode {
+    Cls,
+    Mean,
+}
+
+fn resolve_pooling_mode(model: &Path, input_names: &[String]) -> PoolingMode {
+    if let Some(parent) = model.parent() {
+        let cfg_path = parent.join("1_Pooling").join("config.json");
+        if let Ok(raw) = std::fs::read_to_string(cfg_path) {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if parsed.get("pooling_mode_cls_token").and_then(|v| v.as_bool()) == Some(true) {
+                    return PoolingMode::Cls;
+                }
+                if parsed.get("pooling_mode_mean_tokens").and_then(|v| v.as_bool()) == Some(true) {
+                    return PoolingMode::Mean;
+                }
+            }
+        }
+    }
+    if input_names.iter().any(|name| name == "token_type_ids") {
+        PoolingMode::Cls
+    } else {
+        PoolingMode::Mean
+    }
+}
+
+fn copy_preserving_tail(source: &[u32], dest: &mut [i64], preserve_head_tail: bool) {
+    dest.fill(0);
+    let max_len = dest.len();
+    if max_len == 0 || source.is_empty() {
+        return;
+    }
+    if source.len() <= max_len {
+        for (slot, id) in dest.iter_mut().zip(source) {
+            *slot = i64::from(*id);
+        }
+        return;
+    }
+    if preserve_head_tail && max_len >= 4 {
+        let head = max_len / 2;
+        let tail = max_len - head;
+        for i in 0..head {
+            dest[i] = i64::from(source[i]);
+        }
+        let src_tail_start = source.len() - tail;
+        for i in 0..tail {
+            dest[head + i] = i64::from(source[src_tail_start + i]);
+        }
+        return;
+    }
+    for i in 0..(max_len - 1) {
+        dest[i] = i64::from(source[i]);
+    }
+    dest[max_len - 1] = i64::from(source[source.len() - 1]);
+}
+
 pub struct Model {
     request: InferRequest,
     inputs: Vec<(String, Tensor)>,
     tokenizer: Tokenizer,
+    pooling: PoolingMode,
     pub devices: String,
     pub calls: u32,
 }
@@ -94,6 +152,7 @@ impl Model {
         }
         let mut request = compiled.create_infer_request()?;
         let shape = Shape::new(&dimensions)?;
+        let pooling = resolve_pooling_mode(model, &names);
         let inputs = names
             .into_iter()
             .map(|name| -> NpuResult<_> {
@@ -106,16 +165,23 @@ impl Model {
             request,
             inputs,
             tokenizer,
+            pooling,
             devices,
             calls: 0,
         })
     }
 
-    fn infer(&mut self, text: &str, pair: Option<&str>) -> NpuResult<(Vec<f32>, Vec<i64>)> {
+    fn infer(
+        &mut self,
+        text: &str,
+        pair: Option<&str>,
+        preserve_head_tail: bool,
+    ) -> NpuResult<(Vec<f32>, Vec<i64>, Vec<i64>)> {
         let encoding = match pair {
             Some(other) => self.tokenizer.encode((text, other), true)?,
             None => self.tokenizer.encode(text, true)?,
         };
+        let mut last_mask: Vec<i64> = Vec::new();
         for (name, tensor) in &mut self.inputs {
             let source = match name.as_str() {
                 "input_ids" => encoding.get_ids(),
@@ -124,9 +190,9 @@ impl Model {
                 _ => return Err(format!("Unsupported OpenVINO tensor: {name}").into()),
             };
             let data = tensor.get_data_mut::<i64>()?;
-            data.fill(0);
-            for (dest, id) in data.iter_mut().zip(source) {
-                *dest = i64::from(*id);
+            copy_preserving_tail(source, data, preserve_head_tail);
+            if name == "attention_mask" {
+                last_mask = data.to_vec();
             }
         }
         self.request.infer()?;
@@ -150,7 +216,7 @@ impl Model {
         if values.is_empty() || values.iter().any(|number| !number.is_finite()) {
             return Err("OpenVINO returned empty or non-finite output".into());
         }
-        Ok((values, shape))
+        Ok((values, shape, last_mask))
     }
 }
 
@@ -173,7 +239,12 @@ pub struct Risk {
 }
 
 impl Npu {
-    pub fn load(runtime: &Path, models: &Path, cache: &Path) -> NpuResult<Self> {
+    pub fn load(
+        runtime: &Path,
+        models: &Path,
+        cache: &Path,
+        risk_override: Option<&Path>,
+    ) -> NpuResult<Self> {
         #[cfg(windows)]
         add_dll_search_dir(runtime)?;
         openvino_sys::library::load_from(runtime.join("openvino_c.dll"))?;
@@ -184,22 +255,38 @@ impl Npu {
             &RwPropertyKey::CacheDir,
             path_string(cache)?,
         )?;
-        let risk_v6 = models.join("mode-a-4head-v6/model_fp32.onnx");
-        let risk_v5 = models.join("mode-a-4head-v5/model_fp32.onnx");
-        let risk_path = if risk_v6.exists() {
-            risk_v6
-        } else if risk_v5.exists() {
-            risk_v5
+        let risk_path = if let Some(explicit) = risk_override {
+            explicit.to_path_buf()
+        } else if let Ok(env_path) = std::env::var("KIMI_CODE_EDGE_NATIVE_RISK_MODEL")
+            && !env_path.trim().is_empty()
+        {
+            Path::new(env_path.trim()).to_path_buf()
         } else {
-            models.join("mode-a-4head-v3/model_fp32.onnx")
+            let risk_v8 = models.join("mode-a-4head-v8/model_fp32.onnx");
+            let risk_v7 = models.join("mode-a-4head-v7/model_fp32.onnx");
+            let risk_v6 = models.join("mode-a-4head-v6/model_fp32.onnx");
+            let risk_v5 = models.join("mode-a-4head-v5/model_fp32.onnx");
+            if risk_v8.exists() {
+                risk_v8
+            } else if risk_v7.exists() {
+                risk_v7
+            } else if risk_v6.exists() {
+                risk_v6
+            } else if risk_v5.exists() {
+                risk_v5
+            } else {
+                models.join("mode-a-4head-v3/model_fp32.onnx")
+            }
+        };
+        let rerank_v2 = models.join("bge-reranker-base/model_v2_fp32.onnx");
+        let rerank_path = if rerank_v2.exists() {
+            rerank_v2
+        } else {
+            models.join("bge-reranker-base/model_fp16.onnx")
         };
         Ok(Self {
             embed: Model::load(&mut core, &models.join("bge-small-zh/model_fp16.onnx"), 128)?,
-            rerank: Model::load(
-                &mut core,
-                &models.join("bge-reranker-base/model_fp16.onnx"),
-                128,
-            )?,
+            rerank: Model::load(&mut core, &rerank_path, 128)?,
             risk: Model::load(&mut core, &risk_path, 256)?,
             _core: core,
         })
@@ -209,20 +296,55 @@ impl Npu {
         texts
             .iter()
             .map(|text| {
-                let (mut values, shape) = self.embed.infer(text, None)?;
-                let width = match shape.as_slice() {
-                    [1, width] | [1, _, width] => usize::try_from(*width)?,
+                let (values, shape, mask) = self.embed.infer(text, None, false)?;
+                let mut pooled = match shape.as_slice() {
+                    [1, width] => {
+                        let w = usize::try_from(*width)?;
+                        if w == 0 || w > values.len() {
+                            return Err("Invalid embedding width".into());
+                        }
+                        values[..w].to_vec()
+                    }
+                    [1, seq, width] => {
+                        let s = usize::try_from(*seq)?;
+                        let w = usize::try_from(*width)?;
+                        if s == 0 || w == 0 || s * w > values.len() {
+                            return Err("Invalid embedding shape".into());
+                        }
+                        if self.embed.pooling == PoolingMode::Mean {
+                            let mut acc = vec![0.0_f32; w];
+                            let mut count = 0.0_f32;
+                            for tok_idx in 0..s {
+                                let m = if mask.get(tok_idx).copied().unwrap_or(0) > 0 {
+                                    1.0_f32
+                                } else {
+                                    0.0_f32
+                                };
+                                if m == 0.0 {
+                                    continue;
+                                }
+                                count += m;
+                                let row = &values[tok_idx * w..(tok_idx + 1) * w];
+                                for (dst, src) in acc.iter_mut().zip(row) {
+                                    *dst += *src * m;
+                                }
+                            }
+                            let denom = count.max(1e-12);
+                            for slot in &mut acc {
+                                *slot /= denom;
+                            }
+                            acc
+                        } else {
+                            values[..w].to_vec()
+                        }
+                    }
                     _ => return Err(format!("Unexpected embedding shape {shape:?}").into()),
                 };
-                if width == 0 || width > values.len() {
-                    return Err("Invalid embedding width".into());
-                }
-                values.truncate(width);
-                let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
+                let norm = pooled.iter().map(|value| value * value).sum::<f32>().sqrt();
                 if norm > 1e-12 {
-                    values.iter_mut().for_each(|value| *value /= norm);
+                    pooled.iter_mut().for_each(|value| *value /= norm);
                 }
-                Ok(values)
+                Ok(pooled)
             })
             .collect()
     }
@@ -231,7 +353,7 @@ impl Npu {
         documents
             .iter()
             .map(|text| {
-                let (values, _) = self.rerank.infer(query, Some(text))?;
+                let (values, _, _) = self.rerank.infer(query, Some(text), false)?;
                 let logit = f64::from(values[0]).clamp(-40.0, 40.0);
                 Ok(1.0 / (1.0 + (-logit).exp()))
             })
@@ -239,7 +361,7 @@ impl Npu {
     }
 
     pub fn risk(&mut self, text: &str) -> NpuResult<Risk> {
-        let (values, _) = self.risk.infer(text, None)?;
+        let (values, _, _) = self.risk.infer(text, None, true)?;
         let [r0, r1, s0, s1, l0, l1, a, b, c, d] = values.as_slice() else {
             return Err("Risk model must output ten logits".into());
         };
@@ -272,7 +394,7 @@ fn softmax<const N: usize>(logits: [f32; N]) -> [f64; N] {
 
 #[cfg(test)]
 mod tests {
-    use super::softmax;
+    use super::{copy_preserving_tail, softmax};
 
     #[test]
     fn softmax_is_stable_and_normalized() {
@@ -280,5 +402,16 @@ mod tests {
         assert!((probabilities[0] - 0.26894).abs() < 0.00001);
         assert!((probabilities[1] - 0.73106).abs() < 0.00001);
         assert!((probabilities.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn truncation_preserves_trailing_special_and_head_tail() {
+        let mut tail_only = [0_i64; 6];
+        copy_preserving_tail(&[101, 1, 2, 3, 4, 5, 6, 102], &mut tail_only, false);
+        assert_eq!(tail_only, [101, 1, 2, 3, 4, 102]);
+
+        let mut head_tail = [0_i64; 6];
+        copy_preserving_tail(&[101, 1, 2, 3, 4, 5, 6, 102], &mut head_tail, true);
+        assert_eq!(head_tail, [101, 1, 2, 5, 6, 102]);
     }
 }

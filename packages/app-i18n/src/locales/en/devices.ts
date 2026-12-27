@@ -16,6 +16,7 @@ export default {
   deviceCount: '{count}/{max} devices',
   menuLabel: 'Device actions',
   rename: 'Rename',
+  renameFailed: 'Rename failed. Please try again',
   deactivate: 'Take offline',
   delete: 'Delete',
   renameTitle: 'Rename device',

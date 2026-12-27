@@ -151,9 +151,9 @@ export async function runHostSlashCommand(
           skill.type === 'flow'),
     );
     const skill = candidates.find((candidate) => candidate.name === skillName) ?? candidates[0];
-    const result = await runtime.runTurnAction(command.raw, () =>
-      runtime.session.activateSkill(skillName, command.args || undefined, { path: skill?.path }),
-    );
+    const result = await runtime.runTurnAction(command.raw, async () => {
+      await runtime.session.activateSkill(skillName, command.args || undefined, { path: skill?.path });
+    });
     return result.status === 'finished';
   }
 

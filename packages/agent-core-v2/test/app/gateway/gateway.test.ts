@@ -58,10 +58,8 @@ describe('RestGateway', () => {
         toolCalls: [],
         origin: attributes.origin,
       });
-      return { id: 'p' };
+      return { id: 'p', acceptedAs: 'turn' };
     }) as StubLoop['submit'];
-    const promptTurn = turnService.startTurn();
-    turnService.waitPrompt = (async () => promptTurn) as unknown as StubLoop['waitPrompt'];
 
     const agentHandle: IAgentScopeHandle = {
       id: 'main',
@@ -156,5 +154,29 @@ describe('RestGateway', () => {
 
     expect(turn.signal.aborted).toBe(true);
     expect(turn.signal.reason).toBe('bye');
+  });
+
+  it('returns an admission ack without waiting for the turn to launch', async () => {
+    turnService.submit = (() => ({ id: 'p-ack', acceptedAs: 'queue' })) as unknown as StubLoop['submit'];
+    const gw = ix.get(IRestGateway);
+
+    await expect(gw.prompt('s1', 'main', 'hello')).resolves.toEqual({
+      promptId: 'p-ack',
+      submitted: true,
+      acceptedAs: 'queue',
+      steered: false,
+    });
+  });
+
+  it('acknowledges a steer request on admission without waiting for a turn', async () => {
+    turnService.submit = (() => ({ id: 'p-steer', acceptedAs: 'steer' })) as unknown as StubLoop['submit'];
+    const gw = ix.get(IRestGateway);
+
+    await expect(gw.steer('s1', 'main', 'redirect')).resolves.toEqual({
+      promptId: 'p-steer',
+      submitted: true,
+      acceptedAs: 'steer',
+      steered: true,
+    });
   });
 });

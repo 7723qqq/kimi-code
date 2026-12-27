@@ -240,7 +240,7 @@ describe('btw read-only veto x ! shell-command skipPermitting and writes', () =>
         role: 'user',
         content: [{ type: 'text', text: 'answer a side question by writing a file' }],
       });
-      expect((await btwLoop.waitPrompt(prompt.id, 'settled')).state).toBe('completed');
+      expect(await btwLoop.promptHandle(prompt.id)!.completion).toMatchObject({ state: 'completed' });
       expect(existsSync(target)).toBe(false);
       expect(
         toolTextsAt(model, 1, 'subagent').some((text) =>

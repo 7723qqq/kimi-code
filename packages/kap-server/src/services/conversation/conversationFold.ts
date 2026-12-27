@@ -926,6 +926,14 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   const turnNumber = numberField(record['turnId']);
   if (turnNumber !== undefined && state.pendingPrompt?.turnNumber === turnNumber)
     state.pendingPrompt = undefined;
+  if (
+    Array.isArray(record['promptIds']) &&
+    turnNumber !== undefined &&
+    findTurnByNumber(state, turnNumber) === undefined
+  ) {
+    applyUnrecordedTurnEnded(state, record, turnNumber, time);
+    return;
+  }
   const turn = findTurnByNumber(state, turnNumber) ?? unnumberedOpenTurn(state);
   if (turn === undefined) return;
   if (turn.turn_number === undefined && turnNumber !== undefined) turn.turn_number = turnNumber;
@@ -946,6 +954,29 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   delete state.implicitlyEnded[turn.turn_id];
   const duration = numberField(record['durationMs']);
   if (duration !== undefined) turn.duration_ms = duration;
+}
+
+function applyUnrecordedTurnEnded(
+  state: ConversationState,
+  record: WireRecord,
+  turnNumber: number,
+  time: number,
+): void {
+  const promptIds = Array.isArray(record['promptIds'])
+    ? record['promptIds'].filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  if (promptIds.length === 0) return;
+  state.trailingRejectedPrompt = true;
+  if (record['reason'] !== 'blocked' && record['reason'] !== 'failed') return;
+  const turn = addTurn(state, time, 'agent', turnNumber);
+  turn.prompt_ids = promptIds;
+  endTurn(
+    state,
+    turn,
+    turnEndOf(record['reason'], errorInfoOf(record['error'], undefined), undefined),
+    time,
+  );
+  turn.continuation = conversationContinuationSchema.safeParse(record['continuation']).data;
 }
 
 function feedbackReplyModel(value: unknown): TurnReplyModel | undefined {

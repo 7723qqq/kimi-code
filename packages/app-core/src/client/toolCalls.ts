@@ -15,7 +15,7 @@ import { buildDiffLines, buildVerbatimDiffLines, buildWholeFileDiffLines } from 
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { BROWSER_TOOL_NAME } from '../lib/browserToolName';
 
-const READ_MEDIA_TOOL_RE = /^read[_-]?media(?:file)?$/i;
+const READ_MEDIA_TOOL_RE = /^read(?:[_-]?media(?:file)?)?$/i;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
 const MEDIA_PATH_TAG_RE = /^<(image|video|audio)\s+path="([^"]+)">$/;
 const MEDIA_PATH_IN_TEXT_RE = /<(?:image|video|audio)\s+path="([^"]+)">/;
@@ -478,6 +478,11 @@ function dangerFromSummary(summary: CommandApprovalSummary, command: string): st
 }
 
 export function buildApprovalBlock(a: AppApprovalRequest): ApprovalBlock {
+  const core = buildApprovalBlockBody(a);
+  return a.approvalDetail === undefined ? core : { ...core, review: a.approvalDetail };
+}
+
+function buildApprovalBlockBody(a: AppApprovalRequest): ApprovalBlock {
   const d = (a.display ?? {}) as Record<string, unknown>;
   const kind = typeof d['kind'] === 'string' ? d['kind'] : '';
   if (a.toolName === BROWSER_TOOL_NAME) {

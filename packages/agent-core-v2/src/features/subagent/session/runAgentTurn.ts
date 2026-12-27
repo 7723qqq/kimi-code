@@ -8,7 +8,6 @@ import { CoreLoopEvent, onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import {
   IAgentLoopService,
   isMaxStepsExceededError,
-  type Turn,
   type TurnResult,
 } from '#/agent/loop/loop';
 import { loopUserEntry } from '#/agent/loop/userEntry';
@@ -57,54 +56,90 @@ export async function runAgentTurn(
   options.signal.throwIfAborted();
   const bus = target.accessor.get(IEventBus);
   const output = collectRunOutput(bus);
-  let turn: Turn;
+  let promptId: string | undefined;
+  let boundTurnId: number | undefined;
+  let sawOutputStep = false;
+  let endedWithoutOutput = false;
+  let readyNotified = false;
+  const bindTurn = (turnId: number): void => {
+    if (boundTurnId !== undefined) return;
+    boundTurnId = turnId;
+    output.bind(turnId);
+  };
+  const markReady = (): void => {
+    if (readyNotified) return;
+    readyNotified = true;
+    options.onReady?.();
+  };
+  const bindingSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+    const event = envelope.event;
+    const id = promptId;
+    if (id === undefined) return;
+    if (event.type === 'turn.started') {
+      if (event.promptId === id || event.promptIds.includes(id)) bindTurn(event.turnId);
+      return;
+    }
+    if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      if (event.promptId === id) bindTurn(event.turnId);
+      return;
+    }
+    if (event.type === 'step.started' && boundTurnId !== undefined && event.turnId === boundTurnId) {
+      sawOutputStep = true;
+      markReady();
+      return;
+    }
+    if (event.type === 'turn.ended' && boundTurnId !== undefined && event.turnId === boundTurnId && !sawOutputStep) {
+      endedWithoutOutput = true;
+      return;
+    }
+    if (event.type === 'prompt.canceled' && event.canceled && event.promptId === id && !sawOutputStep) {
+      endedWithoutOutput = true;
+    }
+  });
   try {
-    const { id } =
-      request.kind === 'prompt'
-        ? loop.submit(loopUserEntry({
-            message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
-            meta: { origin: originForRequest(request), tracked: true },
-          }))
-        : loop.submit(loopUserEntry({
-            message: { role: 'user', content: [] },
-            meta: { origin: { kind: 'retry' } },
-          }));
-    const launched = await loop.waitPrompt(id, 'launched');
-    if (launched === undefined) throw new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started');
-    turn = launched;
+    promptId = request.kind === 'prompt'
+      ? loop.submit(loopUserEntry({
+          message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
+          meta: { origin: originForRequest(request), tracked: true },
+        })).id
+      : loop.submit(loopUserEntry({
+          message: { role: 'user', content: [] },
+          meta: { origin: { kind: 'retry' } },
+        })).id;
   } catch (error) {
+    bindingSubscription.dispose();
     output.dispose();
     throw error;
   }
-  output.bind(turn.id);
+  const id = promptId;
 
-  if (options.onReady !== undefined) {
-    void turn.ready.then(() => options.onReady?.()).catch(() => {});
-  }
-
-  let firstResult: TurnResult | undefined;
-  void turn.result.then(
-    (result) => {
-      firstResult = result;
-    },
-    () => {},
-  );
-  const completion = watchRunCompletion(target, options.signal, () => firstResult).finally(() => {
+  const completion = watchRunCompletion(target, options.signal, {
+    promptId: id,
+    initialResult: () => loop.promptSnapshot(id)?.result,
+    endedWithoutOutput: () => endedWithoutOutput,
+  }).finally(() => {
+    bindingSubscription.dispose();
     output.dispose();
   });
   void completion.catch(() => {});
-  return { agentId: target.id, turn, completion, partialOutput: () => output.text() };
+  return { agentId: target.id, completion, partialOutput: () => output.text() };
+}
+
+interface WatchRunCompletionOptions {
+  readonly promptId?: string;
+  readonly initialResult?: () => TurnResult | undefined;
+  readonly endedWithoutOutput?: () => boolean;
 }
 
 function watchRunCompletion(
   target: IAgentScopeHandle,
   signal: AbortSignal,
-  initialResult: () => TurnResult | undefined,
+  options: WatchRunCompletionOptions,
 ): Promise<AgentRunCompletion> {
   const loop = target.accessor.get(IAgentLoopService);
   const tasks = target.accessor.get(IAgentTaskService);
   const bus = target.accessor.get(IEventBus);
-  return new Promise<AgentRunCompletion>((resolve) => {
+  return new Promise<AgentRunCompletion>((resolve, reject) => {
     const subscriptions: IDisposable[] = [];
     let disposed = false;
     let abortCleanup: Promise<void> | undefined;
@@ -123,6 +158,19 @@ function watchRunCompletion(
       void evaluate();
     };
 
+    const rejectUnlaunchedPrompt = (): boolean => {
+      if (options.promptId === undefined) return false;
+      const snapshot = loop.promptSnapshot(options.promptId);
+      if (snapshot === undefined) return false;
+      const terminalWithoutLaunch =
+        snapshot.turnId === undefined &&
+        (snapshot.state === 'blocked' || snapshot.state === 'failed' || snapshot.state === 'cancelled');
+      if (snapshot.state !== 'blocked' && !terminalWithoutLaunch && options.endedWithoutOutput?.() !== true) return false;
+      dispose();
+      reject(new Error2(ErrorCodes.INTERNAL, 'Agent turn could not be started'));
+      return true;
+    };
+
     const evaluate = async (): Promise<void> => {
       if (disposed) return;
       try {
@@ -138,6 +186,7 @@ function watchRunCompletion(
           resolve(rejectedRun(reason));
           return;
         }
+        if (rejectUnlaunchedPrompt()) return;
         if (hasPendingWork(loop, tasks)) return;
         const last = await loop.settled();
         if (disposed) return;
@@ -146,7 +195,8 @@ function watchRunCompletion(
           return;
         }
         if (hasPendingWork(loop, tasks)) return;
-        const completion = summarizeRun(target, loop, initialResult() ?? last, last);
+        if (rejectUnlaunchedPrompt()) return;
+        const completion = summarizeRun(target, loop, options.initialResult?.() ?? last, last);
         dispose();
         resolve(completion);
       } catch (error) {

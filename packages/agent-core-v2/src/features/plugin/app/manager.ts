@@ -253,6 +253,31 @@ export class PluginManager {
   }
 
   async install(source: string, options: PluginInstallOptions = {}): Promise<PluginRecord> {
+    return this.installInternal(source, options, false);
+  }
+
+  async installAndReload(
+    source: string,
+    options: PluginInstallOptions = {},
+  ): Promise<PluginInstallReloadResult> {
+    return this.installInternal(source, options, true);
+  }
+
+  private async installInternal(
+    source: string,
+    options: PluginInstallOptions,
+    reloadAfterInstall: false,
+  ): Promise<PluginRecord>;
+  private async installInternal(
+    source: string,
+    options: PluginInstallOptions,
+    reloadAfterInstall: true,
+  ): Promise<PluginInstallReloadResult>;
+  private async installInternal(
+    source: string,
+    options: PluginInstallOptions,
+    reloadAfterInstall: boolean,
+  ): Promise<PluginRecord | PluginInstallReloadResult> {
     const resolved = resolveInstallSource(source);
     const migrateFrom =
       options.migrateFrom === undefined ? undefined : normalizePluginId(options.migrateFrom);
@@ -348,12 +373,47 @@ export class PluginManager {
       await this.persist(next);
       this.userRecords = next;
       persisted = true;
+      let result: PluginRecord | PluginInstallReloadResult = record;
+      if (reloadAfterInstall) {
+        const requiredSkill =
+          options.requiredSkill === undefined
+            ? undefined
+            : { pluginId: id, name: options.requiredSkill };
+        const summary = await this.reload(requiredSkill);
+        const targetErrors = summary.errors.filter((entry) => entry.id === id);
+        if (targetErrors.length > 0) {
+          throw new Error2(
+            ErrorCodes.PLUGIN_LOAD_FAILED,
+            `Plugin "${id}" failed to reload after installation: ${targetErrors.map((entry) => `${entry.id}: ${entry.message}`).join('; ')}`,
+            { details: { pluginId: id, errors: targetErrors } },
+          );
+        }
+        const installedRecord = this.userRecords.get(id);
+        if (installedRecord === undefined) {
+          throw new Error2(
+            ErrorCodes.PLUGIN_LOAD_FAILED,
+            `Plugin "${id}" is missing after installation reload`,
+            { details: { pluginId: id, errors: summary.errors } },
+          );
+        }
+        if (
+          options.requiredSkill !== undefined &&
+          (installedRecord.state !== 'ok' || installedRecord.manifest === undefined)
+        ) {
+          throw new Error2(
+            ErrorCodes.PLUGIN_LOAD_FAILED,
+            `Plugin "${id}" is not healthy after installation reload`,
+            { details: { pluginId: id, diagnostics: installedRecord.diagnostics } },
+          );
+        }
+        result = { record: installedRecord, summary };
+      }
       if (managedCopy.previousRoot !== undefined) {
         await rm(managedCopy.previousRoot, { recursive: true, force: true }).catch(() => { return; });
       }
       managedCopy = undefined;
       await removeUnusedManagedCopies(normalizedRoot, id);
-      return record;
+      return result;
     } catch (error) {
       const restorationErrors: unknown[] = [];
       if (persisted) {
@@ -384,45 +444,6 @@ export class PluginManager {
         await rm(dir, { recursive: true, force: true });
       }
     }
-  }
-
-  async installAndReload(
-    source: string,
-    options: PluginInstallOptions = {},
-  ): Promise<PluginInstallReloadResult> {
-    const record = await this.install(source, options);
-    const summary = await this.reload(
-      options.requiredSkill === undefined
-        ? undefined
-        : { pluginId: record.id, name: options.requiredSkill },
-    );
-    const targetErrors = summary.errors.filter((entry) => entry.id === record.id);
-    if (targetErrors.length > 0) {
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `Plugin "${record.id}" failed to reload after installation: ${targetErrors.map((entry) => `${entry.id}: ${entry.message}`).join('; ')}`,
-        { details: { pluginId: record.id, errors: targetErrors } },
-      );
-    }
-    const installedRecord = this.userRecords.get(record.id);
-    if (installedRecord === undefined) {
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `Plugin "${record.id}" is missing after installation reload`,
-        { details: { pluginId: record.id, errors: summary.errors } },
-      );
-    }
-    if (
-      options.requiredSkill !== undefined &&
-      (installedRecord.state !== 'ok' || installedRecord.manifest === undefined)
-    ) {
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `Plugin "${record.id}" is not healthy after installation reload`,
-        { details: { pluginId: record.id, diagnostics: installedRecord.diagnostics } },
-      );
-    }
-    return { record: installedRecord, summary };
   }
 
   private requireMutableUserRecord(id: string): { key: string; current: PluginRecord } {

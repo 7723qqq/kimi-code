@@ -1,16 +1,35 @@
 use memory_llm::adapter::registry::AdapterRegistry;
 use memory_llm::backend::process::{ManagedLlamaProcess, ManagedProcessConfig};
-use memory_llm::backend::{EdgeCoProcessorBackend, LlamaServerBackend, LlamaServerConfig};
+use memory_llm::backend::{
+    EdgeBackend, EdgeCoProcessorBackend, LlamaServerBackend, LlamaServerConfig, SparkCudaBackend,
+    SparkCudaConfig,
+};
 use memory_llm::scheduler::{Scheduler, DEFAULT_QUEUE_CAPACITY};
 use memory_llm::server::{build_router, AppState};
 use memory_llm::types::SidecarState;
 use memory_llm::vision::{VisionCache, DEFAULT_VISION_CACHE_MAX_BYTES};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
+
+fn sha256_file_hex(path: &std::path::Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0_u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(hex::encode(hasher.finalize()))
+}
 
 fn is_loopback_host(host: &str) -> bool {
     let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
@@ -63,10 +82,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|v| v.parse().ok())
         .filter(|v: &f32| *v > 0.0 && v.is_finite())
         .unwrap_or(1.0);
-    let base_sha =
-        std::env::var("MEMORY_LLM_BASE_SHA256").unwrap_or_else(|_| "spark-x2.6-4b-q4km".into());
-    let tok_sha =
-        std::env::var("MEMORY_LLM_TOKENIZER_SHA256").unwrap_or_else(|_| "spark-x2.6-tok-131k".into());
+    let base_sha = std::env::var("MEMORY_LLM_BASE_SHA256")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("MEMORY_LLM_MODEL_PATH")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|p| sha256_file_hex(std::path::Path::new(&p)))
+        })
+        .unwrap_or_else(|| "unknown-base-sha256".into());
+    let tok_sha = std::env::var("MEMORY_LLM_TOKENIZER_SHA256")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("MEMORY_LLM_TOKENIZER_PATH")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .and_then(|p| sha256_file_hex(std::path::Path::new(&p)))
+        })
+        .unwrap_or_else(|| "spark-x2.6-tok-131k".into());
     let dead_letter = PathBuf::from(
         std::env::var("MEMORY_LLM_DEAD_LETTER").unwrap_or_else(|_| "dead_letter.jsonl".into()),
     );
@@ -83,60 +118,95 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(600_000);
 
-    let managed = match (
-        std::env::var("MEMORY_LLM_LLAMA_EXE").ok(),
-        std::env::var("MEMORY_LLM_MODEL_PATH").ok(),
-    ) {
-        (Some(exe), Some(model_path)) if !exe.is_empty() && !model_path.is_empty() => {
-            let draft_model_path = std::env::var("MEMORY_LLM_DRAFT_PATH")
-                .ok()
-                .filter(|s| !s.is_empty() && dspark_enabled)
-                .map(PathBuf::from);
-            let lora_path = std::env::var("MEMORY_LLM_LORA_PATH")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from);
-            let lora_scale: f32 = std::env::var("MEMORY_LLM_LORA_SCALE")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .filter(|v: &f32| *v >= 0.0 && v.is_finite())
-                .unwrap_or(1.0);
-            let ctx_size: u32 = std::env::var("MEMORY_LLM_CTX_SIZE")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(4096);
-            let sleep_idle_seconds: Option<u32> = std::env::var("MEMORY_LLM_SLEEP_IDLE_SECONDS")
-                .ok()
-                .and_then(|v| v.parse().ok());
-            Some(ManagedLlamaProcess::new(ManagedProcessConfig {
-                llama_exe: PathBuf::from(exe),
-                model_path: PathBuf::from(model_path),
-                draft_model_path,
-                lora_path,
-                lora_scale,
-                host: upstream_host,
-                port: upstream_port,
-                ctx_size,
-                sleep_idle_seconds,
-                startup_timeout: Duration::from_secs(90),
-            })?)
-        }
-        _ => None,
-    };
-
-    let is_managed = managed.is_some();
-    let backend = LlamaServerBackend::new(
-        LlamaServerConfig {
-            upstream_url,
+    let backend_kind = std::env::var("MEMORY_LLM_BACKEND")
+        .unwrap_or_else(|_| "llama".into())
+        .trim()
+        .to_ascii_lowercase();
+    let backend: EdgeBackend = if backend_kind == "spark-cuda" {
+        let model_path = std::env::var("MEMORY_LLM_MODEL_PATH")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("MEMORY_LLM_BACKEND=spark-cuda requires MEMORY_LLM_MODEL_PATH")?;
+        let draft_model_path = std::env::var("MEMORY_LLM_DRAFT_PATH")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("MEMORY_LLM_BACKEND=spark-cuda requires MEMORY_LLM_DRAFT_PATH")?;
+        let tokenizer_path = std::env::var("MEMORY_LLM_TOKENIZER_PATH")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("MEMORY_LLM_BACKEND=spark-cuda requires MEMORY_LLM_TOKENIZER_PATH")?;
+        let ctx_size: usize = std::env::var("MEMORY_LLM_CTX_SIZE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(16384);
+        SparkCudaBackend::new(SparkCudaConfig {
+            model_path: PathBuf::from(model_path),
+            draft_model_path: PathBuf::from(draft_model_path),
+            tokenizer_path: PathBuf::from(tokenizer_path),
+            context_size: ctx_size,
             model_name,
-            dspark_enabled,
-            decide_timeout: Duration::from_millis(decide_timeout_ms),
-            edit_timeout: Duration::from_millis(edit_timeout_ms),
             temperature_scale,
             debias_noul: true,
-        },
-        managed,
-    )?;
+        })
+        .into()
+    } else if backend_kind == "llama" {
+        let managed = match (
+            std::env::var("MEMORY_LLM_LLAMA_EXE").ok(),
+            std::env::var("MEMORY_LLM_MODEL_PATH").ok(),
+        ) {
+            (Some(exe), Some(model_path)) if !exe.is_empty() && !model_path.is_empty() => {
+                let draft_model_path = std::env::var("MEMORY_LLM_DRAFT_PATH")
+                    .ok()
+                    .filter(|s| !s.is_empty() && dspark_enabled)
+                    .map(PathBuf::from);
+                let lora_path = std::env::var("MEMORY_LLM_LORA_PATH")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from);
+                let lora_scale: f32 = std::env::var("MEMORY_LLM_LORA_SCALE")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| *v >= 0.0 && v.is_finite())
+                    .unwrap_or(1.0);
+                let ctx_size: u32 = std::env::var("MEMORY_LLM_CTX_SIZE")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(4096);
+                let sleep_idle_seconds: Option<u32> = std::env::var("MEMORY_LLM_SLEEP_IDLE_SECONDS")
+                    .ok()
+                    .and_then(|v| v.parse().ok());
+                Some(ManagedLlamaProcess::new(ManagedProcessConfig {
+                    llama_exe: PathBuf::from(exe),
+                    model_path: PathBuf::from(model_path),
+                    draft_model_path,
+                    lora_path,
+                    lora_scale,
+                    host: upstream_host,
+                    port: upstream_port,
+                    ctx_size,
+                    sleep_idle_seconds,
+                    startup_timeout: Duration::from_secs(90),
+                })?)
+            }
+            _ => None,
+        };
+        let llama = LlamaServerBackend::new(
+            LlamaServerConfig {
+                upstream_url,
+                model_name,
+                dspark_enabled,
+                decide_timeout: Duration::from_millis(decide_timeout_ms),
+                edit_timeout: Duration::from_millis(edit_timeout_ms),
+                temperature_scale,
+                debias_noul: true,
+            },
+            managed,
+        )?;
+        llama.into()
+    } else {
+        return Err(format!("unsupported MEMORY_LLM_BACKEND: {backend_kind} (expected 'llama' or 'spark-cuda')").into());
+    };
+    let is_managed = backend.is_managed();
 
     if !is_managed {
         let _ = backend.reset_lora_adapters().await;

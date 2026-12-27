@@ -153,6 +153,16 @@ export {
   type SecondaryModelEntryObject,
 };
 
+export const AutoReviewConfigSchema = z.object({
+  model: z.string().min(1).optional(),
+  effort: z.string().min(1).optional(),
+  timeoutMs: z.number().int().min(1000).max(120000).optional(),
+  // Fork-only: `edge_necessary` routes reviews to the local edge reviewer.
+  reviewer: z.enum(['llm', 'edge_necessary']).optional(),
+});
+
+export type AutoReviewConfig = z.infer<typeof AutoReviewConfigSchema>;
+
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),
   effort: z.string().optional(),
@@ -454,6 +464,7 @@ export const KimiConfigSchema = z.object({
   background: BackgroundConfigSchema.optional(),
   subagent: SubagentConfigSchema.optional(),
   secondaryModel: SecondaryModelConfigSchema.optional(),
+  autoReview: AutoReviewConfigSchema.optional(),
   promptOptimizer: PromptOptimizerConfigSchema.optional(),
   advisor: AdvisorConfigSchema.optional(),
   completionGuard: CompletionGuardConfigSchema.optional(),
@@ -473,6 +484,7 @@ export type KimiConfig = z.infer<typeof KimiConfigSchema>;
 const ProviderConfigPatchSchema = ProviderConfigSchema.partial();
 const ModelAliasPatchSchema = ModelAliasSchema.partial();
 const ThinkingConfigPatchSchema = ThinkingConfigSchema.partial();
+const AutoReviewConfigPatchSchema = AutoReviewConfigSchema.partial();
 const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
@@ -515,6 +527,7 @@ export const KimiConfigPatchSchema = z
     background: BackgroundConfigPatchSchema.optional(),
     subagent: SubagentConfigPatchSchema.optional(),
     secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
+    autoReview: AutoReviewConfigPatchSchema.optional(),
     promptOptimizer: PromptOptimizerConfigPatchSchema.optional(),
     advisor: AdvisorConfigPatchSchema.optional(),
     completionGuard: CompletionGuardConfigPatchSchema.optional(),

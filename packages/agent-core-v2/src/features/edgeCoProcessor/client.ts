@@ -91,6 +91,15 @@ function argmax(values: readonly number[]): number {
   return bestIndex;
 }
 
+function extractJsonPayload(raw: string): string {
+  const thinkClose = '</think>';
+  const closeIdx = raw.lastIndexOf(thinkClose);
+  const withoutThink = closeIdx >= 0 ? raw.slice(closeIdx + thinkClose.length) : raw;
+  const trimmed = withoutThink.trim();
+  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  return fenceMatch?.[1]?.trim() ?? trimmed;
+}
+
 function buildHeaders(apiKey: string): Record<string, string> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (apiKey.length > 0) headers['authorization'] = `Bearer ${apiKey}`;
@@ -326,7 +335,7 @@ export function createHttpEdgeCoProcessorClient(
       );
       rawText = response.choices?.[0]?.message?.content ?? '';
     }
-    const parsed: unknown = JSON.parse(rawText);
+    const parsed: unknown = JSON.parse(extractJsonPayload(rawText));
     const candidateRefs = readSourceRefsFromValue(parsed);
     let verifiedSourceRefs: readonly string[] = candidateRefs;
     let rejectedSourceRefs: readonly string[] = [];

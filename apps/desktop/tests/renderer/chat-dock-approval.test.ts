@@ -297,4 +297,46 @@ describe('ChatDock pending approvals', () => {
     expect(text).toContain('Reason: matched dangerous rule (rm -rf)');
     expect(text).toContain('Intent: clean build output');
   });
+
+  it('shows the tool approval review outcome and reason above the tool body', async () => {
+    app = createApp({
+      render: () => h(ChatDock, {
+        dockPanel: null,
+        bashTasks: [],
+        subagentTasks: [],
+        bashRunning: 0,
+        subagentRunning: 0,
+        todoDoneCount: 0,
+        hasDockWork: false,
+        todos: [],
+        pendingApproval: {
+          approvalId: 'review-approval',
+          block: buildApprovalBlock({
+            approvalId: 'review-approval',
+            sessionId: 'session-1',
+            toolCallId: 'call-review',
+            toolName: 'Bash',
+            action: 'run',
+            display: { kind: 'command', command: 'terraform apply' },
+            approvalDetail: { outcome: 'failed', reason: 'Review timed out.' },
+          }),
+        },
+        onApproval: vi.fn(),
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(panelApiKey, undefined);
+    app.mount(host);
+    await nextTick();
+
+    const detail = host.querySelector('.review-detail');
+    expect(detail).not.toBeNull();
+    expect(detail!.classList.contains('is-failed')).toBe(true);
+    expect(detail!.querySelector('.review-title')?.textContent).toBe("Tool approval review couldn't finish");
+    expect(detail!.querySelector('.review-body')?.textContent).toBe('Review timed out.');
+    const text = host.textContent ?? '';
+    expect(text).toContain('terraform apply');
+    expect(text.indexOf('Review timed out.')).toBeLessThan(text.indexOf('terraform apply'));
+  });
 });

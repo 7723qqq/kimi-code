@@ -9,6 +9,7 @@ import type {
 import { t } from '#/i18n';
 import type { ApprovalPanelResponse } from '#/tui/components/dialogs/approval-panel';
 import { goalStartOptions } from '#/tui/components/dialogs/goal-start-permission-prompt';
+import { formatApprovalReviewTitle } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { ApprovalPanelChoice, ApprovalPanelData, DisplayBlock } from '#/tui/reverse-rpc/types';
 
 function getDefaultApprovalChoices(): ApprovalPanelChoice[] {
@@ -48,7 +49,17 @@ export function adaptApprovalRequest(event: ApprovalRequest): ApprovalPanelData 
     tool_name: event.toolName,
     action: event.action,
     description: resolved.description,
-    display: resolved.blocks,
+    display:
+      event.approvalDetail === undefined
+        ? resolved.blocks
+        : [
+            {
+              type: 'review',
+              title: formatApprovalReviewTitle(event.approvalDetail),
+              detail: event.approvalDetail.reason,
+            },
+            ...resolved.blocks,
+          ],
     choices: adaptChoices(event.toolName, event.display),
   };
 }

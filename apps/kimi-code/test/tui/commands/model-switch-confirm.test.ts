@@ -2,8 +2,16 @@ import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 
-import { compactForModelSwitch, confirmThenPerformModelSwitch } from '#/tui/commands/config';
+import {
+  compactForModelSwitch,
+  confirmThenPerformModelSwitch,
+  handleEffortCommand,
+} from '#/tui/commands/config';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
+import {
+  refreshEffortSwitchConfig,
+  resetEffortSwitchConfigCache,
+} from '#/utils/effort-switch-config';
 import {
   refreshModelSwitchConfirmConfig,
   resetModelSwitchConfirmConfigCache,
@@ -153,10 +161,19 @@ describe('compactForModelSwitch', () => {
 });
 
 type MountedDialog = {
-  opts: { onSelect: (action: ModelSwitchAction) => void; onCancel: () => void };
+  opts: {
+    kind?: 'model' | 'effort';
+    fromModel?: string;
+    toModel?: string;
+    sessionType?: 'old' | 'new';
+    hint?: string;
+    warning?: string;
+    onSelect: (action: ModelSwitchAction) => void;
+    onCancel: () => void;
+  };
 };
 
-function makeSwitchHost() {
+function makeSwitchHost(provider = 'custom') {
   const turnContext: { turnId: string | undefined; step: number } = { turnId: undefined, step: 0 };
   const appState = {
     model: 'old-alias',
@@ -165,9 +182,24 @@ function makeSwitchHost() {
     isCompacting: false,
     sessionId: 'ses-old',
     availableModels: {
-      'old-alias': { model: 'upstream-old', displayName: 'Old' },
-      'new-alias': { model: 'upstream-new', displayName: 'New' },
+      'old-alias': {
+        provider,
+        model: 'upstream-old',
+        displayName: 'Old',
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'high',
+      },
+      'new-alias': {
+        provider,
+        model: 'upstream-new',
+        displayName: 'New',
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'high',
+      },
     },
+    availableProviders: {},
   };
   let currentModel = 'old-alias';
   let currentEffort = 'off';
@@ -200,6 +232,7 @@ function makeSwitchHost() {
       getTurnContext: jest.fn(() => turnContext),
     },
     completedCompactionSerial: 0,
+    harness: { auth: { getCachedAccessToken: jest.fn(async () => 'test-token') } },
     resetLivePane: jest.fn(),
     drainQueueIfIdle: jest.fn(),
     enqueueModelSwitch,
@@ -447,5 +480,135 @@ describe('model switch while the agent is busy', () => {
       'Switched to New with thinking high for this session only.',
       'success',
     );
+  });
+});
+
+async function enableEffortConfig(
+  sessionType: 'old' | 'new' | 'all' = 'all',
+): Promise<void> {
+  await refreshEffortSwitchConfig({
+    fetchImpl: jest.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            name: 'effort_switch_confirm',
+            config: {
+              descriptions: {
+                enable: true,
+                items: {
+                  low: { en: 'Light reasoning.' },
+                  high: { en: 'Deeper reasoning.' },
+                },
+              },
+              confirm: {
+                enable: true,
+                rules: [
+                  {
+                    from: '*',
+                    to: '*',
+                    session_type: sessionType,
+                    hint: { en: 'Effort hint' },
+                    warning: { en: 'Effort warning' },
+                  },
+                ],
+              },
+            },
+          }),
+        ),
+    ) as unknown as typeof fetch,
+  });
+}
+
+describe('effort switch confirmation (upstream #effort-switch)', () => {
+  afterEach(() => {
+    resetEffortSwitchConfigCache();
+    resetModelSwitchConfirmConfigCache();
+  });
+
+  it('gates a pure effort switch for an OAuth subscription model', async () => {
+    const { host, session, mountEditorReplacement } = makeSwitchHost('managed:kimi-code');
+    await enableEffortConfig();
+
+    confirmThenPerformModelSwitch(host, 'old-alias', 'high', 'session');
+
+    const dialog = mountedDialog(mountEditorReplacement);
+    expect(dialog.opts).toMatchObject({
+      kind: 'effort',
+      fromModel: 'off',
+      toModel: 'high',
+      sessionType: 'old',
+      hint: 'Effort hint',
+      warning: 'Effort warning',
+    });
+    expect(session.setThinking).not.toHaveBeenCalled();
+    dialog.opts.onSelect('continue');
+    await waitForAssertion(() => expect(session.setThinking).toHaveBeenCalledWith('high'));
+    expect(session.compact).not.toHaveBeenCalled();
+  });
+
+  it('shows hint and warning for a new-session effort switch and keeps effort on cancel', async () => {
+    const { host, session, mountEditorReplacement } = makeSwitchHost('managed:kimi-code');
+    host.state.transcriptEntries = [];
+    await enableEffortConfig('new');
+
+    confirmThenPerformModelSwitch(host, 'old-alias', 'high', 'session');
+
+    const dialog = mountedDialog(mountEditorReplacement);
+    expect(dialog.opts).toMatchObject({
+      kind: 'effort',
+      sessionType: 'new',
+      hint: 'Effort hint',
+      warning: 'Effort warning',
+    });
+    dialog.opts.onCancel();
+    expect(session.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('switches effort directly for a non-OAuth model', async () => {
+    const { host, session, mountEditorReplacement } = makeSwitchHost('custom');
+    await enableEffortConfig();
+
+    await handleEffortCommand(host, 'high');
+
+    expect(session.setThinking).toHaveBeenCalledWith('high');
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
+  });
+
+  it('ignores effort rules when the model changes at the same time', async () => {
+    const { host, session, mountEditorReplacement } = makeSwitchHost('managed:kimi-code');
+    await enableEffortConfig();
+
+    confirmThenPerformModelSwitch(host, 'new-alias', 'high', 'session');
+
+    await waitForAssertion(() => expect(session.setModel).toHaveBeenCalledWith('new-alias'));
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
+  });
+
+  it('gates a direct /effort argument before applying the new effort', async () => {
+    const { host, session, mountEditorReplacement } = makeSwitchHost('managed:kimi-code');
+    await enableEffortConfig();
+
+    await handleEffortCommand(host, 'high');
+
+    const dialog = mountedDialog(mountEditorReplacement);
+    expect(dialog.opts).toMatchObject({ kind: 'effort', fromModel: 'off', toModel: 'high' });
+    expect(session.setThinking).not.toHaveBeenCalled();
+    dialog.opts.onSelect('continue');
+    await waitForAssertion(() => expect(session.setThinking).toHaveBeenCalledWith('high'));
+  });
+
+  it('shows cloud descriptions on the effort picker', async () => {
+    const { host, mountEditorReplacement } = makeSwitchHost('managed:kimi-code');
+    await enableEffortConfig();
+
+    await handleEffortCommand(host, '');
+
+    const selector = mountEditorReplacement.mock.calls[0]?.[0] as unknown as {
+      opts: { descriptions: Record<string, string> };
+    };
+    expect(selector.opts.descriptions).toMatchObject({
+      low: 'Light reasoning.',
+      high: 'Deeper reasoning.',
+    });
   });
 });

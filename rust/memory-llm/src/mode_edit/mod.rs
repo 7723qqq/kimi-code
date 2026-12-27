@@ -1,3 +1,5 @@
+pub mod gbnf;
+
 use crate::types::EngineError;
 use serde_json::{json, Value};
 use std::collections::HashSet;

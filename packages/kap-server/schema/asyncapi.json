@@ -154,7 +154,8 @@
             "status": {
               "enum": [
                 "idle",
-                "running"
+                "running",
+                "ended"
               ],
               "type": "string"
             },
@@ -2723,6 +2724,7 @@
                           "type": "object"
                         },
                         "attachment": {},
+                        "auto_review": {},
                         "auto_session_title": {
                           "type": "boolean"
                         },
@@ -2995,6 +2997,23 @@
                     "type": {
                       "const": "event.config.changed",
                       "type": "string"
+                    },
+                    "warnings": {
+                      "items": {
+                        "properties": {
+                          "domain": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "message"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
                   },
                   "required": [

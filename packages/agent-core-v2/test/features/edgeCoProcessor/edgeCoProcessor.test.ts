@@ -662,6 +662,57 @@ describe('edgeLifecycle', () => {
     expect(captured[1]).not.toHaveProperty('allowedSourceRefs');
   });
 
+  it('strips think blocks and markdown json fences before parsing editShort output', async () => {
+    const client = createHttpEdgeCoProcessorClient(
+      {
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:8080',
+        apiKey: '',
+        model: 'spark-x2.6-4b',
+        mode: 'llama-server',
+        decideTimeoutMs: 1_500,
+        editTimeoutMs: 5_000,
+        temperatureScale: 1.0,
+        debiasNoul: false,
+      },
+      {
+        fetchImpl: (() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: {
+                      content: 'reasoning</think>\n```json\n{"summary":"clean","sourceRefs":["a.ts:1"]}\n```',
+                    },
+                  },
+                ],
+              }),
+              { status: 200 },
+            ),
+          )) as unknown as typeof fetch,
+      },
+    );
+    const res = await client.editShort<{ summary: string; sourceRefs: string[] }>(
+      'micro-review',
+      {
+        system: 'sys',
+        state: 'st',
+        prompt: 'pr',
+        allowedSourceRefs: ['a.ts:1'],
+        schema: {
+          type: 'object',
+          properties: {
+            summary: { type: 'string' },
+            sourceRefs: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      },
+    );
+    expect(res.value).toEqual({ summary: 'clean', sourceRefs: ['a.ts:1'] });
+    expect(res.verifiedSourceRefs).toEqual(['a.ts:1']);
+  });
+
   it('discovers manifest defaults when installed bench dir exists', () => {
     const resolved = resolveDefaultNativeEdgePathsForHost({});
     if (process.platform === 'win32' && resolved.npuModelsDir !== undefined) {

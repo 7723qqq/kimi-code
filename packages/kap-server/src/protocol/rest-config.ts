@@ -47,6 +47,7 @@ export const configResponseSchema = z
     subagent: z.unknown().optional(),
     subagent_backend: z.unknown().optional(),
     secondary_model: z.unknown().optional(),
+    auto_review: z.unknown().optional(),
     tools: z
       .object({
         enabled: z.array(z.string()).optional(),
@@ -136,6 +137,7 @@ export const patchConfigRequestSchema = z
     subagent: z.unknown().optional(),
     subagent_backend: z.unknown().optional(),
     secondary_model: z.unknown().optional(),
+    auto_review: z.unknown().optional(),
     mcp: z.unknown().optional(),
     image: z.unknown().optional(),
     model_catalog: z.unknown().optional(),

@@ -32,11 +32,13 @@ import {
 } from '@moonshot-ai/core/llm/message';
 import {
   sniffMediaMetadataFromBytes,
+  sniffMediaMetadataFromDataUrl,
   type MediaMetadata,
 } from '@moonshot-ai/core/llm/media-metadata';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
+import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { runWithCredentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import {
   imageUploaderFor,
@@ -165,6 +167,7 @@ interface MediaBudgetEntry {
   readonly kind: ResolvedMediaKind;
   readonly label: MediaLabel;
   readonly bytes: number;
+  readonly videoSeconds: number;
 }
 
 interface ResolvedMedia {
@@ -240,6 +243,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly imageUploadUnsupported = new Set<string>();
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
+  private readonly videoBudgetWarned = new Set<string>();
   private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
   private readonly localizedRemoteImages = new Map<string, Promise<DaemonFileRef>>();
   private readonly fitCaptions = new Map<string, string | null>();
@@ -251,6 +255,13 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     signal?: AbortSignal,
   ): Promise<readonly Message[]> {
     const includeLocalPaths = this.environmentBinding.current.environmentId === LOCAL_ENVIRONMENT_ID;
+    const requestModel = requestModelOf(request);
+    const maxVideoDurationSeconds = requestModel.providerType === undefined
+      ? undefined
+      : (
+          getProviderDefinition(requestModel.providerType, requestModel.protocol) ??
+          getProviderDefinition(requestModel.providerType)
+        )?.maxVideoDurationSeconds;
     const described = new Map<string, MediaLabel>();
     const describeMedia = async (fileId: string): Promise<MediaLabel> => {
       const cached = described.get(fileId);
@@ -346,7 +357,24 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
             changedMessages.add(messageIndex);
             continue;
           }
-          const entry = inlineMediaBudgetEntry(part, kind, label, messageIndex, messageSlots.length);
+          const entry =
+            inlineMediaBudgetEntry(
+              part,
+              kind,
+              label,
+              messageIndex,
+              messageSlots.length,
+              maxVideoDurationSeconds !== undefined,
+            ) ??
+            uploadedVideoBudgetEntry(
+              part,
+              kind,
+              label,
+              messageIndex,
+              messageSlots.length,
+              previous,
+              maxVideoDurationSeconds !== undefined,
+            );
           if (entry !== undefined) budgetEntries.push(entry);
           const labelled = user ? labelledMedia(part, kind, label, previous) : [part];
           if (labelled.length !== 1) changedMessages.add(messageIndex);
@@ -366,6 +394,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           kind,
           label,
           bytes: inlinePartBytes(resolved),
+          videoSeconds: resolved.type === 'video_url' ? (resolved.media?.durationSeconds ?? 0) : 0,
         });
         const media =
           (user || hydratedBlobRef) && resolved.type !== 'text'
@@ -375,7 +404,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         changedMessages.add(messageIndex);
       }
     }
-    this.applyMediaBudget(slots, budgetEntries, changedMessages);
+    this.applyMediaBudget(slots, budgetEntries, changedMessages, maxVideoDurationSeconds);
     if (changedMessages.size === 0) return messages;
     return messages.map((message, index) =>
       changedMessages.has(index) ? { ...message, content: slots[index]!.flat() } : message,
@@ -448,10 +477,14 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     slots: ContentPart[][][],
     entries: readonly MediaBudgetEntry[],
     changedMessages: Set<number>,
+    maxVideoDurationSeconds?: number,
   ): void {
     if (entries.length === 0) return;
-    const omit = (entry: MediaBudgetEntry): void => {
-      slots[entry.messageIndex]![entry.slotIndex] = [omittedMediaText(entry.kind, 'budget', entry.label)];
+    const omit = (
+      entry: MediaBudgetEntry,
+      replacement: ContentPart = omittedMediaText(entry.kind, 'budget', entry.label),
+    ): void => {
+      slots[entry.messageIndex]![entry.slotIndex] = [replacement];
       changedMessages.add(entry.messageIndex);
     };
     const dropped = new Set(this.budgetDropped);
@@ -465,51 +498,89 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
     let total = 0;
     for (const bytes of pending.values()) total += bytes;
-    if (total <= REQUEST_MEDIA_BUDGET_BYTES) return;
 
     const droppedNow = new Set<string>();
-    const newestMessageIndex = entries[entries.length - 1]!.messageIndex;
-    const newestKeys = new Set<string>();
-    for (const entry of entries) {
-      if (entry.messageIndex === newestMessageIndex) newestKeys.add(entry.key);
-    }
-    const dropEntries = (floorBytes: number, protectNewest: boolean): void => {
-      for (const [key, bytes] of pending) {
-        if (total <= floorBytes) break;
-        if (bytes === 0 || dropped.has(key)) continue;
-        if (protectNewest && newestKeys.has(key)) continue;
-        dropped.add(key);
-        droppedNow.add(key);
-        total -= bytes;
+    if (total > REQUEST_MEDIA_BUDGET_BYTES) {
+      const newestMessageIndex = entries[entries.length - 1]!.messageIndex;
+      const newestKeys = new Set<string>();
+      for (const entry of entries) {
+        if (entry.messageIndex === newestMessageIndex) newestKeys.add(entry.key);
       }
-    };
-    dropEntries(REQUEST_MEDIA_BUDGET_LOW_BYTES, true);
-    if (total > REQUEST_MEDIA_BUDGET_BYTES) dropEntries(REQUEST_MEDIA_BUDGET_BYTES, false);
-    if (droppedNow.size === 0) return;
-    for (const entry of entries) {
-      if (droppedNow.has(entry.key)) omit(entry);
+      const dropEntries = (floorBytes: number, protectNewest: boolean): void => {
+        for (const [key, bytes] of pending) {
+          if (total <= floorBytes) break;
+          if (bytes === 0 || dropped.has(key)) continue;
+          if (protectNewest && newestKeys.has(key)) continue;
+          dropped.add(key);
+          droppedNow.add(key);
+          total -= bytes;
+        }
+      };
+      dropEntries(REQUEST_MEDIA_BUDGET_LOW_BYTES, true);
+      if (total > REQUEST_MEDIA_BUDGET_BYTES) dropEntries(REQUEST_MEDIA_BUDGET_BYTES, false);
+      for (const entry of entries) {
+        if (droppedNow.has(entry.key)) omit(entry);
+      }
     }
-    void this.dispatcher
-      .dispatch(
-        new MediaBudgetDroppedRecorded({
-          agentId: this.scopeContext.agentId,
-          keys: [...droppedNow],
-        }),
-      )
-      .catch(onUnexpectedError);
-    const hasNoSavedPath = entries.some(
-      (entry) => droppedNow.has(entry.key) && entry.label.path === undefined,
-    );
+
+    const newVideoDrops: MediaBudgetEntry[] = [];
+    if (maxVideoDurationSeconds !== undefined) {
+      const videoLimit = maxVideoDurationSeconds + 1e-6;
+      let videoTotal = 0;
+      for (const entry of entries) {
+        if (!dropped.has(entry.key)) videoTotal += entry.videoSeconds;
+      }
+      if (videoTotal > videoLimit) {
+        for (const entry of entries) {
+          if (videoTotal <= videoLimit) break;
+          if (dropped.has(entry.key) || entry.videoSeconds <= 0) continue;
+          omit(entry, videoDurationOmittedText(maxVideoDurationSeconds, entry.label));
+          if (!this.videoBudgetWarned.has(entry.key)) newVideoDrops.push(entry);
+          this.videoBudgetWarned.add(entry.key);
+          videoTotal -= entry.videoSeconds;
+        }
+      }
+    }
+    if (droppedNow.size === 0 && newVideoDrops.length === 0) return;
+
+    if (droppedNow.size > 0) {
+      void this.dispatcher
+        .dispatch(
+          new MediaBudgetDroppedRecorded({
+            agentId: this.scopeContext.agentId,
+            keys: [...droppedNow],
+          }),
+        )
+        .catch(onUnexpectedError);
+    }
+    const warnings: string[] = [];
+    if (droppedNow.size > 0) {
+      const hasNoSavedPath = entries.some(
+        (entry) => droppedNow.has(entry.key) && entry.label.path === undefined,
+      );
+      warnings.push(
+        `Conversation media exceeded the ${String(REQUEST_MEDIA_BUDGET_BYTES / (1024 * 1024))} MB ` +
+          `per-request budget; ${String(droppedNow.size)} older media item(s) were omitted` +
+          (hasNoSavedPath ? '.' : ' and remain available at their saved paths.'),
+      );
+    }
+    if (newVideoDrops.length > 0 && maxVideoDurationSeconds !== undefined) {
+      const hasNoSavedPath = newVideoDrops.some((entry) => entry.label.path === undefined);
+      warnings.push(
+        `Conversation videos exceeded the ${String(maxVideoDurationSeconds)}s per-request total duration limit; ` +
+          `${String(newVideoDrops.length)} video(s) were omitted` +
+          (hasNoSavedPath
+            ? '.'
+            : ' and remain available at their saved paths; trim or split long videos into shorter clips.'),
+      );
+    }
     void Promise.resolve()
       .then(() =>
         this.dispatcher.dispatch(
           new WarningIssued({
             agentId: this.scopeContext.agentId,
             code: 'media-budget-exceeded',
-            message:
-              `Conversation media exceeded the ${String(REQUEST_MEDIA_BUDGET_BYTES / (1024 * 1024))} MB ` +
-              `per-request budget; ${String(droppedNow.size)} older media item(s) were omitted` +
-              (hasNoSavedPath ? '.' : ' and remain available at their saved paths.'),
+            message: warnings.join(' '),
           }),
         ),
       )
@@ -1366,18 +1437,71 @@ function isProviderFetchableSource(part: ContentPart): boolean {
   );
 }
 
+function videoDurationOmittedText(limitSeconds: number, label: MediaLabel): ContentPart {
+  const saved = label.path === undefined ? '' : ` The video is saved at "${label.path}".`;
+  return {
+    type: 'text',
+    text:
+      `[video omitted: total video duration per request exceeds the ${String(limitSeconds)}s limit.` +
+      saved +
+      ' Trim or split the video into shorter clips (e.g. with ffmpeg -ss <start> -t <duration>) before reading.]',
+  };
+}
+
 function inlineMediaBudgetEntry(
   part: ContentPart,
   kind: ResolvedMediaKind,
   label: MediaLabel,
   messageIndex: number,
   slotIndex: number,
+  sniffVideoDuration: boolean,
 ): MediaBudgetEntry | undefined {
   if (!isMediaPart(part)) return undefined;
   const url = mediaUrlOf(part);
   if (!isDataUrl(url)) return undefined;
   const hash = createHash('sha256').update(kind).update('\0').update(url).digest('hex');
-  return { messageIndex, slotIndex, key: `inline\0${hash}`, kind, label, bytes: url.length };
+  const videoSeconds =
+    sniffVideoDuration && part.type === 'video_url'
+      ? (part.media?.durationSeconds ?? sniffMediaMetadataFromDataUrl(url, 'video')?.durationSeconds ?? 0)
+      : 0;
+  return {
+    messageIndex,
+    slotIndex,
+    key: `inline\0${hash}`,
+    kind,
+    label,
+    bytes: url.length,
+    videoSeconds,
+  };
+}
+
+function uploadedVideoBudgetEntry(
+  part: ContentPart,
+  kind: ResolvedMediaKind,
+  label: MediaLabel,
+  messageIndex: number,
+  slotIndex: number,
+  previous: ContentPart | undefined,
+  includeDuration: boolean,
+): MediaBudgetEntry | undefined {
+  if (!includeDuration || kind !== 'video' || part.type !== 'video_url') return undefined;
+  const url = mediaUrlOf(part);
+  if (isDataUrl(url)) return undefined;
+  const videoSeconds = part.media?.durationSeconds ?? 0;
+  if (videoSeconds <= 0) return undefined;
+  const legacyTag = previous?.type === 'text' ? matchSingleMediaPathTag(previous.text) : undefined;
+  return {
+    messageIndex,
+    slotIndex,
+    key: `uploaded\0${url}`,
+    kind,
+    label: {
+      name: label.name,
+      path: label.path ?? (legacyTag?.kind === 'video' ? legacyTag.path : undefined),
+    },
+    bytes: 0,
+    videoSeconds,
+  };
 }
 
 function inlinePartBytes(part: ContentPart): number {

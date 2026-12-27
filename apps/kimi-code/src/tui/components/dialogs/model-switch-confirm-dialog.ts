@@ -28,7 +28,19 @@ import {
  * the module was first imported, so switching language mid-session would leave
  * this dialog untranslated.
  */
-function modelSwitchOptions(): readonly AlignedChoiceItem<ModelSwitchAction>[] {
+function dialogOptions(
+  kind: 'model' | 'effort' | undefined,
+): readonly AlignedChoiceItem<ModelSwitchAction>[] {
+  if (kind === 'effort') {
+    return [
+      { value: 'continue', label: t('tui.dialogs.modelSwitchConfirm.confirmSwitchLabel') },
+      {
+        value: 'cancel',
+        label: t('tui.dialogs.modelSwitchConfirm.cancelLabel'),
+        description: t('tui.dialogs.modelSwitchConfirm.cancelEffortDescription'),
+      },
+    ];
+  }
   return [
     {
       value: 'new',
@@ -72,14 +84,20 @@ export class ModelSwitchConfirmDialogComponent extends AlignedChoiceDialogCompon
   private readonly opts: ModelSwitchConfirmDialogOptions;
 
   constructor(opts: ModelSwitchConfirmDialogOptions) {
-    super(modelSwitchOptions(), opts.onSelect, opts.onCancel);
+    super(dialogOptions(opts.kind), opts.onSelect, opts.onCancel);
     this.opts = opts;
   }
 
   protected header(): AlignedChoiceHeader {
+    const effort = this.opts.kind === 'effort';
     return {
-      title: t('tui.dialogs.modelSwitchConfirm.title'),
-      titleNote: `${this.opts.fromModel} → ${this.opts.toModel}`,
+      title: effort
+        ? t('tui.dialogs.modelSwitchConfirm.effortTitle', {
+            from: this.opts.fromModel,
+            to: this.opts.toModel,
+          })
+        : t('tui.dialogs.modelSwitchConfirm.title'),
+      titleNote: effort ? undefined : `${this.opts.fromModel} → ${this.opts.toModel}`,
       notes: [
         ...noteLines(this.opts.hint, 'text'),
         ...noteLines(this.opts.warning, 'warning', true),

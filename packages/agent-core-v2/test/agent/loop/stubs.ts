@@ -8,14 +8,161 @@ import type {
   LoopCancelTarget,
   LoopNotify,
   LoopNotifyHandle,
+  LoopNotifyMessage,
   LoopSubmitOptions,
   LoopSubmitResult,
   PromptHandle,
+  PromptSnapshot,
+  TerminalPromptState,
   Turn,
   TurnResult,
 } from '#/agent/loop/loop';
+import { Error2, ErrorCodes } from '#/errors';
+import { abortError } from '#/_base/utils/abort';
 import type { UserEntry } from '#human/agent/turn';
 import { loopUserAttributes, loopUserEntry, type LoopUserEntry } from '#/agent/loop/userEntry';
+
+export type TestPromptWaitMode = 'launched' | 'launched-or-completed' | 'completed' | 'settled';
+
+export interface TestPromptWaitOptions {
+  readonly signal?: AbortSignal;
+}
+
+export interface TestTurnHandle {
+  readonly id?: number;
+  readonly state?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  readonly signal: AbortSignal;
+  readonly ready: Promise<void>;
+  readonly result: Promise<TurnResult>;
+  cancel(reason?: unknown): boolean;
+}
+
+export interface TestPromptCompletion {
+  readonly promptId: string;
+  readonly state: TerminalPromptState;
+  readonly result: TurnResult | undefined;
+}
+
+export interface TestPromptLaunchOutcome {
+  readonly snapshot: PromptSnapshot;
+  readonly turn?: TestTurnHandle;
+}
+
+export function waitForPrompt(
+  loop: IAgentLoopService,
+  id: string,
+  mode: 'launched',
+  options?: TestPromptWaitOptions,
+): Promise<TestTurnHandle | undefined>;
+export function waitForPrompt(
+  loop: IAgentLoopService,
+  id: string,
+  mode: 'completed' | 'settled',
+  options?: TestPromptWaitOptions,
+): Promise<TestPromptCompletion>;
+export function waitForPrompt(
+  loop: IAgentLoopService,
+  id: string,
+  mode: 'launched-or-completed',
+  options?: TestPromptWaitOptions,
+): Promise<TestPromptLaunchOutcome>;
+export async function waitForPrompt(
+  loop: IAgentLoopService,
+  id: string,
+  mode: TestPromptWaitMode,
+  options: TestPromptWaitOptions = {},
+): Promise<unknown> {
+  if (loop.promptSnapshot(id) === undefined) {
+    throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} not found`);
+  }
+  const signal = options.signal;
+  const value = await new Promise<unknown>((resolve, reject) => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    const dispose = (): void => {
+      if (!active) return;
+      active = false;
+      unsubscribe?.();
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => {
+      if (!active) return;
+      dispose();
+      reject(abortError());
+    };
+    const check = (): void => {
+      if (!active) return;
+      const snapshot = loop.promptSnapshot(id);
+      if (snapshot === undefined) return;
+      const state = snapshot.state;
+      const terminal = state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'blocked';
+      const turnId = snapshot.turnId;
+      if (mode === 'launched') {
+        if (turnId !== undefined) {
+          dispose();
+          resolve(buildTurnHandle(loop, id, turnId));
+          return;
+        }
+        if (terminal) {
+          dispose();
+          resolve(undefined);
+        }
+        return;
+      }
+      if (mode === 'launched-or-completed') {
+        if (turnId !== undefined) {
+          dispose();
+          resolve({ snapshot, turn: buildTurnHandle(loop, id, turnId) });
+          return;
+        }
+        if (terminal) {
+          dispose();
+          resolve({ snapshot });
+        }
+        return;
+      }
+      if (!terminal) return;
+      dispose();
+      resolve({ promptId: id, state: state as TerminalPromptState, result: snapshot.result });
+    };
+    if (typeof loop.loop?.subscribe === 'function') {
+      unsubscribe = loop.loop.subscribe(() => check());
+    }
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    check();
+  });
+  if (mode === 'settled' && loop.promptSnapshot(id) !== undefined && typeof loop.settled === 'function') {
+    await Promise.resolve();
+  }
+  return value;
+}
+
+function buildTurnHandle(loop: IAgentLoopService, promptId: string, turnId: number): TestTurnHandle {
+  const controller = new AbortController();
+  const completed = waitForPrompt(loop, promptId, 'completed');
+  void completed.then((c) => {
+    if (c.state === 'cancelled') controller.abort();
+  }).catch(() => undefined);
+  return {
+    id: turnId,
+    get state() {
+      const state = loop.promptSnapshot(promptId)?.state;
+      if (state === 'completed' || state === 'failed' || state === 'cancelled') return state;
+      if (state === 'pending' || state === 'steered') return 'queued';
+      return 'running';
+    },
+    signal: controller.signal,
+    ready: Promise.resolve(),
+    result: completed.then(
+      (completion) => completion.result ?? { type: 'cancelled', steps: 0, reason: undefined } as TurnResult,
+    ),
+    cancel: (reason) => loop.cancel({ turnId }, reason),
+  };
+}
 
 export function submitPromptTurn(
   loop: IAgentLoopService,
@@ -200,7 +347,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         launched: Promise.resolve(turn),
         completion: new Promise(() => {}),
       });
-      return { id };
+      return { id, acceptedAs: 'queue' };
     }
     const entry: PendingEntry = {
       kind:
@@ -265,8 +412,11 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         if (index >= 0) toolBatchStartingHooks.splice(index, 1);
       });
     },
-    async notifyClient() {
-      return { prompt_id: 'p', created_at: new Date().toISOString(), state: 'queued' };
+    async notifyClient(input: LoopNotifyMessage) {
+      const steerable = active !== undefined;
+      const created = notifyImpl(input as unknown as UserMessage);
+      const id = 'id' in created ? created.id : 'p';
+      return { prompt_id: id, created_at: new Date().toISOString(), state: 'running' as const, steered: steerable };
     },
     hooks,
     launches,
@@ -296,7 +446,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         launched: Promise.resolve(turn),
         completion: new Promise(() => {}),
       });
-      return { id };
+      return { id, acceptedAs: 'turn' };
     }) as IAgentLoopService['submit'],
     steer: async () => {},
     notify: notifyImpl as IAgentLoopService['notify'],
@@ -329,27 +479,6 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         message: handle.message,
       };
     },
-    async waitPrompt(
-      id: string,
-      mode: 'launched' | 'completed' | 'settled' | 'launched-or-completed' = 'launched',
-    ) {
-      const handle = handles.get(id);
-      if (handle === undefined) throw new Error(`missing prompt ${id}`);
-      if (mode === 'completed' || mode === 'settled') return handle.completion;
-      const turn = await Promise.race([
-        handle.launched,
-        handle.completion.then(() => undefined),
-      ]);
-      if (mode === 'launched') return turn;
-      const snapshot = {
-        id: handle.id,
-        userMessageId: handle.userMessageId,
-        createdAt: handle.createdAt,
-        state: handle.state,
-        message: handle.message,
-      };
-      return turn === undefined ? { snapshot } : { snapshot, turn };
-    },
     promptHandle: (id: string) => handles.get(id),
     cancel(target: LoopCancelTarget | undefined, reason: unknown) {
       cancels.push({ turnId: target?.turnId, reason });
@@ -359,9 +488,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       active.cancel(reason);
       return true;
     },
-    loop: { tryAcquireHold: () => toDisposable(() => {}) } as unknown as StubLoop['loop'],
+    loop: { tryAcquireHold: () => toDisposable(() => {}), subscribe: () => () => {} } as unknown as StubLoop['loop'],
     tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
-    beginPromptAdmission: () => ({ dispose: () => {} }),
     quiesceAndClose: () => Promise.resolve(),
     rawHistory: () => [],
     resetLoop: async () => {},

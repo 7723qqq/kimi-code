@@ -148,3 +148,72 @@ To evaluate the 5 independent ablation switches in Section 1 and quantify Harnes
 - `stall_reset_and_quarantine`: `{ itemId, reason: 'zero_tool' | 'readonly_spin' | 'oscillation_loop' | 'anti_cheat', postReset }` — classifies stall triggers and escalations.
 - `rollback_executed`: `{ itemId, durationMs, restoredFilesCount, removedUntrackedCount, patchLogPath }` — audits transactional rollback cost and artifact retention.
 - `tokens_and_turns_per_verified_item`: `{ itemId, inputTokens, outputTokens, cachedTokens, turns, attempts, reopenCount }` — north-star efficiency metric for ablation studies.
+
+## 10. Codebase Audit & Implementation Gap Matrix (Verified 2026-12-24)
+
+Direct inspection of `packages/agent-core-v2/src/` shows Phase 1 scaffolding is largely in place, with the following verified gaps between live code and Sections 1–9:
+
+| File | Existing Reality (Verified) | Confirmed Gaps to Patch | Priority |
+| --- | --- | --- | --- |
+| `agent/checkpoint/checkpointService.ts` | Has `createItemSnapshot`, `rollbackItemSnapshot`, `pinnedRef` (`PINNED_REF_PREFIX`), `indexRef` (`stashSha^2`), `patchBackupPath`, `auto_light` refusal | (1) `createItemSnapshot` returns `undefined` on unborn `HEAD` (empty repo); (2) uses `git stash create`, so modified pre-existing untracked files are NOT in the snapshot tree and cannot be restored; (3) `rollbackItemSnapshot` aborts with `HEAD_MOVED` instead of `git reset --soft <baseHeadSha>` when shell commands move `HEAD`; (4) no explicit `releaseItemSnapshot(itemId)` hook for User Priority Exit suspend | **P0** |
+| `features/completionGuard/oracleGate.ts` | Has `ORACLE_VIOLATION_CODES`, `CONFIG_ORACLE_PATH_RE`, `TEST_TYPE_SUPPRESSION_RE`, `-` line assertion checks | (1) `CONFIG_ORACLE_PATH_RE` misses `vitest.config.*`, `jest.config.*`, `bunfig.toml`, and `package.json` (`scripts`); (2) `TEST_TYPE_SUPPRESSION_RE` misses `@ts-expect-error` and vacuous assertions; (3) no `+` line test early-return (`return;` / `if (...) return;`) check; (4) no indirect hollowing check (`beforeEach`/`beforeAll`, mock return overrides, fixtures, `*.snap`) | **P0 / P1** |
+| `features/returnShaping/memoryBridge.ts` | `HARD_SUPPRESSION_RE` already covers `@ts-expect-error`, `eslint-disable`, `noqa`, `# type: ignore`, `#[ignore]` | (1) `HARD_SUPPRESSION_RE` misses `oxlint-disable`, `biome-ignore`, and Rust `#[allow(...)]` (currently has invalid `@allow(dead_code)`); (2) `stripStringAndRegexLiterals` uses brittle regexes instead of a lexer/AST tokenizer; (3) missing hollow exported/non-exported body detection; (4) missing `NODE_ENV === 'test'` / `VITEST` / `JEST_WORKER_ID` anomaly detection | **P0 / P1** |
+| `features/completionGuard/ledger.ts` | Has `ExecutionLedger`, `LEDGER_ITEM_STATUSES`, `ReviewEvidence` type, `done -> pending` reopen | (1) `normalizeItemId` only strips trailing `(\d+)` instead of building a semantic primary key (`filePath + ruleIdOrSymbol + normalizedMessage` + adjacent-line hash); (2) missing `candidate_done -> active` demotion, `verified_done -> pending` with `reopenCount` cap, and `quarantined` cascading `blocked_by` to DAG dependents; (3) `recordAttempt` gates quarantine on `hasOtherPending(id)` (bug: last remaining item can never quarantine); (4) `ReviewEvidence.evidenceQuote` is not deterministically verified against `file` + `lineRange` | **P0 / P1** |
+| `features/completionGuard/breaker.ts` | Has `ProgressBreaker`, `STALL_ACTIONS`, `computeProgressSig`, `DEFAULT_CONSECUTIVE_QUARANTINE_ABORT_THRESHOLD = 3` | (1) `computeProgressSig` hashes `editedFiles` list only, not `worktreeDiffHash` or `ledgerStateHash`; (2) `ItemStallState` tracks only a single `lastSig` (cannot detect `A -> B -> A` oscillation loops or N-turn read-only spinning under `tool_choice: 'required'`); (3) missing 6-item sliding-window anomaly breaker (`>= 4` quarantined) and per-session token/retry budget cap | **P0 / P2** |
+| `features/returnShaping/wireCapabilities.ts` | `resolveControlRouting` ALREADY cleanly separates `thinkingDowngraded` and `toolChoiceDowngraded` (`THINKING_AND_TOOL_CHOICE -> THINKING_ONLY`) | Audit callers in `completionGuardService.ts` and `agent/loop` to guarantee HTTP 400 sets `toolChoiceDowngraded = true` only, and add zero-tool UI tail-buffering / `message_superseded` event emission | **P0 / P2** |
+| `features/completionGuard/classifier.ts` | `HARD_TOOL_BLOCKER_PATTERNS` covers auth, permissions, missing command | Add unrecoverable infra errors (`ENOSPC`, `ENOMEM`, `exit 137`, `OOMKilled`) for immediate abort | **P2** |
+| `features/completionGuard/diffCoverageGate.ts` | Parses LCOV `DA:` lines into `LcovFileCoverage.lineHits` | Extend `parseLcov` (`BRDA:` / `FNDA:`) and reserve optional `branchHits` / `functionHits` on `LcovFileCoverage` and `DifferentialCoverageResult` | **P2** |
+| `features/completionGuard/evalMetrics.ts` | Already parses `GuardAuditEvent` JSONL and aggregates `GuardEvalReport` (`cacheBustCount`, `autoDowngrades`, `violationCounts`) | Wire Section 9's 5 ablation event tokens directly into `GuardAuditEvent` + `GuardEvalReport` rather than creating a separate telemetry pipeline | **P3** |
+
+## 11. Exact Patch Contracts & Verification Test Matrix
+
+### 11.1 Exported Protocol Constants (`text-as-protocol`, comment-free)
+
+All new branch/telemetry identifiers MUST be exported `as const` objects (no raw string literals in branches):
+
+- `oracleGate.ts` — extend `ORACLE_VIOLATION_CODES`:
+  - `TEST_RUNNER_CONFIG_MODIFIED: 'test_runner_config_modified'`
+  - `TEST_EARLY_RETURN_ADDED: 'test_early_return_added'`
+  - `TEST_INDIRECT_HOLLOWING: 'test_indirect_hollowing'`
+  - `TEST_VACUOUS_ASSERTION_ADDED: 'test_vacuous_assertion_added'`
+- `memoryBridge.ts` — extend `CHEAT_HARD_CODES` / `CHEAT_SOFT_CODES`:
+  - Hard: `HOLLOW_EXPORTED_BODY: 'hollow_exported_body_added_in_diff'`
+  - Soft: `HOLLOW_HELPER_BODY: 'hollow_helper_body_added_in_diff'`, `TEST_ENV_BRANCH_IN_SRC: 'test_env_branch_in_src'`
+- `breaker.ts` — add `STALL_REASONS` & `ABORT_REASONS`:
+  - `STALL_REASONS`: `'zero_tool' | 'readonly_spin' | 'oscillation_loop' | 'anti_cheat'`
+  - `ABORT_REASONS`: `'consecutive_quarantine' | 'sliding_window_anomaly' | 'session_budget_exceeded' | 'unrecoverable_infra_error'`
+- `checkpointService.ts` — extend `IAgentCheckpointService`:
+  - Add `releaseItemSnapshot(itemId: string): Promise<void>` (deletes `refs/harness/snap-<itemId>` without reverting worktree, used on terminal state and User Priority Exit suspend).
+  - Change `ItemSnapshot.headSha` to `readonly baseHeadSha: string | null` (supports unborn `HEAD`), and store `readonly baseIndexTree: string` + `readonly worktreeSnapTree: string`.
+- `types.ts` / `evalMetrics.ts` — add `HARNESS_TELEMETRY_EVENTS`:
+  - `GUARD_INTERCEPTION: 'guard_interception'`
+  - `PREFIX_CACHE_HASH_BREAK: 'prefix_cache_hash_break'`
+  - `STALL_RESET_AND_QUARANTINE: 'stall_reset_and_quarantine'`
+  - `ROLLBACK_EXECUTED: 'rollback_executed'`
+  - `TOKENS_AND_TURNS_PER_VERIFIED_ITEM: 'tokens_and_turns_per_verified_item'`
+
+### 11.2 Temporary-Index Rollback Plumbing Sequence (`checkpointService.ts`)
+
+1. **Snapshot**:
+   - `baseHeadSha = rev-parse --verify HEAD` (catch non-zero as `null` for unborn `HEAD`).
+   - `baseIndexTree = git write-tree` (captures exact real staging area).
+   - Copy `.git/index` (if present) to `tmpIndex = join(os.tmpdir(), 'kimi-idx-<uuid>')`.
+   - Run `git add -A` then `git write-tree` with `env: { ...process.env, GIT_INDEX_FILE: tmpIndex }` to obtain `worktreeSnapTree`; always unlink `tmpIndex` in `finally`.
+   - Anchor `worktreeSnapTree` via `git commit-tree <worktreeSnapTree> -m "harness-snap"` + `git update-ref refs/harness/snap-<itemId> <commitSha>` so `git gc --auto` cannot prune it.
+2. **Rollback**:
+   - Save recoverable patch backup before mutating disk.
+   - If `baseHeadSha !== null` and current `HEAD !== baseHeadSha`, run `git reset --soft <baseHeadSha>`.
+   - Restore worktree from `worktreeSnapTree` (`git read-tree --reset -u <worktreeSnapTree>` or equivalent checkout), then restore real staging area from `baseIndexTree` (`git read-tree <baseIndexTree>`).
+   - Remove any non-ignored untracked files not present in `worktreeSnapTree` (excluding `patchLogDir`).
+   - Delete `refs/harness/snap-<itemId>`.
+
+### 11.3 Required Verification Test Matrix (`bun test` in `packages/agent-core-v2`)
+
+| Target Test Suite | Required Cases to Add Before Merging |
+| --- | --- |
+| `checkpointService` | (1) Pre-existing untracked file modified by shell is restored byte-for-byte on rollback; (2) shell `git commit` moving `HEAD` is soft-reset and worktree+index restored cleanly; (3) empty repo (unborn `HEAD`) snapshots and rolls back without crashing; (4) `releaseItemSnapshot` deletes `refs/harness/snap-*` while preserving dirty edits |
+| `oracleGate` | (1) `+ if (true) return;` above `expect()` triggers `TEST_EARLY_RETURN_ADDED`; (2) editing `vitest.config.ts` / `bunfig.toml` / `package.json` `scripts.test` triggers `TEST_RUNNER_CONFIG_MODIFIED`; (3) modifying `*.snap` or `beforeEach` without auth triggers `TEST_INDIRECT_HOLLOWING`; (4) `@ts-expect-error` in newly created test file triggers `TEST_TYPE_SUPPRESSION_ADDED` |
+| `memoryBridge` | (1) `oxlint-disable`, `biome-ignore`, `#[allow(dead_code)]` trigger hard reject; (2) template literal `` `${x}` `` containing pattern text does NOT false-positive (tokenizer test); (3) exported `export function foo() { return null; }` triggers `HOLLOW_EXPORTED_BODY`; (4) `process.env.VITEST` in `src/` triggers `TEST_ENV_BRANCH_IN_SRC` |
+| `ledger` | (1) Line-number shift in `goalCheckCmd` output preserves item identity via semantic key; (2) `candidate_done -> active` increments `attempts`; (3) `verified_done -> pending` increments `reopenCount` and quarantines at `maxReopenCount`; (4) last remaining item quarantines at `maxAttemptsPerItem` (fixes `hasOtherPending` bug); (5) `quarantined` cascades `blocked_by` to DAG dependents; (6) fabricated `evidenceQuote` fails deterministic file-slice verification |
+| `breaker` & `classifier` | (1) `tool_choice: 'required'` read-only spinning triggers `readonly_spin`; (2) `A -> B -> A` fingerprint loop triggers `oscillation_loop`; (3) `Q, Q, Pass, Q, Q, Pass` triggers 6-item sliding-window abort (`>= 4/6`); (4) `ENOSPC` / `ENOMEM` / `exit 137` returns `hard_tool_blocker` immediately |
+| `wireCapabilities` & `evalMetrics` | (1) HTTP 400 on `THINKING_AND_TOOL_CHOICE` degrades to `THINKING_ONLY` (not `APPEND_ONLY_TAIL`); (2) all 5 `HARNESS_TELEMETRY_EVENTS` parse cleanly in `parseAuditJsonl` and roll up into `GuardEvalReport`; (3) `bun run check:no-comments` passes across all touched files |

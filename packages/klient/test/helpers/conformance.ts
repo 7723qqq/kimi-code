@@ -207,14 +207,24 @@ export function defineKlientConformance(
             skills: [{ name: 'conf-skill', args: 'src/app.ts' }],
             steerIfActive: true,
           });
-          expect(launched).toMatchObject({ turn_id: 0, state: 'running' });
+          expect(launched).toMatchObject({ state: 'running', steered: false });
           expect(launched.prompt_id.length).toBeGreaterThan(0);
           expect(launched.created_at.length).toBeGreaterThan(0);
 
-          const { history } = await agent.getContext();
-          const bundled = history.find(
+          const deadline = Date.now() + 5_000;
+          let history = (await agent.getContext()).history;
+          let bundled = history.find(
             (message) => message.role === 'user' && message.origin?.kind === 'user',
           );
+          while (bundled === undefined && Date.now() < deadline) {
+            await new Promise((resolve) => {
+              setTimeout(resolve, 25);
+            });
+            history = (await agent.getContext()).history;
+            bundled = history.find(
+              (message) => message.role === 'user' && message.origin?.kind === 'user',
+            );
+          }
           expect(bundled?.origin).toMatchObject({
             kind: 'user',
             skillActivations: [{ skillName: 'conf-skill', skillArgs: 'src/app.ts' }],
@@ -669,7 +679,7 @@ export function defineKlientConformance(
         const agent = target.klient.session(created.id).agent('main');
         const binding = await agent.getEnvironment();
         expect(binding.environmentId).toBe('local');
-        expect(binding).toEqual({ environmentId: 'local' });
+        expect(binding.cwd?.replaceAll('\\', '/')).toBe(process.cwd().replaceAll('\\', '/'));
         expect(await agent.getEnvironment()).toEqual(binding);
 
         const seen: unknown[] = [];
@@ -778,12 +788,13 @@ export function defineKlientConformance(
           input: [{ type: 'text', text: 'first' }],
           promptId: 'submission-1',
         });
-        expect(first).toEqual({ turn_id: 0 });
+        expect(first).toEqual({ prompt_id: 'submission-1', submitted: true, accepted_as: 'turn' });
         const second = await agent.prompt({
           input: [{ type: 'text', text: 'duplicate' }],
           promptId: 'submission-1',
         });
-        expect(second === undefined || typeof second.turn_id === 'number').toBe(true);
+        expect(second.submitted).toBe(true);
+        expect(typeof second.prompt_id).toBe('string');
       } finally {
         await target.klient.session(created.id).close();
       }

@@ -252,6 +252,7 @@ import {
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
   toAppProvider,
+  toAppQueuedInput,
   toAppSession,
   toSessionTask,
   toWireApprovalResponse,
@@ -1140,11 +1141,62 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async submitPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult> {
+    if (input.promptId !== undefined) {
+      return this.putPrompt(sessionId, input.promptId, input);
+    }
     return this.submitPromptToPath(sessionId, 'prompts', input);
   }
 
   async steerPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult> {
+    if (input.promptId !== undefined) {
+      return this.putPrompt(sessionId, input.promptId, { ...input, delivery: 'steer' });
+    }
     return this.submitPromptToPath(sessionId, 'steer', input);
+  }
+
+  private async putPrompt(
+    sessionId: string,
+    promptId: string,
+    input: PromptSubmission,
+  ): Promise<PromptSubmitResult> {
+    const startedAt = Date.now();
+    this.tracer.traceKeyEvent?.('prompt:start', {
+      sessionId,
+      contentCount: input.content.length,
+      mediaCount: input.content.filter(
+        (part) => part.type === 'image' || part.type === 'video' || part.type === 'file',
+      ).length,
+    });
+    try {
+      const { prompt_id: _promptId, ...body } = toWirePromptSubmission(input);
+      const data = await this.http.put<WirePromptSubmitResult>(
+        `/sessions/${encodeURIComponent(sessionId)}/prompts/${encodeURIComponent(promptId)}`,
+        body,
+      );
+      this.tracer.traceKeyEvent?.('prompt:accepted', {
+        sessionId,
+        promptId: data.prompt_id,
+        status: data.status,
+        durationMs: Date.now() - startedAt,
+      });
+      return {
+        promptId: data.prompt_id,
+        userMessageId: data.user_message_id,
+        origin: data.origin,
+        status: data.status,
+        ...(data.accepted_as === undefined ? {} : { acceptedAs: data.accepted_as }),
+        ...(data.submitted === undefined ? {} : { submitted: data.submitted }),
+        ...(data.aborted === undefined ? {} : { aborted: data.aborted }),
+      };
+    } catch (error) {
+      this.tracer.traceKeyEvent?.('prompt:failed', {
+        sessionId,
+        status: 'failed',
+        durationMs: Date.now() - startedAt,
+        ...errorTraceMetadata(error),
+      });
+      throw error;
+    }
   }
 
   private async submitPromptToPath(
@@ -1176,6 +1228,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
         userMessageId: data.user_message_id,
         origin: data.origin,
         status: data.status,
+        ...(data.accepted_as === undefined ? {} : { acceptedAs: data.accepted_as }),
+        ...(data.submitted === undefined ? {} : { submitted: data.submitted }),
+        ...(data.aborted === undefined ? {} : { aborted: data.aborted }),
       };
     } catch (error) {
       this.tracer.traceKeyEvent?.('prompt:failed', {
@@ -1208,6 +1263,30 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { aborted: data.aborted };
   }
 
+  async abortQueuedPrompt(
+    sessionId: string,
+    agentId: string,
+    promptId: string,
+  ): Promise<{ aborted: boolean }> {
+    const data = await this.http.post<{ aborted: boolean }>(
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/queue/${encodeURIComponent(promptId)}:abort`,
+      {},
+    );
+    return { aborted: data.aborted };
+  }
+
+  async moveQueuedPrompt(
+    sessionId: string,
+    agentId: string,
+    promptId: string,
+    beforePromptId?: string,
+  ): Promise<void> {
+    await this.http.post(
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/queue/${encodeURIComponent(promptId)}:move`,
+      { before_prompt_id: beforePromptId },
+    );
+  }
+
   async cancelSession(
     sessionId: string,
     options?: { agentId?: string; includeBackground?: boolean },
@@ -1223,11 +1302,23 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { cancelled: data.cancelled };
   }
 
-  async compactSession(sessionId: string, instruction?: string): Promise<void> {
-    await this.http.post(
+  async continueSession(sessionId: string): Promise<{ continued: true }> {
+    const data = await this.http.post<{ continued: true }>(
+      `/sessions/${encodeURIComponent(sessionId)}:continue`,
+      {},
+    );
+    return { continued: data.continued };
+  }
+
+  async compactSession(
+    sessionId: string,
+    instruction?: string,
+  ): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }> {
+    const data = await this.http.post<{ accepted_as: 'compact' | 'queue'; prompt_id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}:compact`,
       instruction ? { instruction } : {},
     );
+    return { acceptedAs: data.accepted_as, promptId: data.prompt_id };
   }
 
   async undoSession(
@@ -3573,6 +3664,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
               return;
             case 'todo':
               handlers.onAgentTodos?.(sessionId, agentId, frame.items);
+              return;
+            case 'queue':
+              handlers.onAgentQueue?.(
+                sessionId,
+                agentId,
+                frame.inputs.map(toAppQueuedInput),
+                frame.canceled_prompt_ids,
+              );
               return;
           }
         },

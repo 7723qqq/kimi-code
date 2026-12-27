@@ -1483,17 +1483,20 @@ export class AgentTranscriptProjector {
 
   private onPromptSteered(event: PromptSteeredEvent): TranscriptOperation[] {
     const ops: TranscriptOperation[] = [];
-    const active = this.upsertPrompt(event.activePromptId, (prev) => ({
-      promptId: event.activePromptId,
-      status: prev?.status ?? 'running',
-      userMessageId: prev?.userMessageId,
-      content: prev?.content ?? projectPromptContentParts(event.content),
-      clientMetadata: prev?.clientMetadata,
-      createdAt: prev?.createdAt ?? event.steeredAt,
-      finishedAt: prev?.finishedAt,
-      steeredAt: event.steeredAt,
-    }));
-    ops.push({ op: 'prompt.upsert', prompt: active });
+    const activePromptId = event.activePromptId;
+    if (activePromptId !== undefined) {
+      const active = this.upsertPrompt(activePromptId, (prev) => ({
+        promptId: activePromptId,
+        status: prev?.status ?? 'running',
+        userMessageId: prev?.userMessageId,
+        content: prev?.content ?? projectPromptContentParts(event.content),
+        clientMetadata: prev?.clientMetadata,
+        createdAt: prev?.createdAt ?? event.steeredAt,
+        finishedAt: prev?.finishedAt,
+        steeredAt: event.steeredAt,
+      }));
+      ops.push({ op: 'prompt.upsert', prompt: active });
+    }
     for (const promptId of event.promptIds) {
       const steered = this.upsertPrompt(promptId, (prev) => ({
         promptId,

@@ -1,1 +1,5 @@
-{}
+{
+  "expectResumeBreak": {
+    "packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts": 1
+  }
+}

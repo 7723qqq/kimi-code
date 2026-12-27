@@ -337,6 +337,9 @@ export function requestDebug(end: StepEndEvent): RequestDebug {
     finish_reason: end.finishReason,
     usage: usageOf(end),
     ...(timing === undefined ? {} : { timing }),
+    provider: end.provider,
+    model: end.model,
+    request_id: end.requestId,
   };
 }
 

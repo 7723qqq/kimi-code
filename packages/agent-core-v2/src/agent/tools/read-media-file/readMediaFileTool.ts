@@ -24,6 +24,7 @@ import {
   buildOversizedImageConversionGuidance,
   isModelAcceptedImageMime,
 } from '#/agent/media/image-format-policy';
+import { sniffMediaMetadataFromBytes } from '@moonshot-ai/core/llm/media-metadata';
 import { inlineVideoPart, isMediaUploadAuthError } from '#/agent/media/videoUpload';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -189,9 +190,10 @@ async function videoContentPart(
   signal?: AbortSignal,
 ): Promise<ContentPart> {
   signal?.throwIfAborted();
+  const media = sniffMediaMetadataFromBytes(data, 'video');
   if (ctx.videoUploader !== undefined) {
     try {
-      return await ctx.videoUploader(
+      const uploaded = await ctx.videoUploader(
         {
           data,
           mimeType,
@@ -199,12 +201,13 @@ async function videoContentPart(
         },
         { signal },
       );
+      return media === undefined ? uploaded : { ...uploaded, media };
     } catch (error) {
       if (signal?.aborted) throw error;
       if (shouldSurfaceVideoUploadError(error, ctx.inlineVideoSupported)) throw error;
     }
   }
-  return inlineVideoPart(data, mimeType);
+  return inlineVideoPart(data, mimeType, media);
 }
 
 export async function executeMediaRead(

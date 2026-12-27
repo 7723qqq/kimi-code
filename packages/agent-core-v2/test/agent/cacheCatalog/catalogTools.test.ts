@@ -304,7 +304,9 @@ describe('prompt cache catalog tools and resumes', () => {
     const first = agent.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
     await approvalSeen;
     const steered = await agent.rpc.steer({ input: [{ type: 'text', text: 'steered while running' }] });
-    expect(steered.turn_id).toBeDefined();
+    expect(steered.prompt_id).toBeTruthy();
+    expect(steered.state).toBe('running');
+    expect(steered.steered).toBe(true);
     await agent.untilApproval(true);
     await first;
     const loop = agent.get(IAgentLoopService);

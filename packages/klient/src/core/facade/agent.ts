@@ -29,9 +29,13 @@ import type { ScopedCaller } from './session.js';
 
 // Wire-type aliases derived through the engine service interfaces (keeps
 // klient free of protocol-package imports).
-export type PromptLaunchResult =
-  | import('@moonshot-ai/agent-core-v2').PromptLaunchResult
-  | undefined;
+export type PromptSubmitAck = {
+  readonly prompt_id: string;
+  readonly submitted: true;
+  readonly accepted_as: 'turn' | 'steer' | 'queue';
+  readonly steered?: boolean;
+};
+export type PromptLaunchResult = PromptSubmitAck;
 export type AgentSteerEntry = {
   readonly role: 'user';
   readonly content: readonly ContentPart[];
@@ -40,9 +44,9 @@ export type AgentSteerEntry = {
     readonly promptId?: string;
   };
 };
-export type SteerResult = import('@moonshot-ai/agent-core-v2').SteerResult;
 export type PromptWithSkillsInput = Parameters<IAgentSkillService['promptWithSkills']>[0];
 export type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;
+export type SteerResult = PromptWithSkillsResult;
 export type ShellCommandResult = Awaited<ReturnType<IAgentShellCommandService['run']>>;
 export type SetModelResult = Awaited<ReturnType<IAgentProfileService['setModel']>>;
 export type ThinkingLevel = ReturnType<IAgentProfileService['getEffectiveThinkingLevel']>;
@@ -63,7 +67,7 @@ export interface AgentFacade {
     input: readonly ContentPart[];
     promptId?: string;
     rejectIfBusy?: boolean;
-  }): Promise<PromptLaunchResult>;
+  }): Promise<PromptSubmitAck>;
   /**
    * Submit one prompt with one or more skill activations bundled into the
    * same user message: the skills are validated up front (an unknown name or
@@ -81,7 +85,12 @@ export interface AgentFacade {
    * `prompt`). Resolves with the launched turn id; rejects when the skill is
    * unknown or the agent is busy.
    */
-  activateSkill(input: { name: string; path?: string; args?: string }): Promise<PromptLaunchResult>;
+  activateSkill(input: {
+    name: string;
+    path?: string;
+    args?: string;
+    promptId?: string;
+  }): Promise<PromptWithSkillsResult>;
   cancel(input?: { turnId?: number; promptId?: string }): Promise<void>;
   runShellCommand(input: { command: string; commandId?: string }): Promise<ShellCommandResult>;
   cancelShellCommand(input: { commandId: string }): Promise<void>;
@@ -124,7 +133,7 @@ export interface AgentFacade {
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
   return {
     prompt: (input) =>
-      call(scope, 'agentPromptService', 'submit', [input]) as Promise<PromptLaunchResult>,
+      call(scope, 'agentLoopService', 'submit', [input]) as Promise<PromptSubmitAck>,
     promptWithSkills: (input) =>
       call(scope, 'agentSkillService', 'promptWithSkills', [
         input,
@@ -141,7 +150,7 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       return call(scope, 'agentLoopService', 'notifyClient', [entry]) as Promise<SteerResult>;
     },
     activateSkill: (input) =>
-      call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptLaunchResult>,
+      call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptWithSkillsResult>,
     cancel: (input) =>
       (input?.promptId === undefined
         ? call(

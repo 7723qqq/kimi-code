@@ -56,6 +56,8 @@ export default {
     contextOverflowAction: '请压缩对话或用更少的令牌重试。',
     // loop.max_steps_exceeded
     loopMaxStepsExceeded: '循环超出最大步数',
+    // prompt.blocked
+    promptBlocked: '提示词钩子拦截了请求',
     // provider.filtered
     providerFiltered: '供应商过滤了响应',
     providerFilteredAction: '请修改提示词或模型配置以避免供应商安全过滤。',
@@ -547,6 +549,26 @@ export default {
       serverKill:
         '已弃用 — 停止 0.28.0 之前版本启动的服务器（记录在旧版服务器锁文件中）。由 `kimi web` 启动的服务器在前台运行 — 请用 Ctrl+C 停止。',
     },
+    edge: {
+      guardModeOption: '守护模式（off|shadow|warn|block）',
+      npuPortOption: 'NPU 服务端口',
+      gpuPortOption: 'GPU Sidecar 端口',
+      buildOption: '启动前重新构建 memory-llm release 二进制',
+      outputJsonOption: '输出 JSON',
+      invalidMode: '无效模式：{{value}}（可选 off|shadow|warn|block）',
+      scriptTimeout: 'edge stack 脚本在 {{seconds}} 秒后超时',
+      windowsOnly: '本地 edge stack 启动器目前仅支持 Windows。',
+      scriptMissing: '找不到 scripts/start-edge-stack.ps1。',
+      startFailed: '启动 edge stack 失败：{{detail}}',
+      stopFailed: '停止 edge stack 失败：{{detail}}',
+      npuRunning:
+        'NPU ({{port}}): 运行中 [{{devices}}] (embed={{embed}}, riskGate={{riskGate}})',
+      npuStopped: 'NPU ({{port}}): 已停止',
+      gpuRunning: 'GPU ({{port}}): {{state}} (upstreamRunning={{upstream}}, dspark={{dspark}})',
+      gpuStopped: 'GPU ({{port}}): 已停止',
+      guardModeStatus: '守护模式：{{mode}} (sessionEnv={{env}})',
+      nativeRunning: 'Native: 运行中 (gpu={{gpu}}, spark={{spark}}, loras=[{{loras}}])',
+    },
     snapshot: {
       limitOption: '最多打印的行数（默认 20）。',
       previousOption: '恢复最近一次写入所替换的版本。',
@@ -893,6 +915,7 @@ export default {
           '若要恢复它的上次会话，请使用 kimi -r；若要在其中开始新会话，请使用 /worktree。',
         checking: '正在检查 {{name}}…',
         deletingOne: '正在删除 {{name}}…',
+        deletingWorktreeOne: '正在删除工作树 {{name}}…',
         deletingMany: '正在删除 {{count}} 个工作树…',
         deleted: '已删除 {{name}}。',
         deletedBranch: '已删除 {{name}} 和分支 {{branch}}。',
@@ -999,7 +1022,13 @@ export default {
         oauthLoginExpired: 'OAuth 登录已过期。发送 /login 登录。',
         sessionlessStartup: '还没有会话——发送第一条消息时自动创建。',
         workspaceDirsUnavailable: '附加工作区目录加载失败：{{error}}',
+        startupRestoringSession: '正在恢复会话…',
+        startupConnecting: '正在连接 {{environment}}…',
+        startupPreparing: '正在准备 Kimi Code…',
+        startupFailed: '启动失败。',
+        forceQuitSuffix: '（Ctrl+C 强制退出）',
         shuttingDown: '正在关闭…（执行关闭钩子）',
+        shuttingDownPlain: '正在关闭…',
         tuiModeSwitchBlocked:
           '请关闭当前视图并运行 /reload-tui 以切换 TUI 模式，或重启 Kimi Code。',
       },
@@ -1489,6 +1518,7 @@ export default {
       },
       modelSwitchConfirm: {
         title: '切换模型？',
+        effortTitle: '将思考力度从 {{from}} 切换为 {{to}}？',
         keyboardHint: '↑↓ 导航 · Enter 选择 · Esc 取消',
         newSessionLabel: '开始新会话',
         newSessionDescription: '无额外开销，适合新任务',
@@ -1496,8 +1526,10 @@ export default {
         compactDescription: '继续此会话时开销更低、输出质量更好',
         continueLabel: '保持原样继续',
         continueDescription: '输出质量可能下降，缓存丢失可能增加 token 消耗',
+        confirmSwitchLabel: '确认切换',
         cancelLabel: '取消',
         cancelDescription: '保持当前模型',
+        cancelEffortDescription: '保持当前思考力度',
       },
       apiKeyInput: {
         title: '输入 {{platform}} 的 API 密钥',
@@ -2099,6 +2131,20 @@ export default {
             title: 'OpenAI Responses API（Beta）',
             description:
               '启用实验性的 OpenAI Responses 后台请求与轮询，同时不改变稳定的 Responses 路径。',
+          },
+          auto_review: {
+            title: '工具审批复核',
+            description:
+              '在「需要时询问」和「从不询问」模式下，使用模型复核 agent 的工具调用。可能消耗 Kimi Code 订阅额度。',
+          },
+          read_media_merged: {
+            title: '合并的 Read 工具',
+            description:
+              '给模型单一的 Read 工具，用于读取文本、图片和视频，替代单独的 ReadMediaFile 工具。',
+          },
+          tui_dom: {
+            title: '新全屏渲染器',
+            description: '在全屏模式下使用新的渲染引擎。',
           },
         },
       },
@@ -2734,6 +2780,8 @@ export default {
       failedToDeleteSession: '删除会话 {{sessionId}} 失败：{{error}}',
       compactAlreadyQueued: '已有一个 /compact 在队列中。',
       couldNotInspectProjectSettings: '无法读取项目设置。',
+      cannotCheckProjectTrust:
+        '无法检查此项目是否受信任：{{error}}\n项目未打开。请解决问题后重新运行 kimi；信任设置保存在 {{homeDir}}。',
       failedToFetchSessions: '会话选择器获取会话失败',
       failedToLoadSessions: '加载会话失败。',
       failedToLoadScopeSessions: '加载 {{scope}} 会话失败。',
@@ -3949,6 +3997,8 @@ export default {
       experimentalNotifyUserNewSession:
         '如果本会话创建时该功能处于关闭状态，请新建会话后再使用 Updates。',
       experimentalLspRestart: 'LSP 设置变更将在重启 Kimi Code 后生效。',
+      autoReviewFallbackNoticeTitle: '工具审批复核将使用主模型',
+      autoReviewFallbackNoticeDetail: '可运行 /login 使用官方 Kimi Code 复核配置，或在 config.toml 中自定义 `[auto_review]`。',
       experimentalTowerRestart: 'tower 模式将在重启 Kimi Code 后生效。',
       // tui/commands/dispatch.ts
       configInvalidSlashCommand: '无效的斜杠命令：/{{name}}',
@@ -4215,6 +4265,10 @@ export default {
       registryHelloWorldPhase: '切换到指定阶段',
       registryHelloWorldSkip: '豁免一项清单并记录',
       registryAddDirShow: '显示已配置的额外工作目录',
+      registryEdgeStatus: '查看 NPU 与 GPU edge stack 状态',
+      registryEdgeStart: '启动 NPU 记忆服务与按需 GPU sidecar',
+      registryEdgeStop: '停止 edge stack 并释放 GPU 显存',
+      registryEdgeMode: '设置守护模式（off|shadow|warn|block）',
       registryTowerStatus: '查看 tower 状态',
       registryTowerTeardown: '拆解 tower',
       registryTowerOn: '开启 tower 模式',

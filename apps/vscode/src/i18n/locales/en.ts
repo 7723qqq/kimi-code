@@ -19,6 +19,8 @@ export default {
     turnCancelled: 'Turn cancelled',
     turnEnded: 'Turn ended',
     providerRetry: 'Provider retry {{attempt}}/{{maxAttempts}} in {{delayMs}}ms',
+    closeRejectedSessionFailed: 'Failed to close a rejected session',
+    stopEdgeRuntimeFailed: 'Failed to stop built-in edge runtime',
   },
   turn: {
     endedWithReason: 'Turn ended with reason: {{reason}}',

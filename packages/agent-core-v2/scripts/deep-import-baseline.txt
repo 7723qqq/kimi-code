@@ -476,3 +476,5 @@ packages/node-sdk/src/lite.ts features/plugin/app/source
 packages/node-sdk/test/session-write-ownership.test.ts _base/errors/unexpectedError
 apps/desktop/tests/main/browser/browser-agent-tool.test.ts agent/loop/history
 apps/kimi-code/src/built-in-catalog.ts features/providerCatalog/config/builtInModelsDev
+packages/node-sdk/src/interaction.ts features/interaction/approval
+packages/node-sdk/src/lite.ts features/interaction/approval

@@ -1,7 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
-import type { Turn } from '#/agent/loop/loop';
 import type { Hooks } from '#/hooks';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
@@ -33,7 +32,6 @@ export interface AgentRunCompletion {
 
 export interface AgentRunHandle {
   readonly agentId: string;
-  readonly turn: Turn;
   readonly completion: Promise<AgentRunCompletion>;
   readonly partialOutput: () => string;
 }

@@ -11,8 +11,12 @@ import { useMainConversation } from './useMainConversation';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
 
 function createSessionActivity() {
-  const { mainTurnRunning, latestMainAgentTurnRunning, activeMainConversation } =
-    useMainConversation();
+  const {
+    mainTurnRunning,
+    latestMainAgentTurnRunning,
+    isMainCompactingOrStarting,
+    activeMainConversation,
+  } = useMainConversation();
   const { unechoedOptimisticMessages } = useOptimisticPrompts();
 
   const inFlight = computed<boolean>(() => {
@@ -52,10 +56,17 @@ function createSessionActivity() {
     return sid !== undefined && unechoedOptimisticMessages(sid).length > 0;
   });
 
-  const working = computed<boolean>(() => {
-    if (inFlight.value || turnActive.value || promptPending.value) return true;
+  const continuePending = computed<boolean>(() => {
     const sid = sessionsStore().activeSessionId;
-    return sid !== undefined && latestMainAgentTurnRunning(sid);
+    return sid !== undefined && promptStore().isContinueTurnStarting(sid);
+  });
+
+  const working = computed<boolean>(() => {
+    if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) {
+      return true;
+    }
+    const sid = sessionsStore().activeSessionId;
+    return sid !== undefined && (latestMainAgentTurnRunning(sid) || isMainCompactingOrStarting(sid));
   });
 
   const activity = computed<ActivityState>(() => {

@@ -36,6 +36,7 @@ import { createWorkspaceRig, type WorkspaceRig, type WorkspaceRigDeps } from '..
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
+import { useOptimisticPrompts } from '../src/composables/useOptimisticPrompts';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -197,6 +198,7 @@ function resetSessionRuntimeStore(): void {
 }
 const pushFailureSpy = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
+  if (typeof window !== 'undefined') window.history.replaceState({}, '', '/');
   setKimiClientDeps({
     api: () => apiMock as unknown as KimiWebApi,
     t,
@@ -2464,9 +2466,9 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     const ws = createWorkspaceRig(createState(), promptDeps({ activity: computed(() => 'idle') }));
     const send = ws.sendPrompt(ws.createPromptEnvelope({ text: 'hello' }));
     await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
-    expect(promptStore().optimisticMessagesBySession.sess_1).toMatchObject([
-      { content: [{ type: 'text', text: 'hello' }] },
-    ]);
+    const pending = useOptimisticPrompts().pendingTranscriptOptimisticMessages('sess_1');
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.content).toEqual([{ type: 'text', text: 'hello' }]);
     acknowledge({ promptId: sentPromptId(), userMessageId: sentPromptId() });
     expect(await send).toBe('ok');
   });

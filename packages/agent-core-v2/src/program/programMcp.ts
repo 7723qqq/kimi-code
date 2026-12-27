@@ -74,6 +74,7 @@ export class ProgramMcp {
       this.hostFs,
       this.trust,
       configStore,
+      oauth,
     );
     const service = new WorkspaceMcpService(
       this.dirs,

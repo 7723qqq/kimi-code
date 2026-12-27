@@ -1,6 +1,6 @@
 use crate::adapter::registry::AdapterRegistry;
 use crate::adapter::AdapterManifest;
-use crate::backend::{EdgeCoProcessorBackend, LlamaServerBackend};
+use crate::backend::{EdgeBackend, EdgeCoProcessorBackend};
 use crate::scheduler::Scheduler;
 use crate::types::{
     DecideRequest, DecideResponse, DecisionQuestion, DistillRequest, EngineError, HealthResponse,
@@ -24,12 +24,13 @@ use tokio::sync::RwLock;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub backend: LlamaServerBackend,
+    pub backend: EdgeBackend,
     pub scheduler: Scheduler,
     pub registry: Arc<RwLock<AdapterRegistry>>,
     pub vision_cache: Arc<VisionCache>,
 }
 
+#[derive(Debug)]
 struct ApiError(EngineError);
 
 impl IntoResponse for ApiError {
@@ -471,14 +472,20 @@ async fn update_adapters(
     let res = match update {
         AdapterUpdate::Activate {
             slot,
-            manifest,
+            mut manifest,
             upstream_id,
             scale,
         } => {
+            let resolved_id = upstream_id.or(manifest.upstream_id);
+            manifest.upstream_id = resolved_id;
+            manifest.scale = scale.to_string();
             let mut reg = st.registry.write().await;
             reg.activate(&slot, manifest)?;
+            let stack = reg.active_stack();
             drop(reg);
-            if let Some(id) = upstream_id {
+            if st.backend.uses_manifest_stack() {
+                st.backend.apply_adapter_stack(&stack).await?;
+            } else if let Some(id) = resolved_id {
                 st.backend.apply_lora_adapter(id, scale).await?;
             }
             let reg = st.registry.read().await;
@@ -487,12 +494,43 @@ async fn update_adapters(
         AdapterUpdate::Rollback { slot } => {
             let mut reg = st.registry.write().await;
             let prev = reg.rollback(&slot)?;
-            Ok(json!({ "slot": slot, "active": prev }))
+            let stack = reg.active_stack();
+            drop(reg);
+            let mut upstream_reapplied = false;
+            if st.backend.uses_manifest_stack() {
+                st.backend.apply_adapter_stack(&stack).await?;
+                upstream_reapplied = !stack.is_empty();
+            } else {
+                st.backend.reset_lora_adapters().await?;
+                if let Some(ref m) = prev {
+                    if let Some(id) = m.upstream_id {
+                        if let Ok(scale) = m.scale.parse::<f32>() {
+                            if scale.is_finite() && scale >= 0.0 {
+                                st.backend.apply_lora_adapter(id, scale).await?;
+                                upstream_reapplied = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(json!({
+                "slot": slot,
+                "active": prev,
+                "upstreamReset": true,
+                "upstreamReapplied": upstream_reapplied
+            }))
         }
         AdapterUpdate::Clear { slot } => {
             let mut reg = st.registry.write().await;
             reg.clear(&slot);
-            Ok(json!({ "slot": slot, "cleared": true }))
+            let stack = reg.active_stack();
+            drop(reg);
+            if st.backend.uses_manifest_stack() {
+                st.backend.apply_adapter_stack(&stack).await?;
+            } else {
+                let _ = st.backend.reset_lora_adapters().await;
+            }
+            Ok(json!({ "slot": slot, "cleared": true, "upstreamReset": true }))
         }
         AdapterUpdate::ResetUpstream => {
             st.backend.reset_lora_adapters().await?;
@@ -516,4 +554,124 @@ async fn unload(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         "state": "Unloaded",
         "managedProcessStopped": managed
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{LlamaServerBackend, LlamaServerConfig};
+    use crate::scheduler::{Scheduler, DEFAULT_QUEUE_CAPACITY};
+    use crate::vision::{VisionCache, DEFAULT_VISION_CACHE_MAX_BYTES};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn rollback_resets_and_reapplies_previous_upstream_adapter() {
+        let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let log_get = log.clone();
+        let log_post = log.clone();
+        let upstream = Router::new().route(
+            "/lora-adapters",
+            get(move || {
+                let lg = log_get.clone();
+                async move {
+                    lg.lock().unwrap().push("GET".into());
+                    Json(json!([{ "id": 1, "scale": 0.0 }, { "id": 2, "scale": 1.0 }]))
+                }
+            })
+            .post(move |Json(body): Json<Value>| {
+                let lg = log_post.clone();
+                async move {
+                    lg.lock().unwrap().push(format!("POST:{body}"));
+                    Json(json!({ "ok": true }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, upstream).await;
+        });
+
+        let backend = LlamaServerBackend::new(
+            LlamaServerConfig {
+                upstream_url: format!("http://{addr}"),
+                model_name: "spark-test".into(),
+                dspark_enabled: false,
+                decide_timeout: Duration::from_secs(2),
+                edit_timeout: Duration::from_secs(2),
+                temperature_scale: 1.0,
+                debias_noul: true,
+            },
+            None,
+        )
+        .unwrap();
+        let state = AppState {
+            backend: backend.into(),
+            scheduler: Scheduler::new(DEFAULT_QUEUE_CAPACITY, PathBuf::from("unused-dl.jsonl")),
+            registry: Arc::new(RwLock::new(AdapterRegistry::new("base".into(), "tok".into(), 1))),
+            vision_cache: Arc::new(VisionCache::new(
+                std::env::temp_dir().join("unused-vcache"),
+                DEFAULT_VISION_CACHE_MAX_BYTES,
+            )),
+        };
+
+        let mk_manifest = |ver: &str| AdapterManifest {
+            slot: "memory".into(),
+            version: ver.into(),
+            path: format!("{ver}.gguf"),
+            base_model_sha256: "base".into(),
+            tokenizer_sha256: "tok".into(),
+            schema_version: 1,
+            tier: crate::adapter::AdapterTier::Task,
+            language: None,
+            active_vocab: None,
+            temperature_scale: "1.0".into(),
+            upstream_id: None,
+            scale: "1.0".into(),
+        };
+        let _ = update_adapters(
+            State(state.clone()),
+            Json(AdapterUpdate::Activate {
+                slot: "memory".into(),
+                manifest: mk_manifest("v1"),
+                upstream_id: Some(1),
+                scale: 0.75,
+            }),
+        )
+        .await
+        .unwrap();
+        let _ = update_adapters(
+            State(state.clone()),
+            Json(AdapterUpdate::Activate {
+                slot: "memory".into(),
+                manifest: mk_manifest("v2"),
+                upstream_id: Some(2),
+                scale: 1.0,
+            }),
+        )
+        .await
+        .unwrap();
+        let Json(rb) = update_adapters(
+            State(state.clone()),
+            Json(AdapterUpdate::Rollback {
+                slot: "memory".into(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        srv.abort();
+        assert_eq!(rb["upstreamReset"], json!(true));
+        assert_eq!(rb["upstreamReapplied"], json!(true));
+        assert_eq!(rb["active"]["version"], json!("v1"));
+        let calls = log.lock().unwrap().clone();
+        assert_eq!(calls.len(), 5);
+        assert!(calls[0].contains("\"id\":1") && calls[0].contains("0.75"));
+        assert!(calls[1].contains("\"id\":2") && calls[1].contains("1.0"));
+        assert_eq!(calls[2], "GET");
+        assert!(calls[3].contains("\"scale\":0.0"));
+        assert!(calls[4].contains("\"id\":1") && calls[4].contains("0.75"));
+    }
 }

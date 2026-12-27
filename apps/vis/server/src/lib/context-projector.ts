@@ -714,6 +714,8 @@ export function projectContext(
       case 'mcp.tools_discovered':
       case 'mcp.server_failed':
       case 'mcp.server_failure_resolved':
+      case 'auto_review.ancestry_recorded':
+      case 'auto_review.decision':
       case 'file_history.checkpoint':
       case 'file_history.tracked':
       case 'spec_run.blocked':

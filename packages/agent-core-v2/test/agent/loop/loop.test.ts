@@ -14,6 +14,7 @@ import { type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/ty
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { type Turn } from '#/agent/loop/loop';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPromptChannel } from '#/agent/loop/promptChannel';
 import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
@@ -173,7 +174,7 @@ describe('Agent loop', () => {
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 0, "part": { "type": "think", "think": "<think-1>", "reasoningKey": "reasoning_content" }, "startedAt": "<time>" }, "time": "<time>" }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-3>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 1, "part": { "type": "text", "text": "<text-1><text-2>" }, "startedAt": "<time>" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-1", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ], "origin": { "kind": "user" }, "stopReason": "completed", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
     `);
@@ -281,7 +282,7 @@ describe('Agent loop', () => {
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "blocked" } ], "toolCalls": [], "providerMessageId": "mock-1", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 0, "part": { "type": "text", "text": "blocked" }, "startedAt": "<time>" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "filtered", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-1", "providerFinishReason": "filtered", "rawFinishReason": "content_filter" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "filtered", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-1", "providerFinishReason": "filtered", "rawFinishReason": "content_filter", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "interruptReason": "filtered", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "failed", "error": { "code": "provider.filtered", "details": { "finishReason": "filtered" }, "retryable": false, "name": "ProviderFilteredError" } }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ], "origin": { "kind": "user" }, "stopReason": "filtered", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "interruptReason": "filtered", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"
     `);
@@ -786,7 +787,7 @@ describe('Agent loop', () => {
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "tool", "message": { "role": "tool", "content": [ { "type": "text", "text": "lookup-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } } }
       [emit] context.spliced                     { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "tool", "content": [ { "type": "text", "text": "lookup-result" } ], "toolCallId": "call_lookup" } ] }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-1", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "time": "<time>" }
+      [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-1", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
       [wire] tool_select.tools_changed           { "agentId": "main", "added": [ { "name": "ReadMediaFile", "description": "Read media content from a file.\\n\\nAny reported local attachment path belongs to the server; external converters must be able to access that filesystem.\\n\\n- Read multiple files in parallel when possible.\\n- After generating or editing media via commands or scripts, read the result back before continuing.\\n- Maximum size: 100MB.\\n\\n**Capabilities**\\n\\n- This tool supports image and video files.", "parameters": { "$schema": "http://json-schema.org/draft-07/schema#", "type": "object", "properties": { "path": { "type": "string", "description": "Path to an image or video file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories and text files are not supported." }, "region": { "description": "Images only: view just this rectangle of the image (original-image pixel coordinates). Use after a downsampled or re-encoded full view to inspect fine detail; combine with full_resolution: true to skip default fitting and guarantee native-resolution fidelity.", "type": "object", "properties": { "x": { "type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "Left edge of the crop, in original-image pixels." }, "y": { "type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "Top edge of the crop, in original-image pixels." }, "width": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Crop width, in original-image pixels." }, "height": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Crop height, in original-image pixels." } }, "required": [ "x", "y", "width", "height" ], "additionalProperties": false }, "full_resolution": { "description": "Images only: skip the default downscaling and re-encoding and view the original image at native resolution. When sent inline, images over the provider byte limit are omitted with guidance to read a smaller crop or copy.", "type": "boolean" } }, "required": [ "path" ], "additionalProperties": false }, "source": "builtin", "origin": "runtime" } ], "removed": [], "time": "<time>" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "turnId": 0, "step": 2 } }
@@ -806,7 +807,7 @@ describe('Agent loop', () => {
       [emit] context.spliced                     { "time": "<time>", "agentId": "main", "start": 4, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "The lookup result is lookup-result." } ], "toolCalls": [], "providerMessageId": "mock-2", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-5>", "turnId": "0", "step": 2, "stepUuid": "<uuid-4>", "block": 0, "part": { "type": "text", "text": "The lookup result is lookup-result." }, "startedAt": "<time>" }, "time": "<time>" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-2", "providerFinishReason": "completed", "rawFinishReason": "stop" }, "time": "<time>" }
+      [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                          { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ], "origin": { "kind": "user" }, "stopReason": "completed", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }"
     `);
@@ -1599,6 +1600,7 @@ describe('Agent loop', () => {
 
   it('rejects a prompt before admission when the caller opts out of queueing', async () => {
     const metadata = ctx.get(ISessionMetadata);
+    const channel = ctx.get(IAgentPromptChannel);
     const started = deferred();
     const release = deferred();
     const hook = loop.hooks.onWillBeginStep.register(
@@ -1613,33 +1615,37 @@ describe('Agent loop', () => {
     ctx.mockNextResponse({ type: 'text', text: 'The queued turn finished.' });
 
     try {
-      const first = await loop.submit({
+      const first = await channel.submit({
         input: [{ type: 'text', text: 'Start the first turn.' }],
         rejectIfBusy: true,
       });
-      expect(first).toMatchObject({ turn_id: 0 });
+      expect(first).toMatchObject({ submitted: true, accepted_as: 'turn' });
+      expect(typeof first.prompt_id).toBe('string');
       await started.promise;
       expect(await metadata.read()).toMatchObject({ lastPrompt: 'Start the first turn.' });
 
-      const rejection = await loop
-        .submit({
+      let rejection: unknown;
+      try {
+        await channel.submit({
           input: [{ type: 'text', text: 'Reject this prompt.' }],
           rejectIfBusy: true,
-        })
-        .then(
-          () => {},
-          (error: unknown) => error,
-        );
+        });
+      } catch (error) {
+        rejection = error;
+      }
       expect(rejection).toMatchObject({ code: 'turn.agent_busy' });
       expect(await metadata.read()).toMatchObject({ lastPrompt: 'Start the first turn.' });
       expect(loop.snapshot().queue).toEqual([]);
 
-      expect(
-        await loop.submit({
-          input: [{ type: 'text', text: 'Queue this prompt.' }],
-          promptId: 'queued-prompt',
-        }),
-      ).toBeUndefined();
+      const queuedAck = await channel.submit({
+        input: [{ type: 'text', text: 'Queue this prompt.' }],
+        promptId: 'queued-prompt',
+      });
+      expect(queuedAck).toEqual({
+        prompt_id: 'queued-prompt',
+        submitted: true,
+        accepted_as: 'queue',
+      });
       const queued = loop.promptHandle('queued-prompt');
       expect(queued).toBeDefined();
       release.resolve();
@@ -1695,10 +1701,14 @@ describe('Agent loop', () => {
       expect(await freshLoop.promptHandle(submitted.id)!.launched).toBeUndefined();
       expect(await freshLoop.promptHandle(submitted.id)!.completion).toMatchObject({ state: 'cancelled' });
 
-      const next = freshLoop.submit({ input: [{ type: 'text', text: 'Keep this prompt.' }], promptId: 'after-startup' });
+      const next = freshLoop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'Keep this prompt.' }],
+        attributes: { promptId: 'after-startup' },
+      });
       releaseStart.resolve();
       await starting;
-      expect(await next).toMatchObject({ turn_id: 0 });
+      expect(next).toEqual({ id: 'after-startup', acceptedAs: 'turn' });
       expect(await freshLoop.promptHandle('after-startup')!.completion).toMatchObject({ state: 'completed' });
       expect(JSON.stringify(fresh.llmCalls)).toContain('Keep this prompt.');
       expect(JSON.stringify(fresh.llmCalls)).not.toContain('Cancel this prompt.');
@@ -1716,8 +1726,9 @@ describe('Agent loop', () => {
     const hold = holdStepHook(loop, 1, entered, release);
     try {
       const first = loop.submit({
-        input: [{ type: 'text', text: 'Original question.' }],
-        promptId: 'active',
+        role: 'user',
+        content: [{ type: 'text', text: 'Original question.' }],
+        attributes: { promptId: 'active' },
       });
       await entered.promise;
       const steer = loop.notifyClient({
@@ -1728,16 +1739,18 @@ describe('Agent loop', () => {
       expect(loop.cancel({ promptId: 'withdrawn' })).toBe(true);
       release.resolve();
 
-      await expect(first).resolves.toMatchObject({ turn_id: 0 });
+      expect(first).toEqual({ id: 'active', acceptedAs: 'turn' });
       await steer;
       expect(await loop.promptHandle('active')!.completion).toMatchObject({ state: 'completed' });
       expect(await loop.promptHandle('withdrawn')!.completion).toMatchObject({
         state: 'cancelled',
       });
-      await loop.submit({
-        input: [{ type: 'text', text: 'Fresh question.' }],
-        promptId: 'fresh',
+      const fresh = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'Fresh question.' }],
+        attributes: { promptId: 'fresh' },
       });
+      expect(fresh).toEqual({ id: 'fresh', acceptedAs: 'turn' });
       expect(await loop.promptHandle('fresh')!.completion).toMatchObject({ state: 'completed' });
 
       expect(ctx.llmCalls).toHaveLength(2);
@@ -1759,19 +1772,21 @@ describe('Agent loop', () => {
     const hold = holdStepHook(loop, 1, entered, release);
     try {
       const first = loop.submit({
-        input: [{ type: 'text', text: 'First question.' }],
-        promptId: 'first',
+        role: 'user',
+        content: [{ type: 'text', text: 'First question.' }],
+        attributes: { promptId: 'first' },
       });
       await entered.promise;
       const queued = loop.submit({
-        input: [{ type: 'text', text: 'Withdrawn queued prompt.' }],
-        promptId: 'queued',
+        role: 'user',
+        content: [{ type: 'text', text: 'Withdrawn queued prompt.' }],
+        attributes: { promptId: 'queued' },
       });
       expect(loop.cancel({ promptId: 'queued' })).toBe(true);
       release.resolve();
 
-      await expect(first).resolves.toMatchObject({ turn_id: 0 });
-      await expect(queued).resolves.toBeUndefined();
+      expect(first).toEqual({ id: 'first', acceptedAs: 'turn' });
+      expect(queued).toEqual({ id: 'queued', acceptedAs: 'queue' });
       expect(await loop.promptHandle('first')!.completion).toMatchObject({ state: 'completed' });
       expect(await loop.promptHandle('queued')!.completion).toMatchObject({ state: 'cancelled' });
       await drainSessionMetadataWrites();
@@ -1789,7 +1804,12 @@ describe('Agent loop', () => {
   it('keeps the consumed prompt as lastPrompt when a prompt hook blocks the next prompt', async () => {
     const metadata = ctx.get(ISessionMetadata);
     ctx.mockNextResponse({ type: 'text', text: 'Allowed answer.' });
-    await loop.submit({ input: [{ type: 'text', text: 'Allowed prompt.' }], promptId: 'allowed' });
+    const allowed = loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Allowed prompt.' }],
+      attributes: { promptId: 'allowed' },
+    });
+    expect(allowed).toEqual({ id: 'allowed', acceptedAs: 'turn' });
     expect(await loop.promptHandle('allowed')!.completion).toMatchObject({ state: 'completed' });
     const gate = loop.hooks.onBeforeSubmitPrompt.register('block-the-next-prompt', async (hookCtx, next) => {
       if (hookCtx.promptMessage.content.some((part) => part.type === 'text' && part.text === 'Blocked prompt.')) {
@@ -1798,10 +1818,12 @@ describe('Agent loop', () => {
       await next();
     });
     try {
-      await loop.submit({
-        input: [{ type: 'text', text: 'Blocked prompt.' }],
-        promptId: 'blocked',
+      const blocked = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'Blocked prompt.' }],
+        attributes: { promptId: 'blocked' },
       });
+      expect(blocked).toEqual({ id: 'blocked', acceptedAs: 'turn' });
       expect(await loop.promptHandle('blocked')!.completion).toMatchObject({ state: 'blocked' });
       await drainSessionMetadataWrites();
       await expect(metadata.read()).resolves.toMatchObject({
@@ -1838,7 +1860,12 @@ describe('Agent loop', () => {
         meta: { promptId: 'active-prompt', origin: { kind: 'user' } },
       }).turn;
       await entered.promise;
-      await loop.submit({ input: [{ type: 'text', text: 'Run the queued turn.' }], promptId: 'queued-prompt' });
+      const queuedPrompt = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'Run the queued turn.' }],
+        attributes: { promptId: 'queued-prompt' },
+      });
+      expect(queuedPrompt).toEqual({ id: 'queued-prompt', acceptedAs: 'queue' });
 
       expect(loop.cancel()).toBe(true);
       release.resolve();
@@ -1887,8 +1914,12 @@ describe('Agent loop', () => {
       try {
         submitTurn(localLoop, 'Start the turn.');
         await toolStarted.promise;
-        const submitting = localLoop.submit({ input: [{ type: 'text', text: 'Steer this in.' }], promptId: 'steer-prompt' });
-        expect(await submitting).toBeUndefined();
+        const submitting = localLoop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'Steer this in.' }],
+          attributes: { promptId: 'steer-prompt' },
+        });
+        expect(submitting).toEqual({ id: 'steer-prompt', acceptedAs: 'queue' });
         await localLoop.steer(['steer-prompt']);
         releaseTool.resolve();
         await enteredSecondStep.promise;
@@ -2853,6 +2884,7 @@ describe('interruption reminder', () => {
         }),
       ]);
 
+      local.snapshots.drain();
       local.mockNextResponse({ type: 'text', text: 'follow-up answer' });
       await local.rpc.prompt({ input: [{ type: 'text', text: 'again' }] });
       await local.untilTurnEnd();

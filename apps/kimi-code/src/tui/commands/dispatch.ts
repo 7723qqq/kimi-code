@@ -157,6 +157,7 @@ export interface SlashCommandHost {
   track(event: string, props?: Record<string, unknown>): void;
   mountEditorReplacement(panel: Component & Focusable, onDisplaced?: () => void): void;
   beginAuthBlock(): () => void;
+  setAuthRequired?(required: boolean): void;
   restoreEditor(): void;
   restoreInputText(text: string, inlineSkillActivations?: readonly InlineSkillActivation[]): void;
   refreshSlashCommandAutocomplete(): void;

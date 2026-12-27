@@ -137,7 +137,7 @@ function makeRun(options: {
       return { id: 'prompt-1' };
     },
     promptSnapshot: () => {},
-    waitPrompt: async () => {},
+    promptHandle: () => ({ completion: new Promise(() => {}) }),
   } as unknown as IAgentLoopService;
   const config = {
     get: (domain: string) =>

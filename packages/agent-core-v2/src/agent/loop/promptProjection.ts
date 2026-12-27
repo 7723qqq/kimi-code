@@ -63,7 +63,8 @@ interface PromptTerminal {
   readonly result?: TurnResult;
 }
 
-interface ActivePromptState extends ActivePrompt {
+export interface ActiveTurnPrompts {
+  readonly prompt?: ActivePrompt;
   readonly steeredPromptIds: Set<string>;
 }
 
@@ -88,7 +89,7 @@ export class AgentPromptProjection {
   private readonly pendingTurns = new Map<number, PendingTurn>();
   private readonly entriesByTurn = new Map<number, UserMessage>();
   private readonly materializedTurnIds = new Map<string, number>();
-  private active: ActivePromptState | undefined;
+  private active: ActiveTurnPrompts | undefined;
 
   constructor(
     private readonly dispatcher: IEventDispatcher,
@@ -196,11 +197,11 @@ export class AgentPromptProjection {
   }
 
   isActive(id: string): boolean {
-    return this.active?.id === id || this.active?.steeredPromptIds.has(id) === true;
+    return this.active?.prompt?.id === id || this.active?.steeredPromptIds.has(id) === true;
   }
 
   activePrompt(): ActivePrompt | undefined {
-    return this.active;
+    return this.active?.prompt;
   }
 
   hasPendingTurns(): boolean {
@@ -240,26 +241,35 @@ export class AgentPromptProjection {
     return this.activatePending(event.turnId);
   }
 
-  begin(waiter: PromptWaiter, entry: UserMessage): ActivePrompt {
+  begin(waiter: PromptWaiter, entry: UserMessage): ActiveTurnPrompts {
     waiter.entry = entry;
     const projection = projectionFromEntry(entry);
-    const prompt: ActivePromptState = {
+    const prompt: ActivePrompt = {
       id: waiter.id,
       promptId: waiter.id,
       origin: projection.origin,
       message: projection.message,
       userMessageId: projection.userMessageId,
       createdAt: projection.createdAt,
-      steeredPromptIds: new Set(),
     };
     const isPrompt = projection.origin.kind === 'user'
       || (entry.attributes as { readonly tracked?: boolean } | undefined)?.tracked === true;
-    if (isPrompt) this.active = prompt;
+    const active: ActiveTurnPrompts = {
+      ...(isPrompt ? { prompt } : {}),
+      steeredPromptIds: new Set(),
+    };
+    this.active = active;
     if (waiter.submitted !== true) {
       this.publishSubmitted(prompt, 'running');
       waiter.submitted = true;
     }
-    return prompt;
+    return active;
+  }
+
+  beginWithoutPrompt(): ActiveTurnPrompts {
+    const active: ActiveTurnPrompts = { steeredPromptIds: new Set() };
+    this.active = active;
+    return active;
   }
 
   launched(waiter: PromptWaiter, turn: Turn): void {
@@ -392,7 +402,7 @@ export class AgentPromptProjection {
     this.pendingSteer = pending;
     void this.dispatcher.dispatch(new PromptSteered({
       agentId: this.agentId,
-      activePromptId: active.id,
+      ...(active.prompt === undefined ? {} : { activePromptId: active.prompt.id }),
       promptIds,
       messageId,
       content: accepted.flatMap(({ projection }) =>
@@ -466,8 +476,8 @@ export class AgentPromptProjection {
     return true;
   }
 
-  endActive(prompt: ActivePrompt): void {
-    if (this.active === prompt) this.active = undefined;
+  endActive(active: ActiveTurnPrompts): void {
+    if (this.active === active) this.active = undefined;
   }
 
   failUnsettled(): void {
@@ -523,7 +533,7 @@ export class AgentPromptProjection {
     for (const [id, waiter] of this.waiters) {
       if (this.waiters.size <= MAX_RETAINED_WAITERS) break;
       if (waiter.settled !== true || pinned.has(waiter)) continue;
-      if (this.active?.id === id || this.active?.steeredPromptIds.has(id) === true) continue;
+      if (this.active?.prompt?.id === id || this.active?.steeredPromptIds.has(id) === true) continue;
       if (this.materializedTurnIds.has(id)) continue;
       this.waiters.delete(id);
       this.terminalStates.delete(id);
@@ -545,8 +555,8 @@ export class AgentPromptProjection {
   private projectionOf(id: string): (PromptProjection & { readonly state?: PromptState }) | undefined {
     const failedEntry = this.waiters.get(id)?.failedEntry;
     if (failedEntry !== undefined) return projectionFromEntry(failedEntry);
-    if (this.active?.id === id || this.active?.steeredPromptIds.has(id) === true) {
-      const active = this.active.id === id ? this.active : this.steered.get(id);
+    if (this.active?.prompt?.id === id || this.active?.steeredPromptIds.has(id) === true) {
+      const active = this.active.prompt?.id === id ? this.active.prompt : this.steered.get(id);
       if (active !== undefined) return { ...active, state: 'running' };
     }
     const steered = this.steered.get(id);

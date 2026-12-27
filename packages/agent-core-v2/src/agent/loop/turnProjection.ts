@@ -27,7 +27,7 @@ import {
   toolExecutionMetadata,
 } from '#/agent/toolExecutor/toolPrepared';
 import type { AgentLoopService } from './loopService';
-import type { AgentPromptProjection, ActivePrompt, PendingTurn } from './promptProjection';
+import type { ActiveTurnPrompts, AgentPromptProjection, PendingTurn } from './promptProjection';
 import {
   pairedRequestMessages,
   type Loop,
@@ -96,7 +96,7 @@ interface CoreStepState {
 
 interface ActiveTurn {
   readonly id: number;
-  readonly prompt: ActivePrompt;
+  readonly prompt: ActiveTurnPrompts;
   readonly controller: AbortController;
   steerController: AbortController;
   readonly turn: MutableTurn;
@@ -502,23 +502,23 @@ export class AgentTurnProjection {
       case 'turn.resumed': {
         if (this.active !== undefined) return;
         const entry = loop.state.messages.findLast((item): item is UserMessage => item.role === 'user') ?? EMPTY_LOOP_PROMPT;
-        const waiter = this.options.prompts.ensure(entry, false);
-        this.activate({ entry, waiter, trigger: 'continue', message: entry }, event.turnId);
+        this.activate({ entry, trigger: 'continue', message: entry }, event.turnId);
         return;
       }
       case 'step.started': {
         if (this.active === undefined) {
           const trigger = this.turnTriggers.get(event.turnId) ?? 'continue';
           const pending = this.options.prompts.activatePending(event.turnId);
-          const entry = pending?.entry ?? this.options.prompts.entryForTurn(event.turnId);
-          if (entry !== undefined) {
-            const waiter = pending?.waiter ?? this.options.prompts.ensure(entry, false);
-            this.activate({ entry, waiter, trigger, message: pending?.message ?? entry }, event.turnId);
-          } else if (trigger === 'continue') {
-            const previous = loop.state.messages.findLast((item): item is UserMessage => item.role === 'user') ?? EMPTY_LOOP_PROMPT;
-            const waiter = this.options.prompts.ensure(previous, false);
-            this.activate({ entry: previous, waiter, trigger, message: previous }, event.turnId);
-          }
+          const startedMessage = this.options.prompts.entryForTurn(event.turnId);
+          const entry = pending?.entry ?? startedMessage ?? EMPTY_LOOP_PROMPT;
+          const waiter = pending?.waiter
+            ?? (trigger !== 'continue' && startedMessage !== undefined
+              ? this.options.prompts.ensure(startedMessage, false)
+              : undefined);
+          this.activate(
+            { entry, waiter, trigger, message: pending?.message ?? startedMessage ?? entry },
+            event.turnId,
+          );
         }
         const turn = this.active;
         if (turn === undefined) return;
@@ -720,8 +720,10 @@ export class AgentTurnProjection {
   }
 
   private activate(pending: PendingTurn, turnId: number): void {
-    if (this.active !== undefined || pending.waiter === undefined) return;
-    const prompt = this.options.prompts.begin(pending.waiter, { ...pending.entry, content: pending.message.content });
+    if (this.active !== undefined) return;
+    const prompt = pending.waiter === undefined
+      ? this.options.prompts.beginWithoutPrompt()
+      : this.options.prompts.begin(pending.waiter, { ...pending.entry, content: pending.message.content });
     const controller = new AbortController();
     const ready = createControlledPromise<void>();
     const startedSignal = createControlledPromise<void>();
@@ -782,7 +784,7 @@ export class AgentTurnProjection {
       enabled_plugins: this.options.plugins.enabledPluginIds()?.join(','),
     };
     this.options.telemetry.track2('turn_started', started);
-    this.options.prompts.launched(pending.waiter, turn);
+    if (pending.waiter !== undefined) this.options.prompts.launched(pending.waiter, turn);
     this.options.prompts.materialized(turn);
   }
 

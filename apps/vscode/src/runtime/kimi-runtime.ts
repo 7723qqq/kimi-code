@@ -117,7 +117,7 @@ export class KimiRuntime {
         },
         uiMode: 'vscode',
         clientKind: VSCODE_CLIENT_KIND,
-        edgeRuntime: false,
+        ...(options.createHarness === undefined ? { edgeRuntime: false } : {}),
         telemetry: {
           track,
           withContext: withTelemetryContext,
@@ -208,7 +208,7 @@ export class KimiRuntime {
         runtime = this.wrapSession(session, approval);
       } catch (error) {
         await session.close().catch((closeError: unknown) => {
-          this.log('Failed to close a rejected session', closeError);
+          this.log(t('runtime.closeRejectedSessionFailed'), closeError);
         });
         throw error;
       }
@@ -261,7 +261,7 @@ export class KimiRuntime {
         runtime = this.wrapSession(session, approval);
       } catch (error) {
         await session.close().catch((closeError: unknown) => {
-          this.log('Failed to close a rejected session', closeError);
+          this.log(t('runtime.closeRejectedSessionFailed'), closeError);
         });
         throw error;
       }
@@ -619,7 +619,7 @@ export class KimiRuntime {
       const edgeState = await this.edgeActivation;
       if (edgeState.builtInNativeActive) {
         await stopBuiltInEdgeRuntimeForHost().catch((error: unknown) => {
-          this.log('Failed to stop built-in edge runtime', error);
+          this.log(t('runtime.stopEdgeRuntimeFailed'), error);
         });
       }
     }

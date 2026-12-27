@@ -95,13 +95,15 @@ fn dequant_row(data: &[u8], t: GgmlType, cols: usize, out: &mut [f32]) {
 }
 
 fn main() -> Result<(), String> {
+    let _gpu_lock = spark_cuda::gpu_lock::GpuLease::acquire(0, "bench-gemm")?;
     let ctx = CudaContext::new(0)?;
     let (free, total) = ctx.mem_info()?;
     println!("CUDA ready! free={:.1} MiB / total={:.1} MiB", free as f64 / 1048576.0, total as f64 / 1048576.0);
 
+    let arch = ctx.arch_string()?;
     let t0 = std::time::Instant::now();
-    let module = ctx.compile_module(KERNELS_CU, "kernels.cu", "sm_89")?;
-    println!("NVRTC compiled kernels.cu -> sm_89 in {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    let module = ctx.compile_module(KERNELS_CU, "kernels.cu", &arch)?;
+    println!("NVRTC compiled kernels.cu -> {arch} in {:.1} ms", t0.elapsed().as_secs_f64() * 1000.0);
 
     let f_quant = ctx.get_fn(module, "quant_q8_1_f32")?;
 

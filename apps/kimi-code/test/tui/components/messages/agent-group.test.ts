@@ -63,6 +63,7 @@ function startAgent(component: ToolCallComponent, id: string, agentName: string)
     agentName,
     runInBackground: false,
   });
+  component.markForegroundTaskRunning();
 }
 
 describe('AgentGroupComponent', () => {

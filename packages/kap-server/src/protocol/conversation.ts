@@ -80,6 +80,9 @@ export const requestDebugSchema = z.object({
   finish_reason: z.string().optional(),
   usage: usageSchema.optional(),
   timing: requestTimingSchema.optional(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  request_id: z.string().optional(),
 });
 export type RequestDebug = z.infer<typeof requestDebugSchema>;
 
@@ -291,6 +294,7 @@ export const conversationTurnHeaderSchema = z.object({
   error: errorInfoSchema.optional(),
   retry: retryStateSchema.optional(),
   turn_number: z.number().int().nonnegative().optional(),
+  prompt_ids: z.array(z.string().min(1)).optional(),
   started_at: isoDateTimeSchema,
   ended_at: isoDateTimeSchema.optional(),
   duration_ms: z.number().nonnegative().optional(),

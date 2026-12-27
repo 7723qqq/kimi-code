@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { Jimp } from 'jimp';
 
 import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
+import { mp4WithDuration } from '../../agent/media/stubs';
 import {
   homeDirServices,
   openTestAgent,
@@ -30,6 +31,7 @@ interface FakeModel {
   script(...steps: readonly unknown[]): unknown;
   requests(lane?: string): readonly ModelRequest[];
   uploads(): readonly FakeUpload[];
+  expectCacheBreak(reason: string, options?: { readonly at?: string }): void;
   verify(): void;
   close(): Promise<void>;
 }
@@ -143,3 +145,53 @@ test('fits a read image once for the inline channel within the read byte budget'
     model.verify();
   }
 });
+
+test('omits the older video from the wire request when two read videos exceed 500 seconds in total', async () => {
+  const homeDir = mkdtempSync(join(tmpdir(), 'read-media-video-duration-'));
+  homeDirs.push(homeDir);
+  const model = await startFakeModel();
+  models.push(model);
+  const agent = await openTestAgent(homeDirServices(homeDir), permissionModeServices('yolo'), {
+    model: { baseUrl: model.baseUrl, apiKey: 'test-key', model: 'testkit-model' },
+  });
+  agents.push(agent);
+  {
+    agent.configure({
+      provider: { type: 'kimi', apiKey: 'test-key', model: 'testkit-model', baseUrl: model.baseUrl },
+      modelCapabilities: capabilities,
+    });
+    const firstPath = join(homeDir, 'first.mp4');
+    const secondPath = join(homeDir, 'second.mp4');
+    writeFileSync(firstPath, mp4WithDuration(300, 1));
+    writeFileSync(secondPath, mp4WithDuration(300, 2));
+
+    model.script(call('Read', { path: firstPath }), say('saw first'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the first clip' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    expect(model.requests('main')[1]!.rawBody).toContain('"url":"ms://file-0"');
+
+    model.expectCacheBreak('video duration budget omits the older clip once total duration exceeds 500 seconds', { at: 'history' });
+    model.script(call('Read', { path: secondPath }), say('saw second'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the second clip' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const afterSecond = model.requests('main')[3]!;
+    expect(afterSecond.rawBody).not.toContain('"url":"ms://file-0"');
+    expect(afterSecond.rawBody).toContain('"url":"ms://file-1"');
+    expect(afterSecond.texts('tool').join('\n')).toContain(
+      '[video omitted: total video duration per request exceeds the 500s limit.',
+    );
+    expect(model.uploads()).toMatchObject([
+      { id: 'file-0', filename: 'first.mp4', fileContentType: 'video/mp4', state: 'stored' },
+      { id: 'file-1', filename: 'second.mp4', fileContentType: 'video/mp4', state: 'stored' },
+    ]);
+
+    model.script(say('still have second'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'summarize the clips' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const followUp = model.requests('main')[4]!;
+    expect(followUp.rawBody).not.toContain('"url":"ms://file-0"');
+    expect(followUp.rawBody).toContain('"url":"ms://file-1"');
+    model.verify();
+  }
+}, 30_000);

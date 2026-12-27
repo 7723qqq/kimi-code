@@ -14,7 +14,7 @@ import { useOptimisticPrompts } from './useOptimisticPrompts';
 function createMainTranscript() {
   const { mainConversationProjector } = useConversations();
   const { activeMainConversation } = useMainConversation();
-  const { unechoedOptimisticMessages } = useOptimisticPrompts();
+  const { pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
   const { showDebugContext } = useDebugContextOverlay();
 
   const getFileUrl = (fileId: string): string => getKimiWebApi().getFileUrl(fileId);
@@ -35,7 +35,7 @@ function createMainTranscript() {
     };
     const base = mainConversationProjector(conversation.view.turns, options);
     const held = promptStore().heldFirstPromptBySession[sid];
-    const unechoed = unechoedOptimisticMessages(sid);
+    const unechoed = pendingTranscriptOptimisticMessages(sid);
     const uncovered = held === undefined ? unechoed : [held, ...unechoed];
     if (uncovered.length === 0) return base;
     const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;

@@ -44,11 +44,11 @@ export const reconnectMcpResultSchema = z.object({
 export type ReconnectMcpResult = z.infer<typeof reconnectMcpResultSchema>;
 
 export const mcpServerLocatorSchema = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('global'), name: serverNameSchema }),
+  z.object({ source: z.literal('global'), name: serverNameSchema }).strict(),
   z.object({
     source: z.literal('plugin'),
-    plugin_id: z.string().min(1),
-    server_name: z.string().min(1),
-  }),
+    pluginId: z.string().min(1),
+    serverName: z.string().min(1),
+  }).strict(),
 ]);
 export type McpServerLocatorWire = z.infer<typeof mcpServerLocatorSchema>;

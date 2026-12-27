@@ -67,7 +67,7 @@ fn main() -> Result<(), String> {
         })?;
         sum += time_op("gate_bf16", 50, &mut || {
             eng.ctx.launch(eng.k.gate_proj_sigmoid_bf16, (4, m as u32, 1), (128, 1, 1), 0, &mut [
-                (&lw.attn_gate as *const u64) as *mut c_void, (&eng.d_ao as *const u64) as *mut c_void,
+                (&lw.attn_gate.ptr as *const u64) as *mut c_void, (&eng.d_ao as *const u64) as *mut c_void,
                 (&eng.d_gate as *const u64) as *mut c_void, (&mut h_i as *mut i32) as *mut c_void,
                 (&mut nh_i as *mut i32) as *mut c_void, (&mut m_i as *mut i32) as *mut c_void,
             ])

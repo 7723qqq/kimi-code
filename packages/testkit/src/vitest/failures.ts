@@ -11,7 +11,10 @@ export function checkReportedFailures() {
   onTestFinished(() => {
     expect(actual, 'Unexpected or missing operation failures').toEqual(expected);
     expected.forEach(({ operation, error }, index) => {
-      expect(actual[index]?.error, `${operation} reported a different error at position ${index + 1}`).toBe(error);
+      expect(
+        actual[index]?.error === error,
+        `${operation} reported a different error at position ${index + 1}`,
+      ).toBe(true);
     });
   });
   return {

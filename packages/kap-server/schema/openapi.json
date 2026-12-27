@@ -3202,6 +3202,7 @@
                 "type": "object"
               },
               "attachment": {},
+              "auto_review": {},
               "auto_session_title": {
                 "type": "boolean"
               },
@@ -4211,6 +4212,15 @@
         "additionalProperties": false,
         "properties": {
           "finish_reason": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "request_id": {
             "type": "string"
           },
           "timing": {
@@ -11206,6 +11216,7 @@
                     "type": "object"
                   },
                   "attachment": {},
+                  "auto_review": {},
                   "auto_session_title": {
                     "type": "boolean"
                   },
@@ -15434,6 +15445,12 @@
                               ],
                               "type": "boolean"
                             },
+                            "prompt_submit_ack": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
                             "session_continue": {
                               "enum": [
                                 true
@@ -15468,7 +15485,8 @@
                             "interactions_list",
                             "session_wait",
                             "agent_close",
-                            "session_continue"
+                            "session_continue",
+                            "prompt_submit_ack"
                           ],
                           "type": "object"
                         },
@@ -21840,6 +21858,13 @@
                                     ],
                                     "type": "string"
                                   },
+                                  "prompt_ids": {
+                                    "items": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
                                   "retry": {
                                     "additionalProperties": false,
                                     "properties": {
@@ -25593,7 +25618,8 @@
                                 "status": {
                                   "enum": [
                                     "idle",
-                                    "running"
+                                    "running",
+                                    "ended"
                                   ],
                                   "type": "string"
                                 },
@@ -26811,6 +26837,10 @@
                                 true
                               ],
                               "type": "boolean"
+                            },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
                             },
                             "skill_name": {
                               "minLength": 1,

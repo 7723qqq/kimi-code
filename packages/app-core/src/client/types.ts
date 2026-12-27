@@ -217,7 +217,7 @@ export interface ApprovalPolicyReason {
   detail?: string;
 }
 
-export type ApprovalBlock =
+export type ApprovalBlock = (
   | { kind: 'diff'; path: string; diff: DiffViewLine[] }
   | {
       kind: 'shell';
@@ -243,7 +243,13 @@ export type ApprovalBlock =
       options?: { label: string; description?: string }[];
     }
   | { kind: 'browser'; input: Record<string, unknown> }
-  | { kind: 'generic'; summary: string };
+  | { kind: 'generic'; summary: string }) & {
+  review?: {
+    outcome: 'escalated' | 'failed';
+    risk?: 'low' | 'medium' | 'high';
+    reason: string;
+  };
+};
 
 export interface TurnCompactionError {
   code: string;

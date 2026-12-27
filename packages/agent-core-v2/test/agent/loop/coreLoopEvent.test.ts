@@ -2,7 +2,15 @@ import { describe, expect, it } from 'bun:test';
 
 import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
-import { CoreLoopEvent, onCoreLoopEvent, onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
+import {
+  CoreLoopEvent,
+  isTurnStartingBlocked,
+  onCoreLoopEvent,
+  onCoreTurnLifecycle,
+  turnOutcomeReason,
+  turnOutcomeResult,
+  turnStartingBlockedError,
+} from '#/agent/loop/coreLoopEvent';
 import {
   subscribeLegacyTurnEvents,
   type LegacyTurnEventProjectorOptions,
@@ -510,5 +518,31 @@ describe('subscribeLegacyTurnEvents', () => {
         rawFinishReason: 'tool_calls',
       },
     ]);
+  });
+});
+
+describe('turn outcome blocked error mapping', () => {
+  it('maps a turn-starting prompt-hook block to prompt.blocked', () => {
+    const outcome: TurnOutcome = {
+      type: 'blocked',
+      at: 'turn.starting',
+      cause: { reason: 'blocked', message: 'blocked by hook' },
+    };
+    expect(isTurnStartingBlocked(outcome)).toBe(true);
+    expect(turnStartingBlockedError(outcome.cause).code).toBe('prompt.blocked');
+    expect(turnOutcomeResult(outcome)).toEqual({
+      reason: 'failed',
+      error: expect.objectContaining({ code: 'prompt.blocked', message: 'blocked by hook' }),
+    });
+  });
+
+  it('keeps other blocked outcomes internal', () => {
+    const outcome: TurnOutcome = {
+      type: 'blocked',
+      at: 'step.starting',
+      cause: { reason: 'other', message: 'stopped' },
+    };
+    expect(isTurnStartingBlocked(outcome)).toBe(false);
+    expect(turnStartingBlockedError(outcome.cause).code).toBe('internal');
   });
 });

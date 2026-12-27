@@ -144,6 +144,22 @@ export function turnOutcomeReason(outcome: TurnOutcome): TurnEndReason {
   }
 }
 
+export function isTurnStartingBlocked(
+  outcome: TurnOutcome,
+): outcome is Extract<TurnOutcome, { type: 'blocked' }> {
+  return outcome.type === 'blocked' && outcome.at === 'turn.starting';
+}
+
+export function turnStartingBlockedError(
+  cause: Extract<TurnOutcome, { type: 'blocked' }>['cause'],
+): Error2 {
+  const message = cause.message ?? cause.reason;
+  return new Error2(
+    cause.reason === 'blocked' ? ErrorCodes.PROMPT_BLOCKED : ErrorCodes.INTERNAL,
+    message,
+  );
+}
+
 export function turnOutcomeResult(
   outcome: TurnOutcome,
   committed?: Pick<TurnEndedPayload, 'reason' | 'error'>,
@@ -165,9 +181,7 @@ export function turnOutcomeResult(
         reason: 'failed',
         error: committed?.reason === 'failed' && committed.error !== undefined
           ? committed.error
-          : toKimiErrorPayload(
-              new Error2(ErrorCodes.INTERNAL, outcome.cause.message ?? outcome.cause.reason),
-            ),
+          : toKimiErrorPayload(turnStartingBlockedError(outcome.cause)),
       };
   }
 }

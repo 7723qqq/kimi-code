@@ -233,6 +233,7 @@ class FakeLifecycle {
 
   private readonly turnCounters = new Map<string, { dispose(): void }>();
   private createHandlers: Array<(context: AgentContext) => void> = [];
+  private willCloseHandlers: Array<(context: AgentContext) => void> = [];
   private disposeHandlers: Array<(context: AgentContext) => void> = [];
   list(): readonly AgentContext[] {
     return this.handles.map((handle) => handle.context);
@@ -251,6 +252,10 @@ class FakeLifecycle {
   }
   onDidCreate(h: (context: AgentContext) => void) {
     this.createHandlers.push(h);
+    return { dispose: () => {} };
+  }
+  onWillClose(h: (context: AgentContext) => void) {
+    this.willCloseHandlers.push(h);
     return { dispose: () => {} };
   }
   onDidClose(h: (context: AgentContext) => void) {
@@ -283,6 +288,7 @@ class FakeLifecycle {
     this.turnCounters.get(id)?.dispose();
     this.turnCounters.delete(id);
     if (removed !== undefined) {
+      for (const cb of this.willCloseHandlers) cb(removed.context);
       for (const cb of this.disposeHandlers) cb(removed.context);
     }
   }

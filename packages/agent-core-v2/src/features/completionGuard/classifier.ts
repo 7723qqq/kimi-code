@@ -88,6 +88,54 @@ function isTrackedRedirectionTarget(raw: string): boolean {
   return /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|py|go|toml|json|md|css|scss|html|sh|yml|yaml|sql|c|cc|cpp|h|hpp|java|kt|rb|php|swift)$/i.test(target);
 }
 
+function pushWriteTarget(out: string[], raw: string): void {
+  const target = raw.trim().replace(/^['"]|['"]$/g, '');
+  if (target.length === 0 || isIgnoredShellTarget(target)) return;
+  out.push(target);
+}
+
+function collectInterpreterWriteTargets(slice: string): string[] {
+  const out: string[] = [];
+  const pathVars = new Map<string, string>();
+  for (const match of slice.matchAll(
+    /\b([A-Za-z_]\w*)\s*=\s*Path\(\s*['"]([^'"]+)['"]\s*\)/g,
+  )) {
+    if (match[1] !== undefined && match[2] !== undefined) pathVars.set(match[1], match[2]);
+  }
+  for (const match of slice.matchAll(
+    /Path\(\s*['"]([^'"]+)['"]\s*\)\s*\.\s*(?:write_text|write_bytes)\s*\(/g,
+  )) {
+    if (match[1] !== undefined) pushWriteTarget(out, match[1]);
+  }
+  for (const match of slice.matchAll(/\bPath\(\s*['"]([^'"]+)['"]\s*\)\s*\.\s*open\(\s*['"]([^'"]+)['"]/g)) {
+    if (match[1] !== undefined && match[2] !== undefined && /[wax+]/.test(match[2])) pushWriteTarget(out, match[1]);
+  }
+  for (const match of slice.matchAll(/\b([A-Za-z_]\w*)\s*\.\s*(?:write_text|write_bytes)\s*\(/g)) {
+    const target = match[1] === undefined ? undefined : pathVars.get(match[1]);
+    if (target !== undefined) pushWriteTarget(out, target);
+  }
+  for (const match of slice.matchAll(
+    /\b(?:open|Bun\.write|Deno\.writeTextFile|writeFile|writeFileSync|appendFile|appendFileSync)\s*\(\s*(?:Path\(\s*)?['"]([^'"]+)['"]\s*(?:\)\s*)?(?:,\s*['"]([^'"]+)['"])?/g,
+  )) {
+    if (match[1] === undefined) continue;
+    const mode = match[2];
+    if (/\bopen\b/.test(match[0]) && mode !== undefined && !/[wax+]/.test(mode)) continue;
+    pushWriteTarget(out, match[1]);
+  }
+  for (const match of slice.matchAll(
+    /\b(?:shutil\.(?:copy|copyfile|move)|os\.(?:replace|rename))\s*\(\s*['"][^'"]+['"]\s*,\s*['"]?([^'"),\s]+)['"]?/g,
+  )) {
+    if (match[1] !== undefined) pushWriteTarget(out, match[1]);
+  }
+  for (const match of slice.matchAll(/\bos\.(?:remove|unlink|rmdir)\s*\(\s*['"]([^'"]+)['"]/g)) {
+    if (match[1] !== undefined) pushWriteTarget(out, match[1]);
+  }
+  for (const match of slice.matchAll(/\bshutil\.rmtree\s*\(\s*['"]([^'"]+)['"]/g)) {
+    if (match[1] !== undefined) pushWriteTarget(out, match[1]);
+  }
+  return [...new Set(out)];
+}
+
 function detectShellEdits(cmd: string): ShellEditInfo | undefined {
   const targets = new Set<string>();
   const mutationIndices: number[] = [];
@@ -145,7 +193,9 @@ function detectShellEdits(cmd: string): ShellEditInfo | undefined {
     const boundary = isHeredoc ? null : /[;&|\n]/.exec(rest);
     const slice = boundary === null ? rest : rest.slice(0, boundary.index);
     if (!SHELL_SCRIPT_WRITE_RE.test(slice)) continue;
-    addTargets(slice);
+    const written = collectInterpreterWriteTargets(slice);
+    if (written.length === 0) targets.add('<shell>');
+    else for (const target of written) targets.add(target);
     mutationIndices.push(start);
   }
 
@@ -205,7 +255,7 @@ function findVerifyCommandIndex(
       const after = lower[index + candidate.length];
       const atBoundaryStart =
         index === 0 ||
-        /(?:^|[;&|\n]+\s*)(?:timeout\s+(?:\S+\s+)?|env\s+|[a-z_][a-z0-9_]*=\S+\s+)*(?:(?:bun|npm|pnpm)\s+run\s+|(?:yarn|npx|bunx)\s+|uv\s+run\s+)?$/.test(
+        /(?:^|[;&|\n]+\s*)(?:timeout\s+(?:\S+\s+)?|env\s+|[a-z_][a-z0-9_]*=\S+\s+)*(?:(?:bun|npm|pnpm)\s+run\s+|uv\s+run\s+|(?:(?:yarn|npx|bunx|bun|node|deno)\s+(?:[^\s;&|]+\/)*))?$/.test(
           before,
         );
       const atBoundaryEnd = after === undefined || /[\s;&|]/.test(after);

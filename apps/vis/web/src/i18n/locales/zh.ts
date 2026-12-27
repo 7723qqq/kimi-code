@@ -328,6 +328,8 @@ export default {
     activeExecTitle: '活跃执行时间',
   },
   wireRenderer: {
+    inheritedInstructions: '条指令 ·',
+    callDecisions: '次调用决策',
     sessionForked: '会话已分叉',
     interruptionRequested: '已请求中断 · 第 {{turnId}} 轮',
     permissionRulesAdded: '已新增权限规则 · {{count}}',
@@ -458,6 +460,7 @@ export default {
     noTime: '--:--:--',
   },
   imagePreview: {
+    invalidUrl: '无效 URL',
     unsupportedScheme: '（不支持的协议）',
     copyUrl: '复制 URL',
     openInTab: '在新标签页中打开 ↗',

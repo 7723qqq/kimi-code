@@ -404,6 +404,7 @@ export const ModelOverridesSchema = z.object({
   topP: z.number().optional(),
   thinkingKeep: z.string().optional(),
   maxCompletionTokens: z.number().int().min(1).optional(),
+  stream: z.boolean().optional(),
 });
 
 type _AssertModelOverrides = AssertExact<

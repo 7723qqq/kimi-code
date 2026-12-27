@@ -1,18 +1,47 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, basename, delimiter, join } from 'node:path';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
+import { toAbsoluteDir, type AbsoluteDir } from '#/_base/utils/workdir-slug';
 import { IGitService } from '#/app/git/git';
 import { GitService } from '#/app/git/gitService';
-import { findGitWorkTree } from '#/app/git/workTree';
+import {
+  findGitWorkTree,
+  findNearestGitMarker,
+  isDegradedLocation,
+  locateCheckout,
+  type CheckoutLocation,
+} from '#/app/git/workTree';
+import { resolveProgramPath } from '#/environment/programPath';
 import { ErrorCodes } from '#/errors';
+import { waitForAssertion } from '#test/helpers/waitFor';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -20,6 +49,19 @@ import { IHostProcessService } from '#/os/interface/hostProcess';
 import { IProjectInstanceManager, type WorkspaceInstanceChange } from '#/project/projectInstance/projectInstanceManager';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import type { Environment } from '#/environment/environment';
+
+import {
+  bareContainer,
+  bareRepository,
+  createLayoutLab,
+  forgedCoreWorktree,
+  forgedPointer,
+  linkedWorktree,
+  mainCheckout,
+  separateGitDirCheckout,
+  submodule,
+  type LayoutLab,
+} from './checkoutLayouts';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {
@@ -29,6 +71,54 @@ function git(cwd: string, ...args: string[]): string {
   })
     .toString()
     .trim();
+}
+
+function commandLines(calls: ReadonlyArray<Parameters<HostProcessService['spawn']>>): string[] {
+  return calls.map(([command, args = []]) =>
+    [basename(command).replace(/\.(?:exe|cmd)$/i, ''), ...args].join(' '),
+  );
+}
+
+const envRestores = new Map<string, string | undefined>();
+const cleanupDirs: string[] = [];
+
+function stubEnv(name: string, value: string | undefined): void {
+  if (!envRestores.has(name)) envRestores.set(name, process.env[name]);
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+afterEach(() => {
+  for (const [name, value] of envRestores) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  envRestores.clear();
+  for (const dir of cleanupDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  mock.restore();
+});
+
+function installGh(stdout: string, stderr = '', exitCode = 0): void {
+  const fakeBin = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+  const isWindows = process.platform === 'win32';
+  const script = isWindows
+    ? [
+        '@echo off',
+        ...(stdout === '' ? [] : [`echo ${stdout}`]),
+        ...(stderr === '' ? [] : [`>&2 echo ${stderr}`]),
+        `exit /b ${exitCode}`,
+        '',
+      ].join('\r\n')
+    : [
+        '#!/bin/sh',
+        ...(stdout === '' ? [] : [`printf '%s\\n' '${stdout}'`]),
+        ...(stderr === '' ? [] : [`printf '%s\\n' '${stderr}' >&2`]),
+        `exit ${exitCode}`,
+        '',
+      ].join('\n');
+  writeFileSync(join(fakeBin, isWindows ? 'gh.cmd' : 'gh'), script, { mode: 0o755 });
+  stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
+  cleanupDirs.push(fakeBin);
 }
 
 describe('GitService', () => {
@@ -609,5 +699,923 @@ describe('GitService', () => {
     it('returns null for a relative cwd', async () => {
       await expect(findGitWorkTree(new HostFileSystem(), 'some/relative/path')).resolves.toBeNull();
     });
+  });
+
+  describe('status extended', () => {
+    it('skips the PR process when pull requests are excluded', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+      const result = await service.status(repo, { includePullRequest: false });
+
+      expect(result.branch).not.toBe('');
+      expect(result.pullRequest).toBeNull();
+      expect(spawn.mock.calls.some(([command]) => basename(command) === 'gh')).toBe(false);
+      spawn.mockRestore();
+    });
+
+    it('reads the repository root the same way whether or not the read is scoped to it', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'new.txt'), 'fresh\n');
+      const unscoped = await service.status(repo, { includePullRequest: false, includeUntracked: true });
+      const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+      const scoped = await service.status(repo, {
+        scopeToCwd: true,
+        includePullRequest: false,
+        includeUntracked: true,
+      });
+
+      expect(scoped).toEqual(unscoped);
+      expect(commandLines(spawn.mock.calls)).toEqual([
+        'git status --porcelain=v2 --branch -z',
+        'git diff-index -M --numstat HEAD --',
+        'git ls-files --others --exclude-standard -z -- :/',
+      ]);
+      spawn.mockRestore();
+    });
+
+    it('scopes entries and numstat to the selected cwd', async () => {
+      mkdirSync(join(repo, 'a'), { recursive: true });
+      mkdirSync(join(repo, 'b'), { recursive: true });
+      writeFileSync(join(repo, 'a/file.txt'), 'one\n');
+      writeFileSync(join(repo, 'a/other.txt'), 'one\n');
+      writeFileSync(join(repo, 'b/file.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a/file.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'a/other.txt'), 'one\ntwo\nthree\n');
+      writeFileSync(join(repo, 'b/file.txt'), 'one\ntwo\nthree\n');
+
+      const result = await service.status(join(repo, 'a'), {
+        scopeToCwd: true,
+        pathFilter: new Set(['file.txt']),
+        includePullRequest: false,
+      });
+
+      expect(result.entries).toEqual({ 'file.txt': 'modified' });
+      expect(result.additions).toBe(1);
+      expect(result.deletions).toBe(0);
+    });
+
+    it('preserves a file named __proto__ in a selected cwd', async () => {
+      mkdirSync(join(repo, 'sub'), { recursive: true });
+      writeFileSync(join(repo, 'sub/__proto__'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'sub/__proto__'), 'one\ntwo\n');
+
+      const result = await service.status(join(repo, 'sub'), {
+        scopeToCwd: true,
+        includePullRequest: false,
+      });
+
+      expect(Object.hasOwn(result.entries, '__proto__')).toBe(true);
+      expect(JSON.stringify(result.entries)).toContain('"__proto__"');
+    });
+
+    it('preserves whitespace in the selected cwd prefix', async () => {
+      mkdirSync(join(repo, ' lead'), { recursive: true });
+      writeFileSync(join(repo, ' lead/file.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, ' lead/file.txt'), 'one\ntwo\n');
+
+      const result = await service.status(join(repo, ' lead'), {
+        scopeToCwd: true,
+        pathFilter: new Set(['file.txt']),
+        includePullRequest: false,
+      });
+
+      expect(result.entries).toEqual({ 'file.txt': 'modified' });
+    });
+
+    it('counts the lines of untracked text files as additions when asked', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'line1\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'line1\nline2\n');
+      mkdirSync(join(repo, 'fresh/deep'), { recursive: true });
+      writeFileSync(join(repo, 'fresh/deep/three.txt'), 'one\ntwo\nthree\n');
+      writeFileSync(join(repo, 'no-newline.txt'), 'one\ntwo');
+      writeFileSync(join(repo, 'empty.txt'), '');
+      writeFileSync(join(repo, 'binary.bin'), Buffer.from([0x89, 0x50, 0x00, 0x0a, 0x0a]));
+      writeFileSync(join(repo, 'huge.txt'), 'x\n'.repeat(600_000));
+      writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n');
+      writeFileSync(join(repo, 'ignored.txt'), 'a\nb\nc\n');
+
+      const tracked = await service.status(repo, { includePullRequest: false });
+      expect(tracked.additions).toBe(1);
+
+      const all = await service.status(repo, { includePullRequest: false, includeUntracked: true });
+      expect(all.additions).toBe(1 + 3 + 2 + 1);
+      expect(all.deletions).toBe(0);
+      expect(all.stats_error).toBeUndefined();
+
+      const scoped = await service.status(join(repo, 'fresh'), {
+        scopeToCwd: true,
+        includePullRequest: false,
+        includeUntracked: true,
+      });
+      expect(scoped.additions).toBe(3);
+      const filtered = await service.status(repo, {
+        pathFilter: new Set(['no-newline.txt']),
+        includePullRequest: false,
+        includeUntracked: true,
+      });
+      expect(filtered.additions).toBe(2);
+    });
+
+    it('counts untracked files from a subdirectory and in a repository without commits', async () => {
+      mkdirSync(join(repo, 'sub'), { recursive: true });
+      writeFileSync(join(repo, 'top.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'sub/in.txt'), 'one\n');
+
+      const result = await service.status(join(repo, 'sub'), {
+        includePullRequest: false,
+        includeUntracked: true,
+      });
+
+      expect(result.additions).toBe(3);
+      expect(result.stats_error).toBeUndefined();
+    });
+
+    it('returns the raw output instead of zeros when line counting fails', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'line1\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'line1\nline2\n');
+      const realSpawn = HostProcessService.prototype.spawn;
+      spyOn(HostProcessService.prototype, 'spawn').mockImplementation(function (
+        this: HostProcessService,
+        command,
+        args,
+        options,
+      ) {
+        const failing = args?.includes('--numstat') === true;
+        return realSpawn.call(this, command, failing ? ['diff', '--no-such-option'] : args, options);
+      });
+
+      const result = await service.status(repo, { includePullRequest: false });
+
+      expect(result.entries).toEqual({ 'a.txt': 'modified' });
+      expect(result.additions).toBe(0);
+      expect(result.stats_error).toMatch(/^git diff --numstat exited with code \d+: .*no-such-option/s);
+    });
+  });
+
+  describe('pullRequest extended', () => {
+    it('runs each command once when the file panel and the session info read the repository root together', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo, 'new.txt'), 'fresh\n');
+      installGh('{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":false}');
+      const spawn = spyOn(HostProcessService.prototype, 'spawn');
+
+      const [panel, info] = await Promise.all([
+        service.status(repo),
+        service
+          .status(repo, { scopeToCwd: true, includePullRequest: false, includeUntracked: true })
+          .then(async (status) => ({ status, lookup: await service.pullRequestLookup(repo) })),
+      ]);
+
+      expect(commandLines(spawn.mock.calls).toSorted()).toEqual([
+        'gh pr view --json number,url,state,isDraft',
+        'git diff-index -M --numstat HEAD --',
+        'git ls-files --others --exclude-standard -z -- :/',
+        'git status --porcelain=v2 --branch -z',
+      ]);
+      expect(info.status.entries).toEqual(panel.entries);
+      expect(info.status.additions).toBe(panel.additions + 1);
+      expect(panel.pullRequest).toMatchObject({ number: 7 });
+      expect(info.lookup).toMatchObject({ status: 'found', pullRequest: { number: 7 } });
+    }, 15000);
+
+    it('shows the pull request of the new branch when the branch changes while an earlier lookup still runs', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      installGh('');
+      const firstBranch = git(repo, 'symbolic-ref', '--short', 'HEAD');
+      const numbers: Record<string, number> = { [firstBranch]: 1, feature: 2 };
+      const lookedUp: string[] = [];
+      const release = deferred();
+      const realSpawn = HostProcessService.prototype.spawn;
+      spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+        this: HostProcessService,
+        command,
+        args,
+        options,
+      ) {
+        if (basename(command).replace(/\.cmd$/i, '') !== 'gh') {
+          return realSpawn.call(this, command, args, options);
+        }
+        const branch = git(repo, 'symbolic-ref', '--short', 'HEAD');
+        lookedUp.push(branch);
+        const number = numbers[branch];
+        await release.promise;
+        const pullRequest = JSON.stringify({
+          number,
+          url: `https://github.com/acme/repo/pull/${number}`,
+          state: 'OPEN',
+          isDraft: false,
+        });
+        return realSpawn.call(
+          this,
+          process.execPath,
+          ['-e', `process.stdout.write(${JSON.stringify(pullRequest)})`],
+          options,
+        );
+      });
+
+      const before = service.pullRequestLookup(repo);
+      await waitForAssertion(() => expect(lookedUp).toEqual([firstBranch]));
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      const after = service.pullRequestLookup(repo);
+      try {
+        await waitForAssertion(() => expect(lookedUp).toEqual([firstBranch, 'feature']));
+      } finally {
+        release.resolve();
+      }
+
+      await expect(before).resolves.toMatchObject({ pullRequest: { number: 1 } });
+      await expect(after).resolves.toMatchObject({ pullRequest: { number: 2 } });
+      await expect(service.pullRequestLookup(repo)).resolves.toMatchObject({
+        pullRequest: { number: 2 },
+      });
+    }, 15000);
+
+    const pullRequestCases: ReadonlyArray<{
+      readonly name: string;
+      readonly stdout: string;
+      readonly stderr: string;
+      readonly exitCode: number;
+      readonly expected: Awaited<ReturnType<IGitService['pullRequestLookup']>> & {
+        readonly error?: string;
+      };
+    }> = [
+      {
+        name: 'a pull request',
+        stdout: '{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":true}',
+        stderr: '',
+        exitCode: 0,
+        expected: {
+          pullRequest: { number: 7, state: 'draft', url: 'https://github.com/acme/repo/pull/7' },
+          status: 'found',
+        },
+      },
+      {
+        name: 'a branch without a pull request',
+        stdout: '',
+        stderr: 'no pull requests found for branch "main"',
+        exitCode: 1,
+        expected: { pullRequest: null, status: 'none' },
+      },
+      {
+        name: 'a repository that is not on GitHub',
+        stdout: '',
+        stderr: 'none of the git remotes configured for this repository point to a known GitHub host',
+        exitCode: 1,
+        expected: { pullRequest: null, status: 'none' },
+      },
+      {
+        name: 'a gh that is not signed in',
+        stdout: '',
+        stderr: 'To get started with GitHub CLI, please run:  gh auth login',
+        exitCode: 4,
+        expected: { pullRequest: null, status: 'unavailable' },
+      },
+      {
+        name: 'a gh failure',
+        stdout: '',
+        stderr: 'HTTP 502: Bad Gateway',
+        exitCode: 1,
+        expected: {
+          pullRequest: null,
+          status: 'failed',
+          error: 'gh pr view exited with code 1: HTTP 502: Bad Gateway',
+        },
+      },
+      {
+        name: 'unreadable gh output',
+        stdout: 'not json',
+        stderr: '',
+        exitCode: 0,
+        expected: { pullRequest: null, status: 'failed', error: 'not json' },
+      },
+    ];
+    for (const { name, stdout, stderr, exitCode, expected } of pullRequestCases) {
+      it(`classifies ${name}`, async () => {
+        writeFileSync(join(repo, 'a.txt'), 'hello\n');
+        commitAll('init');
+        installGh(stdout, stderr, exitCode);
+
+        await expect(service.pullRequestLookup(repo)).resolves.toEqual(expected);
+        const status = await service.status(repo);
+        expect(status.pullRequest).toEqual(expected.pullRequest);
+        expect(status.pull_request_status).toBe(expected.status);
+        expect(status.pull_request_error).toBe('error' in expected ? expected.error : undefined);
+      });
+    }
+
+    it('reports an unavailable lookup when gh is not installed and none on a detached HEAD', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const gitDir = mkdtempSync(join(tmpdir(), 'only-git-'));
+      const realGit = resolveProgramPath('git', { cwd: repo });
+      const isWindows = process.platform === 'win32';
+      writeFileSync(
+        join(gitDir, isWindows ? 'git.cmd' : 'git'),
+        isWindows
+          ? `@echo off\r\n"${realGit}" %*\r\nexit /b %errorlevel%\r\n`
+          : `#!/bin/sh\nexec '${realGit}' "$@"\n`,
+        { mode: 0o755 },
+      );
+      stubEnv('PATH', gitDir);
+      cleanupDirs.push(gitDir);
+
+      await expect(service.pullRequestLookup(repo)).resolves.toEqual({
+        pullRequest: null,
+        status: 'unavailable',
+      });
+      await expect(service.status(repo, { includePullRequest: false })).resolves.not.toHaveProperty(
+        'pull_request_status',
+      );
+      execFileSync(realGit, ['checkout', '-q', '--detach'], { cwd: repo });
+      await expect(service.pullRequestLookup(repo)).resolves.toEqual({ pullRequest: null, status: 'none' });
+    });
+
+    it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
+      const notRepo = mkdtempSync(join(tmpdir(), 'not-repo-'));
+      try {
+        await expect(service.pullRequest(notRepo)).rejects.toMatchObject({
+          code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        });
+      } finally {
+        rmSync(notRepo, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('commands that cannot start in a remote environment', () => {
+    function remoteGitService(missing: ReadonlySet<string>): {
+      readonly service: GitService;
+      activeLeases(): number;
+    } {
+      const host = new HostProcessService();
+      const environment = {
+        process: {
+          spawn: (command: string, args: readonly string[], options: Parameters<HostProcessService['spawn']>[2]) =>
+            missing.has(command)
+              ? Promise.reject(Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' }))
+              : host.spawn(command, args, options),
+        },
+      } as unknown as Environment;
+      let active = 0;
+      const resolver = {
+        acquire: () => {
+          active += 1;
+          let released = false;
+          return {
+            environment,
+            track: <T,>(resource: T): T => resource,
+            dispose: () => {
+              if (released) return;
+              released = true;
+              active -= 1;
+            },
+          };
+        },
+      } as unknown as EnvironmentResolver;
+      return {
+        service: new GitService(resolver, new HostFileSystem(), 'remote-box'),
+        activeLeases: () => active,
+      };
+    }
+
+    it('releases the lease when gh is missing and still reports the status without a pull request', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const remote = remoteGitService(new Set(['gh']));
+
+      await expect(remote.service.status(repo)).resolves.toMatchObject({ pullRequest: null });
+      expect(remote.activeLeases()).toBe(0);
+    });
+
+    it('releases the lease when git is missing and status reports git unavailable', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const remote = remoteGitService(new Set(['git', 'gh']));
+
+      await expect(remote.service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      expect(remote.activeLeases()).toBe(0);
+    });
+
+    it('reads the branch from HEAD without git and releases the lease when gh is missing', async () => {
+      const remote = remoteGitService(new Set(['git', 'gh']));
+
+      await expect(remote.service.pullRequestLookup(repo)).resolves.toEqual({
+        pullRequest: null,
+        status: 'unavailable',
+      });
+      expect(remote.activeLeases()).toBe(0);
+    });
+  });
+});
+
+describe('findNearestGitMarker', () => {
+  let base: string;
+  const fs = new HostFileSystem();
+
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'git-marker-'));
+  });
+
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  function dir(...segments: string[]): string {
+    const path = join(base, ...segments);
+    mkdirSync(path, { recursive: true });
+    return path;
+  }
+
+  it('returns undefined when no ancestor holds a .git entry', async () => {
+    await expect(findNearestGitMarker(fs, dir('plain', 'nested'))).resolves.toBeUndefined();
+  });
+
+  it('reports a .git directory with HEAD from a nested directory', async () => {
+    const repo = dir('repo');
+    git(repo, 'init');
+
+    await expect(findNearestGitMarker(fs, dir('repo', 'a', 'b'))).resolves.toEqual({
+      kind: 'directory',
+      root: normalize(repo),
+      dotGitPath: normalize(join(repo, '.git')),
+    });
+  });
+
+  it('reports a .git directory without HEAD as a directory marker', async () => {
+    const repo = dir('repo');
+    dir('repo', '.git');
+
+    await expect(findNearestGitMarker(fs, repo)).resolves.toEqual({
+      kind: 'directory',
+      root: normalize(repo),
+      dotGitPath: normalize(join(repo, '.git')),
+    });
+  });
+
+  for (const [label, content] of [
+    ['an absolute pointer', (target: string) => `gitdir: ${target}\n`],
+    ['a relative pointer', () => 'gitdir: ../store/worktrees/wt\n'],
+    ['a BOM-prefixed pointer', () => '\uFEFFgitdir: ../store/worktrees/wt\n'],
+    ['a CRLF pointer', () => 'gitdir: ../store/worktrees/wt\r\n'],
+  ] as const) {
+    it(`resolves ${label} in a .git file`, async () => {
+      const target = join(base, 'store', 'worktrees', 'wt');
+      const wt = dir('wt');
+      writeFileSync(join(wt, '.git'), content(target));
+
+      await expect(findNearestGitMarker(fs, dir('wt', 'src'))).resolves.toEqual({
+        kind: 'pointer',
+        root: normalize(wt),
+        dotGitPath: normalize(join(wt, '.git')),
+        gitDir: normalize(target),
+      });
+    });
+  }
+
+  for (const [label, content] of [
+    ['without a gitdir line', 'not a pointer\n'],
+    ['with an empty gitdir', 'gitdir:   \r\n'],
+    ['that is empty', ''],
+  ] as const) {
+    it(`stops at a .git file ${label} and reports it invalid`, async () => {
+      const outer = dir('outer');
+      git(outer, 'init');
+      const inner = dir('outer', 'inner');
+      writeFileSync(join(inner, '.git'), content);
+
+      await expect(findNearestGitMarker(fs, dir('outer', 'inner', 'src'))).resolves.toEqual({
+        kind: 'invalid',
+        root: normalize(inner),
+        dotGitPath: normalize(join(inner, '.git')),
+      });
+    });
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'stops at a dangling .git symlink and reports it invalid',
+    async () => {
+      const outer = dir('outer');
+      git(outer, 'init');
+      const inner = dir('outer', 'inner');
+      symlinkSync(join(base, 'missing'), join(inner, '.git'));
+
+      await expect(findNearestGitMarker(fs, inner)).resolves.toEqual({
+        kind: 'invalid',
+        root: normalize(inner),
+        dotGitPath: normalize(join(inner, '.git')),
+      });
+    },
+  );
+
+  it('prefers the nearest marker over an enclosing repository', async () => {
+    const outer = dir('outer');
+    git(outer, 'init');
+    const nested = dir('outer', 'nested');
+    writeFileSync(join(nested, '.git'), 'gitdir: ../.git/worktrees/nested\n');
+
+    await expect(findNearestGitMarker(fs, dir('outer', 'nested', 'src'))).resolves.toMatchObject({
+      kind: 'pointer',
+      root: normalize(nested),
+    });
+  });
+});
+
+describe('locateCheckout', () => {
+  const fs = new HostFileSystem();
+  let lab: LayoutLab;
+
+  beforeEach(() => {
+    lab = createLayoutLab('locate-checkout-');
+  });
+
+  afterEach(() => {
+    lab.dispose();
+  });
+
+  function locate(path: string): Promise<CheckoutLocation> {
+    return locateCheckout(fs, toAbsoluteDir(path)!);
+  }
+
+  function real(path: string): string {
+    return normalize(realpathSync.native(path));
+  }
+
+  function committedRepository(dir: string): string {
+    git(dir, 'init', '-q', '-b', 'main');
+    git(
+      dir,
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'user.name=Test',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'initial',
+    );
+    return dir;
+  }
+
+  function grouped(
+    checkoutRoot: string,
+    mainDir: string,
+    canonicalMainDir = real(mainDir),
+  ): CheckoutLocation {
+    return {
+      kind: 'grouped',
+      checkoutRoot: normalize(checkoutRoot) as AbsoluteDir,
+      mainDir: normalize(mainDir) as AbsoluteDir,
+      canonicalMainDir: canonicalMainDir as AbsoluteDir,
+    };
+  }
+
+  it('leaves a directory outside any checkout on its own', async () => {
+    await expect(locate(lab.dir('plain', 'nested'))).resolves.toEqual({
+      kind: 'own',
+      reason: 'not-a-repo',
+    });
+  });
+
+  it('groups a main checkout and its subdirectories under the literal checkout path', async () => {
+    const main = mainCheckout(lab.dir('app'));
+
+    await expect(locate(main)).resolves.toEqual(grouped(main, main));
+    await expect(locate(lab.dir('app', 'src', 'lib'))).resolves.toEqual(grouped(main, main));
+  });
+
+  for (const [label, style] of [
+    ['an absolute pointer', {}],
+    ['a CRLF pointer', { lineEnding: '\r\n' as const }],
+    ['a BOM-prefixed pointer', { bom: true }],
+  ] as const) {
+    it(`groups a linked worktree written with ${label} into its main checkout`, async () => {
+      const main = mainCheckout(lab.dir('app'));
+      const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'), style);
+
+      await expect(locate(worktree)).resolves.toEqual(grouped(worktree, main, real(main)));
+      await expect(locate(lab.dir('app-fix', 'src'))).resolves.toEqual(grouped(worktree, main, real(main)));
+    });
+  }
+
+  it('keeps the literal main checkout path a relative worktree pointer leads to', async () => {
+    const main = mainCheckout(lab.dir('app'));
+    const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'), { relative: true });
+
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, main));
+  });
+
+  it('groups a .bare container and its worktrees under the container', async () => {
+    const container = lab.dir('layout');
+    const bare = bareContainer(container);
+    const worktree = linkedWorktree(bare, lab.dir('layout', 'feat'));
+
+    await expect(locate(container)).resolves.toEqual(grouped(container, container));
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, container, real(container)));
+  });
+
+  it('groups a worktree of an independent bare repository under the bare repository', async () => {
+    const bare = bareRepository(lab.dir('repo.git'));
+    const worktree = linkedWorktree(bare, lab.dir('repo-wt'));
+
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, bare, real(bare)));
+  });
+
+  it('treats a submodule as its own checkout and groups its worktrees under it', async () => {
+    const superproject = mainCheckout(lab.dir('super'));
+    const modules = submodule(superproject, 'sub');
+    const checkout = `${superproject}/sub`;
+    const worktree = linkedWorktree(modules, lab.dir('sub-wt'));
+
+    await expect(locate(checkout)).resolves.toEqual(grouped(checkout, checkout));
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, real(checkout)));
+  });
+
+  it('keeps grouping the worktrees of a bare repository after git sparse-checkout moved its settings to config.worktree', async () => {
+    const source = committedRepository(lab.dir('source'));
+    const bare = join(lab.base, 'app.git');
+    git(lab.base, 'clone', '-q', '--bare', source, bare);
+    const [worktree, sparse] = ['one', 'two'].map((name) => {
+      git(bare, 'worktree', 'add', '-q', '-b', name, join(lab.base, name));
+      return join(lab.base, name);
+    }) as [string, string];
+
+    git(sparse, 'sparse-checkout', 'init', '--cone');
+
+    expect(readFileSync(join(bare, 'config.worktree'), 'utf8')).toContain('bare = true');
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, real(bare)));
+    await expect(locate(sparse)).resolves.toEqual(grouped(sparse, real(bare)));
+  });
+
+  it('keeps grouping the worktrees of a submodule after git sparse-checkout moved its settings to config.worktree', async () => {
+    const source = committedRepository(lab.dir('source'));
+    const superproject = committedRepository(lab.dir('super'));
+    git(superproject, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'sub');
+    const checkout = join(superproject, 'sub');
+    const worktree = join(lab.base, 'sub-fix');
+    git(checkout, 'worktree', 'add', '-q', '-b', 'fix', worktree);
+
+    git(worktree, 'sparse-checkout', 'init', '--cone');
+
+    expect(readFileSync(join(superproject, '.git', 'modules', 'sub', 'config.worktree'), 'utf8')).toContain(
+      'worktree = ../../../sub',
+    );
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, real(checkout)));
+  });
+
+  it('leaves the worktrees of a submodule on their own when git quotes the path of the submodule in its config', async () => {
+    const source = committedRepository(lab.dir('source'));
+    const superproject = committedRepository(lab.dir('super'));
+    git(superproject, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'a # b');
+    const checkout = join(superproject, 'a # b');
+    const worktree = join(lab.base, 'sub-fix');
+    git(checkout, 'worktree', 'add', '-q', '-b', 'fix', worktree);
+
+    expect(readFileSync(join(superproject, '.git', 'modules', 'a # b', 'config'), 'utf8')).toContain(
+      'worktree = "../../../a # b"',
+    );
+    await expect(locate(worktree)).resolves.toMatchObject({ kind: 'rejected', reason: 'core-worktree-mismatch' });
+  });
+
+  it('lets the core.worktree of config.worktree override a stale one in the shared config, as git does', async () => {
+    const superproject = mainCheckout(lab.dir('super'));
+    const modules = submodule(superproject, 'sub');
+    const checkout = `${superproject}/sub`;
+    const worktree = linkedWorktree(modules, lab.dir('sub-wt'));
+    writeFileSync(
+      join(modules, 'config'),
+      '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ../../../stale\n',
+    );
+    writeFileSync(join(modules, 'config.worktree'), '[core]\n\tworktree = ../../../sub\n');
+
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, real(checkout)));
+  });
+
+  it('groups a separate-git-dir checkout under itself and leaves its worktrees on their own', async () => {
+    const checkout = lab.dir('sep');
+    const gitDir = separateGitDirCheckout(checkout, lab.dir('gitdirs', 'sep.git'));
+    const worktree = linkedWorktree(gitDir, lab.dir('sep-fix'));
+
+    await expect(locate(checkout)).resolves.toEqual(grouped(checkout, checkout));
+    await expect(locate(worktree)).resolves.toEqual({
+      kind: 'own',
+      reason: 'main-unknown',
+      checkoutRoot: normalize(worktree) as AbsoluteDir,
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('follows the checkout reached through a symlinked path', async () => {
+    const main = mainCheckout(lab.dir('app'));
+    const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'));
+    const mainLink = `${lab.base}/app-link`;
+    const worktreeLink = `${lab.base}/app-fix-link`;
+    symlinkSync(main, mainLink, 'dir');
+    symlinkSync(worktree, worktreeLink, 'dir');
+
+    await expect(locate(mainLink)).resolves.toEqual(grouped(mainLink, mainLink, real(main)));
+    await expect(locate(worktreeLink)).resolves.toEqual(grouped(worktreeLink, real(main)));
+  });
+
+  it('groups worktrees whose paths hold spaces and non-ASCII names', async () => {
+    const main = mainCheckout(lab.dir('中文 目录', '项目'));
+    const worktree = linkedWorktree(`${main}/.git`, lab.dir('中文 目录', '项目-修复'));
+
+    await expect(locate(worktree)).resolves.toEqual(grouped(worktree, main, real(main)));
+  });
+
+  describe('forged pointers', () => {
+    function trustedRepository(): string {
+      const trusted = mainCheckout(lab.dir('trusted'));
+      linkedWorktree(`${trusted}/.git`, lab.dir('trusted-fix'));
+      submodule(trusted, 'sub');
+      return trusted;
+    }
+
+    for (const [label, prefix] of [
+      ['beside the trusted repository', ''],
+      ['inside an ignored directory of the trusted repository', 'trusted/ignored/'],
+    ] as const) {
+      it(`rejects a borrowed worktree pointer ${label}`, async () => {
+        const trusted = trustedRepository();
+        const evil = forgedPointer(lab.dir(`${prefix}evil`), `${trusted}/.git/worktrees/trusted-fix`);
+
+        await expect(locate(evil)).resolves.toEqual({
+          kind: 'rejected',
+          reason: 'backpointer-mismatch',
+          checkoutRoot: normalize(evil) as AbsoluteDir,
+        });
+      });
+
+      it(`keeps a borrowed submodule pointer ${label} on its own checkout`, async () => {
+        const trusted = trustedRepository();
+        const evil = forgedPointer(lab.dir(`${prefix}evil`), `${trusted}/.git/modules/sub`);
+
+        await expect(locate(evil)).resolves.toEqual(grouped(evil, evil));
+      });
+
+      it(`rejects a forged core.worktree ${label}`, async () => {
+        const trusted = trustedRepository();
+        const worktree = forgedCoreWorktree(lab.dir(`${prefix}attacker`), trusted);
+
+        await expect(locate(worktree)).resolves.toEqual({
+          kind: 'rejected',
+          reason: 'core-worktree-mismatch',
+          checkoutRoot: normalize(worktree) as AbsoluteDir,
+        });
+      });
+    }
+
+    it('rejects a forged core.worktree that only config.worktree declares', async () => {
+      const trusted = trustedRepository();
+      const attacker = lab.dir('attacker');
+      const worktree = forgedCoreWorktree(attacker, trusted);
+      renameSync(join(attacker, 'fake.git', 'config'), join(attacker, 'fake.git', 'config.worktree'));
+
+      await expect(locate(worktree)).resolves.toEqual({
+        kind: 'rejected',
+        reason: 'core-worktree-mismatch',
+        checkoutRoot: normalize(worktree) as AbsoluteDir,
+      });
+    });
+
+    it('rejects worktree metadata whose registered path is not a .git entry', async () => {
+      const main = mainCheckout(lab.dir('app'));
+      const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'));
+      writeFileSync(`${main}/.git/worktrees/app-fix/gitdir`, `${real(worktree)}/elsewhere\n`);
+
+      await expect(locate(worktree)).resolves.toEqual({
+        kind: 'rejected',
+        reason: 'registered-path-not-dotgit',
+        checkoutRoot: normalize(worktree) as AbsoluteDir,
+      });
+    });
+  });
+
+  describe('unreadable .git entries', () => {
+    it('stops at an unparseable .git file instead of grouping into the enclosing repository', async () => {
+      mainCheckout(lab.dir('outer'));
+      const inner = lab.dir('outer', 'inner');
+      writeFileSync(`${inner}/.git`, 'not a pointer\n');
+
+      await expect(locate(lab.dir('outer', 'inner', 'src'))).resolves.toEqual({
+        kind: 'own',
+        reason: 'unreadable-dotgit',
+        checkoutRoot: normalize(inner) as AbsoluteDir,
+      });
+    });
+
+    it('stops at a .git directory without HEAD, which git does not recognize, instead of grouping under it', async () => {
+      mainCheckout(lab.dir('outer'));
+      const inner = lab.dir('outer', 'inner');
+      mkdirSync(`${inner}/.git`);
+      const own: CheckoutLocation = {
+        kind: 'own',
+        reason: 'unreadable-dotgit',
+        checkoutRoot: normalize(inner) as AbsoluteDir,
+      };
+
+      await expect(locate(inner)).resolves.toEqual(own);
+      await expect(locate(lab.dir('outer', 'inner', 'src'))).resolves.toEqual(own);
+    });
+
+    it.skipIf(process.platform === 'win32')(
+      'keeps a .git directory whose HEAD is a dangling symlink as a checkout',
+      async () => {
+      const main = lab.dir('app');
+      mkdirSync(`${main}/.git`);
+      symlinkSync('refs/heads/main', `${main}/.git/HEAD`);
+
+      await expect(locate(lab.dir('app', 'src'))).resolves.toEqual(grouped(main, main));
+      },
+    );
+
+    it('reports a pointer to a git directory without HEAD', async () => {
+      const checkout = lab.dir('sep');
+      const gitDir = separateGitDirCheckout(checkout, lab.dir('gitdirs', 'sep.git'));
+      rmSync(`${gitDir}/HEAD`);
+
+      await expect(locate(lab.dir('sep', 'src'))).resolves.toEqual({
+        kind: 'own',
+        reason: 'invalid-gitdir',
+        checkoutRoot: normalize(checkout) as AbsoluteDir,
+      });
+    });
+
+    it.skipIf(process.platform === 'win32')('rejects a .git pointer that is a symlink', async () => {
+      const main = mainCheckout(lab.dir('app'));
+      const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'));
+      const link = lab.dir('linked-pointer');
+      symlinkSync(`${worktree}/.git`, `${link}/.git`);
+
+      await expect(locate(link)).resolves.toEqual({
+        kind: 'own',
+        reason: 'unreadable-dotgit',
+        checkoutRoot: normalize(link) as AbsoluteDir,
+      });
+    });
+
+    it('reports a pointer to a missing git directory', async () => {
+      const worktree = lab.dir('app-fix');
+      writeFileSync(`${worktree}/.git`, `gitdir: ${lab.base}/missing/.git/worktrees/app-fix\n`);
+
+      await expect(locate(worktree)).resolves.toEqual({
+        kind: 'own',
+        reason: 'invalid-gitdir',
+        checkoutRoot: normalize(worktree) as AbsoluteDir,
+      });
+    });
+
+    it('reports worktree metadata without its commondir file', async () => {
+      const main = mainCheckout(lab.dir('app'));
+      const worktree = linkedWorktree(`${main}/.git`, lab.dir('app-fix'));
+      rmSync(`${main}/.git/worktrees/app-fix/commondir`);
+
+      await expect(locate(worktree)).resolves.toEqual({
+        kind: 'own',
+        reason: 'incomplete-worktree-metadata',
+        checkoutRoot: normalize(worktree) as AbsoluteDir,
+      });
+    });
+  });
+
+  it('reads only the disk and ignores GIT_* variables of the process', async () => {
+    const other = mainCheckout(lab.dir('other'));
+    const plain = lab.dir('plain');
+    stubEnv('GIT_DIR', `${other}/.git`);
+    stubEnv('GIT_WORK_TREE', other);
+
+    await expect(locate(plain)).resolves.toEqual({ kind: 'own', reason: 'not-a-repo' });
+  });
+
+  it('flags unreadable and rejected results as degraded and narrows them to a checkout root', () => {
+    const checkoutRoot = '/repo' as AbsoluteDir;
+    const results: readonly CheckoutLocation[] = [
+      { kind: 'own', reason: 'not-a-repo' },
+      { kind: 'own', reason: 'main-unknown', checkoutRoot },
+      { kind: 'own', reason: 'unreadable-dotgit', checkoutRoot },
+      { kind: 'own', reason: 'invalid-gitdir', checkoutRoot },
+      { kind: 'own', reason: 'incomplete-worktree-metadata', checkoutRoot },
+      { kind: 'rejected', reason: 'backpointer-mismatch', checkoutRoot },
+      { kind: 'grouped', checkoutRoot, mainDir: checkoutRoot, canonicalMainDir: checkoutRoot },
+    ];
+
+    expect(results.map(isDegradedLocation)).toEqual([false, false, true, true, true, true, false]);
+    const degraded = results.find(isDegradedLocation);
+    expectTypeOf(degraded?.checkoutRoot).toEqualTypeOf<AbsoluteDir | undefined>();
   });
 });

@@ -763,3 +763,116 @@ describe('effort switch confirm gate', () => {
     expect(gate.client.thinking.value).toBe('high');
   });
 });
+
+describe('model switch confirm gate — prompt queue hold and busy guard', () => {
+  it('does not queue a pre-switch compaction behind queued prompts that would run on the old model', async () => {
+    const gate = await freshGate();
+    activateSession(gate);
+    clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'queue' as const, promptId: 'cmd_compact' }));
+    const { promptStore } = await import('../src/stores/prompt');
+    const { warningsStore } = await import('../src/stores/warnings');
+    promptStore().queueBySession = {
+      'sess-1': [
+        {
+          promptId: 'p_queued',
+          content: [{ type: 'text', text: 'follow up' }],
+          createdAt: '2026-11-06T00:00:00.000Z',
+        },
+      ],
+    };
+
+    try {
+      const p = gate.client.selectModel('kimi-code/k3-256k');
+      gate.msc.settle('compact');
+      await p;
+      expect(clientApiMock.compactSession).not.toHaveBeenCalled();
+      expect(gate.updateSession).not.toHaveBeenCalled();
+      expect(warningsStore().warnings.length).toBeGreaterThan(0);
+    } finally {
+      promptStore().queueBySession = {};
+    }
+  });
+
+  it('holds prompts submitted during compact-then-switch until the model update completes', async () => {
+    const gate = await freshGate();
+    activateSession(gate);
+    const { promptStore } = await import('../src/stores/prompt');
+    const order: string[] = [];
+    clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
+    clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => {
+      order.push('submit');
+      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const };
+    });
+    let releaseModelUpdate!: (value: Record<string, never>) => void;
+    const updateSession = vi.fn(() => {
+      order.push('update-model');
+      return new Promise<Record<string, never>>((resolve) => {
+        releaseModelUpdate = resolve;
+      });
+    });
+    clientApiMock.updateSession = updateSession;
+
+    try {
+      const p = gate.client.selectModel('kimi-code/k3-256k');
+      gate.msc.settle('compact');
+      await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
+
+      await expect(
+        gate.client.sendPrompt(gate.client.createPromptEnvelope({ text: 'follow up' })),
+      ).resolves.toBe('queued');
+      await expect(
+        gate.client.steerPrompt(gate.client.createPromptEnvelope({ text: 'steer while compacting' })),
+      ).resolves.toBe('queued');
+      expect(clientApiMock.submitPrompt).not.toHaveBeenCalled();
+      expect((promptStore().queuedBySession['sess-1'] ?? []).map((entry) => entry.text)).toEqual([
+        'follow up',
+        'steer while compacting',
+      ]);
+
+      promptStore().noteCompactionSettled('sess-1');
+      gate.msc.noteCompactionSettled('sess-1', 'completed');
+      await vi.waitFor(() => expect(updateSession).toHaveBeenCalled());
+      expect(clientApiMock.submitPrompt).not.toHaveBeenCalled();
+
+      releaseModelUpdate({});
+      await expect(p).resolves.toBe(true);
+      await vi.waitFor(() => expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1));
+      expect(order).toEqual(['update-model', 'submit']);
+      expect(gate.msc.holdsPromptQueue('sess-1')).toBe(false);
+    } finally {
+      promptStore().queuedBySession = {};
+    }
+  });
+
+  it('releases the prompt queue hold when compact-then-switch is cancelled', async () => {
+    const gate = await freshGate();
+    activateSession(gate);
+    const { promptStore } = await import('../src/stores/prompt');
+    clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
+    clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => ({
+      promptId: req.promptId,
+      userMessageId: req.promptId,
+      acceptedAs: 'turn' as const,
+    }));
+
+    try {
+      const p = gate.client.selectModel('kimi-code/k3-256k');
+      gate.msc.settle('compact');
+      await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
+
+      await expect(
+        gate.client.sendPrompt(gate.client.createPromptEnvelope({ text: 'follow up' })),
+      ).resolves.toBe('queued');
+      expect(clientApiMock.submitPrompt).not.toHaveBeenCalled();
+
+      promptStore().noteCompactionSettled('sess-1');
+      gate.msc.noteCompactionSettled('sess-1', 'cancelled');
+      await expect(p).resolves.toBe(false);
+      expect(gate.updateSession).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(clientApiMock.submitPrompt).toHaveBeenCalledTimes(1));
+      expect(gate.msc.holdsPromptQueue('sess-1')).toBe(false);
+    } finally {
+      promptStore().queuedBySession = {};
+    }
+  });
+});

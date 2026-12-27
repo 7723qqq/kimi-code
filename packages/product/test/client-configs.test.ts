@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES, type KimiRegion } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
@@ -584,6 +585,42 @@ describe('region awareness', () => {
     expect(client.peek('estimated_cache_duration', configSchema)).toEqual(CONFIG);
     region = 'mainland-cn';
     expect(client.peek('estimated_cache_duration', configSchema)).toBeUndefined();
+  });
+
+  it('keeps the region read at the start of get() when the region switches mid-request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
+    try {
+      let current: KimiRegion = 'global';
+      const switching = new ClientConfigClient({
+        region: () => {
+          const value = current;
+          current = 'mainland-cn';
+          return value;
+        },
+        baseUrlOverride: () => undefined,
+        cacheDir: () => dir,
+      });
+      const fetchImpl = jest.fn(async () => jsonResponse(ENVELOPE));
+
+      await switching.get('estimated_cache_duration', configSchema, {
+        fetchImpl: fetchImpl as unknown as (
+          input: string | URL | Request,
+          init?: RequestInit,
+        ) => Promise<Response>,
+      });
+
+      expect(fetchImpl).toHaveBeenCalledWith(
+        expect.stringContaining('https://api.kimi.ai/coding/v1/client_configs'),
+        expect.anything(),
+      );
+      const baseUrl = KIMI_REGION_PROFILES.global.baseUrl.replace(/\/+$/, '');
+      const key = `${baseUrl}\0global\0/client_configs\0estimated_cache_duration`;
+      expect(await readdir(dir)).toEqual([
+        `${createHash('sha256').update(key).digest('hex')}.json`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('keeps honoring the KIMI_CODE_BASE_URL override ahead of the profile', async () => {

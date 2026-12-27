@@ -81,6 +81,16 @@ export class WorktreePanelController {
 
   constructor(private readonly host: WorktreePanelHost) {}
 
+  get pendingDeleteLabel(): string | undefined {
+    const names = [...this.pendingDeletes.values()].map((pending) => pending.name);
+    if (names.length === 0) return undefined;
+    const [name] = names;
+    if (names.length === 1 && name !== undefined) {
+      return t('tui.worktree.status.deletingWorktreeOne', { name });
+    }
+    return t('tui.worktree.status.deletingMany', { count: String(names.length) });
+  }
+
   async waitForPendingDeletes(): Promise<void> {
     if (this.deleteTasks.size === 0) return;
     await Promise.allSettled(this.deleteTasks);

@@ -71,6 +71,7 @@ import {
   type SubagentConfig,
   type ThinkingConfig,
   validateConfig,
+  type AutoReviewConfig,
 } from './schema';
 
 /* ------------------------------------------------------------------ */
@@ -386,6 +387,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'secondaryModel' && isRecord(value)) {
       result[targetKey] = secondaryModelFromToml(value);
+    } else if (targetKey === 'autoReview' && isPlainObject(value)) {
+      result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'promptOptimizer' && isRecord(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'advisor' && isRecord(value)) {
@@ -543,6 +546,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
     (secondaryModel, rawSecondaryModel) =>
       secondaryModelToToml(secondaryModel, rawSecondaryModel) as Record<string, unknown>,
   );
+  setSection(out, 'auto_review', config.autoReview, autoReviewToToml);
   setSection(out, 'prompt_optimizer', config.promptOptimizer, promptOptimizerToToml);
   setSection(out, 'advisor', config.advisor, advisorToToml);
   setSection(out, 'completion_guard', config.completionGuard, completionGuardToToml);
@@ -810,6 +814,17 @@ function completionGuardToToml(
     } else {
       setDefined(out, camelToSnake(key), value);
     }
+  }
+  return out;
+}
+
+function autoReviewToToml(
+  autoReview: AutoReviewConfig,
+  rawAutoReview: unknown,
+): Record<string, unknown> {
+  const out = cloneRecord(rawAutoReview);
+  for (const [key, value] of Object.entries(autoReview)) {
+    setDefined(out, camelToSnake(key), value);
   }
   return out;
 }

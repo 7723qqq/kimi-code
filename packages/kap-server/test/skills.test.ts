@@ -234,7 +234,7 @@ describe('server-v2 /api/v1 skills', () => {
       const id = await createSession();
       await createMainAgent(id);
 
-      const { body } = await postJson<{ activated: boolean; skill_name: string }>(
+      const { body } = await postJson<{ activated: boolean; skill_name: string; prompt_id: string }>(
         `/api/v1/sessions/${id}/skills/update-config:activate`,
         { args: '--help' },
       );
@@ -242,6 +242,7 @@ describe('server-v2 /api/v1 skills', () => {
       expect(activateSkillResultSchema.parse(body.data)).toEqual({
         activated: true,
         skill_name: 'update-config',
+        prompt_id: expect.any(String),
       });
     });
 
@@ -346,7 +347,7 @@ describe('server-v2 /api/v1 skills', () => {
       const id = await createSession();
       await createMainAgent(id);
 
-      const activated = await postJson<{ activated: boolean; skill_name: string }>(
+      const activated = await postJson<{ activated: boolean; skill_name: string; prompt_id: string }>(
         `/api/v1/sessions/${id}/skills/update-config:activate`,
         { args: '--help' },
       );
@@ -436,7 +437,7 @@ describe('server-v2 /api/v1 skills', () => {
       const uploaded = (await uploadRes.json()) as Envelope<{ id: string; size: number }>;
       expect(uploaded.code).toBe(0);
 
-      const { body } = await postJson<{ activated: boolean; skill_name: string }>(
+      const { body } = await postJson<{ activated: boolean; skill_name: string; prompt_id: string }>(
         `/api/v1/sessions/${id}/skills/update-config:activate`,
         {
           args: '--help',
@@ -452,7 +453,7 @@ describe('server-v2 /api/v1 skills', () => {
         },
       );
       expect(body.code).toBe(0);
-      expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
+      expect(body.data).toEqual({ activated: true, skill_name: 'update-config', prompt_id: expect.any(String) });
 
       const main = getLiveSessionById(server!.core.accessor, id)!
         .accessor.get(IAgentLifecycleService)
@@ -497,12 +498,12 @@ describe('server-v2 /api/v1 skills', () => {
       const sourcePath = join(home as string, 'note.txt');
       await writeFile(sourcePath, noteBytes);
 
-      const { body } = await postJson<{ activated: boolean; skill_name: string }>(
+      const { body } = await postJson<{ activated: boolean; skill_name: string; prompt_id: string }>(
         `/api/v1/sessions/${id}/skills/update-config:activate`,
         { attachments: [{ type: 'file', path: sourcePath }] },
       );
       expect(body.code).toBe(0);
-      expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
+      expect(body.data).toEqual({ activated: true, skill_name: 'update-config', prompt_id: expect.any(String) });
 
       const main = getLiveSessionById(server!.core.accessor, id)!
         .accessor.get(IAgentLifecycleService)
@@ -855,12 +856,12 @@ describe('server-v2 /api/v1 skills', () => {
       );
 
       await createMainAgent(sid);
-      const activated = await postJson<{ activated: boolean; skill_name: string }>(
+      const activated = await postJson<{ activated: boolean; skill_name: string; prompt_id: string }>(
         `/api/v1/sessions/${sid}/skills/e2e-secondary:activate`,
         { args: 'additional args' },
       );
       expect(activated.body.code).toBe(0);
-      const sharedActivation = await postJson<{ activated: boolean; skill_name: string }>(
+      const sharedActivation = await postJson<{ activated: boolean; skill_name: string; prompt_id: string }>(
         `/api/v1/sessions/${sid}/skills/e2e-shared:activate`,
         { path: secondaryShared.path, args: 'shared-secondary' },
       );

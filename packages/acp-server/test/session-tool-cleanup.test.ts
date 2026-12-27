@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2';
+
 import type { AcpClient } from '../src/acp-client';
 import { stubAcpImageLimits } from './helpers/imageLimits';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from '../src/acp-fs';
@@ -16,8 +18,13 @@ function makeHarness(): Harness {
   const updates: unknown[] = [];
   const agentEvents = new Map<string, (event: unknown) => void>();
   const sessionEvents = new Map<string, (event: unknown) => void>();
+  const busSubscribers: Array<(event: CoreLoopEvent) => void> = [];
   const terminalCreated: { current: ((event: AcpTerminalCreatedEvent) => void) | undefined } = {
     current: undefined,
+  };
+  const emitCoreLoop = (event: CoreLoopEvent['event']): void => {
+    const envelope = new CoreLoopEvent({ agentId: 'main', event });
+    for (const listener of busSubscribers) listener(envelope);
   };
 
   const sessionHandle = {
@@ -38,7 +45,16 @@ function makeHarness(): Harness {
       },
       getModel: async () => 'k2',
       getThinking: async () => 'off',
-      prompt: async () => ({ turn_id: 1 }),
+      prompt: async (input?: { promptId?: string }) => {
+        emitCoreLoop({
+          type: 'turn.started',
+          turnId: 1,
+          trigger: 'normal',
+          promptIds: [],
+          ...(input?.promptId === undefined ? {} : { promptId: input.promptId }),
+        });
+        return { turn_id: 1 };
+      },
       cancel: async () => {},
     }),
   };
@@ -62,7 +78,13 @@ function makeHarness(): Harness {
   };
 
   const bus = {
-    subscribe: () => ({ dispose: () => {} }),
+    subscribe: (maybeClassOrHandler: unknown, maybeHandler?: unknown) => {
+      const handler = maybeHandler ?? maybeClassOrHandler;
+      if (typeof handler === 'function') {
+        busSubscribers.push(handler as (event: CoreLoopEvent) => void);
+      }
+      return { dispose: () => {} };
+    },
   };
   const session = new AcpSession(
     conn as unknown as AcpClient,

@@ -1,3 +1,5 @@
+import type { MediaMetadata } from '@moonshot-ai/core/llm/media-metadata';
+
 export interface ToolDescription {
   name: string;
   description: string;
@@ -61,6 +63,7 @@ export interface ImageURLPart {
   };
   omitted?: MediaPlaceholderReason;
   blockIndex?: number;
+  media?: MediaMetadata;
 }
 
 export interface AudioURLPart {
@@ -68,6 +71,7 @@ export interface AudioURLPart {
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
   blockIndex?: number;
+  media?: MediaMetadata;
 }
 
 export interface VideoURLPart {
@@ -75,6 +79,7 @@ export interface VideoURLPart {
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
   blockIndex?: number;
+  media?: MediaMetadata;
 }
 
 export interface DocumentURLPart {

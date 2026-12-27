@@ -329,6 +329,7 @@ describe('Session skills', () => {
       [{ name: 'review', args: 'src/app.ts' }],
       {
         steerIfActive: true,
+        promptId: 'prompt-client-skill',
       },
     );
     expect(result).toEqual(submission);
@@ -337,6 +338,7 @@ describe('Session skills', () => {
       input: [{ type: 'text', text: '/review src/app.ts' }],
       skills: [{ name: 'review', args: 'src/app.ts' }],
       steerIfActive: true,
+      promptId: 'prompt-client-skill',
     });
 
     await session.promptWithSkills('again', [{ name: 'review' }], { steerIfActive: false });

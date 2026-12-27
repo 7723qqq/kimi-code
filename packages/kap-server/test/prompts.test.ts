@@ -46,6 +46,7 @@ import {
   closeSessionById,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2';
 import { environmentBindingKey } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
@@ -874,8 +875,13 @@ describe('server-v2 /api/v1 prompts', () => {
         expect(aborted.body.data).toEqual({ aborted: true });
         releasePrepare();
 
-        expect((await submitted).body.code).toBe(0);
-        expect(loop.promptHandle('submission-early-stop')?.state).toBe('cancelled');
+        const settled = await submitted;
+        expect(settled.body.code).toBe(0);
+        expect(settled.body.data).toMatchObject({
+          prompt_id: 'submission-early-stop',
+          status: 'queued',
+        });
+        expect(loop.promptSnapshot('submission-early-stop')).toBeUndefined();
         expect(JSON.stringify(loop.history())).not.toContain('stopped while it is prepared');
       } finally {
         releasePrepare();
@@ -975,7 +981,7 @@ describe('server-v2 /api/v1 prompts', () => {
         .get(IAgentLifecycleService)
         .handleOf('main')!
         .accessor.get(IAgentLoopService);
-      expect(loop.promptHandle('submission-stale-stop')?.state).toBe('cancelled');
+      expect(loop.promptSnapshot('submission-stale-stop')).toBeUndefined();
       expect(JSON.stringify(loop.history())).not.toContain('stopped while the session reloads');
     } finally {
       releaseReload();
@@ -1033,7 +1039,7 @@ describe('server-v2 /api/v1 prompts', () => {
     },
   );
 
-  it('updates session metadata for a bundled prompt routed to a non-main agent', async () => {
+  it('keeps session metadata unchanged for a bundled prompt routed to a non-main agent', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
@@ -1047,13 +1053,24 @@ describe('server-v2 /api/v1 prompts', () => {
     const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
       content: [{ type: 'text', text: 'bundled side question' }],
       agent_id: child.agentId,
+      prompt_id: 'side-question',
       skills: [{ name: 'update-config' }],
     });
     expect(submitted.body.code).toBe(0);
+    const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+    await waitForAssertion(() => {
+      const state = childLoop.promptSnapshot('side-question')?.state;
+      expect(state === 'completed' || state === 'failed').toBe(true);
+    });
+    expect(
+      childLoop
+        .history()
+        .some((message) => JSON.stringify(message.content).includes('bundled side question')),
+    ).toBe(true);
 
-    expect((await session.accessor.get(ISessionMetadata).read()).lastPrompt).toBe(
-      'bundled side question',
-    );
+    const meta = await session.accessor.get(ISessionMetadata).read();
+    expect(meta.lastPrompt).toBeUndefined();
+    expect(meta.title).toBeUndefined();
   });
 
   it('rejects a reused prompt_id live and after cold resume without changing metadata', async () => {
@@ -1155,40 +1172,48 @@ describe('server-v2 /api/v1 prompts', () => {
   });
 
   it('cleans bundled staging through the settlement tracker', async () => {
-    const handlers: Array<
-      (event: {
-        type: string;
-        promptId?: string;
-        promptIds?: string[];
-        activePromptId?: string;
-      }) => void
-    > = [];
+    const handlers: Array<(event: unknown) => void> = [];
     const events = {
-      subscribe(
-        handler: (event: {
-          type: string;
-          promptId?: string;
-          promptIds?: string[];
-          activePromptId?: string;
-        }) => void,
-      ) {
+      subscribe(handler: (event: unknown) => void) {
         handlers.push(handler);
         return { dispose: mock() };
       },
     };
+    const core = (event: LoopEmitted) => new CoreLoopEvent({ agentId: 'main', event });
+    const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
+      type: 'turn.ended',
+      turnId,
+      promptIds,
+      outcome: { type: 'done' },
+    });
 
     const discard = mock();
     const tracker = watchPromptSettlements(events as never);
     tracker.settle('msg_1', discard);
-    handlers[0]!({ type: 'prompt.completed', promptId: 'msg_other' });
-    handlers[0]!({ type: 'turn.started' });
+    handlers[0]!(core(turnEnded(0, ['msg_other'])));
+    handlers[0]!(
+      core({
+        type: 'turn.started',
+        turnId: 1,
+        trigger: 'normal',
+        promptId: 'msg_1',
+        promptIds: ['msg_1'],
+      }),
+    );
     expect(discard).not.toHaveBeenCalled();
-    handlers[0]!({ type: 'prompt.completed', promptId: 'msg_1' });
+    handlers[0]!(core(turnEnded(1, ['msg_1'])));
     expect(discard).toHaveBeenCalledTimes(1);
 
     const blockedDiscard = mock();
     const blockedTracker = watchPromptSettlements(events as never);
-    handlers[1]!({ type: 'prompt.completed', promptId: 'msg_blocked' });
+    handlers[1]!(
+      core({
+        type: 'turn.ended',
+        turnId: 2,
+        promptIds: ['msg_blocked'],
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      }),
+    );
     blockedTracker.settle('msg_blocked', blockedDiscard);
     expect(blockedDiscard).toHaveBeenCalledTimes(1);
 
@@ -1197,22 +1222,48 @@ describe('server-v2 /api/v1 prompts', () => {
     steeredTracker.settle('msg_3', steered);
     handlers[2]!({ type: 'prompt.steered', promptIds: ['msg_3'], activePromptId: 'msg_parent' });
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_other' });
+    handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_parent' });
+    handlers[2]!(core(turnEnded(4, ['msg_parent'])));
     expect(steered).toHaveBeenCalledTimes(1);
+
+    const injected = mock();
+    const injectedTracker = watchPromptSettlements(events as never);
+    injectedTracker.settle('msg_6', injected);
+    handlers[3]!(
+      core({
+        type: 'message.appended',
+        turnId: 5,
+        source: 'notify',
+        promptId: 'msg_6',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'steer' }],
+          attributes: { promptId: 'msg_6' },
+        },
+      }),
+    );
+    expect(injected).not.toHaveBeenCalled();
+    handlers[3]!(core(turnEnded(5, ['msg_parent'])));
+    expect(injected).toHaveBeenCalledTimes(1);
 
     const aborted = mock();
     const abortedTracker = watchPromptSettlements(events as never);
     abortedTracker.settle('msg_4', aborted);
-    handlers[3]!({ type: 'prompt.aborted', promptId: 'msg_4' });
+    handlers[4]!({ type: 'prompt.aborted', promptId: 'msg_4' });
     expect(aborted).toHaveBeenCalledTimes(1);
+
+    const canceled = mock();
+    const canceledTracker = watchPromptSettlements(events as never);
+    canceledTracker.settle('msg_7', canceled);
+    handlers[5]!(core({ type: 'prompt.canceled', promptId: 'msg_7', canceled: true }));
+    expect(canceled).toHaveBeenCalledTimes(1);
 
     const rejected = mock();
     const rejectedTracker = watchPromptSettlements(events as never);
     rejectedTracker.settle('msg_5', rejected);
     rejectedTracker.dispose();
-    handlers[4]!({ type: 'prompt.completed', promptId: 'msg_5' });
+    handlers[6]!(core(turnEnded(6, ['msg_5'])));
     expect(rejected).not.toHaveBeenCalled();
   });
 

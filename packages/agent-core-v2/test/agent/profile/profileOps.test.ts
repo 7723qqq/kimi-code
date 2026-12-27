@@ -33,6 +33,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { Error2, ErrorCodes } from '#/errors';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -665,16 +666,42 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
     const host = buildHost('profile-thinking-keep');
     host.svc.configure({ emitStatusUpdated: () => {} });
-    configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all' };
+    configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all', stream: false };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
+      protocol: { stream: false },
       model: {
         cacheKey: expect.any(String),
         sampling: { temperature: 0.3 },
         thinking: { effort: 'high', keep: 'all' },
       },
+    });
+  });
+
+  it('omits protocol.stream when unset and rejects a non-boolean modelOverrides.stream', () => {
+    modelCatalog = createModelCatalogStub({
+      'kimi-code': createTestModel({ providerType: 'kimi' }),
+    });
+    const host = buildHost('profile-stream-override');
+    host.svc.configure({ emitStatusUpdated: () => {} });
+    host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
+
+    configValues['modelOverrides'] = { temperature: 0.3 };
+    expect(host.svc.resolveRequestParams()).not.toHaveProperty('protocol');
+
+    configValues['modelOverrides'] = { stream: 'false' };
+    let caught: unknown;
+    try {
+      host.svc.resolveRequestParams();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error2);
+    expect(caught).toMatchObject({
+      code: ErrorCodes.CONFIG_INVALID,
+      message: 'modelOverrides.stream must be a boolean, got "false".',
     });
   });
 

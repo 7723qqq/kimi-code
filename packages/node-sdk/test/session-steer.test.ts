@@ -75,7 +75,6 @@ describe('Session.steer', () => {
       expect(submitted.state).toBe('running');
       expect(submitted.steered).toBe(false);
       expect(submitted.promptId.startsWith('msg_')).toBe(true);
-      expect(typeof submitted.turnId).toBe('number');
       const listed = await harness.listSessions({ workDir });
       const steered = listed.find((item) => item.id === 'ses_steer_wire');
       expect(steered?.title).toBe('also do this');

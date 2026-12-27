@@ -198,13 +198,13 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
           meta: { origin: SPEC_RUN_ORIGIN },
         }),
       );
-      if (this.loop.promptSnapshot(id) === undefined) {
+      const handle = this.loop.promptHandle(id);
+      if (handle === undefined) {
         this.log.warn('spec.run.continuation.handle_missing', { promptId: id });
         release();
         return;
       }
-      void this.loop
-        .waitPrompt(id, 'completed')
+      void handle.completion
         .finally(() => {
           release();
         })

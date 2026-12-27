@@ -11,6 +11,7 @@ import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata
 function createHarness(options: {
   readonly busy: boolean;
   readonly ready?: () => Promise<void>;
+  readonly acceptedAs?: 'turn' | 'steer' | 'queue';
 }): {
   readonly channel: AgentPromptChannel;
   readonly submitted: unknown[];
@@ -25,7 +26,7 @@ function createHarness(options: {
     }),
     submit: (entry: unknown) => {
       submitted.push(entry);
-      return { id: 'prompt-1' };
+      return { id: 'prompt-1', acceptedAs: options.acceptedAs ?? 'turn' };
     },
     promptSnapshot: (id: string) => ({
       id,
@@ -94,7 +95,11 @@ describe('Agent prompt channel', () => {
 
     options.busy = false;
     releaseReady();
-    await expect(pending).resolves.toEqual({ turn_id: 7 });
+    await expect(pending).resolves.toEqual({
+      prompt_id: 'prompt-1',
+      submitted: true,
+      accepted_as: 'turn',
+    });
     expect(submitted).toHaveLength(1);
   });
 
@@ -121,7 +126,7 @@ describe('Agent prompt channel', () => {
         promptId: 'prompt-1',
         rejectIfBusy: true,
       }),
-    ).toEqual({ turn_id: 7 });
+    ).toEqual({ prompt_id: 'prompt-1', submitted: true, accepted_as: 'turn' });
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toMatchObject({
       role: 'user',
@@ -160,15 +165,19 @@ describe('Agent prompt channel', () => {
 
     options.busy = false;
     releaseReady();
-    await expect(pending).resolves.toEqual({ turn_id: 7 });
+    await expect(pending).resolves.toEqual({
+      prompt_id: 'prompt-1',
+      submitted: true,
+      accepted_as: 'turn',
+    });
     expect(submitted).toHaveLength(1);
   });
 
   it('accepts a prompt that allows queueing while busy', async () => {
-    const { channel, submitted } = createHarness({ busy: true });
-    expect(
-      await channel.submit({ input: [{ type: 'text', text: 'Queue this prompt.' }] }),
-    ).toBeUndefined();
+    const { channel, submitted } = createHarness({ busy: true, acceptedAs: 'queue' });
+    await expect(
+      channel.submit({ input: [{ type: 'text', text: 'Queue this prompt.' }] }),
+    ).resolves.toEqual({ prompt_id: 'prompt-1', submitted: true, accepted_as: 'queue' });
     expect(submitted).toHaveLength(1);
   });
 });

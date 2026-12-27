@@ -18,8 +18,12 @@ import { effortSwitchStore } from '../stores/effortSwitch';
 import { modeStore } from '../stores/mode';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { modelsStore } from '../stores/models';
+import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
+import { warningsStore } from '../stores/warnings';
+import { useMainConversation } from './useMainConversation';
 import { useModelProvider } from './useModelProvider';
+import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { usePromptPipeline } from './usePromptPipeline';
 import { useSessionActions } from './useSessionActions';
 import { useSessionHost } from './useSessionHost';
@@ -29,6 +33,8 @@ const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
 function createModelSwitching() {
   const { chatHostId } = useSessionHost();
+  const { mainTurnRunning } = useMainConversation();
+  const { unechoedOptimisticMessages } = useOptimisticPrompts();
   const { pushOperationFailure } = useWarningActions();
   const {
     setModel,
@@ -145,28 +151,43 @@ function createModelSwitching() {
         }
         const sid = triggerSid;
         if (isSuperseded()) return false;
-        const fromModel = sessionsStore().sessions.find((s) => s.id === sid)?.model;
-        const request = compact(
-          undefined,
-          modelSwitchConfirmStore().hasCompactionWait(sid)
-            ? undefined
-            : {
-                onRequestRejected: () => {
-                  modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed');
-                },
-              },
-        );
-        if (request === undefined) {
-          pushOperationFailure('compact', new Error('compact request was not sent'), {
-            sessionId: sid,
-          });
+        if (
+          !modelSwitchConfirmStore().hasCompactionWait(sid) &&
+          !promptStore().isCompactFlushHeld(sid) &&
+          !promptStore().hasUnsettledCompaction(sid) &&
+          (mainTurnRunning(sid) ||
+            promptStore().inFlightBySession[sid] === true ||
+            unechoedOptimisticMessages(sid).length > 0 ||
+            (promptStore().queueBySession[sid]?.length ?? 0) > 0 ||
+            promptStore().pendingCompactionBySession[sid] !== undefined ||
+            (promptStore().queuedBySession[sid]?.length ?? 0) > 0)
+        ) {
+          warningsStore().pushWarning({ severity: 'warning', title: t('commands.compactQueue.busy') });
           return false;
         }
-        const outcome = await modelSwitchConfirmStore().waitCompactionSettled(
-          sid,
-          MODEL_SWITCH_COMPACT_TIMEOUT_MS,
-        );
+        const fromModel = sessionsStore().sessions.find((s) => s.id === sid)?.model;
+        const releaseQueueHold = modelSwitchConfirmStore().holdPromptQueue(sid);
         try {
+          const request = compact(
+            undefined,
+            modelSwitchConfirmStore().hasCompactionWait(sid)
+              ? undefined
+              : {
+                  onRequestRejected: () => {
+                    modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed');
+                  },
+                },
+          );
+          if (request === undefined) {
+            pushOperationFailure('compact', new Error('compact request was not sent'), {
+              sessionId: sid,
+            });
+            return false;
+          }
+          const outcome = await modelSwitchConfirmStore().waitCompactionSettled(
+            sid,
+            MODEL_SWITCH_COMPACT_TIMEOUT_MS,
+          );
           if (outcome === 'request-failed') return false;
           if (modelSelectGenerationBySession.get(sid) !== generation) return false;
           if (outcome === 'completed') {
@@ -182,6 +203,7 @@ function createModelSwitching() {
           });
           return false;
         } finally {
+          releaseQueueHold();
           resumeAfterCompaction(sid);
         }
       }

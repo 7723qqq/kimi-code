@@ -18,7 +18,7 @@ export function heldPromptDispatcher(core: Scope): HeldPromptDispatcher {
         held.prompt_id,
         delivery === 'steer',
         undefined,
-        { clientKind: request.client_kind },
+        request.client_kind,
       );
       return;
     }

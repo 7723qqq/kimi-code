@@ -71,3 +71,9 @@ export async function executeLegacyTool(
     }
   }));
 }
+
+export {
+  type ExecutedAgentToolResult,
+  type ExecuteAgentToolOptions,
+  executeAgentTool,
+} from './executeAgent';

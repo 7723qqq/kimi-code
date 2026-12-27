@@ -114,6 +114,10 @@ import type {
   HelloWorldModeExit,
   HelloWorldRunUpdated,
 } from '@moonshot-ai/agent-core-v2/contract';
+import type {
+  AutoReviewAncestryRecorded,
+  AutoReviewCompleted,
+} from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
 import type { SwarmModeEnter, SwarmModeExit } from '@moonshot-ai/agent-core-v2/features/swarm/swarmOps';
 import type { TowerModeEnter, TowerModeExit } from '@moonshot-ai/agent-core-v2/features/tower/towerOps';
 import type { ToolsUpdateStore } from '@moonshot-ai/agent-core-v2/features/todo/todoOps';
@@ -270,6 +274,8 @@ export type AgentRecord =
   | WireRecordOf<'media.budget_dropped', MediaBudgetDroppedRecorded>
   | WireRecordOf<'media.hidden_read_calls', MediaReadCallsHidden>
   | WireRecordOf<'mcp.server_failed', McpServerFailed>
+  | WireRecordOf<'auto_review.ancestry_recorded', AutoReviewAncestryRecorded>
+  | WireRecordOf<'auto_review.decision', AutoReviewCompleted>
   | WireRecordOf<'mcp.server_failure_resolved', McpServerFailureResolved>
   | WireRecordOf<'mcp.tools_discovered', McpToolsDiscovered>
   | WireRecordOf<'permission.record_approval_result', PermissionRecordApprovalResult>

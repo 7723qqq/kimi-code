@@ -90,6 +90,7 @@ export default {
   },
   subagentBadge: 'sub agent · {name}',
   danger: 'Danger: {detail}',
+  reviewFailed: "Tool approval review couldn't finish",
   invocationTarget: {
     skill: 'skill',
     agent: 'sub agent',
