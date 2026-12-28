@@ -1258,7 +1258,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const submitSpy = jest.spyOn(main.accessor.get(IAgentLoopService), 'submit');
       const steerSpy = jest.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = jest.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
-      const beginSpy = jest.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
+      const beginSpy = jest.spyOn(main.accessor.get(IAgentFullCompactionService), 'submitManual');
       const undoSpy = jest.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
       const activateSpy = jest.spyOn(main.accessor.get(IAgentPluginCommandService), 'activate');
 
@@ -1382,7 +1382,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(getLiveSessionById(client.engineAccessor, 'ses_stale')).not.toBe(before);
 
       const begin = jest
-        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'begin')
+        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'submitManual')
         .mockImplementationOnce(() => {
           throw stale();
         });

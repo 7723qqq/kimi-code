@@ -1,4 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+
+import { waitForAssertion } from './helpers/waitFor';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -29,7 +31,7 @@ import {
   write,
   type FakeModel,
 } from '@moonshot-ai/testkit/model';
-import { afterEach, describe, expect, it, spyOn, vi } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn, jest } from 'bun:test';
 
 import { AcpInteractionBridge } from '../src/interaction-bridge';
 import { AcpSession, mapPromptLaunchError } from '../src/session';
@@ -280,7 +282,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(model!.requests()).toHaveLength(2);
     expect(model!.requests()[1]?.rawBody).toContain('redirect to plan B');
     const agentText = () => agentTextOf(c);
-    await expect.poll(agentText).toContain('continued after steer');
+    await waitForAssertion(() => {
+      expect(agentText()).toContain('continued after steer');
+    });
   }, 30_000);
 
   it('settles the prompt as cancelled when session/cancel arrives during a steered continuation', async () => {
@@ -383,7 +387,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const steerPreparingReached = new Promise<void>((resolve) => {
       steerPreparing = resolve;
     });
-    const heldPrepare = vi
+    const heldPrepare = jest
       .spyOn(proto, 'preparePromptContent')
       .mockImplementation(holdSteerPreparation(originalPrepare, steerPreparing, steerHeld));
     try {
@@ -424,7 +428,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const steerGate = new Promise<void>((resolve) => {
       releaseSteer = resolve;
     });
-    const heldNotify = vi.spyOn(loop, 'notifyClient').mockImplementation(async (input) => {
+    const heldNotify = jest.spyOn(loop, 'notifyClient').mockImplementation(async (input) => {
       steerEntered();
       await steerGate;
       return originalNotifyClient(input);
@@ -456,8 +460,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       expect(model!.requests()).toHaveLength(2);
       expect(model!.requests()[1]?.rawBody.match(/right as it finished/g)).toHaveLength(1);
       const agentText = () => agentTextOf(c);
-      await expect.poll(agentText).toContain('first answer');
-      await expect.poll(agentText).toContain('follow-up answer');
+      await waitForAssertion(() => {
+        expect(agentText()).toContain('first answer');
+      });
+      await waitForAssertion(() => {
+        expect(agentText()).toContain('follow-up answer');
+      });
     } finally {
       releaseSteer();
       heldNotify.mockRestore();
@@ -841,6 +849,32 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       (u) => u?.sessionUpdate === 'tool_call_update' && u?.status === 'completed',
     );
     expect(terminal?.locations?.[0]?.path).toBe(filePath.replaceAll('\\', '/'));
+  }, 30_000);
+
+  it('compresses and materializes prompt images before the model sees them', async () => {
+    const c = await boot({}, true);
+    model!.script(say('seen'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'image', data: solidPngBase64(3600, 1800), mimeType: 'image/png' }],
+    })) as { stopReason: string };
+
+    expect(result.stopReason).toBe('end_turn');
+    const sent = model!
+      .requests()
+      .map((request) => /data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(request.rawBody)?.[1])
+      .find((data) => data !== undefined);
+    expect(sent).toBeDefined();
+    const png = Buffer.from(sent!, 'base64');
+    const width = png.readUInt32BE(16);
+    expect(width).toBeGreaterThan(0);
+    expect(width).toBeLessThan(3600);
+    expect(png.readUInt32BE(20)).toBe(width / 2);
   }, 30_000);
 
   it('settles as cancelled without launching a turn when cancel arrives during image compression', async () => {

@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, mock, vi } from 'bun:test';
+import { waitForAssertion } from './helpers/waitFor';
+import { setGlobal, restoreGlobals } from './helpers/stubs';
+import { afterEach, describe, expect, it, mock, jest } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +15,6 @@ import {
   type TokenInfo,
   type TokenStorage,
 } from '../src';
-import { setGlobal, restoreGlobals } from './stubs';
 
 class MemoryTokenStorage implements TokenStorage {
   readonly tokens = new Map<string, TokenInfo>();
@@ -89,7 +90,7 @@ const TEST_IDENTITY = {
 afterEach(() => {
   mock.restore();
   restoreGlobals();
-  vi.restoreAllMocks();
+  jest.restoreAllMocks();
   for (const dir of tempHomes.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -340,7 +341,7 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', { ...token(jwt({ user_id: 'u_biz_1' })), expiresAt: 5 });
     let now = 100;
     let workspaceLookups = 0;
-    const fetchImpl = vi.fn(async (input: unknown, init?: RequestInit) => {
+    const fetchImpl = jest.fn(async (input: unknown, init?: RequestInit) => {
       const url = fetchInputUrl(input);
       if (url.endsWith('/workspaces')) {
         workspaceLookups += 1;
@@ -362,7 +363,7 @@ describe('KimiOAuthToolkit', () => {
       }
       return new Response('not found', { status: 404 });
     });
-    vi.stubGlobal('fetch', fetchImpl);
+    setGlobal('fetch', fetchImpl);
     const createToolkit = (): KimiOAuthToolkit =>
       new KimiOAuthToolkit({
         homeDir,
@@ -408,7 +409,7 @@ describe('KimiOAuthToolkit', () => {
       });
       expect(workspaceLookups).toBe(lookupsAfterSwitch);
     } finally {
-      vi.unstubAllGlobals();
+      restoreGlobals();
     }
   });
 
@@ -418,7 +419,7 @@ describe('KimiOAuthToolkit', () => {
     storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_1' })));
     let workspaces: () => Promise<Response> = async () => new Response('boom', { status: 500 });
     let workspaceLookups = 0;
-    const fetchImpl = vi.fn(async (input: unknown) => {
+    const fetchImpl = jest.fn(async (input: unknown) => {
       if (!fetchInputUrl(input).endsWith('/workspaces')) {
         return new Response('not found', { status: 404 });
       }
@@ -447,7 +448,7 @@ describe('KimiOAuthToolkit', () => {
         releaseWorkspaces = resolve;
       });
     const lookup = toolkit.ensureIdentity();
-    await vi.waitFor(() => expect(workspaceLookups).toBe(3));
+    await waitForAssertion(() => expect(workspaceLookups).toBe(3));
     await toolkit.logout();
     releaseWorkspaces(workspacesResponse('business'));
     await expect(lookup).resolves.toBeNull();

@@ -113,4 +113,22 @@ describe('Session.prompt input normalization', () => {
       sessionId: 'ses_btw_start',
     });
   });
+
+  it('forwards manual compaction options and returns the submission ack', async () => {
+    const compact = mock(() => Promise.resolve({ promptId: 'p_compact', acceptedAs: 'queue' as const }));
+    const session = new Session({
+      id: 'ses_compact_ack',
+      workDir: '/tmp/work',
+      rpc: { compact } as unknown as SDKRpcClientBase,
+    });
+
+    await expect(
+      session.compact({ promptId: 'p_compact', instruction: 'keep the plan' }),
+    ).resolves.toEqual({ promptId: 'p_compact', acceptedAs: 'queue' });
+    expect(compact).toHaveBeenCalledWith({
+      sessionId: 'ses_compact_ack',
+      promptId: 'p_compact',
+      instruction: 'keep the plan',
+    });
+  });
 });

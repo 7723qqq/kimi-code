@@ -10,6 +10,7 @@
 
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcp';
+import type { IAgentFullCompactionService } from '@moonshot-ai/agent-core-v2/features/compaction/fullCompaction';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
 
 import type { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/sessionTokenCounting';
@@ -46,6 +47,7 @@ export type AgentSteerEntry = {
 };
 export type PromptWithSkillsInput = Parameters<IAgentSkillService['promptWithSkills']>[0];
 export type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;
+export type AgentCompactResult = ReturnType<IAgentFullCompactionService['submitManual']>;
 export type SteerResult = PromptWithSkillsResult;
 export type ShellCommandResult = Awaited<ReturnType<IAgentShellCommandService['run']>>;
 export type SetModelResult = Awaited<ReturnType<IAgentProfileService['setModel']>>;
@@ -122,12 +124,7 @@ export interface AgentFacade {
    * the initial connection attempt runs.
    */
   getMcpServers(): Promise<readonly McpServerEntry[]>;
-  /**
-   * Trigger a manual full compaction. Async: `true` means the compaction was
-   * started (it runs in the background); `false` means one is already running.
-   * Throws when there is nothing to compact or a turn is active.
-   */
-  compact(input?: { instruction?: string }): Promise<boolean>;
+  compact(input?: { promptId?: string; instruction?: string }): Promise<AgentCompactResult>;
 }
 
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
@@ -227,8 +224,8 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
     getMcpServers: () =>
       call(scope, 'agentMcpService', 'list', []) as Promise<readonly McpServerEntry[]>,
     compact: (input) =>
-      call(scope, 'agentFullCompactionService', 'begin', [
-        { source: 'manual', instruction: input?.instruction },
-      ]) as Promise<boolean>,
+      call(scope, 'agentFullCompactionService', 'submitManual', [
+        { promptId: input?.promptId, instruction: input?.instruction },
+      ]) as Promise<AgentCompactResult>,
   };
 }

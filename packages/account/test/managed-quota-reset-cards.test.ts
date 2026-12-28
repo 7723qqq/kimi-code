@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setEnv, restoreEnvs, restoreGlobals } from './helpers/stubs';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import {
   fetchManagedQuotaResetCardEligibility,
@@ -14,8 +15,8 @@ import {
 } from '../src/managed-quota-reset-cards';
 
 afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
+  restoreEnvs();
+  restoreGlobals();
 });
 
 describe('quota reset card URL helpers', () => {
@@ -29,7 +30,7 @@ describe('quota reset card URL helpers', () => {
   });
 
   it('respects KIMI_CODE_BASE_URL override and encodes query/path params', () => {
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'https://custom-gateway.example.com/v1/');
+    setEnv('KIMI_CODE_BASE_URL', 'https://custom-gateway.example.com/v1/');
     expect(
       kimiCodeQuotaResetCardsUrl(undefined, {
         pageSize: 20,
@@ -162,7 +163,7 @@ describe('quota reset card payload parsers', () => {
 
 describe('quota reset card HTTP fetchers', () => {
   it('sends Authorization and X-Language on GET and POST requests', async () => {
-    const fetchMock = vi
+    const fetchMock = jest
       .fn()
       .mockResolvedValueOnce(
         new Response(
@@ -254,7 +255,7 @@ describe('quota reset card HTTP fetchers', () => {
   });
 
   it('surfaces KFC business error code and localized message on failure', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
+    const fetchMock = jest.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
           error: {

@@ -22,6 +22,7 @@ import {
   type HookChainControl,
   type HookChains,
   type HookItem,
+  type HookImplementerRegistrar,
   type HookRegistrar,
   type HookRegistry,
 } from '@moonshot-ai/core/hook/registry';
@@ -229,9 +230,10 @@ const chains: HookChains<LoopHooks> = {
       firstResult(run, (cause) => ({ type: 'blocked' as const, cause }))),
 };
 
-export type LoopHookRegistry = Omit<HookRegistry<LoopHooks>, 'add'> & {
+export type LoopHookRegistry = Omit<HookRegistry<LoopHooks>, 'add' | 'addImplementer'> & {
   readonly hook: LoopHooks;
   readonly addLoopHook: HookRegistrar<LoopHooks, string>;
+  readonly addLoopImplementer: HookImplementerRegistrar<LoopHooks, string>;
 };
 
 export function createLoopHookRegistry(options?: LoopHookRegistryOptions): LoopHookRegistry {
@@ -240,6 +242,6 @@ export function createLoopHookRegistry(options?: LoopHookRegistryOptions): LoopH
       ? chains
       : { ...chains, 'step.starting': stepStartingChain(options) },
   );
-  const { add, ...rest } = registry;
-  return { ...rest, hook, addLoopHook: add };
+  const { add, addImplementer, ...rest } = registry;
+  return { ...rest, hook, addLoopHook: add, addLoopImplementer: addImplementer };
 }

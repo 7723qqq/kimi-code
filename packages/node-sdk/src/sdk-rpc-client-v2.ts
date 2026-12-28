@@ -355,6 +355,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   ConfigDiagnostics,
   CreateGoalInput,
   CreateCronTaskInput,
@@ -2277,10 +2278,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               { details: { sessionId } },
             );
           }
-          if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
             throw new KimiError(
               ErrorCodes.TURN_AGENT_BUSY,
-              `Session "${sessionId}" cannot be reloaded while compaction is running`,
+              `Session "${sessionId}" cannot be reloaded while compaction is scheduled or running`,
               { details: { sessionId } },
             );
           }
@@ -2864,13 +2866,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     });
   }
 
-  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<void> {
-    await this.withStaleReload(input.sessionId, async () => {
+  override compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult> {
+    return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentScope(input.sessionId);
-      agent.accessor.get(IAgentFullCompactionService).begin({
-        source: 'manual',
+      const ack = agent.accessor.get(IAgentFullCompactionService).submitManual({
+        ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
         instruction: input.instruction,
       });
+      return { promptId: ack.promptId, acceptedAs: ack.acceptedAs };
     });
   }
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest, vi } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { spawn } from 'node:child_process';
 import {
   mkdirSync,
@@ -837,7 +837,7 @@ describe('EventSink identity', () => {
     const homeDir = await tempHome();
     const bodies: { user_id: string; events: Record<string, unknown>[] }[] = [];
     let failNext = false;
-    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const fetchImpl = jest.fn(async (_url: unknown, init?: RequestInit) => {
       if (failNext) {
         failNext = false;
         return new Response('', { status: 500 });
@@ -944,7 +944,7 @@ interface SpooledBody {
 async function identitySpoolHarness() {
   const homeDir = await tempHome();
   const bodies: SpooledBody[] = [];
-  const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+  const fetchImpl = jest.fn(async (_url: unknown, init?: RequestInit) => {
     bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
     return new Response('', { status: 200 });
   });

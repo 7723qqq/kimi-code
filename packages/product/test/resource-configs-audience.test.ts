@@ -1,5 +1,5 @@
 import type { ManagedUserInfoResult } from '@moonshot-ai/kimi-code-account';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import {
   audienceFromUserInfo,

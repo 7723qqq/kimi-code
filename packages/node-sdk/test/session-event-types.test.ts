@@ -142,6 +142,7 @@ describe('Event public types', () => {
         case 'subagent.cancelled':
         case 'compaction.started':
         case 'compaction.blocked':
+        case 'compaction.schedule_changed':
         case 'compaction.cancelled':
         case 'compaction.completed':
         case 'task.started':

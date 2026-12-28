@@ -12,6 +12,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import type { ToolOutput, ToolOutputSnapshot, ToolOutputStore } from './types';
 
+export const TOOL_OUTPUT_CLOSED_ERROR = 'Tool output is closed';
 const RETAIN_BYTES = 1024 * 1024;
 const DEFAULT_PREVIEW_BYTES = 32 * 1024;
 const FOLLOW_INTERVAL_MS = 50;
@@ -443,7 +444,7 @@ class OutputHandle implements ToolOutput {
 
   append(chunk: string): number | undefined {
     if (this.closing !== undefined) {
-      this.localError ??= 'Tool output is closed';
+      this.localError ??= TOOL_OUTPUT_CLOSED_ERROR;
       return undefined;
     }
     if (!this.writer) {

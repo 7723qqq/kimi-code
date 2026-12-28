@@ -1,8 +1,9 @@
+import { waitForAssertion } from './helpers/waitFor';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
-import { describe, expect, it, vi } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import {
   CoreLoopEvent,
   getLiveSessionById,
@@ -19,7 +20,7 @@ import {
   type HomeFixtures,
   type ModelFixtures,
 } from '@moonshot-ai/testkit/bun';
-import { deferred, gate, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { deferred, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { agent, call, createGoal, exitPlanMode, fakeModelConfig, finishWith, held, httpError, read, say, updateGoal, write, writePlan } from '@moonshot-ai/testkit/model';
 
 import { retryingToSessionUpdate } from '../src/events-map';
@@ -629,7 +630,7 @@ describe('retry progress notifications', () => {
     agentEvent('turn.ended', { turnId: 10, reason: 'completed' });
 
     const promptAnswer = session.prompt([{ type: 'text', text: 'Start prompt.' }]);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(launchPrompt).toBeDefined();
     });
     launchPrompt!({ prompt_id: sentPromptId, submitted: true, accepted_as: 'turn' });
@@ -641,7 +642,7 @@ describe('retry progress notifications', () => {
 
     const steer1 = session.steer([{ type: 'text', text: 'Steer 1' }]);
     const steer2 = session.steer([{ type: 'text', text: 'Steer 2' }]);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(steerPromptIds).toHaveLength(2);
     });
 
@@ -740,19 +741,19 @@ describe('retry progress notifications', () => {
 
     const h1 = await createHarness();
     const prompt1 = h1.session.prompt([{ type: 'text', text: 'First prompt' }]);
-    await vi.waitFor(() => expect(h1.launchResolvers).toHaveLength(1));
+    await waitForAssertion(() => expect(h1.launchResolvers).toHaveLength(1));
     h1.launchResolvers[0]!({ submitted: true });
     h1.startPromptTurn(0, 1);
 
     const steer1 = h1.session.steer([{ type: 'text', text: 'Steer 1' }]);
-    await vi.waitFor(() => expect(h1.steerPromptIds).toHaveLength(1));
+    await waitForAssertion(() => expect(h1.steerPromptIds).toHaveLength(1));
     h1.agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' }, promptId: h1.steerPromptIds[0] });
     h1.agentEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'turn' });
     h1.agentEvent('turn.ended', { turnId: 2, reason: 'completed', continuation: 'none' });
     await expect(prompt1).resolves.toEqual({ stopReason: 'end_turn' });
 
     const prompt2 = h1.session.prompt([{ type: 'text', text: 'Second prompt' }]);
-    await vi.waitFor(() => expect(h1.launchResolvers).toHaveLength(2));
+    await waitForAssertion(() => expect(h1.launchResolvers).toHaveLength(2));
     h1.launchResolvers[1]!({ submitted: true });
     h1.startPromptTurn(1, 3);
 
@@ -763,11 +764,11 @@ describe('retry progress notifications', () => {
     await expect(prompt2).resolves.toEqual({ stopReason: 'end_turn' });
 
     const prompt3 = h1.session.prompt([{ type: 'text', text: 'Third prompt' }]);
-    await vi.waitFor(() => expect(h1.launchResolvers).toHaveLength(3));
+    await waitForAssertion(() => expect(h1.launchResolvers).toHaveLength(3));
     h1.launchResolvers[2]!({ submitted: true });
     h1.startPromptTurn(2, 4);
     const steer3 = h1.session.steer([{ type: 'text', text: 'Steer before cancel' }]);
-    await vi.waitFor(() => expect(h1.steerPromptIds).toHaveLength(2));
+    await waitForAssertion(() => expect(h1.steerPromptIds).toHaveLength(2));
     h1.agentEvent('turn.started', { turnId: 5, origin: { kind: 'user' }, promptId: h1.steerPromptIds[1] });
 
     h1.session.cancel();
@@ -779,11 +780,11 @@ describe('retry progress notifications', () => {
 
     const h2 = await createHarness();
     const p = h2.session.prompt([{ type: 'text', text: 'Resumed prompt' }]);
-    await vi.waitFor(() => expect(h2.launchResolvers).toHaveLength(1));
+    await waitForAssertion(() => expect(h2.launchResolvers).toHaveLength(1));
     h2.launchResolvers[0]!({ submitted: true });
     h2.startPromptTurn(0, 10);
     const s = h2.session.steer([{ type: 'text', text: 'Resumed steer' }]);
-    await vi.waitFor(() => expect(h2.steerPromptIds).toHaveLength(1));
+    await waitForAssertion(() => expect(h2.steerPromptIds).toHaveLength(1));
     expect(h2.steerPromptIds[0]).not.toBe(h1.steerPromptIds[0]);
     expect(h2.steerPromptIds[0]).toMatch(/^acp-steer-/);
     h2.agentEvent('turn.started', { turnId: 11, origin: { kind: 'user' }, promptId: h2.steerPromptIds[0] });
@@ -864,7 +865,7 @@ describe('retry progress notifications', () => {
         cancels,
         startPrompt: async (turnId: number) => {
           const answer = session.prompt([{ type: 'text', text: `Prompt ${turnId}` }]);
-          await vi.waitFor(() => expect(launchResolvers.length).toBeGreaterThan(0));
+          await waitForAssertion(() => expect(launchResolvers.length).toBeGreaterThan(0));
           launchResolvers.shift()!({ submitted: true });
           agentListeners.get('turn.started')?.({ turnId, origin: { kind: 'user' }, promptId: sentPromptId });
           for (const listener of busListeners) listener({ event: { type: 'turn.started', turnId, promptIds: [sentPromptId!] } });
@@ -892,7 +893,7 @@ describe('retry progress notifications', () => {
       return res;
     });
     const s1 = h1.session.steer([{ type: 'text', text: 'Fallback adopt' }]);
-    await vi.waitFor(() => expect(h1.steerPromptIds).toHaveLength(1));
+    await waitForAssertion(() => expect(h1.steerPromptIds).toHaveLength(1));
     h1.agentEvent('turn.ended', { turnId: 1, reason: 'completed', continuation: 'none' });
     expect(p1Settled).toBe(false);
     h1.steerResolvers[0]!({ steered: false, state: 'running', prompt_id: h1.steerPromptIds[0]!, created_at: '' });
@@ -906,16 +907,21 @@ describe('retry progress notifications', () => {
 
     const h2 = await createHarness();
     const { answer: p2 } = await h2.startPrompt(10);
-    const p2Rejected = expect(p2).rejects.toMatchObject({ message: 'boom', data: { code: 'internal' } });
+    const p2Rejected = p2.then(
+      () => {
+        throw new Error('Expected prompt rejection');
+      },
+      (error: unknown) => error,
+    );
     const s2 = h2.session.steer([{ type: 'text', text: 'Fallback too late' }]);
-    await vi.waitFor(() => expect(h2.steerPromptIds).toHaveLength(1));
+    await waitForAssertion(() => expect(h2.steerPromptIds).toHaveLength(1));
     h2.agentEvent('turn.ended', {
       turnId: 10,
       reason: 'failed',
       error: { code: 'internal', message: 'boom' },
       continuation: 'none',
     });
-    await p2Rejected;
+    expect(await p2Rejected).toMatchObject({ message: 'boom', data: { code: 'internal' } });
     h2.steerResolvers[0]!({ steered: false, state: 'running', prompt_id: h2.steerPromptIds[0]!, created_at: '' });
     await expect(s2).resolves.toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
     expect(h2.cancels).toContainEqual({ promptId: h2.steerPromptIds[0] });
@@ -923,7 +929,7 @@ describe('retry progress notifications', () => {
     const h3 = await createHarness();
     const { answer: p3 } = await h3.startPrompt(20);
     const s3 = h3.session.steer([{ type: 'text', text: 'Fallback queued' }]);
-    await vi.waitFor(() => expect(h3.steerPromptIds).toHaveLength(1));
+    await waitForAssertion(() => expect(h3.steerPromptIds).toHaveLength(1));
     h3.agentEvent('turn.ended', { turnId: 20, reason: 'completed', continuation: 'none' });
     h3.steerResolvers[0]!({ steered: false, state: 'queued', prompt_id: h3.steerPromptIds[0]!, created_at: '' });
     await expect(s3).resolves.toEqual({ outcome: 'promptRequired', reason: 'noRunningTurn' });
@@ -932,12 +938,14 @@ describe('retry progress notifications', () => {
 
     const h4 = await createHarness();
     const { answer: p4 } = await h4.startPrompt(30);
-    const p4Rejected = expect(p4).rejects.toMatchObject({
-      message: 'limit reached',
-      data: { code: 'loop.max_steps_exceeded' },
-    });
+    const p4Rejected = p4.then(
+      () => {
+        throw new Error('Expected prompt rejection');
+      },
+      (error: unknown) => error,
+    );
     const s4 = h4.session.steer([{ type: 'text', text: 'Steer before failure' }]);
-    await vi.waitFor(() => expect(h4.steerPromptIds).toHaveLength(1));
+    await waitForAssertion(() => expect(h4.steerPromptIds).toHaveLength(1));
     h4.agentEvent('turn.started', { turnId: 31, origin: { kind: 'user' }, promptId: h4.steerPromptIds[0] });
     h4.agentEvent('turn.ended', {
       turnId: 30,
@@ -945,7 +953,10 @@ describe('retry progress notifications', () => {
       error: { code: 'loop.max_steps_exceeded', message: 'limit reached' },
       continuation: 'turn',
     });
-    await p4Rejected;
+    expect(await p4Rejected).toMatchObject({
+      message: 'limit reached',
+      data: { code: 'loop.max_steps_exceeded' },
+    });
     expect(h4.cancels).toContainEqual({ turnId: 31 });
     h4.steerResolvers[0]!({ steered: true, state: 'running', prompt_id: h4.steerPromptIds[0]!, created_at: '' });
     await expect(s4).resolves.toEqual({ outcome: 'injected' });

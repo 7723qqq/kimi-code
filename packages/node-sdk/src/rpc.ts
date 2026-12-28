@@ -68,6 +68,7 @@ import type {
   PluginSummary,
   ReloadSummary,
   CompactOptions,
+  CompactResult,
   SessionPlan,
   SpecSnapshot,
   SessionStatus,
@@ -557,7 +558,7 @@ export abstract class SDKRpcClientBase {
 
   abstract clearPlan(input: SessionIdRpcInput): Promise<void>;
 
-  abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<void>;
+  abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult>;
   abstract predictNextPrompt(
     input: SessionIdRpcInput & { predictionId: string; expectedTurnId: number },
   ): Promise<string | null>;

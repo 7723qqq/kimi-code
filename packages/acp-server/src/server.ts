@@ -63,6 +63,7 @@ import {
   sameDir,
   type IEventBus,
   type IImageLimitsService,
+  type ISessionMediaStore,
   type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import type {
@@ -154,6 +155,7 @@ export interface AcpServerOptions {
    * scope. Absent → `persistOriginalImage`'s shared temp-dir fallback.
    */
   readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
+  readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly imageLimits: IImageLimitsService;
   /** Static or per-session host command palette. */
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
@@ -168,6 +170,9 @@ export class AcpServer {
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
+  private readonly resolveMediaStore:
+    | ((sessionId: string) => ISessionMediaStore | undefined)
+    | undefined;
   private readonly imageLimits: IImageLimitsService;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
@@ -192,6 +197,7 @@ export class AcpServer {
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveOriginalsDir = opts.resolveOriginalsDir;
+    this.resolveMediaStore = opts.resolveMediaStore;
     this.imageLimits = opts.imageLimits;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
@@ -691,6 +697,7 @@ export class AcpServer {
       this.imageLimits,
       this.resolveMainAgentBus,
       hostCommands,
+      this.resolveMediaStore,
     );
     await acpSession.init(() => this.resolveSessionMode?.(sessionId));
     return acpSession;

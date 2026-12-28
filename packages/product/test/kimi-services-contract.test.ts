@@ -1,12 +1,12 @@
 import { createKimiServices, serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { z } from 'zod';
 
 import { ClientConfigClient, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/client-configs';
 
 const ACCESS_TOKEN = 'contract-token';
 
-const CACHE_DURATION = { version: 1, config: { k3: { min_tokens_to_hint: 200000, cache_duration: 600 } } };
+const CACHE_DURATION = { version: 1 as const, config: { k3: { min_tokens_to_hint: 200000, cache_duration: 600 } } };
 
 const cacheDurationSchema = z.object({
   version: z.literal(1),

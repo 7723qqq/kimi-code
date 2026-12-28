@@ -1,16 +1,16 @@
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, jest } from 'bun:test';
 
 import { runAcpServerWithStream } from '../src/start';
 import { createTestClient } from './_helpers/acpClient';
 
-vi.mock('../src/start', () => ({
-  runAcpServerWithStream: vi.fn(() => ({ close: async () => {} })),
+jest.mock('../src/start', () => ({
+  runAcpServerWithStream: jest.fn(() => ({ close: async () => {} })),
 }));
 
 async function connect() {
   const client = await createTestClient({ homeDir: '.' });
   onTestFinished(() => client.close());
-  const [peer] = vi.mocked(runAcpServerWithStream).mock.calls.at(-1)!;
+  const [peer] = jest.mocked(runAcpServerWithStream).mock.calls.at(-1)!;
   const reader = peer.readable.getReader();
   const writer = peer.writable.getWriter();
 
@@ -78,13 +78,13 @@ describe('ACP test client command notifications', () => {
     await commands('b', 'other');
     await request('session/list');
 
-    vi.useFakeTimers();
+    jest.useFakeTimers();
     try {
       const failed = expect(client.waitForLoadCommands()).rejects.toThrow(/available_commands_update.*session\/load for a/);
-      await vi.runAllTimersAsync();
+      await jest.runAllTimersAsync();
       await failed;
     } finally {
-      vi.useRealTimers();
+      jest.useRealTimers();
     }
   });
 

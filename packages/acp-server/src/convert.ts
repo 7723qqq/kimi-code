@@ -3,7 +3,10 @@ import {
   buildImageCompressionCaption,
   compressBase64ForModel,
   type ContentPart,
+  type ISessionMediaStore,
   type McpServerConfig,
+  mediaExtensionForMime,
+  normalizeImageMime,
   parseImageDataUrl,
   persistOriginalImage,
 } from '@moonshot-ai/agent-core-v2';
@@ -148,6 +151,44 @@ export async function compressPromptImageParts(
             imageUrl: { ...part.imageUrl, url: `data:${result.mimeType};base64,${result.base64}` },
           });
           continue;
+        }
+      }
+    }
+    out.push(part);
+  }
+  return out;
+}
+
+/**
+ * Materialize inline prompt image data URLs into the session's media store,
+ * replacing each `data:` URL with a durable daemon file reference. This keeps
+ * large images out of the wire log while making them available to the model
+ * through the session media store; parts whose store rejects them pass through
+ * unchanged.
+ */
+export async function materializePromptImageParts(
+  parts: readonly ContentPart[],
+  mediaStore: ISessionMediaStore | undefined,
+): Promise<ContentPart[]> {
+  if (mediaStore === undefined) return [...parts];
+  const out: ContentPart[] = [];
+  for (const part of parts) {
+    if (part.type === 'image_url') {
+      const parsed = parseImageDataUrl(part.imageUrl.url);
+      if (parsed !== null) {
+        const mimeType = normalizeImageMime(parsed.mimeType);
+        try {
+          const url = await mediaStore.put({
+            bytes: Buffer.from(parsed.base64, 'base64'),
+            mimeType,
+            filename: `image${mediaExtensionForMime(mimeType) ?? '.png'}`,
+          });
+          out.push({ type: 'image_url', imageUrl: { ...part.imageUrl, url } });
+          continue;
+        } catch (error) {
+          log.warn('acp: failed to materialize prompt image; keeping inline data URL', {
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
       }
     }

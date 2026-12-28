@@ -16,23 +16,37 @@ import {
 import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '@moonshot-ai/agent-core-v2/_base/errors/unexpectedError';
 import { createGitRepository, createTestHome, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { expect, it, onTestFinished, jest } from 'bun:test';
 
 import { ErrorCodes, KimiHarness, SDKRpcClientV2, type Session } from '#/index';
 
 import { TEST_IDENTITY } from './test-identity';
 
+const testCleanups: Array<() => unknown> = [];
+
+function onTestCleanup(cleanup: () => unknown): void {
+  const first = testCleanups.length === 0;
+  testCleanups.push(cleanup);
+  if (!first) return;
+  onTestFinished(async () => {
+    while (testCleanups.length > 0) {
+      const next = testCleanups.pop();
+      if (next !== undefined) await next();
+    }
+  });
+}
+
 async function clients() {
   const home = await createTestHome('session-writers');
-  onTestFinished(() => home.remove());
+  onTestCleanup(() => home.remove());
   const workDir = await createGitRepository(home.workspace, {
     files: { 'AGENTS.md': 'Project instructions.\n' },
   });
   const globalFile = join(home.dataDir, 'AGENTS.md');
   await writeFile(globalFile, 'Global instructions v1.\n');
   const model = createFakeModel({ checkPromptCache: true, reportCachedTokens: true });
-  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
-  onTestFinished(async () => {
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+  onTestCleanup(async () => {
     fetch.mockRestore();
     await model.close();
   });
@@ -47,7 +61,7 @@ async function clients() {
       ensureConfigFile: () => rpc.ensureConfigFile(),
       onClose: () => rpc.close(),
     });
-    onTestFinished(() => harness.close());
+    onTestCleanup(() => harness.close());
     await harness.setConfig({
       providers: { local: { type: 'kimi', baseUrl: 'https://model.example.test/v1', apiKey: 'sk-test' } },
       models: {
@@ -62,7 +76,7 @@ async function clients() {
   const { harness: observer, rpc: reader } = await connect();
   const a = await owner.createSession({ workDir });
   const lease = rpc.engineAccessor.get(ISessionLockService).lease(a.id);
-  onTestFinished(() => lease.release());
+  onTestCleanup(() => lease.release());
   async function closeOwner() {
     await a.close();
     lease.release();
@@ -105,14 +119,14 @@ function holdFirstBinding(rpc: SDKRpcClientV2) {
   const append = storage.append.bind(storage);
   const reached = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const spy = vi.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
+  const spy = jest.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
     if (key === AGENT_WIRE_RECORD_KEY && Buffer.from(data).includes('"profile.bind"')) {
       reached.resolve();
       await release.promise;
     }
     await append(scope, key, data, options);
   });
-  onTestFinished(() => {
+  onTestCleanup(() => {
     release.resolve();
     spy.mockRestore();
   });
@@ -309,7 +323,7 @@ it('rejects a failed model save and records a subsequently confirmed selection j
   const append = storage.append.bind(storage);
   const failure = new Error('model selection storage failure');
   const errors: unknown[] = [];
-  const spy = vi.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
+  const spy = jest.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
     if (key === AGENT_WIRE_RECORD_KEY && Buffer.from(data).includes('"config.update"')) throw failure;
     await append(scope, key, data, options);
   });

@@ -47,7 +47,10 @@ import type {
   McpServerSource,
 } from '@moonshot-ai/agent-core-v2';
 import type { McpServerConfig } from '@moonshot-ai/agent-core-v2';
-import type { FullCompactionInput } from '@moonshot-ai/agent-core-v2';
+import type { FullCompactionInput,
+  SubmitManualCompactionInput,
+  SubmitManualCompactionAck,
+} from '@moonshot-ai/agent-core-v2';
 import type { ISessionScopeHandle } from '@moonshot-ai/agent-core-v2';
 import type {
   CreateChildSessionOptions,
@@ -195,7 +198,12 @@ import {
   tokenUsageSchema,
   usageStatusSchema,
 } from '../src/contract/agent/schemas.js';
-import { fullCompactionInputSchema, mcpServerEntrySchema } from '../src/contract/agent/services.js';
+import {
+  fullCompactionInputSchema,
+  mcpServerEntrySchema,
+  submitManualCompactionAckSchema,
+  submitManualCompactionInputSchema,
+} from '../src/contract/agent/services.js';
 import {
   authStatusSchema,
   oAuthFlowSnapshotSchema,
@@ -672,6 +680,14 @@ const _getTaskOutputPayload: AssertWire<typeof getTaskOutputPayloadSchema, GetTa
 const _mcpServerEntry: AssertWire<typeof mcpServerEntrySchema, McpServerEntry> = true;
 const _fullCompactionInput: AssertWire<typeof fullCompactionInputSchema, FullCompactionInput> =
   true;
+const _submitManualCompactionInput: AssertWire<
+  typeof submitManualCompactionInputSchema,
+  SubmitManualCompactionInput
+> = true;
+const _submitManualCompactionAck: AssertWire<
+  typeof submitManualCompactionAckSchema,
+  SubmitManualCompactionAck
+> = true;
 
 // ── agent scope (events.ts) ─────────────────────────────────────────────────
 // Parity against the protocol event types (the stream carries flat

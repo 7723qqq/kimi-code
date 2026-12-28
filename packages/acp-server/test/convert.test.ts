@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { McpServer } from '@agentclientprotocol/sdk';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart, ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
 
 import {
   acpBlocksToContentParts,
   acpMcpServersToConfigRecord,
   compressPromptImageParts,
+  materializePromptImageParts,
 } from '../src/convert';
 import { solidPng, solidPngBase64 } from './_helpers/png';
 
@@ -87,6 +88,56 @@ describe('acpBlocksToContentParts', () => {
       },
       { type: 'text', text: '<resource uri="memory://note/1">remember this</resource>' },
     ]);
+  });
+});
+
+describe('materializePromptImageParts', () => {
+  function imagePart(url: string): ContentPart {
+    return { type: 'image_url', imageUrl: { url } };
+  }
+
+  it('returns parts unchanged when no session media store is available', async () => {
+    const url = `data:image/png;base64,${solidPngBase64(64, 64)}`;
+    const parts = [{ type: 'text', text: 'look' } as ContentPart, imagePart(url)];
+    expect(await materializePromptImageParts(parts, undefined)).toEqual(parts);
+  });
+
+  it('stores image bytes in the session media store and replaces data URLs with references', async () => {
+    const original = solidPng(64, 64);
+    const calls: Array<{ bytes: Uint8Array; mimeType: string; filename: string }> = [];
+    const store = {
+      put: (input: { bytes: Uint8Array; mimeType: string; filename: string }) => {
+        calls.push(input);
+        return Promise.resolve('kimi-file://f_stored');
+      },
+    } as unknown as ISessionMediaStore;
+
+    const out = await materializePromptImageParts(
+      [
+        { type: 'text', text: 'look' },
+        imagePart(`data:IMAGE/PNG;base64,${original.toString('base64')}`),
+        imagePart(`data:image/heic;base64,${Buffer.alloc(16).toString('base64')}`),
+      ],
+      store,
+    );
+
+    expect(out).toEqual([
+      { type: 'text', text: 'look' },
+      imagePart('kimi-file://f_stored'),
+      imagePart('kimi-file://f_stored'),
+    ]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ mimeType: 'image/png', filename: 'image.png' });
+    expect(Array.from(calls[0]!.bytes)).toEqual(Array.from(original));
+    expect(calls[1]).toMatchObject({ mimeType: 'image/heic' });
+  });
+
+  it('keeps the inline data URL when the media store rejects the image', async () => {
+    const url = `data:image/png;base64,${solidPngBase64(64, 64)}`;
+    const store = {
+      put: () => Promise.reject(new Error('storage full')),
+    } as unknown as ISessionMediaStore;
+    expect(await materializePromptImageParts([imagePart(url)], store)).toEqual([imagePart(url)]);
   });
 });
 

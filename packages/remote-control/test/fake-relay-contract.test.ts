@@ -12,7 +12,7 @@ import {
   type RelayDevice,
   type RemoteControlRelay,
 } from '@moonshot-ai/testkit/services';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { RemoteControlDeviceClient } from '../src/device-client';
 import { startRemoteControl, type RemoteControlHandle, type RemoteControlOptions } from '../src/remote-control';

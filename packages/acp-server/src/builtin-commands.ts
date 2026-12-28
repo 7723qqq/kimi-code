@@ -15,40 +15,39 @@ import { t } from '@moonshot-ai/kimi-i18n';
  * {@link runBuiltinSlashCommand}) — they never reach the model as prompt
  * text.
  */
+export const ACP_BUILTIN_SLASH_COMMANDS = [
+  {
+    name: 'compact',
+    description: t('acp.commands.compact.description'),
+    input: { hint: t('acp.commands.compact.hint') },
+  },
+  {
+    name: 'status',
+    description: t('acp.commands.status.description'),
+  },
+  {
+    name: 'usage',
+    description: t('acp.commands.usage.description'),
+  },
+  {
+    name: 'mcp',
+    description: t('acp.commands.mcp.description'),
+  },
+  {
+    name: 'tasks',
+    description: t('acp.commands.tasks.description'),
+  },
+  {
+    name: 'help',
+    description: t('acp.commands.help.description'),
+  },
+] satisfies readonly AvailableCommand[];
+
 export function acpBuiltinSlashCommands(): readonly AvailableCommand[] {
-  return [
-    {
-      name: 'compact',
-      description: t('acp.commands.compact.description'),
-      input: { hint: t('acp.commands.compact.hint') },
-    },
-    {
-      name: 'status',
-      description: t('acp.commands.status.description'),
-    },
-    {
-      name: 'usage',
-      description: t('acp.commands.usage.description'),
-    },
-    {
-      name: 'mcp',
-      description: t('acp.commands.mcp.description'),
-    },
-    {
-      name: 'tasks',
-      description: t('acp.commands.tasks.description'),
-    },
-    {
-      name: 'help',
-      description: t('acp.commands.help.description'),
-    },
-  ];
+  return ACP_BUILTIN_SLASH_COMMANDS;
 }
 
 export type AcpBuiltinSlashCommandName = 'compact' | 'status' | 'usage' | 'mcp' | 'tasks' | 'help';
-
-export const ACP_BUILTIN_SLASH_COMMANDS: readonly AvailableCommand[] =
-  acpBuiltinSlashCommands();
 
 export const ACP_BUILTIN_SLASH_COMMAND_NAMES = new Set<string>([
   'compact',

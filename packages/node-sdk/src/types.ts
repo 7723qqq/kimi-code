@@ -317,6 +317,8 @@ export interface EditGoalObjectiveInput {
   readonly objective: string;
 }
 
+export type TextPromptPart = Extract<ContentPart, { type: 'text' }>;
+
 export type PromptPart = Extract<
   ContentPart,
   { type: 'text' | 'image_url' | 'video_url' | 'document_url' }
@@ -555,6 +557,12 @@ export interface TestMcpServerOptions {
 
 export interface CompactOptions {
   readonly instruction?: string | undefined;
+  readonly promptId?: string;
+}
+
+export interface CompactResult {
+  readonly promptId: string;
+  readonly acceptedAs: 'compact' | 'queue';
 }
 
 export interface ReloadSessionOptions {

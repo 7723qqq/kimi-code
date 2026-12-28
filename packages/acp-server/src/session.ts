@@ -39,6 +39,7 @@ import {
   type ContextMessage,
   type IEventBus,
   type IImageLimitsService,
+  type ISessionMediaStore,
 } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
@@ -72,7 +73,11 @@ import {
   runBuiltinSlashCommand,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
-import { acpBlocksToContentParts, compressPromptImageParts } from './convert';
+import {
+  acpBlocksToContentParts,
+  compressPromptImageParts,
+  materializePromptImageParts,
+} from './convert';
 import {
   acpToolCallId,
   answerForTurnEnd,
@@ -358,6 +363,7 @@ export class AcpSession {
     private readonly imageLimits: IImageLimitsService,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private readonly hostCommands: ReadonlyArray<AvailableCommand> | HostSlashCommandsSnapshot = [],
+    private readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -764,12 +770,17 @@ export class AcpSession {
   ): Promise<readonly ContentPart[] | undefined> {
     const pending = { aborted: false };
     this.pendingPromptAborts.add(pending);
-    let content: readonly ContentPart[];
+    let content: readonly ContentPart[] | undefined;
     try {
-      content = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
+      const compressed = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
         originalsDir: this.resolveOriginalsDir?.(this.sessionId),
         maxImageEdgePx: this.imageLimits.maxEdgePx(),
       });
+      if (!pending.aborted) {
+        content = compressed.some((part) => part.type === 'image_url')
+          ? await materializePromptImageParts(compressed, this.resolveMediaStore?.(this.sessionId))
+          : compressed;
+      }
     } finally {
       this.pendingPromptAborts.delete(pending);
     }
