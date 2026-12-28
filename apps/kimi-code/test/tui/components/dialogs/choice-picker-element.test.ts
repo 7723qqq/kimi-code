@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import {
   ChoicePickerComponent,
@@ -39,9 +39,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -54,7 +54,7 @@ function expectSameAsLines(
   steps: readonly Step[] = [],
 ): Promise<readonly string[]> {
   return expectSameBothWays<string>((onSelect, linesOnly) => {
-    const picker = new ChoicePickerComponent({ ...options, onSelect, onCancel: vi.fn() });
+    const picker = new ChoicePickerComponent({ ...options, onSelect, onCancel: jest.fn() });
     return linesOnly ? asLines(picker) : picker;
   }, steps);
 }
@@ -71,7 +71,7 @@ function expectPreviewSameAsLines(
 ): Promise<readonly string[]> {
   return expectSameBothWays<string>(
     (onSelect, linesOnly) => {
-      const all = { ...options, onSelect, onCancel: vi.fn() };
+      const all = { ...options, onSelect, onCancel: jest.fn() };
       return linesOnly ? new LinePreviewPicker(all) : new PreviewChoicePickerComponent(all);
     },
     steps,
@@ -91,14 +91,14 @@ function numberedPreview(rows: (value: string) => number): ChoicePreview {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -167,7 +167,7 @@ describe('ChoicePickerComponent on the new host', () => {
     const options = [{ value: 'long', label: `Long ${'l'.repeat(70)}`, description: `See ${'p'.repeat(70)}` }];
     const shown = await Promise.all(
       [true, false].map((linesOnly) => {
-        const picker = new ChoicePickerComponent({ title: 'Fruit', options, onSelect: vi.fn(), onCancel: vi.fn() });
+        const picker = new ChoicePickerComponent({ title: 'Fruit', options, onSelect: jest.fn(), onCancel: jest.fn() });
         return showOnDomHost(linesOnly ? asLines(picker) : picker);
       }),
     );
@@ -204,7 +204,7 @@ describe('ChoicePickerComponent on the new host', () => {
         openSessionIds: [],
         closedSessionCount: 0,
       },
-      onChoose: vi.fn(),
+      onChoose: jest.fn(),
     });
     const screen = await showOnDomHost(prompt);
     try {
@@ -229,13 +229,13 @@ describe('ChoicePickerComponent on the new host', () => {
   });
 
   it('copies its rows without the pointer, the current mark or the indentation', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const picker = new ChoicePickerComponent({
       title: 'Fruit',
       options: FRUITS.slice(0, 3),
       currentValue: 'banana',
       onSelect,
-      onCancel: vi.fn(),
+      onCancel: jest.fn(),
     });
     const screen = await showOnDomHost(picker);
     try {
@@ -268,7 +268,8 @@ describe('ChoicePickerComponent on the new host', () => {
       expect(screen.state.ui.getFocusedComponent()).toBe(picker);
       click('Banana')(screen);
       await settle(screen);
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith('banana');
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith('banana');
     } finally {
       screen.state.ui.stop();
     }
@@ -384,8 +385,8 @@ describe('PreviewChoicePickerComponent on the new host', () => {
       options: fruits,
       preview: numberedPreview(() => 12),
       layout: { maxBodyRows: 4 },
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     const screen = await showOnDomHost(picker, { width: 80 });
     try {
@@ -412,8 +413,8 @@ describe('PreviewChoicePickerComponent on the new host', () => {
     const density = new ToolCallDensitySelectorComponent({
       current,
       layout: { maxBodyRows: 12 },
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     const densityScreen = await showOnDomHost(density, { width: 80 });
     try {
@@ -436,8 +437,8 @@ describe('PreviewChoicePickerComponent on the new host', () => {
     const thinking = new ThinkingDisplaySelectorComponent({
       current,
       layout: { maxBodyRows: 10 },
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     const thinkingScreen = await showOnDomHost(thinking, { width: 80 });
     try {
@@ -472,7 +473,7 @@ describe('PreviewChoicePickerComponent on the new host', () => {
       mountEditorReplacement: (panel: Shown) => {
         mounted = panel;
       },
-      restoreEditor: vi.fn(),
+      restoreEditor: jest.fn(),
     } as unknown as SlashCommandHost;
     void promptFeedbackAttachment(host, false, session);
     const screen = await showOnDomHost(mounted!, { width: 90 });
@@ -512,12 +513,12 @@ describe('PreviewChoicePickerComponent on the new host', () => {
   });
 
   it('does not commit an option after dragging outside the picker and returning directly to the pressed cell', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const picker = new ChoicePickerComponent({
       title: 'Fruit',
       options: fruits,
       onSelect,
-      onCancel: vi.fn(),
+      onCancel: jest.fn(),
     });
     const screen = await showOnDomHost(picker, { width: 80 });
     try {

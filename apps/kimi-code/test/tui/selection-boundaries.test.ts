@@ -1,6 +1,6 @@
 import { Spacer, Text, TuiAltScreen, TuiDomScreen, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
@@ -16,8 +16,8 @@ import { createEmptySessionStats } from '#/tui/utils/session-stats';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 
-vi.mock('#/utils/clipboard/clipboard-text', () => ({
-  copyTextToClipboard: vi.fn(async () => 'native'),
+jest.mock('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: jest.fn(async () => 'native'),
 }));
 
 const WIDTH = 80;
@@ -159,22 +159,22 @@ function mouse(button: number, [x, y]: Cell, end = 'M'): string {
 }
 
 async function select(vt: VirtualTerminal, from: Cell, to: Cell): Promise<string | undefined> {
-  vi.mocked(copyTextToClipboard).mockClear();
+  jest.mocked(copyTextToClipboard).mockClear();
   vt.sendInput(mouse(0, from));
   vt.sendInput(mouse(32, to));
   vt.sendInput(mouse(0, to, 'm'));
   await vt.waitForRender();
-  return vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+  return jest.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
 }
 
 async function selectNow(host: TuiDomScreen, vt: VirtualTerminal, from: Cell, to: Cell): Promise<string | undefined> {
-  vi.mocked(copyTextToClipboard).mockClear();
+  jest.mocked(copyTextToClipboard).mockClear();
   vt.sendInput(mouse(0, from));
   vt.sendInput(mouse(32, to));
   vt.sendInput(mouse(0, to, 'm'));
   host.renderNow();
   await vt.flush();
-  return vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+  return jest.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
 }
 
 describe('selection boundaries on the DOM host', () => {
@@ -214,14 +214,14 @@ describe('selection boundaries on the DOM host', () => {
       for (let frame = 0; frame < 50 && host.viewportTop > top - 2; frame++) {
         await vt.waitForRender();
       }
-      vi.mocked(copyTextToClipboard).mockClear();
+      jest.mocked(copyTextToClipboard).mockClear();
       vt.sendInput(mouse(0, [5, 0], 'm'));
       await vt.waitForRender();
-      const copied = vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+      const copied = jest.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
       expect(host.viewportTop).toBeLessThanOrEqual(top - 2);
       expect(copied).toMatch(/^answer line 1[0-2]\n/);
       expect(copied).not.toContain('question');
-      expect(highlightedRows(vt).join('\n')).toBe(copied);
+      expect(highlightedRows(vt).join('\n')).toBe(copied!);
     } finally {
       state.ui.stop();
     }
@@ -243,13 +243,13 @@ describe('selection boundaries on the DOM host', () => {
       for (let frame = 0; frame < 50 && host.viewportTop < top + 2; frame++) {
         await vt.waitForRender();
       }
-      vi.mocked(copyTextToClipboard).mockClear();
+      jest.mocked(copyTextToClipboard).mockClear();
       vt.sendInput(mouse(0, [5, editor], 'm'));
       await vt.waitForRender();
-      const copied = vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
+      const copied = jest.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0];
       expect(host.viewportTop).toBeGreaterThanOrEqual(top + 2);
       expect(copied).toMatch(/^swer line 14\n/);
-      expect(highlightedRows(vt).join('\n')).toBe(copied);
+      expect(highlightedRows(vt).join('\n')).toBe(copied!);
     } finally {
       state.ui.stop();
     }
@@ -266,7 +266,7 @@ describe('selection boundaries on the DOM host', () => {
       const copied = await select(vt, [column + 2, row], [5, 2]);
       expect(copied).toMatch(/^─+╮\n│ > first dra$/);
       expect(copied).not.toContain('answer');
-      expect(highlightedRows(vt).join('\n')).toBe(copied);
+      expect(highlightedRows(vt).join('\n')).toBe(copied!);
     } finally {
       state.ui.stop();
     }
@@ -394,7 +394,7 @@ describe('selection boundaries on the DOM host', () => {
       expect(fromHead).toBeDefined();
       expect(fromHead).not.toContain('answer line');
       expect(fromHead).not.toContain('earlier');
-      expect(highlightedRows(vt).join('\n')).toBe(fromHead);
+      expect(highlightedRows(vt).join('\n')).toBe(fromHead!);
 
       const picker = new ChoicePickerComponent({
         title: 'Switch the model?',

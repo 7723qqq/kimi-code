@@ -2686,7 +2686,16 @@ export class KimiTUI {
   }
 
   recallLastQueued(): QueuedMessage | undefined {
-    if (this.state.queuedMessages.length === 0) return undefined;
+    if (this.state.queuedMessages.length === 0) {
+      const scheduled = this.state.scheduledCompaction;
+      if (scheduled === undefined) return undefined;
+      this.state.scheduledCompaction = undefined;
+      void this.session?.cancelCompaction().catch(() => undefined);
+      return {
+        text: '/compact' + (scheduled.instruction !== undefined ? ` ${scheduled.instruction}` : ''),
+        agentId: this.harness.interactiveAgentId,
+      };
+    }
     const last = this.state.queuedMessages.at(-1)!;
     if (this.steeringQueuedMessages.has(last)) return undefined;
     this.state.queuedMessages = this.state.queuedMessages.slice(0, -1);
@@ -3592,6 +3601,7 @@ export class KimiTUI {
       this.state.appState.streamingPhase !== 'idle' ||
       this.deferUserMessages ||
       this.state.appState.isCompacting ||
+      this.state.scheduledCompaction !== undefined ||
       this.state.queuedMessageDispatchPending
     ) {
       return;
@@ -3803,6 +3813,7 @@ export class KimiTUI {
   clearQueuedMessages(): void {
     const queued = this.state.queuedMessages;
     this.state.queuedMessages = [];
+    this.state.scheduledCompaction = undefined;
     this.staging.releaseQueued(
       queued.filter((message) => !this.steeringQueuedMessages.has(message)),
     );
@@ -5754,11 +5765,13 @@ export class KimiTUI {
   updateQueueDisplay(): void {
     this.state.queueContainer.clear();
     const queued = this.state.queuedMessages;
-    if (queued.length === 0) return;
+    const scheduledCompaction = this.state.scheduledCompaction;
+    if (queued.length === 0 && scheduledCompaction === undefined) return;
 
     this.state.queueContainer.addChild(
       new QueuePaneComponent({
         messages: queued,
+        scheduledCompaction,
         isCompacting: this.state.appState.isCompacting,
         isStreaming: this.state.appState.streamingPhase !== 'idle',
         canSteerImmediately: !this.deferUserMessages && !this.isSteeringQueuedMessages(),

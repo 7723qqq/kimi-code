@@ -1,6 +1,6 @@
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { currentTheme } from '#/tui/theme';
@@ -21,9 +21,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -76,7 +76,7 @@ function selector(workspaces: readonly ManagedWorkspace[], record: (name: string
     workspaces,
     pageSize,
     onSelect: (chosen) => record(`${chosen.name} ${chosen.key}`),
-    onCancel: vi.fn(),
+    onCancel: jest.fn(),
   });
 }
 
@@ -91,14 +91,14 @@ function expectSameAsLines(
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -165,7 +165,7 @@ describe('WorkspaceSelectorComponent on the new host', () => {
     const long = [workspace('A workspace with a name longer than half of the row'), workspace('Bob')];
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const panel = selector(long, vi.fn());
+        const panel = selector(long, jest.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 80 });
         try {
           return screen.vt.getViewport().filter((row) => row.includes('Personal workspace')).map((row) => row.trimEnd());
@@ -187,7 +187,7 @@ describe('WorkspaceSelectorComponent on the new host', () => {
   it('ends a cut row with one …, where the lines ended it with ...', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const panel = selector(WORKSPACES, vi.fn());
+        const panel = selector(WORKSPACES, jest.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
           return screen.vt.getViewport().filter((row) => row.includes('Acme')).map((row) => row.trimEnd());
@@ -201,7 +201,7 @@ describe('WorkspaceSelectorComponent on the new host', () => {
   });
 
   it('copies the workspaces without the pointer, the current mark or the indentation', async () => {
-    const screen = await showOnDomHost(selector(WORKSPACES, vi.fn()), { width: 80 });
+    const screen = await showOnDomHost(selector(WORKSPACES, jest.fn()), { width: 80 });
     try {
       expect(await copyRows(screen, copies, 'Switch workspace', 'disabled')).toBe(
         [

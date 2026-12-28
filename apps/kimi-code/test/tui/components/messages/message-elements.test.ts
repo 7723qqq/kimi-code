@@ -12,7 +12,7 @@ import {
 import { DOM_ELEMENT, type DomComponent, renderElementToAnsiLines } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal, type VirtualTerminalCell } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
@@ -33,9 +33,9 @@ import { documentTheme } from '#/tui/theme/dom-color';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions, setMarkdownAltScreenActive } from '#/tui/utils/markdown-options';
 
-vi.mock('@moonshot-ai/pi-tui/dom', async (importOriginal) => {
+jest.mock('@moonshot-ai/pi-tui/dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/pi-tui/dom')>();
-  return { ...actual, renderElementToAnsiLines: vi.fn(actual.renderElementToAnsiLines) };
+  return { ...actual, renderElementToAnsiLines: jest.fn(actual.renderElementToAnsiLines) };
 });
 
 interface Cell {
@@ -578,7 +578,7 @@ describe('messages as elements', () => {
   });
 
   it('render a user message again only after it changes', () => {
-    const bridge = vi.mocked(renderElementToAnsiLines);
+    const bridge = jest.mocked(renderElementToAnsiLines);
     const message = new UserMessageComponent('hello there, a message long enough to wrap');
     bridge.mockClear();
 
@@ -598,7 +598,7 @@ describe('messages as elements', () => {
   });
 
   it('render an assistant message again only after it changes', () => {
-    const bridge = vi.mocked(renderElementToAnsiLines);
+    const bridge = jest.mocked(renderElementToAnsiLines);
     const message = new AssistantMessageComponent();
     message.updateContent('first');
     bridge.mockClear();
@@ -623,7 +623,7 @@ describe('messages as elements', () => {
   });
 
   it('render a thinking block again only after it changes', () => {
-    const bridge = vi.mocked(renderElementToAnsiLines);
+    const bridge = jest.mocked(renderElementToAnsiLines);
     const thinking = new ThinkingComponent('first step', true, 'live');
     thinking.setExpanded(true);
     bridge.mockClear();

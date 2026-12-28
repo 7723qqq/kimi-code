@@ -1,7 +1,8 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-account';
 import { isViewportTUI, Text, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
@@ -379,7 +380,7 @@ describe('/status on the DOM host', () => {
       }),
     );
     await settle(vt, shows('╭─ Status ─ Usage ', 'Loading plan usage…'));
-    await vi.waitFor(() => expect(state.appState.managedWorkspace).toBeDefined());
+    await waitForAssertion(() => expect(state.appState.managedWorkspace).toBeDefined());
     workspaceShown.resolve();
     const screen = await settle(vt, shows('20% used'));
     expect(screen.join('\n')).not.toContain('Loading');
@@ -541,7 +542,7 @@ describe('/mcp on the DOM host', () => {
         polls += 1;
         return [slow, github];
       },
-      reconnectMcpServer: vi.fn(),
+      reconnectMcpServer: jest.fn(),
     };
     void showMcpServers(reportHost(state, { session }));
     const screen = await settle(vt, shows('╭─ MCP (2) ', 'github'));
@@ -551,7 +552,7 @@ describe('/mcp on the DOM host', () => {
     await vt.waitForRender();
     expect(isViewportTUI(state.ui) && state.ui.hasActiveSelection()).toBe(true);
     const before = polls;
-    await vi.waitFor(() => expect(polls).toBeGreaterThan(before + 1), { timeout: 3000 });
+    await waitForAssertion(() => expect(polls).toBeGreaterThan(before + 1), { timeout: 3000 });
     await vt.waitForRender();
     expect(isViewportTUI(state.ui) && state.ui.hasActiveSelection()).toBe(true);
     state.ui.stop();
@@ -564,13 +565,13 @@ describe('/mcp on the DOM host', () => {
     const session = {
       id: 'sess-5',
       listMcpServers: lists.next,
-      reconnectMcpServer: vi.fn(() => new Promise<void>(() => {})),
+      reconnectMcpServer: jest.fn(() => new Promise<void>(() => {})),
     };
     void showMcpServers(reportHost(state, { session }));
-    await vi.waitFor(() => expect(lists.pending).toHaveLength(1));
+    await waitForAssertion(() => expect(lists.pending).toHaveLength(1));
     lists.pending[0]!.resolve([slow, linear]);
     await settle(vt, shows('✕ failed', 'R retry failed'));
-    await vi.waitFor(() => expect(lists.pending).toHaveLength(2), { timeout: 3000 });
+    await waitForAssertion(() => expect(lists.pending).toHaveLength(2), { timeout: 3000 });
     vt.sendInput('r');
     await settle(vt, shows('last error: Timed out after 30000ms'));
     lists.pending[1]!.resolve([slow, linear]);
@@ -588,7 +589,7 @@ describe('/mcp on the DOM host', () => {
     const session = {
       id: 'sess-1',
       listMcpServers: async () => servers,
-      reconnectMcpServer: vi.fn((name: string) => {
+      reconnectMcpServer: jest.fn((name: string) => {
         const call = deferred<void>();
         reconnects.set(name, call);
         return call.promise;
@@ -617,7 +618,7 @@ describe('/mcp on the DOM host', () => {
     const session = {
       id: 'sess-3',
       listMcpServers: async () => servers,
-      reconnectMcpServer: vi.fn(async () => {
+      reconnectMcpServer: jest.fn(async () => {
         servers = [{ ...linear, status: 'connected', toolCount: 3, error: undefined }, github];
       }),
     };
@@ -636,7 +637,7 @@ describe('/mcp on the DOM host', () => {
     const session = {
       id: 'sess-2',
       listMcpServers: async () => [linear, github],
-      reconnectMcpServer: vi.fn(async () => {}),
+      reconnectMcpServer: jest.fn<(name: string) => Promise<void>>(async () => {}),
     };
     const host = reportHost(state, { session });
     void showMcpServers(host);
@@ -647,7 +648,7 @@ describe('/mcp on the DOM host', () => {
     await settle(vt, shows('╭─ MCP (2) ', '✕ failed', 'R retry failed'));
     expect(session.reconnectMcpServer).not.toHaveBeenCalled();
     vt.sendInput('r');
-    await vi.waitFor(() => expect(session.reconnectMcpServer.mock.calls).toEqual([['linear']]));
+    await waitForAssertion(() => expect(session.reconnectMcpServer.mock.calls).toEqual([['linear']]));
     state.ui.stop();
   });
 });

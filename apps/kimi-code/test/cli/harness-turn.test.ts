@@ -1,7 +1,7 @@
 import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, httpError, say } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, test as base } from 'bun:test';
 
 import { runHarnessTurn } from './harness-turn';
 

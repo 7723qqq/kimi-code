@@ -12,8 +12,8 @@ import {
   type TestHome,
 } from '@moonshot-ai/testkit/fixtures';
 import { bash, fakeModelConfig, say } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, onTestFinished, test as base } from 'vitest';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, onTestFinished, test as base } from 'bun:test';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 

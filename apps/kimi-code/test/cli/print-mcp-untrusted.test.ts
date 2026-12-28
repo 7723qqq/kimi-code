@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, test as base } from 'bun:test';
 
 import { cwdServer, PROJECT_SERVERS, preparePrint, SESSIONS } from '../helpers/print-mcp';
 

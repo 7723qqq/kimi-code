@@ -1,7 +1,7 @@
 import { Spacer, type Component } from '@moonshot-ai/pi-tui';
 import { DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import {
   SurveyPanelComponent,
@@ -21,9 +21,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -127,14 +127,14 @@ function recorder(): { readonly calls: string[]; readonly actions: SurveyPanelAc
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });

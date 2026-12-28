@@ -1,22 +1,23 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { appendGoalQueueItem } from '#/tui/goal-queue-store';
 import { openUrl } from '#/utils/open-url';
 
 import { startLiveTui, type LiveTui } from '../helpers/live-tui';
 
-vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
+void mock.module('#/utils/open-url', () => ({ openUrl: jest.fn() }));
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  jest.useFakeTimers();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  jest.useRealTimers();
 });
 
 function occurrences(live: LiveTui, text: string): number {
@@ -73,7 +74,7 @@ describe('MCP server status', () => {
         { name: 'search', transport: 'http', status: 'failed', toolCount: 0, error: 'refused' },
       ],
     });
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
 
     expect(live.screen()).toContain('MCP server "search" failed: refused');
     expect(live.state.appState.mcpServersSummary).toBe('1 failed, 1 connected');
@@ -87,27 +88,27 @@ describe('MCP server status', () => {
     const live = await startLiveTui({
       listMcpServers: async () => { throw new Error('service unavailable'); },
     });
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
 
     expect(live.screen()).toContain('Failed to sync MCP server status: service unavailable');
   });
 
   it('keeps a late list of the previous session out of the new one', async () => {
     const late = Promise.withResolvers<unknown[]>();
-    const listMcpServers = vi.fn(async (): Promise<unknown[]> => []).mockReturnValueOnce(late.promise);
+    const listMcpServers = jest.fn(async (): Promise<unknown[]> => []).mockReturnValueOnce(late.promise);
     const live = await startLiveTui({ listMcpServers });
     await live.tui.createNewSession();
     const before = live.screen();
 
     late.resolve([{ name: 'docs', transport: 'stdio', status: 'failed', toolCount: 0, error: 'refused' }]);
-    await vi.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(0);
 
     expect(live.screen()).toBe(before);
     expect(live.state.appState.mcpServersSummary).toBeNull();
   });
 
   it('opens the browser once for each sign-in the model starts', async () => {
-    const opened = vi.mocked(openUrl);
+    const opened = jest.mocked(openUrl);
     opened.mockClear();
     const live = await startLiveTui();
     const signIn = (toolCallId: string) =>
@@ -275,7 +276,7 @@ describe('goal progress', () => {
   });
 
   it('mentions the next queued goal only when there is one', async () => {
-    vi.useRealTimers();
+    jest.useRealTimers();
     const root = await mkdtemp(join(tmpdir(), 'kimi-goal-queue-'));
     try {
       const waiting = 'The next queued goal will start only after this goal is complete.';
@@ -286,7 +287,7 @@ describe('goal progress', () => {
       alone.emit(blocked);
       queued.emit(blocked);
 
-      await vi.waitFor(() => { expect(occurrences(queued, waiting)).toBe(1); });
+      await waitForAssertion(() => { expect(occurrences(queued, waiting)).toBe(1); });
       expect(alone.screen()).not.toContain(waiting);
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 import { Text } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { HelpPanelComponent, keyboardShortcuts, type HelpPanelCommand } from '#/tui/components/dialogs/help-panel';
 import { currentTheme } from '#/tui/theme';
@@ -18,9 +18,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -44,7 +44,7 @@ const COMMANDS: readonly HelpPanelCommand[] = [
 const SHORTCUTS = keyboardShortcuts('queue', true, 'fullscreen');
 
 function panel(maxVisible?: number): HelpPanelComponent {
-  return new HelpPanelComponent({ commands: COMMANDS, shortcuts: SHORTCUTS, maxVisible, onClose: vi.fn() });
+  return new HelpPanelComponent({ commands: COMMANDS, shortcuts: SHORTCUTS, maxVisible, onClose: jest.fn() });
 }
 
 function expectSameAsLines(maxVisible: number | undefined, steps: readonly Step[] = []): Promise<readonly never[]> {
@@ -61,14 +61,14 @@ function panelRows(screen: Screen): string[] {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });

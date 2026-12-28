@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { expect } from 'vitest';
+import { expect } from 'bun:test';
 
 export type DecodedProgramResume =
   | {

@@ -1,3 +1,4 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import {
   ANIMATION_FRAME_INTERVAL_MS,
   resetCapabilitiesCache,
@@ -19,7 +20,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
@@ -37,12 +38,12 @@ import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
-vi.mock('#/utils/clipboard/clipboard-text', () => ({
-  copyTextToClipboard: vi.fn(async () => 'osc52'),
+void mock.module('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: jest.fn(async () => 'osc52'),
 }));
 
-vi.mock('#/utils/open-url', () => ({
-  openUrl: vi.fn(),
+void mock.module('#/utils/open-url', () => ({
+  openUrl: jest.fn(),
 }));
 
 const WIDTH = 80;
@@ -149,7 +150,7 @@ async function drag(
   from: readonly [x: number, y: number],
   to: readonly [x: number, y: number],
 ): Promise<string | undefined> {
-  const mocked = vi.mocked(copyTextToClipboard);
+  const mocked = jest.mocked(copyTextToClipboard);
   mocked.mockClear();
   vt.sendInput(`\u001B[<0;${from[0] + 1};${from[1] + 1}M`);
   vt.sendInput(`\u001B[<32;${to[0] + 1};${to[1] + 1}M`);
@@ -219,7 +220,7 @@ describe('transcript elements on the DOM host', () => {
     const user = addUser(state, 'u1', 'question');
     const native = new NativeMessage('native answer');
     state.transcriptContainer.addChild(native);
-    const render = vi.spyOn(state.transcriptContainer, 'render');
+    const render = jest.spyOn(state.transcriptContainer, 'render');
     screen.renderNow();
     await vt.flush();
 
@@ -241,7 +242,7 @@ describe('transcript elements on the DOM host', () => {
     addBody(state, 'first');
     addUser(state, 'u2', 'second question');
     addBody(state, 'second');
-    const render = vi.spyOn(state.transcriptContainer, 'render');
+    const render = jest.spyOn(state.transcriptContainer, 'render');
     screen.renderNow();
     await vt.flush();
     const topRow = (): string => screenRows(vt)[0]!;
@@ -396,9 +397,9 @@ describe('transcript elements on the DOM host', () => {
     await vt.flush();
     screen.scrollBy(-5);
     await vt.waitForRender();
-    const transcriptRender = vi.spyOn(state.transcriptContainer, 'render');
-    const nativeRenders = natives.map((native) => vi.spyOn(native, 'render'));
-    const legacyRenders = legacy.map((body) => vi.spyOn(body, 'render'));
+    const transcriptRender = jest.spyOn(state.transcriptContainer, 'render');
+    const nativeRenders = natives.map((native) => jest.spyOn(native, 'render'));
+    const legacyRenders = legacy.map((body) => jest.spyOn(body, 'render'));
     const calls = (spies: readonly { mock: { calls: readonly unknown[] } }[]): number =>
       spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
 
@@ -424,7 +425,7 @@ describe('transcript elements on the DOM host', () => {
     const { state, vt, screen } = await mount();
     const takeover = beginScreenTakeover(screen, new Text('temporary viewer', 0, 0));
     const body = new Text('body\n'.repeat(40), 0, 0);
-    const render = vi.spyOn(body, 'render');
+    const render = jest.spyOn(body, 'render');
     state.transcriptContainer.addChild(body);
     screen.renderNow();
     await vt.flush();
@@ -448,7 +449,7 @@ describe('transcript elements on the DOM host', () => {
       const { state, vt, screen } = await mount();
       const user = addUser(state, 'u1', 'question');
       const assistant = addAssistant(state, 'first answer', true);
-      const renders = [vi.spyOn(user, 'render'), vi.spyOn(assistant, 'render')];
+      const renders = [jest.spyOn(user, 'render'), jest.spyOn(assistant, 'render')];
       screen.renderNow();
       await vt.flush();
 
@@ -519,10 +520,10 @@ describe('transcript elements on the DOM host', () => {
     const row = rowOf(vt, '[Copy Source]');
     expect(row).toBe(top + lines.length - 1);
     await click(vt, row, screenRows(vt)[row]!.indexOf('[Copy Source]') + 1);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(copyTextToClipboard).toHaveBeenCalledWith('flowchart LR\n  A-->B');
     });
-    await vi.waitFor(async () => {
+    await waitForAssertion(async () => {
       await vt.waitForRender();
       expect(rowOf(vt, '[Copied]')).toBe(row);
     });
@@ -1029,7 +1030,7 @@ describe('pointer events in the transcript on the DOM host', () => {
     chalk.level = chalkLevel;
     resetCapabilitiesCache();
     currentTheme.setTerminalBackground(undefined);
-    vi.mocked(openUrl).mockClear();
+    jest.mocked(openUrl).mockClear();
   });
 
   async function mountGroup(): Promise<Awaited<ReturnType<typeof mount>>> {
@@ -1129,7 +1130,7 @@ describe('pointer events in the transcript on the DOM host', () => {
 
     const link = rowOf(vt, 'the link');
     await click(vt, link, screenRows(vt)[link]!.indexOf('the link') + 2);
-    expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.test/authorize']]);
+    expect(jest.mocked(openUrl).mock.calls).toEqual([['https://example.test/authorize']]);
     expect(fold.expanded).toBe(false);
 
     await click(vt, row, CHROME_GUTTER + 2);
@@ -1146,7 +1147,7 @@ describe('pointer events in the transcript on the DOM host', () => {
     await vt.flush();
     const word: Cell = [CHROME_GUTTER + 3, rowOf(vt, 'second line of the item')];
 
-    const copied = vi.mocked(copyTextToClipboard);
+    const copied = jest.mocked(copyTextToClipboard);
     copied.mockClear();
     await click(vt, word[1], word[0]);
     expect(fold.expanded).toBe(true);
@@ -1179,8 +1180,8 @@ describe('pointer events in the transcript on the DOM host', () => {
   });
 
   it('keeps active requestAnimationFrame callbacks bounded across 40 live folded Thinking frames and drains to zero after finalize', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(100_000);
+    jest.useFakeTimers();
+    jest.setSystemTime(100_000);
     const state = createTUIState({
       initialAppState: appState(),
       startup: { continueLast: false, yolo: false, auto: false, plan: false },
@@ -1202,7 +1203,7 @@ describe('pointer events in the transcript on the DOM host', () => {
     const activeHandles = new Set<number>();
     const rawRequest = screen.requestAnimationFrame.bind(screen);
     const rawCancel = screen.cancelAnimationFrame.bind(screen);
-    vi.spyOn(screen, 'requestAnimationFrame').mockImplementation((callback) => {
+    jest.spyOn(screen, 'requestAnimationFrame').mockImplementation((callback) => {
       let handle = 0;
       handle = rawRequest((time) => {
         activeHandles.delete(handle);
@@ -1211,7 +1212,7 @@ describe('pointer events in the transcript on the DOM host', () => {
       activeHandles.add(handle);
       return handle;
     });
-    vi.spyOn(screen, 'cancelAnimationFrame').mockImplementation((handle) => {
+    jest.spyOn(screen, 'cancelAnimationFrame').mockImplementation((handle) => {
       activeHandles.delete(handle);
       rawCancel(handle);
     });
@@ -1238,7 +1239,7 @@ describe('pointer events in the transcript on the DOM host', () => {
         timeline.thinkingDelta(chunk);
         thinking.setText(fullText);
         screen.requestRender();
-        vi.advanceTimersByTime(ANIMATION_FRAME_INTERVAL_MS);
+        jest.advanceTimersByTime(ANIMATION_FRAME_INTERVAL_MS);
         countsPerTick.push(activeHandles.size);
       }
 
@@ -1248,12 +1249,12 @@ describe('pointer events in the transcript on the DOM host', () => {
       thinking.finalize({ known: true, ms: 4_800 });
       timeline.turnEnded('completed');
       screen.requestRender();
-      vi.advanceTimersByTime(2_500);
+      jest.advanceTimersByTime(2_500);
 
       expect(activeHandles.size).toBe(0);
     } finally {
       screen.stop();
-      vi.useRealTimers();
+      jest.useRealTimers();
     }
   });
 

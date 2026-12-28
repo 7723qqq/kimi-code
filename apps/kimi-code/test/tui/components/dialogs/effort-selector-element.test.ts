@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { EffortSelectorComponent, type EffortSelectorOptions } from '#/tui/components/dialogs/effort-selector';
 import { currentTheme } from '#/tui/theme';
@@ -18,9 +18,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -48,7 +48,7 @@ function selector(options: Options, record: (effort: string) => void): EffortSel
     ...options,
     onSelect: record,
     onSessionOnlySelect: options === FULL ? (effort) => record(`session:${effort}`) : undefined,
-    onCancel: vi.fn(),
+    onCancel: jest.fn(),
   });
 }
 
@@ -66,14 +66,14 @@ const altClick =
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -134,7 +134,7 @@ describe('EffortSelectorComponent on the new host', () => {
   it('ends a cut row with one …, where the lines ended it with ...', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const panel = selector(FULL, vi.fn());
+        const panel = selector(FULL, jest.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
           return screen.vt.getViewport().map((row) => row.trimEnd());
@@ -149,7 +149,7 @@ describe('EffortSelectorComponent on the new host', () => {
   });
 
   it('copies the efforts without the brackets or the indentation', async () => {
-    const screen = await showOnDomHost(selector(FULL, vi.fn()));
+    const screen = await showOnDomHost(selector(FULL, jest.fn()));
     try {
       expect(await copyRows(screen, copies, 'Select thinking effort', 'Light reasoning.')).toBe(
         [

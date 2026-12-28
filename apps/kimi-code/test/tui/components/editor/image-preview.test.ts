@@ -9,7 +9,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { previewedMarker } from '#/tui/components/editor/image-preview';
 import { createTUIState } from '#/tui/kimi-tui';

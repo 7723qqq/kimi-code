@@ -472,6 +472,11 @@ export type QueuedMessage =
   | QueuedCompactCommand
   | QueuedModelSwitch;
 
+export interface ScheduledCompaction {
+  readonly promptId: string;
+  readonly instruction?: string;
+}
+
 export function isPromptQueuedMessage(message: QueuedMessage): message is QueuedPromptMessage {
   return message.mode === undefined || message.mode === 'prompt';
 }

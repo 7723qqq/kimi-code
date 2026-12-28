@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { DockPart } from '#/tui/components/chrome/dock-section';
 import {
@@ -26,9 +26,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -68,9 +68,9 @@ function options(overrides: Partial<PickerOptions> = {}): PickerOptions {
     currentSessionId: 'ses_1',
     showTabs: true,
     layout: { maxBodyRows: 8 },
-    onSelect: vi.fn(),
-    onCancel: vi.fn(),
-    onSelectScope: vi.fn(),
+    onSelect: jest.fn(),
+    onCancel: jest.fn(),
+    onSelectScope: jest.fn(),
     ...overrides,
   };
 }
@@ -129,15 +129,15 @@ async function knowBackground(screen: Screen): Promise<void> {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(NOW);
+  jest.useFakeTimers({ toFake: ['Date'] });
+  jest.setSystemTime(NOW);
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -158,20 +158,20 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     ]);
     await expectPickerSameAsLines({ scope: 'project', hasMore: true, sessions: sessions(12) }, [key('s'), key('1')]);
     await expectPickerSameAsLines({ scope: 'all', loadingMore: true, hasMore: true });
-    await expectPickerSameAsLines({ showTabs: false, onSelectScope: undefined, onToggleScope: vi.fn() });
+    await expectPickerSameAsLines({ showTabs: false, onSelectScope: undefined, onToggleScope: jest.fn() });
   });
 
   it('draws the loading, empty and resuming heads as the lines did', async () => {
     await expectPickerSameAsLines({ loading: true, sessions: [] });
     await expectPickerSameAsLines({ sessions: [] });
     await expectPickerSameAsLines({ sessions: [], showTabs: false, onSelectScope: undefined });
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    vi.setSystemTime(NOW);
+    jest.useRealTimers();
+    jest.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    jest.setSystemTime(NOW);
     await expectPickerSameAsLines({ onSelect: () => new Promise(() => {}) }, [
       key('\r'),
       (screen) => {
-        vi.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS);
+        jest.advanceTimersByTime(BRAILLE_SPINNER_INTERVAL_MS);
         screen.state.ui.requestRender();
       },
     ]);
@@ -213,7 +213,7 @@ describe('SessionPickerComponent head and foot on the new host', () => {
   });
 
   it('switches the scope from a tab on a release inside it, with the hover and pressed backgrounds', async () => {
-    const onSelectScope = vi.fn<(scope: SessionsScope, selected: string) => void>();
+    const onSelectScope = jest.fn<(scope: SessionsScope, selected: string) => void>();
     const picker = new SessionPickerComponent(options({ onSelectScope }));
     const screen = await showOnDomHost(picker, { width: 100, height: 40 });
     try {
@@ -251,14 +251,15 @@ describe('SessionPickerComponent head and foot on the new host', () => {
 
       click(' All ', 2)(screen);
       await settle(screen);
-      expect(onSelectScope).toHaveBeenCalledExactlyOnceWith('all', 'ses_0');
+      expect(onSelectScope).toHaveBeenCalledTimes(1);
+      expect(onSelectScope).toHaveBeenCalledWith('all', 'ses_0');
     } finally {
       screen.state.ui.stop();
     }
   });
 
   it('switches to the next tab from the > marker of a narrow strip', async () => {
-    const onSelectScope = vi.fn<(scope: SessionsScope, selected: string) => void>();
+    const onSelectScope = jest.fn<(scope: SessionsScope, selected: string) => void>();
     const picker = new SessionPickerComponent(options({ onSelectScope }));
     const screen = await showOnDomHost(picker, { width: 20, height: 30 });
     try {
@@ -271,14 +272,15 @@ describe('SessionPickerComponent head and foot on the new host', () => {
       expect(background(screen, on)).not.toBe(DEFAULT_BACKGROUND);
       click(' >', 1)(screen);
       await settle(screen);
-      expect(onSelectScope).toHaveBeenCalledExactlyOnceWith('all', 'ses_0');
+      expect(onSelectScope).toHaveBeenCalledTimes(1);
+      expect(onSelectScope).toHaveBeenCalledWith('all', 'ses_0');
     } finally {
       screen.state.ui.stop();
     }
   });
 
   it('ignores a tab click while the list settles, and takes the focus on the first click elsewhere', async () => {
-    const onSelectScope = vi.fn<(scope: SessionsScope, selected: string) => void>();
+    const onSelectScope = jest.fn<(scope: SessionsScope, selected: string) => void>();
     const picker = new SessionPickerComponent(options({ onSelectScope }));
     const screen = await showOnDomHost(picker, { width: 100, height: 40 });
     try {
@@ -300,7 +302,8 @@ describe('SessionPickerComponent head and foot on the new host', () => {
       expect(screen.state.ui.getFocusedComponent()).toBe(picker);
       click(' Project ', 2)(screen);
       await settle(screen);
-      expect(onSelectScope).toHaveBeenCalledExactlyOnceWith('project', 'ses_0');
+      expect(onSelectScope).toHaveBeenCalledTimes(1);
+      expect(onSelectScope).toHaveBeenCalledWith('project', 'ses_0');
     } finally {
       screen.state.ui.stop();
     }
@@ -331,7 +334,7 @@ describe('SessionPickerComponent head and foot on the new host', () => {
   });
 
   it('selects a session card under the pointer, scrolls with the wheel, and copies cards without pointers, current marks, prompt markers or indentation', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const picker = new SessionPickerComponent(options({ sessions: sessions(5), onSelect }));
     const screen = await showOnDomHost(picker, { width: 100, height: 40 });
     try {
@@ -377,14 +380,15 @@ describe('SessionPickerComponent head and foot on the new host', () => {
 
       click('Session 4')(screen);
       await settle(screen);
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_4' }));
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'ses_4' }));
     } finally {
       screen.state.ui.stop();
     }
   });
 
   it('updates the selected session under a stationary pointer on wheel scroll, loads sessions past 50 on scroll, and preserves keyboard navigation', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const picker = new SessionPickerComponent(
       options({ sessions: sessions(60), layout: { maxBodyRows: 8 }, onSelect }),
     );
@@ -419,7 +423,8 @@ describe('SessionPickerComponent head and foot on the new host', () => {
 
       key('\r')(screen);
       await settle(screen);
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_52' }));
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'ses_52' }));
     } finally {
       screen.state.ui.stop();
     }

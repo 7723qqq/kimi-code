@@ -18,6 +18,8 @@ import { CLI_SHUTDOWN_TIMEOUT_MS } from '#/constant/app';
 import { currentKimiProfile, currentKimiRegion } from '#/utils/region';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
+import { restoreProcessListenersAfterTest } from '../helpers/process';
+
 const mockLogin = mock();
 const mockGetAccountProfile = mock();
 const mockInitializeTelemetry = mock();
@@ -71,6 +73,7 @@ describe('kimi login', () => {
   let stderrSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
+    restoreProcessListenersAfterTest('SIGINT');
     mockLogin.mockReset();
     mockInitializeTelemetry.mockReset();
     mockFlushTelemetry.mockReset();

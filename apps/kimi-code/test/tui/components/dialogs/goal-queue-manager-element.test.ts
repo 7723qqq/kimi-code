@@ -1,6 +1,6 @@
 import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { GoalQueueManagerComponent, type GoalQueueManagerAction } from '#/tui/components/dialogs/goal-queue-manager';
 import type { GoalQueueSnapshot, UpcomingGoal } from '#/tui/goal-queue-store';
@@ -21,9 +21,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -81,14 +81,14 @@ function expectSameAsLines(
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -163,11 +163,11 @@ describe('GoalQueueManagerComponent on the new host', () => {
   });
 
   it('cuts a long goal and the hint at the same columns as the lines did', async () => {
-    expect(DOM_ELEMENT in manager(GOALS, vi.fn()), 'drawn as elements').toBe(true);
+    expect(DOM_ELEMENT in manager(GOALS, jest.fn()), 'drawn as elements').toBe(true);
     for (const width of [40, 72]) {
       const shown = await Promise.all(
         [false, true].map(async (asElements) => {
-          const panel = manager(GOALS, vi.fn());
+          const panel = manager(GOALS, jest.fn());
           const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width });
           try {
             const rows = (): string[] => screen.vt.getViewport().map((row) => row.trimEnd());
@@ -186,7 +186,7 @@ describe('GoalQueueManagerComponent on the new host', () => {
   });
 
   it('copies the goals without the pointer, the numbers or the indentation', async () => {
-    const screen = await showOnDomHost(manager(GOALS, vi.fn()), { width: 100 });
+    const screen = await showOnDomHost(manager(GOALS, jest.fn()), { width: 100 });
     try {
       expect(await copyRows(screen, copies, 'Upcoming goals', 'Write the migration')).toBe(
         [

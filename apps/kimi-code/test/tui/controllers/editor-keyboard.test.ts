@@ -56,6 +56,7 @@ function createHarness(
   options: {
     streamingPhase?: string;
     isCompacting?: boolean;
+    hasScheduledCompaction?: boolean;
     ui?: TUI;
   } = {},
 ): Harness {
@@ -95,6 +96,9 @@ function createHarness(
         isCompacting: options.isCompacting ?? false,
         editorCommand: null,
       },
+      ...(options.hasScheduledCompaction === true
+        ? { scheduledCompaction: { promptId: 'compact-1' } }
+        : {}),
       footer: { setTransientHint: footerHint },
       ui: options.ui ?? {
         mode: 'regular' as const,
@@ -246,6 +250,14 @@ describe('EditorKeyboardController btw panel priority', () => {
     pressEscape(editor);
 
     expect(btwCloseOrCancel).toHaveBeenCalledTimes(1);
+    expect(cancelCompaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('Esc cancels a scheduled compaction while idle', () => {
+    const { editor, cancelCompaction } = createHarness({ hasScheduledCompaction: true });
+
+    pressEscape(editor);
+
     expect(cancelCompaction).toHaveBeenCalledTimes(1);
   });
 

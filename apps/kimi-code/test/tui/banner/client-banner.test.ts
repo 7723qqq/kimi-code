@@ -1,3 +1,4 @@
+import { setEnv } from '#test/helpers/stubs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import {
   readResourceConfigShownState,
   resourceConfigShownStateFile,
 } from '@moonshot-ai/kimi-code-product/resource-configs/node';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { ClientBannerLoader } from '#/tui/banner/client-banner';
 import { clientConfigs } from '#/utils/client-configs';
@@ -41,18 +42,18 @@ let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'kimi-client-banner-'));
-  vi.stubEnv('KIMI_CODE_HOME', dir);
-  vi.spyOn(clientConfigs, 'fetch').mockResolvedValue({ banner_tips: [membersOnly, everyone] });
+  setEnv('KIMI_CODE_HOME', dir);
+  jest.spyOn(clientConfigs, 'fetch').mockResolvedValue({ banner_tips: [membersOnly, everyone] });
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  jest.restoreAllMocks();
   rmSync(dir, { recursive: true, force: true });
 });
 
 describe('ClientBannerLoader', () => {
   it('asks resource_configs for client_banner', async () => {
-    const auth = { getCachedAccessToken: vi.fn(async () => undefined), getManagedUserInfo: vi.fn() };
+    const auth = { getCachedAccessToken: jest.fn(async () => undefined), getManagedUserInfo: jest.fn() };
 
     await new ClientBannerLoader('0.14.0', auth).load();
 
@@ -62,7 +63,7 @@ describe('ClientBannerLoader', () => {
   });
 
   it('treats a user without an access token as anonymous', async () => {
-    const auth = { getCachedAccessToken: vi.fn(async () => undefined), getManagedUserInfo: vi.fn(async () => member) };
+    const auth = { getCachedAccessToken: jest.fn(async () => undefined), getManagedUserInfo: jest.fn(async () => member) };
 
     const item = await new ClientBannerLoader('0.14.0', auth).load();
 
@@ -71,10 +72,10 @@ describe('ClientBannerLoader', () => {
 
   it('matches audience banners with the signed-in user info', async () => {
     const auth = {
-      getCachedAccessToken: vi.fn(async () => 'token'),
-      getManagedUserInfo: vi.fn(async () => member),
+      getCachedAccessToken: jest.fn(async () => 'token'),
+      getManagedUserInfo: jest.fn(async () => member),
     };
-    vi.spyOn(Math, 'random').mockReturnValue(0);
+    jest.spyOn(Math, 'random').mockReturnValue(0);
 
     const item = await new ClientBannerLoader('0.14.0', auth).load();
 
@@ -83,10 +84,10 @@ describe('ClientBannerLoader', () => {
 
   it('still loads banners for everyone when the access-token lookup fails', async () => {
     const auth = {
-      getCachedAccessToken: vi.fn(async () => {
+      getCachedAccessToken: jest.fn(async () => {
         throw new Error('credential storage broken');
       }),
-      getManagedUserInfo: vi.fn(),
+      getManagedUserInfo: jest.fn(),
     };
 
     const item = await new ClientBannerLoader('0.14.0', auth).load();
@@ -95,7 +96,7 @@ describe('ClientBannerLoader', () => {
   });
 
   it('records a shown banner under the CLI resource-configs cache', async () => {
-    const auth = { getCachedAccessToken: vi.fn(async () => undefined), getManagedUserInfo: vi.fn() };
+    const auth = { getCachedAccessToken: jest.fn(async () => undefined), getManagedUserInfo: jest.fn() };
 
     await new ClientBannerLoader('0.14.0', auth).markShown('everyone');
 

@@ -1,3 +1,4 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import {
   type Component,
   getCellDimensions,
@@ -10,7 +11,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
 import {
@@ -22,7 +23,7 @@ import { documentTheme } from '#/tui/theme/dom-color';
 import { formatPlaceholder, type ImageAttachment } from '#/tui/utils/image-attachment-store';
 
 import { kittyPlacements, pngHeader } from '../../../helpers/kitty-images';
-import { screenTextStyle, textStyle } from '../../../helpers/terminal-cells';
+import { screenTextStyle, textStyle, type TextStyle } from '../../../helpers/terminal-cells';
 
 function stripAnsi(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '').replaceAll(/\u001B\]133;[ABC]\u0007/g, '');
@@ -152,8 +153,8 @@ describe('UserMessageComponent', () => {
   });
 
   describe('skillNames', () => {
-    const userText = { fg: darkColors.roleUser, bold: true, dim: false };
-    const skillToken = { fg: darkColors.primary, bold: true, dim: false };
+    const userText: TextStyle = { fg: darkColors.roleUser as TextStyle['fg'], bold: true, dim: false };
+    const skillToken: TextStyle = { fg: darkColors.primary as TextStyle['fg'], bold: true, dim: false };
     const previousLevel = chalk.level;
 
     beforeEach(() => {
@@ -224,7 +225,7 @@ describe('UserMessageComponent', () => {
       component.invalidate();
       const light = component.render(80);
       expect(await textStyle(light, '/skill:review')).toEqual({
-        fg: lightColors.primary,
+        fg: lightColors.primary as TextStyle['fg'],
         bold: true,
         dim: false,
       });
@@ -347,14 +348,14 @@ describe('UserMessageComponent images', () => {
     const message = new UserMessageComponent('look', [attachment(1, 80, 60)]);
     const { terminal, screen } = await show(message, 30, 8);
     expect(rows(terminal).slice(0, 3)).toEqual(['', '❯ look', '  [image #1 (80×60)]']);
-    expect(screenTextStyle(terminal, '[image #1 (80×60)]')).toEqual({ fg: darkColors.accent, bold: false, dim: false });
+    expect(screenTextStyle(terminal, '[image #1 (80×60)]')).toEqual({ fg: darkColors.accent as TextStyle['fg'], bold: false, dim: false });
 
     currentTheme.setPalette(lightColors);
     message.invalidate();
     screen.document.theme = documentTheme(currentTheme.palette);
     screen.renderNow();
     await terminal.flush();
-    expect(screenTextStyle(terminal, '[image #1 (80×60)]').fg).toBe(lightColors.accent);
+    expect(screenTextStyle(terminal, '[image #1 (80×60)]').fg).toBe(lightColors.accent as TextStyle['fg']);
   });
 
   for (const [images, imageRows] of [['kitty', 3], [null, 1]] as const) {
@@ -367,7 +368,7 @@ describe('UserMessageComponent images', () => {
       terminal.sendInput(mouse(0, 2, 1));
       terminal.sendInput(mouse(32, 7, after));
       terminal.sendInput(mouse(0, 7, after, 'm'));
-      await vi.waitFor(() => expect(copied).toHaveLength(1));
+      await waitForAssertion(() => expect(copied).toHaveLength(1));
       expect(copied[0]).toBe('look\n\nafter');
     });
   }

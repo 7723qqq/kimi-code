@@ -1,3 +1,4 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import {
   resetCapabilitiesCache,
   Text,
@@ -16,7 +17,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { NotifyPanelComponent } from '#/tui/components/chrome/notify-panel';
@@ -37,8 +38,8 @@ import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 
 import { parityAppState } from '../../../helpers/element-parity';
 
-vi.mock('#/utils/clipboard/clipboard-text', () => ({
-  copyTextToClipboard: vi.fn(async () => 'native' as const),
+void mock.module('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: jest.fn(async () => 'native' as const),
 }));
 
 const WIDE_FLOWCHART =
@@ -122,7 +123,7 @@ async function emitPointer(
 }
 
 async function dragSelect(vt: VirtualTerminal, from: Cell, to: Cell): Promise<string | undefined> {
-  const mocked = vi.mocked(copyTextToClipboard);
+  const mocked = jest.mocked(copyTextToClipboard);
   mocked.mockClear();
   vt.sendInput(`\u001B[<0;${String(from[0] + 1)};${String(from[1] + 1)}M`);
   vt.sendInput(`\u001B[<32;${String(to[0] + 1)};${String(to[1] + 1)}M`);
@@ -205,7 +206,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = savedChalkLevel;
   resetCapabilitiesCache();
   setMarkdownMermaidMode('final');
@@ -213,14 +214,14 @@ afterEach(() => {
   setMarkdownRenderRequester(() => {});
   currentTheme.setPalette(darkColors);
   currentTheme.setTerminalBackground(undefined);
-  vi.mocked(copyTextToClipboard).mockReset();
-  vi.mocked(copyTextToClipboard).mockResolvedValue('native');
+  jest.mocked(copyTextToClipboard).mockReset();
+  jest.mocked(copyTextToClipboard).mockResolvedValue('native');
 });
 
 describe('MermaidBlock on TuiDomScreen', () => {
   it('renders wide diagrams inside a horizontal ScrollView instead of falling back to source, supports wheel, Shift+wheel, scrollbar drag and clean copy', async () => {
     let now = 1000;
-    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const perfSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
     const { state, vt, screen } = await mountDom(80, 24);
     try {
       const assistant = new AssistantMessageComponent();
@@ -296,7 +297,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
 
   it('keeps Mermaid scrollLeft at 0 when vertical wheel scrolling passes over a wide diagram with stray horizontal drift events', async () => {
     let now = 1000;
-    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const perfSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
     const { state, vt, screen } = await mountDom(80, 16);
     try {
       const above = new Text(
@@ -484,7 +485,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
       const introCell = cellOf(vt, 'Intro line');
       expect(await dragSelect(vt, introCell, [introCell[0] + 4, introCell[1]])).toBe('Intro');
       expect(screen.hasActiveSelection()).toBe(true);
-      vi.mocked(copyTextToClipboard).mockClear();
+      jest.mocked(copyTextToClipboard).mockClear();
 
       await emitPointer(vt, screen, 35, 'M', buttonCell);
       expect(bgKey(vt, buttonCell)).toBe(hoverBg);
@@ -516,11 +517,11 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(bgKey(vt, buttonCell)).toBe(pressBg);
       expect(vt.getCell(buttonCell[0], buttonCell[1]).bold).toBe(true);
 
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      jest.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       vt.sendInput(`\u001B[<0;${String(buttonCell[0] + 1)};${String(buttonCell[1] + 1)}m`);
-      await vi.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(0);
       screen.renderNow();
-      await Promise.all([vt.flush(), vi.advanceTimersByTimeAsync(10)]);
+      await Promise.all([vt.flush(), jest.advanceTimersByTimeAsync(10)]);
 
       expect(outerClicks).toEqual([]);
       expect(copyTextToClipboard).toHaveBeenCalledWith('flowchart LR\n  A-->B');
@@ -528,25 +529,25 @@ describe('MermaidBlock on TuiDomScreen', () => {
       expect(fgKey(vt, copiedCell)).toBe(successFg);
       expect(vt.getCell(copiedCell[0], copiedCell[1]).bold).toBe(false);
 
-      await vi.advanceTimersByTimeAsync(1500);
-      vi.useRealTimers();
+      await jest.advanceTimersByTimeAsync(1500);
+      jest.useRealTimers();
       screen.renderNow();
       await vt.flush();
       expect(rowOf(vt, '[Copy Source]')).toBe(buttonCell[1]);
       expect(fgKey(vt, buttonCell)).toBe(accentFg);
 
-      vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('clipboard unavailable'));
+      jest.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('clipboard unavailable'));
       await emitPointer(vt, screen, 0, 'M', buttonCell);
       await emitPointer(vt, screen, 0, 'm', buttonCell);
       expect(outerClicks).toEqual([]);
-      await vi.waitFor(async () => {
+      await waitForAssertion(async () => {
         screen.renderNow();
         await vt.flush();
         expect(rowOf(vt, '[Copy failed]')).toBe(buttonCell[1]);
       });
       expect(fgKey(vt, cellOf(vt, '[Copy failed]'))).toBe(warningFg);
     } finally {
-      vi.useRealTimers();
+      jest.useRealTimers();
       screen.stop();
     }
   });
@@ -618,7 +619,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
 
   it('scrolls wide Mermaid diagrams horizontally with wheel and Shift+wheel inside DockSection and ChoicePicker markdown notices', async () => {
     let now = 1000;
-    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const perfSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
     const { state, vt, screen } = await mountDom(80, 32);
     try {
       const panel = new NotifyPanelComponent(() => vt.rows, () => screen.requestRender(), { maxBodyRows: 8 });
@@ -713,7 +714,7 @@ describe('MermaidBlock on TuiDomScreen', () => {
 
   it('switches from horizontal trackpad scroll to mixed vertical scroll within 130ms and after hitting the right edge without moving the pointer off Mermaid', async () => {
     let now = 1_000;
-    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const perfSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
     const { state, vt, screen } = await mountDom(80, 20);
     try {
       const ultraWideFlowchart = [

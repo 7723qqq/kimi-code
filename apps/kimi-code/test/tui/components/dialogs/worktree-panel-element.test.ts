@@ -1,6 +1,6 @@
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { DockPart } from '#/tui/components/chrome/dock-section';
 import {
@@ -26,9 +26,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -74,7 +74,7 @@ interface PanelSetup {
   readonly rows?: readonly WorktreePanelRow[];
 }
 
-function options(setup: PanelSetup, record: (action: string) => void = vi.fn()): WorktreePanelOptions {
+function options(setup: PanelSetup, record: (action: string) => void = jest.fn()): WorktreePanelOptions {
   return {
     repoName: 'repo',
     rows: setup.rows ?? rows(),
@@ -126,14 +126,14 @@ async function copyRows(screen: Screen, from: string, to: string): Promise<void>
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });

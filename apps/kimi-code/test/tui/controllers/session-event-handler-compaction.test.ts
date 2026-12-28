@@ -66,6 +66,8 @@ function makeHost() {
     btwPanelController: { routeEvent: mock(() => false) },
     surveyController: { notifyCompactionFinished: mock() },
     tasksBrowserController: {},
+    updateQueueDisplay: mock(),
+    drainQueueIfIdle: mock(),
   };
   return { host: host as any };
 }
@@ -98,5 +100,42 @@ describe('SessionEventHandler compaction cache bookkeeping', () => {
     handler.handleEvent(compactionCancelled, mock());
     expect(host.noteCompactionFinished).not.toHaveBeenCalled();
     expect(host.recordSessionActivity).not.toHaveBeenCalled();
+  });
+
+  it('tracks a scheduled compaction and resumes idle continuation when it clears', () => {
+    const { host } = makeHost();
+    host.state.appState.isCompacting = false;
+    const handler = new SessionEventHandler(host);
+    const sendQueued = mock();
+
+    handler.handleEvent(
+      {
+        type: 'compaction.schedule_changed',
+        sessionId: 's1',
+        agentId: 'main',
+        promptId: 'compact-1',
+        instruction: 'keep the plan',
+      },
+      sendQueued,
+    );
+    expect(host.state.scheduledCompaction).toEqual({
+      promptId: 'compact-1',
+      instruction: 'keep the plan',
+    });
+    expect(host.updateQueueDisplay).toHaveBeenCalledTimes(1);
+    expect(host.streamingUI.resumeContinuation).not.toHaveBeenCalled();
+
+    handler.handleEvent(
+      {
+        type: 'compaction.schedule_changed',
+        sessionId: 's1',
+        agentId: 'main',
+      },
+      sendQueued,
+    );
+    expect(host.state.scheduledCompaction).toBeUndefined();
+    expect(host.updateQueueDisplay).toHaveBeenCalledTimes(2);
+    expect(host.streamingUI.resumeContinuation).toHaveBeenCalledWith(sendQueued);
+    expect(host.drainQueueIfIdle).toHaveBeenCalled();
   });
 });

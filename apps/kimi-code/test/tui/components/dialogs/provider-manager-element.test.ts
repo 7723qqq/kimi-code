@@ -1,6 +1,6 @@
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { ProviderManagerComponent } from '#/tui/components/dialogs/provider-manager';
 import { currentTheme } from '#/tui/theme';
@@ -20,9 +20,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -72,14 +72,14 @@ function expectSameAsLines(
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -160,7 +160,7 @@ describe('ProviderManagerComponent on the new host', () => {
   it('ends a cut row with one …, where the lines ended it with ...', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const panel = manager(PROVIDERS, vi.fn());
+        const panel = manager(PROVIDERS, jest.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
           return screen.vt.getViewport().find((row) => row.includes('navigate'))?.trimEnd();
@@ -173,7 +173,7 @@ describe('ProviderManagerComponent on the new host', () => {
   });
 
   it('copies the platforms and their addresses without the pointer, the current mark or the indentation', async () => {
-    const screen = await showOnDomHost(manager(PROVIDERS, vi.fn()), { width: 60 });
+    const screen = await showOnDomHost(manager(PROVIDERS, jest.fn()), { width: 60 });
     try {
       expect(await copyRows(screen, copies, 'Providers', 'Add New Platform')).toBe(
         [

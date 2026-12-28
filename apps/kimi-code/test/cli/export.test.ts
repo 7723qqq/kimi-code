@@ -5,7 +5,7 @@
  * error reporting, and delegation to the session export implementation.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest, mock, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

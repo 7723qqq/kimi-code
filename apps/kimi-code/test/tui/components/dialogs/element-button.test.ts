@@ -1,7 +1,7 @@
 import type { Component, Focusable, TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { ElementButtons } from '#/tui/components/dialogs/element-button';
 import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
@@ -104,13 +104,13 @@ async function play(
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
 });
 
@@ -142,7 +142,7 @@ describe('ElementButtons', () => {
       expect(new Set([hovered, pressed, idle]).size).toBe(3);
       expect(idle).toBe(DEFAULT_BACKGROUND);
       expect(dialogLooks).toEqual([
-        hovered, pressed, idle, hovered, hovered, idle, hovered, pressed, idle, idle, hovered, pressed, hovered,
+        hovered!, pressed!, idle!, hovered!, hovered!, idle!, hovered!, pressed!, idle!, idle!, hovered!, pressed!, hovered!,
       ]);
       expect(rowLooks).toEqual(dialogLooks);
       expect(ran).toEqual(['reload', 'reload']);

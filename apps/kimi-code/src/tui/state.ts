@@ -22,6 +22,7 @@ import type {
   AppState,
   LivePaneState,
   QueuedMessage,
+  ScheduledCompaction,
   TranscriptEntry,
   TUIStartupState,
 } from './types';
@@ -120,6 +121,7 @@ export interface TUIState {
   tasksBrowserMini: BackgroundTasksMiniState | undefined;
   externalEditorRunning: boolean;
   queuedMessages: QueuedMessage[];
+  scheduledCompaction: ScheduledCompaction | undefined;
   /**
    * True while a queued user message has been shifted out of
    * {@link queuedMessages} but its deferred send has not run yet. The queue

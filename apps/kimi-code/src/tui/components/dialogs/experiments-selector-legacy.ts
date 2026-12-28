@@ -36,6 +36,7 @@ import {
   wrapped,
 } from './dialog-elements';
 import { ElementButtons } from './element-button';
+import { MIGRATED_EDGE_GUARD_FLAG_IDS } from './edge-guard-selector';
 import type {
   ExperimentalFeatureDraftChange,
   ExperimentsSelectorOptions,
@@ -61,7 +62,7 @@ export class LegacyExperimentsSelectorComponent extends ElementDialog<LabElement
     super();
     this.opts = opts;
     this.list = new SearchableList({
-      items: opts.features,
+      items: opts.features.filter((feature) => !MIGRATED_EDGE_GUARD_FLAG_IDS.has(feature.id)),
       toSearchText: (feature) =>
         `${featureTitle(feature)} ${feature.id} ${featureDescription(feature)}`,
       searchable: true,

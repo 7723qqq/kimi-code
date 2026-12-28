@@ -195,4 +195,19 @@ describe('QueuePaneComponent', () => {
     const output = stripAnsi(component.render(120).join('\n'));
     expect(output).toContain('ctrl-s to steer immediately');
   });
+
+  it('renders a scheduled compaction row and recall hint', () => {
+    const component = new QueuePaneComponent({
+      isCompacting: false,
+      isStreaming: true,
+      canSteerImmediately: true,
+      messages: [],
+      scheduledCompaction: { promptId: 'compact-1', instruction: 'keep the plan' },
+    });
+
+    const output = stripAnsi(component.render(120).join('\n'));
+
+    expect(output).toContain('Scheduled /compact after current turn: keep the plan');
+    expect(output).toContain('↑ to recall · esc to cancel scheduled /compact');
+  });
 });

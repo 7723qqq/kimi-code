@@ -6,7 +6,6 @@ import type {
   WheelScrollLines,
 } from '#/tui/config';
 
-import { isExperimentalFlagEnabled } from '../../commands/experimental-flags';
 import type { DockLayout } from '../chrome/dock-section';
 import {
   ChoicePickerComponent,
@@ -34,9 +33,8 @@ const SETTINGS_SELECTION_MEMBERS = [
   'upgrade',
   'usage',
   'advisor',
-  'completionGuard',
+  'edgeGuard',
   'github_token',
-  'promptOptimizer',
 ] as const;
 
 export type SettingsSelection = (typeof SETTINGS_SELECTION_MEMBERS)[number];
@@ -146,9 +144,9 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       description: t('tui.dialogs.settingsSelector.advisorDesc'),
     },
     {
-      value: 'completionGuard',
-      label: t('tui.dialogs.settingsSelector.completionGuard'),
-      description: t('tui.dialogs.settingsSelector.completionGuardDesc'),
+      value: 'edgeGuard',
+      label: t('tui.dialogs.settingsSelector.edgeGuard'),
+      description: t('tui.dialogs.settingsSelector.edgeGuardDesc'),
     },
     {
       value: 'github_token',
@@ -156,13 +154,6 @@ function getSettingsOptions(): readonly SettingsChoiceOption[] {
       description: t('tui.dialogs.settingsSelector.githubTokenDesc'),
     },
   ];
-  if (isExperimentalFlagEnabled('prompt_optimizer')) {
-    options.push({
-      value: 'promptOptimizer',
-      label: t('tui.dialogs.settingsSelector.promptOptimizer'),
-      description: t('tui.dialogs.settingsSelector.promptOptimizerDesc'),
-    });
-  }
   return options;
 }
 

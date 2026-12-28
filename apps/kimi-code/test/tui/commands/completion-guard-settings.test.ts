@@ -118,8 +118,8 @@ describe('completionGuard settings panel', () => {
       onCancel: () => {},
     });
     panel.handleInput(' '); // toggle enabled -> true
-    panel.handleInput('\x1B[B'); // down -> mode
-    panel.handleInput('\x1B[C'); // right -> thinking_and_msg
+    panel.handleInput('\u001B[B'); // down -> mode
+    panel.handleInput('\u001B[C'); // right -> thinking_and_msg
     panel.handleInput('\r'); // enter -> save
     expect(saved).toEqual({
       enabled: true,
@@ -128,5 +128,26 @@ describe('completionGuard settings panel', () => {
       proactiveCheckpoints: true,
       rehydrateAfterCompaction: true,
     });
+  });
+
+  it('lists all four two-level Edge & Guard sections and migrated flags', async () => {
+    const { EdgeGuardDirectoryComponent, MIGRATED_EDGE_GUARD_FLAG_IDS } = await import(
+      '#/tui/components/dialogs/edge-guard-selector'
+    );
+    expect([...MIGRATED_EDGE_GUARD_FLAG_IDS].toSorted()).toEqual([
+      'associative_memory',
+      'auto_review',
+      'prompt_optimizer',
+      'prompt_prediction',
+    ]);
+    const picked: string[] = [];
+    const dir = new EdgeGuardDirectoryComponent({
+      onSelect: (section) => picked.push(section),
+      onCancel: () => {},
+    });
+    dir.handleInput('\r');
+    dir.handleInput('\u001B[B');
+    dir.handleInput('\r');
+    expect(picked).toEqual(['runtime', 'guard']);
   });
 });

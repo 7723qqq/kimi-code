@@ -1,7 +1,7 @@
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { handleSwarmCommand } from '#/tui/commands/index';
@@ -29,9 +29,9 @@ import {
   type Shown,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -52,9 +52,9 @@ class LineSwarmPrompt extends SwarmStartPermissionPromptComponent {
 }
 
 function dockedOptions(
-  onSelect: (choice: SwarmStartPermissionChoice) => void = vi.fn(),
+  onSelect: (choice: SwarmStartPermissionChoice) => void = jest.fn(),
 ): SwarmStartPermissionPromptOptions {
-  return { onSelect, onCancel: vi.fn(), layout: { maxBodyRows: DOCK_APPROVAL_ROWS } };
+  return { onSelect, onCancel: jest.fn(), layout: { maxBodyRows: DOCK_APPROVAL_ROWS } };
 }
 
 async function promptOfSwarmCommand(ui: unknown): Promise<Shown> {
@@ -97,14 +97,14 @@ async function drag(screen: Screen, from: readonly [number, number], to: readonl
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -136,7 +136,7 @@ describe('SwarmStartPermissionPromptComponent on the new host', () => {
   });
 
   it('moves the choice and its description to the option under the pointer, and picks it on a click', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const screen = await showOnDomHost(new SwarmStartPermissionPromptComponent(dockedOptions(onSelect)), WIDE);
     try {
       pointer(35, 'Start in Always Ask')(screen);
@@ -147,7 +147,8 @@ describe('SwarmStartPermissionPromptComponent on the new host', () => {
       pastClickGuard(screen);
       click('Start in Always Ask')(screen);
       await settle(screen);
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith('manual');
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith('manual');
     } finally {
       screen.state.ui.stop();
     }

@@ -1,6 +1,6 @@
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 import chalk from 'chalk';
-import { afterEach, beforeEach, it, vi } from 'bun:test';
+import { afterEach, beforeEach, it, jest } from 'bun:test';
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { currentTheme } from '#/tui/theme';
 import { darkColors } from '#/tui/theme/colors';
@@ -13,8 +13,8 @@ const MANY = Array.from({ length: 12 }, (_, index) => workspace(`Team ${String(i
 function selector(workspaces: readonly ManagedWorkspace[], record: (name: string) => void, pageSize?: number) {
   return new WorkspaceSelectorComponent({ workspaces, pageSize, onSelect: (chosen) => record(`${chosen.name} ${chosen.key}`), onCancel: () => {} });
 }
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); chalk.level = 3; });
-afterEach(() => { vi.useRealTimers(); currentTheme.setPalette(darkColors); });
+beforeEach(() => { jest.useFakeTimers({ toFake: ['Date'] }); chalk.level = 3; });
+afterEach(() => { jest.useRealTimers(); currentTheme.setPalette(darkColors); });
 
 it('debug workspace click 3', async () => {
   const picked: string[] = [];

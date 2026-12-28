@@ -329,6 +329,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     tasksBrowserMini: undefined,
     externalEditorRunning: false,
     queuedMessages: [],
+    scheduledCompaction: undefined,
     queuedMessageDispatchPending: false,
     swarmModeEntry: undefined,
     helloWorldModeEntry: undefined,

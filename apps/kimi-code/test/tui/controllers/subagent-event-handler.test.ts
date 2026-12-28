@@ -10,7 +10,7 @@ import {
 
 function makeSwarmHandler() {
   const requestRender = jest.fn();
-  const transcriptContainer = { addChild: jest.fn() };
+  const transcriptContainer = { addChild: jest.fn(), removeChild: jest.fn() };
   const dockChild = { render: jest.fn(() => ['dock line']) };
   const host = {
     state: {
@@ -36,6 +36,7 @@ function makeSwarmHandler() {
       // component the handler appended.
       transcriptContainer.addChild(component as never);
     }),
+    removeTranscriptEntries: jest.fn(),
     btwPanelController: { routeEvent: jest.fn(() => false) },
     updateActivityPane: jest.fn(),
     promptOptimizerActivity: { applyEvent: jest.fn() },
@@ -197,6 +198,28 @@ describe('SubAgentEventHandler — draft review activity', () => {
     handler.dropForegroundOnlyActivityRecords();
 
     expect(draftReviewActivity.clear).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SubAgentEventHandler — swarm rejection', () => {
+  it('removes the swarm progress when the call is rejected before any subagent starts', () => {
+    const { handler, host } = makeSwarmHandler();
+    handler.handleAgentSwarmToolCallStarted('tc-reject', {
+      description: 'Review changed files',
+      items: ['src/a.ts'],
+    });
+    expect(handler.hasAgentSwarmProgress('tc-reject')).toBe(true);
+
+    handler.handleAgentSwarmToolResult(
+      'tc-reject',
+      {
+        output: 'Swarm mode is off, so AgentSwarm did not run and no subagents were started.',
+      } as never,
+      true,
+    );
+
+    expect(handler.hasAgentSwarmProgress('tc-reject')).toBe(false);
+    expect(host.removeTranscriptEntries).toHaveBeenCalled();
   });
 });
 

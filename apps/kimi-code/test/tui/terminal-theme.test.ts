@@ -1,5 +1,6 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import { TuiAltScreen, TuiDomScreen, TuiMainScreen, type TUI } from "@moonshot-ai/pi-tui";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, jest } from "bun:test";
 
 import { darkColors, lightColors } from "#/tui/theme/colors";
 import { getBuiltInPalette } from "#/tui/theme";
@@ -52,19 +53,19 @@ describe("terminal theme tracking", () => {
   for (const [name, create] of HOSTS) {
     it(`follows the terminal background, asked again when the terminal turns light or dark, on ${name}`, async () => {
       const { host, terminal, output, colorQueries, answerColorQueries } = startHost(create);
-      const onTheme = vi.fn();
-      const onBackground = vi.fn();
+      const onTheme = jest.fn();
+      const onBackground = jest.fn();
       const dispose = installTerminalThemeTracking(host, onTheme, onBackground);
       expect(output()).toContain("\u001B[?2031h");
       answerColorQueries("rgb:2828/2c2c/3434");
-      await vi.waitFor(() => expect(onBackground).toHaveBeenLastCalledWith("#282C34"));
+      await waitForAssertion(() => expect(onBackground).toHaveBeenLastCalledWith("#282C34"));
       expect(onTheme).toHaveBeenLastCalledWith("dark");
 
       const queries = colorQueries();
       terminal.sendInput("\u001B[?997;2n");
       expect(colorQueries()).toBeGreaterThan(queries);
       answerColorQueries("rgb:fafa/fbfb/fcfc");
-      await vi.waitFor(() => expect(onTheme).toHaveBeenLastCalledWith("light"));
+      await waitForAssertion(() => expect(onTheme).toHaveBeenLastCalledWith("light"));
       expect(onBackground).toHaveBeenLastCalledWith("#FAFBFC");
 
       dispose();
@@ -79,14 +80,14 @@ describe("terminal theme tracking", () => {
 
   it("takes the theme the terminal reports when it does not report its background", async () => {
     const { host, terminal, answerColorQueries } = startHost(HOSTS[1]![1]);
-    const onTheme = vi.fn();
-    const onBackground = vi.fn();
+    const onTheme = jest.fn();
+    const onBackground = jest.fn();
     installTerminalThemeTracking(host, onTheme, onBackground);
     answerColorQueries(undefined);
     terminal.sendInput("\u001B[?997;2n");
     answerColorQueries(undefined);
-    await vi.waitFor(() => expect(onTheme).toHaveBeenCalledWith("light"));
-    expect(onTheme).toHaveBeenCalledOnce();
+    await waitForAssertion(() => expect(onTheme).toHaveBeenCalledWith("light"));
+    expect(onTheme).toHaveBeenCalledTimes(1);
     expect(onBackground).not.toHaveBeenCalled();
   });
 });

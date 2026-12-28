@@ -44,6 +44,7 @@ type ToolUpdatedEvent = Extract<Event, { type: 'tool.updated' }>;
 type ToolResultEvent = Extract<Event, { type: 'tool.result' }>;
 type CompactionStartedEvent = Extract<Event, { type: 'compaction.started' }>;
 type CompactionCompletedEvent = Extract<Event, { type: 'compaction.completed' }>;
+type CompactionScheduleChangedEvent = Extract<Event, { type: 'compaction.schedule_changed' }>;
 type CompactionCancelledEvent = Extract<Event, { type: 'compaction.cancelled' }>;
 type BackgroundTaskEvent = Extract<
   Event,
@@ -151,6 +152,8 @@ export interface SessionEventHost {
   showNotice(title: string, detail?: string): void;
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
+  updateQueueDisplay?(): void;
+  drainQueueIfIdle?(): void;
   /** One-row live status above the input box for an in-flight Ctrl+P rewrite. */
   readonly promptOptimizerActivity: PromptOptimizerActivityController;
   /** One-row live status above the input box for an in-flight draft review. */
@@ -492,6 +495,9 @@ export class SessionEventHandler {
         this.handleCompactionEnd(event, sendQueued);
         break;
       case 'compaction.blocked':
+        break;
+      case 'compaction.schedule_changed':
+        this.handleCompactionScheduleChanged(event, sendQueued);
         break;
       case 'compaction.cancelled':
         this.handleCompactionCancel(event, sendQueued);
@@ -1642,6 +1648,26 @@ export class SessionEventHandler {
         trigger: event.trigger,
       },
     });
+  }
+
+  private handleCompactionScheduleChanged(
+    event: CompactionScheduleChangedEvent,
+    sendQueued: (item: QueuedMessage) => void,
+  ): void {
+    const hadScheduled = this.host.state.scheduledCompaction !== undefined;
+    this.host.state.scheduledCompaction =
+      event.promptId === undefined
+        ? undefined
+        : {
+            promptId: event.promptId,
+            ...(event.instruction === undefined ? {} : { instruction: event.instruction }),
+          };
+    this.host.updateQueueDisplay?.();
+    this.host.state.ui.requestRender();
+    if (!hadScheduled || event.promptId !== undefined) return;
+    if (this.host.state.appState.isCompacting || this.host.streamingUI.hasActiveTurn()) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.drainQueueIfIdle?.();
   }
 
   private handleCompactionBegin(event: CompactionStartedEvent): void {

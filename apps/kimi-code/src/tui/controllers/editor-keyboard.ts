@@ -290,7 +290,7 @@ export class EditorKeyboardController {
         return;
       }
 
-      if (host.state.appState.isCompacting) {
+      if (host.state.appState.isCompacting || host.state.scheduledCompaction !== undefined) {
         this.clearPendingExit();
 
         if (this.clearEditorTextIfPresent()) return;
@@ -346,13 +346,18 @@ export class EditorKeyboardController {
         this.clearPendingUndoEsc();
         return;
       }
-      if (host.state.appState.isCompacting) {
+      if (host.state.appState.isCompacting || host.state.scheduledCompaction !== undefined) {
         this.cancelCurrentCompaction();
         this.clearPendingUndoEsc();
         return;
       }
       if (host.state.appState.streamingPhase !== 'idle') {
         this.cancelCurrentStream();
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (host.state.scheduledCompaction !== undefined) {
+        this.cancelCurrentCompaction();
         this.clearPendingUndoEsc();
         return;
       }
@@ -485,8 +490,13 @@ export class EditorKeyboardController {
 
     editor.onUpArrowEmpty = () => {
       if (host.btwPanelController.scroll('up')) return true;
-      if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting)
+      if (
+        host.state.appState.streamingPhase === 'idle' &&
+        !host.state.appState.isCompacting &&
+        host.state.scheduledCompaction === undefined
+      ) {
         return false;
+      }
       const recalled = host.recallLastQueued();
       if (recalled !== undefined) {
         editor.setText(recalled.text);

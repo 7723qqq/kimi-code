@@ -1,5 +1,5 @@
 import { PNG } from 'pngjs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { readClipboardMedia } from '#/utils/clipboard/clipboard-image';
 
@@ -34,8 +34,8 @@ function fixture(bmp: Buffer, formats = ['CF_BITMAP', 'CF_DIB', 'CF_DIBV5']) {
   return {
     availableFormats: () => formats,
     hasImage: () => true,
-    getBitmap: vi.fn(async () => bmp),
-    getImageBinary: vi.fn(async () => [1, 2, 3]),
+    getBitmap: jest.fn(async () => bmp),
+    getImageBinary: jest.fn(async () => [1, 2, 3]),
   };
 }
 
@@ -68,7 +68,7 @@ describe('Windows clipboard bitmaps', () => {
     bmp.writeUInt32LE(value, offset);
     const clipboard = fixture(bmp);
     await readClipboardMedia({ platform: 'win32', clipboard });
-    expect(clipboard.getImageBinary).toHaveBeenCalledOnce();
+    expect(clipboard.getImageBinary).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -79,7 +79,7 @@ describe('Windows clipboard bitmaps', () => {
     else bmp.writeUInt32LE(value, offset);
     const clipboard = fixture(bmp);
     await readClipboardMedia({ platform: 'win32', clipboard });
-    expect(clipboard.getImageBinary).toHaveBeenCalledOnce();
+    expect(clipboard.getImageBinary).toHaveBeenCalledTimes(1);
   });
 
   it('does not discard actual red, green and blue pixels in an ordinary bitmap', async () => {
@@ -87,14 +87,14 @@ describe('Windows clipboard bitmaps', () => {
     bmp.copy(bmp, 138, 54, 66);
     const clipboard = fixture(bmp);
     await readClipboardMedia({ platform: 'win32', clipboard });
-    expect(clipboard.getImageBinary).toHaveBeenCalledOnce();
+    expect(clipboard.getImageBinary).toHaveBeenCalledTimes(1);
   });
 
   it('uses the native decoder if the clipboard already offers PNG', async () => {
     const clipboard = fixture(dibV5(true), ['PNG', 'CF_DIBV5']);
     await readClipboardMedia({ platform: 'win32', clipboard });
     expect(clipboard.getBitmap).not.toHaveBeenCalled();
-    expect(clipboard.getImageBinary).toHaveBeenCalledOnce();
+    expect(clipboard.getImageBinary).toHaveBeenCalledTimes(1);
   });
 
   it('falls back on an incomplete bitmap or a failed raw read', async () => {

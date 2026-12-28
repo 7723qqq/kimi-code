@@ -1,8 +1,9 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 import { Text, TuiAltScreen, TuiDomScreen, TuiMainScreen, visibleWidth, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { handleSecondaryModelCommand, showModelPicker } from '#/tui/commands/config';
@@ -21,17 +22,17 @@ import type { AppState } from '#/tui/types';
 import { createEmptySessionStats } from '#/tui/utils/session-stats';
 import { MODEL_SWITCH_CACHE_WARNING } from '#/tui/utils/model-switch';
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async () => 'native' as const,
 }));
 
-vi.mock('#/utils/model-switch-confirm-config', async (importOriginal) => ({
+void mock.module('#/utils/model-switch-confirm-config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/model-switch-confirm-config')>()),
   needsModelSwitchConfirmConfigRefresh: () => false,
 }));
 
-vi.mock('#/utils/effort-switch-config', async (importOriginal) => ({
+void mock.module('#/utils/effort-switch-config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/effort-switch-config')>()),
   needsEffortSwitchConfigRefresh: () => false,
 }));
@@ -260,7 +261,7 @@ afterEach(() => {
   while (activeHosts.length > 0) {
     activeHosts.pop()?.stop();
   }
-  vi.restoreAllMocks();
+  jest.restoreAllMocks();
   chalk.level = savedChalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -277,9 +278,9 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
       warning: 'Short cache warning',
-      onSelect: vi.fn(),
-      onSessionOnlySelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onSessionOnlySelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     dialog.open();
 
@@ -403,8 +404,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       selectedValue: 'siliconflow/Qwen3-235B-Thinking',
       initialTabId: 'siliconflow',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     dialog.open();
 
@@ -457,8 +458,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('keeps selection locked across hover, supports click-to-lock + effort pill + Session only / Apply, and double-click commit', async () => {
     const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
     const { models, providers } = buildTenProviderCatalog();
-    const onSelect = vi.fn();
-    const onSessionOnlySelect = vi.fn();
+    const onSelect = jest.fn();
+    const onSessionOnlySelect = jest.fn();
 
     const openPicker = (): ModelPickerDialog => {
       const dlg = new ModelPickerDialog(dom, state, {
@@ -468,7 +469,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
         currentThinkingEffort: 'high',
         onSelect,
         onSessionOnlySelect,
-        onCancel: vi.fn(),
+        onCancel: jest.fn(),
       });
       dlg.open();
       return dlg;
@@ -503,7 +504,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const sessionBtnPos = findOnScreen(screen, ' Session only ');
     clickAt(vt, sessionBtnPos.x + 3, sessionBtnPos.y);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSessionOnlySelect).toHaveBeenCalledExactlyOnceWith({
+    expect(onSessionOnlySelect).toHaveBeenCalledTimes(1);
+    expect(onSessionOnlySelect).toHaveBeenCalledWith({
       alias: 'xai/grok-4.7',
       thinking: 'low',
     });
@@ -515,7 +517,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     clickAt(vt, gptPos.x + 2, gptPos.y);
     clickAt(vt, gptPos.x + 2, gptPos.y);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith({
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith({
       alias: 'openai/gpt-5.2-codex',
       thinking: 'high',
     });
@@ -548,8 +551,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       currentValue: 'm-04',
       selectedValue: 'm-04',
       currentThinkingEffort: 'on',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     dialog.open();
 
@@ -584,14 +587,14 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('supports search filtering, clear button, Esc two-step clear/close, backdrop close, and synchronous focus handoff', async () => {
     const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
-    const onCancel = vi.fn();
+    const onCancel = jest.fn();
 
     const dialog = new ModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
+      onSelect: jest.fn(),
       onCancel,
     });
     dialog.open();
@@ -630,7 +633,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
 
     clickAt(vt, 0, 0);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onCancel).toHaveBeenCalledTimes(1);
     expect(state.ui.getFocusedComponent()).toBe(state.editor);
     expect(state.activeDialog).toBeNull();
 
@@ -639,10 +642,10 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       toModel: 'grok-4.7',
       sessionType: 'old',
       kind: 'model',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
-    const onCancelAfterSelect = vi.fn();
+    const onCancelAfterSelect = jest.fn();
     const handoffPicker = new ModelPickerDialog(dom, state, {
       models,
       providers,
@@ -678,9 +681,9 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
       warning: MODEL_SWITCH_CACHE_WARNING,
-      onSelect: vi.fn(),
-      onSessionOnlySelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onSessionOnlySelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     dialog.open();
 
@@ -708,8 +711,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('keeps header, at least 2 model rows, Thinking pills, Session only, and Apply visible on short 60x20 and 60x16 terminals with warning and 10 providers', async () => {
     const { state, dom, vt } = await startDomHost({ width: 60, height: 20 });
     const { models, providers } = buildTenProviderCatalog();
-    const onSelect = vi.fn();
-    const onSessionOnlySelect = vi.fn();
+    const onSelect = jest.fn();
+    const onSessionOnlySelect = jest.fn();
 
     const dialog = new ModelPickerDialog(dom, state, {
       models,
@@ -719,7 +722,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       warning: MODEL_SWITCH_CACHE_WARNING,
       onSelect,
       onSessionOnlySelect,
-      onCancel: vi.fn(),
+      onCancel: jest.fn(),
     });
     dialog.open();
 
@@ -769,7 +772,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const sessionPos = findOnScreen(screen16, ' Session only ');
     clickAt(vt, sessionPos.x + 2, sessionPos.y);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSessionOnlySelect).toHaveBeenCalledExactlyOnceWith({
+    expect(onSessionOnlySelect).toHaveBeenCalledTimes(1);
+    expect(onSessionOnlySelect).toHaveBeenCalledWith({
       alias: 'managed:kimi-code/kimi-k2.5',
       thinking: 'high',
     });
@@ -799,8 +803,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+      onSelect: jest.fn(),
+      onCancel: jest.fn(),
     });
     dialog.open();
     const darkScreen = await settle(vt, (s) => s.some((r) => r.includes('Apply ↵')));
@@ -834,23 +838,23 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const domHost = {
       state,
       authFlow: {
-        refreshOAuthProviderModels: vi.fn(async () => undefined),
+        refreshOAuthProviderModels: jest.fn(async () => undefined),
       },
       harness: {
-        auth: { getCachedAccessToken: vi.fn(async () => null) },
-        getConfig: vi.fn(async () => ({ providers: {}, secondaryModel: undefined })),
-        setConfig: vi.fn(async () => ({})),
+        auth: { getCachedAccessToken: jest.fn(async () => null) },
+        getConfig: jest.fn(async () => ({ providers: {}, secondaryModel: undefined })),
+        setConfig: jest.fn(async () => ({})),
       },
-      setAppState: vi.fn(),
-      mountEditorReplacement: vi.fn(),
-      restoreEditor: vi.fn(),
-      showStatus: vi.fn(),
-      showError: vi.fn(),
-      showNotice: vi.fn(),
-      track: vi.fn(),
+      setAppState: jest.fn(),
+      mountEditorReplacement: jest.fn(),
+      restoreEditor: jest.fn(),
+      showStatus: jest.fn(),
+      showError: jest.fn(),
+      showNotice: jest.fn(),
+      track: jest.fn(),
     } as unknown as SlashCommandHost & {
-      mountEditorReplacement: ReturnType<typeof vi.fn>;
-      showStatus: ReturnType<typeof vi.fn>;
+      mountEditorReplacement: ReturnType<typeof jest.fn>;
+      showStatus: ReturnType<typeof jest.fn>;
     };
 
     await showModelPicker(domHost);
@@ -872,7 +876,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     vt.sendInput(DOWN);
     await settle(vt, (s) => s.some((r) => r.includes('▪ Kimi Helper')));
     vt.sendInput('\r');
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(domHost.showStatus).toHaveBeenCalled();
     });
 
@@ -893,7 +897,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     expect(legacyUis.length).toBeGreaterThan(0);
 
     for (const legacyUi of legacyUis) {
-      const mountEditorReplacement = vi.fn<SlashCommandHost['mountEditorReplacement']>();
+      const mountEditorReplacement = jest.fn<SlashCommandHost['mountEditorReplacement']>();
       const legacyHost: SlashCommandHost = {
         ...domHost,
         state: {
@@ -905,12 +909,12 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       };
 
       await showModelPicker(legacyHost);
-      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+      expect(mountEditorReplacement).toHaveBeenCalledTimes(1);
       expect(mountEditorReplacement.mock.calls[0]![0]).toBeInstanceOf(TabbedModelSelectorComponent);
 
       mountEditorReplacement.mockClear();
       void runModelSelector(legacyHost, state.appState.availableModels);
-      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+      expect(mountEditorReplacement).toHaveBeenCalledTimes(1);
       expect(mountEditorReplacement.mock.calls[0]![0]).toBeInstanceOf(ModelSelectorComponent);
     }
   });

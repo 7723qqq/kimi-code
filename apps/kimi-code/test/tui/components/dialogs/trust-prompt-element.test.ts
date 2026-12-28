@@ -1,6 +1,6 @@
 import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { TrustPromptComponent, type TrustPromptChoice } from '#/tui/components/dialogs/trust-prompt';
 import { currentTheme } from '#/tui/theme';
@@ -21,9 +21,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -144,7 +144,7 @@ function withoutTrailingBlanks(rows: readonly string[]): readonly string[] {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
   rows = 34;
@@ -152,7 +152,7 @@ beforeEach(() => {
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -175,7 +175,7 @@ describe('TrustPromptComponent on the new host', () => {
 
   it('shows each row on exactly one page, the last one included, with runs of spaces and empty warnings', async () => {
     rows = 60;
-    const tall = await showOnDomHost(prompt(SPACED, vi.fn()), { width: 60, height: rows });
+    const tall = await showOnDomHost(prompt(SPACED, jest.fn()), { width: 60, height: rows });
     let whole: ShownPage;
     try {
       whole = shownPage(tall);
@@ -185,13 +185,13 @@ describe('TrustPromptComponent on the new host', () => {
     expect(whole.note).toBe('');
     for (const height of [20, 26]) {
       rows = height;
-      const screen = await showOnDomHost(prompt(SPACED, vi.fn()), { width: 60, height });
+      const screen = await showOnDomHost(prompt(SPACED, jest.fn()), { width: 60, height });
       try {
         const forward = [shownPage(screen)];
         const pageCount = Number(/\/ (\d+)$/.exec(forward[0]!.note)?.[1]);
         expect(pageCount, `pages at height ${String(height)}`).toBeGreaterThan(1);
         while (forward.length < pageCount) forward.push(await turnPage(screen, RIGHT));
-        expect(await turnPage(screen, RIGHT), `past the last page at height ${String(height)}`).toEqual(forward.at(-1));
+        expect(await turnPage(screen, RIGHT), `past the last page at height ${String(height)}`).toEqual(forward.at(-1)!);
         const paged = withoutTrailingBlanks(forward.flatMap((page) => page.rows));
         expect(paged, `pages at height ${String(height)}`).toEqual(whole.rows);
         const back = [forward.at(-1)!];
@@ -228,7 +228,7 @@ describe('TrustPromptComponent on the new host', () => {
 
   it('asks for a larger terminal, then confirms again after a resize, as the lines did', async () => {
     rows = 9;
-    vi.setSystemTime(Date.now());
+    jest.setSystemTime(Date.now());
     const picked = await expectSameAsLines(MIXED, [
       key('\r'),
       pastClickGuard,
@@ -249,7 +249,7 @@ describe('TrustPromptComponent on the new host', () => {
     ]);
     expect(picked).toEqual(['distrust']);
 
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const direct = Object.assign(prompt(MIXED, onSelect), { handleMouse: () => undefined });
     const screen = await showOnDomHost(direct, { width: 60, height: rows });
     try {
@@ -259,7 +259,8 @@ describe('TrustPromptComponent on the new host', () => {
       expect(screen.vt.getViewport().find((row) => row.includes('Exit'))).toContain('❯ Exit');
       click('Trust and continue')(screen);
       await screen.vt.waitForRender();
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith('trust');
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith('trust');
     } finally {
       screen.state.ui.stop();
     }
@@ -278,7 +279,7 @@ describe('TrustPromptComponent on the new host', () => {
   it('ends a cut row with one …, where the lines ended it with ...', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const panel = prompt(info(), vi.fn());
+        const panel = prompt(info(), jest.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
           return screen.vt.getViewport().find((row) => row.includes('navigate'))?.trimEnd();
@@ -291,7 +292,7 @@ describe('TrustPromptComponent on the new host', () => {
   });
 
   it('copies the project, its sources and the choices without the pointer or the indentation', async () => {
-    const screen = await showOnDomHost(prompt(MIXED, vi.fn()), { width: 80 });
+    const screen = await showOnDomHost(prompt(MIXED, jest.fn()), { width: 80 });
     try {
       expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
         [
@@ -324,7 +325,7 @@ describe('TrustPromptComponent on the new host', () => {
 
   it('copies the project and a wrapped warning with their runs of spaces, each on one line', async () => {
     const trust = info({ projectRoot: spacedRoot, warnings: [spacedWarning, ''] });
-    const screen = await showOnDomHost(prompt(trust, vi.fn()), { width: 40 });
+    const screen = await showOnDomHost(prompt(trust, jest.fn()), { width: 40 });
     try {
       const viewport = screen.vt.getViewport();
       const warning = viewport.findIndex((row) => row.includes('Could not read   /tmp/example'));

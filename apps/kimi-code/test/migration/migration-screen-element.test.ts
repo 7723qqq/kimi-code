@@ -1,6 +1,6 @@
 import type { MigrationPlan, MigrationReport, RunMigrationInput } from '@moonshot-ai/migration-legacy';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import {
   MigrationScreenComponent,
@@ -24,9 +24,9 @@ import {
   type Step,
 } from '../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -177,7 +177,7 @@ function expectSameAsLines(
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
@@ -185,7 +185,7 @@ beforeEach(() => {
 afterEach(() => {
   copies.length = 0;
   shownOn.clear();
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -282,7 +282,7 @@ describe('MigrationScreenComponent on the new host', () => {
   it('ends a cut row with one …, where the lines ended it with ...', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const screenComponent = migration(vi.fn());
+        const screenComponent = migration(jest.fn());
         const screen = await showOnDomHost(asElements ? screenComponent : asLines(screenComponent), {
           width: 40,
           mount,
@@ -298,7 +298,7 @@ describe('MigrationScreenComponent on the new host', () => {
   });
 
   it('copies the question, the report and the progress without the pointer, the marks or the indentation', async () => {
-    const screenComponent = migration(vi.fn());
+    const screenComponent = migration(jest.fn());
     const screen = await showOnDomHost(screenComponent, { width: 100, height: 40, mount });
     try {
       expect(await copyRows(screen, copies, 'Migrate from kimi-cli', 'esc later')).toBe(

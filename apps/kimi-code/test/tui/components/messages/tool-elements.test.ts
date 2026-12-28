@@ -22,7 +22,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
@@ -49,12 +49,12 @@ import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
-vi.mock('#/utils/clipboard/clipboard-text', () => ({
-  copyTextToClipboard: vi.fn(async () => 'osc52'),
+jest.mock('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: jest.fn(async () => 'osc52'),
 }));
 
-vi.mock('#/utils/open-url', () => ({
-  openUrl: vi.fn(),
+jest.mock('#/utils/open-url', () => ({
+  openUrl: jest.fn(),
 }));
 
 const WIDTH = 80;
@@ -158,7 +158,7 @@ async function click(vt: VirtualTerminal, row: number, column = CHROME_GUTTER + 
 }
 
 async function drag(vt: VirtualTerminal, from: Cell, to: Cell): Promise<string | undefined> {
-  const mocked = vi.mocked(copyTextToClipboard);
+  const mocked = jest.mocked(copyTextToClipboard);
   mocked.mockClear();
   await pointer(vt, 0, 'M', from);
   await pointer(vt, 32, 'M', to);
@@ -268,7 +268,7 @@ describe('native span links and group rows on the DOM host', () => {
     resetCapabilitiesCache();
     currentTheme.setTerminalBackground(undefined);
     setExperimentalFeatures([]);
-    vi.mocked(openUrl).mockClear();
+    jest.mocked(openUrl).mockClear();
   });
 
   it('opens a native Span link on click without folding the item, while plain text beside it folds and expands', async () => {
@@ -282,14 +282,14 @@ describe('native span links and group rows on the DOM host', () => {
     const firstRow = rowOf(vt, 'native link');
     const linkCol = screenRows(vt)[firstRow]!.indexOf('native link') + 2;
     await click(vt, firstRow, linkCol);
-    expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.test/native-authorize']]);
+    expect(jest.mocked(openUrl).mock.calls).toEqual([['https://example.test/native-authorize']]);
     expect(fold.expanded).toBe(false);
 
     const plainCol = screenRows(vt)[firstRow]!.indexOf('to sign in') + 2;
     await click(vt, firstRow, plainCol);
     expect(fold.expanded).toBe(true);
     expect(rowOf(vt, 'shown when native item opens')).toBeGreaterThan(firstRow);
-    expect(vi.mocked(openUrl).mock.calls).toHaveLength(1);
+    expect(jest.mocked(openUrl).mock.calls).toHaveLength(1);
     screen.stop();
   });
 
@@ -985,13 +985,13 @@ describe('native span links and group rows on the DOM host', () => {
     const linkCol = screenRows(vt)[progressRow]!.indexOf('https://example.test/oauth-login') + 4;
     await click(vt, progressRow, linkCol);
 
-    expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.test/oauth-login']]);
+    expect(jest.mocked(openUrl).mock.calls).toEqual([['https://example.test/oauth-login']]);
     expect(tool.isExpanded()).toBe(false);
 
     const headerRow = rowOf(vt, 'Using FetchURL');
     await click(vt, headerRow, CHROME_GUTTER + 4);
     expect(tool.isExpanded()).toBe(true);
-    expect(vi.mocked(openUrl).mock.calls).toHaveLength(1);
+    expect(jest.mocked(openUrl).mock.calls).toHaveLength(1);
     screen.stop();
   });
 

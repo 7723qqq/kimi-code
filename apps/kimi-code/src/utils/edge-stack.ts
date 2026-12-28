@@ -35,6 +35,7 @@ import {
   resolveEdgeStatePathForHost,
   setEdgeGuardModeEnvForHost,
   setNativeSparkLoraRouteForHost,
+  shouldAutoStartNativeEdgeForHost,
   startBuiltInEdgeRuntimeForHost,
   startNativeSparkForHost,
   stopBuiltInEdgeRuntimeForHost,
@@ -118,6 +119,10 @@ export const applyEdgeStackEnv = applyEdgeStackEnvForHost;
 export const applyEdgeStackEnvIfUnset = applyEdgeStackEnvIfUnsetForHost;
 export const clearEdgeStackEnv = clearEdgeStackEnvForHost;
 export const setEdgeGuardModeEnv = setEdgeGuardModeEnvForHost;
+
+export function shouldAutoStartBuiltInEdge(env: NodeJS.ProcessEnv = process.env): boolean {
+  return hasExplicitNativeEdgeEnv(env) || shouldAutoStartNativeEdgeForHost(env);
+}
 
 export async function startBuiltInEdgeRuntime(
   options: {

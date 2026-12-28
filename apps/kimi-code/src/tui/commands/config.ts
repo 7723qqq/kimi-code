@@ -8,6 +8,7 @@ import {
   type Session,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
+import { resolveProviderWireCapabilities } from '@moonshot-ai/agent-core-v2';
 import { isKittyProtocolActive, isViewportTUI, TuiDomScreen } from '@moonshot-ai/pi-tui';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
@@ -34,6 +35,8 @@ import {
 } from '#/utils/effort-switch-config';
 
 import { formatTokenCount } from '../../utils/usage/usage-format';
+import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
+import { EdgeGuardDirectoryComponent } from '../components/dialogs/edge-guard-selector';
 import { EditorSelectorComponent } from '../components/dialogs/editor-selector';
 import { EffortSelectorComponent } from '../components/dialogs/effort-selector';
 import {
@@ -2203,8 +2206,8 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'advisor':
       void handleAdvisorCommand(host, '');
       return;
-    case 'completionGuard':
-      void showCompletionGuardSettingsPanel(host);
+    case 'edgeGuard':
+      showEdgeGuardDirectory(host);
       return;
     case 'github_token':
       void handleGitHubTokenInput(host);
@@ -2212,10 +2215,384 @@ function handleSettingsSelection(host: SlashCommandHost, value: SettingsSelectio
     case 'survey':
       showSurveyPreferencePicker(host);
       return;
-    case 'promptOptimizer':
-      void showPromptOptimizerSettingsPanel(host);
-      return;
   }
+}
+
+export function showEdgeGuardDirectory(host: SlashCommandHost): void {
+  host.mountEditorReplacement(
+    new EdgeGuardDirectoryComponent({
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (section) => {
+        if (section === 'runtime') {
+          void showEdgeRuntimePicker(host);
+        } else if (section === 'guard') {
+          void showEdgeGuardSubmenu(host);
+        } else if (section === 'returnShaping') {
+          void showReturnShapingSubmenu(host);
+        } else {
+          void showCopilotToolsSubmenu(host);
+        }
+      },
+      onCancel: () => {
+        host.restoreEditor();
+      },
+    }),
+  );
+}
+
+async function readEdgeSection(host: SlashCommandHost): Promise<Record<string, unknown>> {
+  const cfg = (await host.harness.getConfig({ reload: true })) as Record<string, unknown>;
+  const edge = cfg['edge'];
+  return typeof edge === 'object' && edge !== null ? { ...(edge as Record<string, unknown>) } : {};
+}
+
+async function saveEdgeSection(
+  host: SlashCommandHost,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const current = await readEdgeSection(host);
+  await host.harness.setConfig({ edge: { ...current, ...patch } } as never);
+  host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+}
+
+async function showEdgeRuntimePicker(host: SlashCommandHost): Promise<void> {
+  const edge = await readEdgeSection(host);
+  const mode = typeof edge['mode'] === 'string' ? edge['mode'] : 'auto';
+  const quant = typeof edge['quant'] === 'string' ? edge['quant'] : 'nvfp4';
+  const enabled = edge['enabled'] !== false;
+  const idleSec = Math.round(
+    (typeof edge['idleUnloadMs'] === 'number' ? edge['idleUnloadMs'] : 600_000) / 1000,
+  );
+  const thresh =
+    typeof edge['interferenceThreshold'] === 'number' ? edge['interferenceThreshold'] : 0.02;
+  const modRow = (key: string, label: string) => ({
+    value: `mod:${key}`,
+    label: `${label}: ${edge[key] !== false ? 'ON' : 'OFF'}`,
+  });
+  host.mountEditorReplacement(
+    new ChoicePickerComponent({
+      title: t('tui.dialogs.edgeGuard.runtimeTitle'),
+      options: [
+        {
+          value: 'toggleEnabled',
+          label: `${t('tui.dialogs.edgeGuard.runtimeTitle')}: ${enabled ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'mode:auto',
+          label: `${t('tui.dialogs.edgeGuard.runtimeModeLabel')}: auto${mode === 'auto' ? ' *' : ''}`,
+        },
+        {
+          value: 'mode:native',
+          label: `${t('tui.dialogs.edgeGuard.runtimeModeLabel')}: native${mode === 'native' ? ' *' : ''}`,
+        },
+        {
+          value: 'mode:off',
+          label: `${t('tui.dialogs.edgeGuard.runtimeModeLabel')}: off${mode === 'off' ? ' *' : ''}`,
+        },
+        {
+          value: 'quant:nvfp4',
+          label: `${t('tui.dialogs.edgeGuard.runtimeQuantLabel')}: nvfp4${quant === 'nvfp4' ? ' *' : ''}`,
+        },
+        {
+          value: 'quant:q4k',
+          label: `${t('tui.dialogs.edgeGuard.runtimeQuantLabel')}: q4k${quant === 'q4k' ? ' *' : ''}`,
+        },
+        {
+          value: 'cycleIdle',
+          label: `idleUnloadMs: ${idleSec}s (cycle 0/120/300/600/1800s)`,
+        },
+        {
+          value: 'cycleThresh',
+          label: `interferenceThreshold: ${thresh} (cycle 0.01/0.02/0.05/0.10)`,
+        },
+        modRow('guardian', 'Guardian (4B/NPU)'),
+        modRow('goalJudge', 'GoalJudge (4B/NPU)'),
+        modRow('visionDigest', 'VisionDigest (4B)'),
+        modRow('toolSelect', 'ToolSelect (NPU)'),
+        modRow('knowledgeLearner', 'KnowledgeLearner (4B)'),
+        modRow('contextProjector', 'ContextProjector (4B)'),
+      ],
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (value) => {
+        void (async () => {
+          if (value === 'toggleEnabled') {
+            await saveEdgeSection(host, { enabled: !enabled });
+          } else if (value.startsWith('mode:')) {
+            await saveEdgeSection(host, { mode: value.slice(5) });
+          } else if (value.startsWith('quant:')) {
+            await saveEdgeSection(host, { quant: value.slice(6) });
+          } else if (value === 'cycleIdle') {
+            const presets = [0, 120, 300, 600, 1800];
+            const next = presets[(presets.indexOf(idleSec) + 1) % presets.length] ?? 0;
+            await saveEdgeSection(host, { idleUnloadMs: next * 1000 });
+          } else if (value === 'cycleThresh') {
+            const presets = [0.01, 0.02, 0.05, 0.1];
+            const next = presets[(presets.indexOf(thresh) + 1) % presets.length] ?? 0.01;
+            await saveEdgeSection(host, { interferenceThreshold: next });
+          } else if (value.startsWith('mod:')) {
+            const k = value.slice(4);
+            await saveEdgeSection(host, { [k]: edge[k] === false });
+          }
+          await showEdgeRuntimePicker(host);
+        })();
+      },
+      onCancel: () => {
+        showEdgeGuardDirectory(host);
+      },
+    }),
+  );
+}
+
+async function showEdgeGuardSubmenu(host: SlashCommandHost): Promise<void> {
+  const cfg = (await host.harness.getConfig({ reload: true })) as Record<string, unknown>;
+  const edge = await readEdgeSection(host);
+  const cg =
+    typeof cfg['completionGuard'] === 'object' && cfg['completionGuard'] !== null
+      ? { ...(cfg['completionGuard'] as Record<string, unknown>) }
+      : {};
+  const guardMode = typeof edge['guardMode'] === 'string' ? edge['guardMode'] : 'shadow';
+  const refinerEnabled = cg['refinerEnabled'] === true;
+  const localRefiner = edge['localRefiner'] === true;
+  const refinerModel = typeof cg['refinerModel'] === 'string' ? cg['refinerModel'] : '';
+  host.mountEditorReplacement(
+    new ChoicePickerComponent({
+      title: t('tui.dialogs.edgeGuard.guardTitle'),
+      options: [
+        {
+          value: 'settings',
+          label: t('tui.dialogs.settingsSelector.completionGuard'),
+          description: t('tui.dialogs.settingsSelector.completionGuardDesc'),
+        },
+        {
+          value: 'toggleRefiner',
+          label: `refinerEnabled: ${refinerEnabled ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'toggleLocalRefiner',
+          label: `localRefiner (4B): ${localRefiner ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'editRefinerModel',
+          label: `refinerModel: ${refinerModel.length > 0 ? refinerModel : '(follow main / 4B)'}`,
+        },
+        {
+          value: 'gm:off',
+          label: `${t('tui.dialogs.edgeGuard.edgeGuardModeLabel')}: off${guardMode === 'off' ? ' *' : ''}`,
+        },
+        {
+          value: 'gm:shadow',
+          label: `${t('tui.dialogs.edgeGuard.edgeGuardModeLabel')}: shadow${guardMode === 'shadow' ? ' *' : ''}`,
+        },
+        {
+          value: 'gm:warn',
+          label: `${t('tui.dialogs.edgeGuard.edgeGuardModeLabel')}: warn${guardMode === 'warn' ? ' *' : ''}`,
+        },
+        {
+          value: 'gm:block',
+          label: `${t('tui.dialogs.edgeGuard.edgeGuardModeLabel')}: block${guardMode === 'block' ? ' *' : ''}`,
+        },
+      ],
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (value) => {
+        if (value === 'settings') {
+          void showCompletionGuardSettingsPanel(host);
+          return;
+        }
+        if (value === 'toggleRefiner') {
+          void (async () => {
+            await host.harness.setConfig({
+              completionGuard: { ...cg, refinerEnabled: !refinerEnabled },
+            } as never);
+            host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+            await showEdgeGuardSubmenu(host);
+          })();
+          return;
+        }
+        if (value === 'toggleLocalRefiner') {
+          void (async () => {
+            await saveEdgeSection(host, { localRefiner: !localRefiner });
+            await showEdgeGuardSubmenu(host);
+          })();
+          return;
+        }
+        if (value === 'editRefinerModel') {
+          void (async () => {
+            const next = await promptApiKey(host, 'refinerModel', [
+              t('tui.dialogs.edgeGuard.refinerModelPrompt'),
+            ]);
+            if (next !== undefined) {
+              const trimmed = next.trim();
+              await host.harness.setConfig({
+                completionGuard: {
+                  ...cg,
+                  refinerModel: trimmed.length > 0 ? trimmed : undefined,
+                },
+              } as never);
+              host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+            }
+            await showEdgeGuardSubmenu(host);
+          })();
+          return;
+        }
+        if (value.startsWith('gm:')) {
+          void (async () => {
+            await saveEdgeSection(host, { guardMode: value.slice(3) });
+            await showEdgeGuardSubmenu(host);
+          })();
+        }
+      },
+      onCancel: () => {
+        showEdgeGuardDirectory(host);
+      },
+    }),
+  );
+}
+
+async function showReturnShapingSubmenu(host: SlashCommandHost): Promise<void> {
+  const edge = await readEdgeSection(host);
+  const enabled = edge['factCardDistill'] !== false;
+  const probes = [
+    ['anthropic', 'anthropic', 'claude-sonnet-4', 'anthropic'],
+    ['minimax DeepSeek-Flash', 'minimax-cn-coding-plan', 'DeepSeek-Flash', 'anthropic'],
+    ['gemini', 'google', 'gemini-2.5-pro', 'google-genai'],
+    ['openai_reasoning', 'openai', 'o3-mini', 'openai'],
+    ['kimi_reasoning', 'moonshot', 'kimi-k2', 'openai'],
+    ['longcat', 'LongCat', 'LongCat-2.6-Flash-Preview', 'anthropic'],
+  ] as const;
+  host.mountEditorReplacement(
+    new ChoicePickerComponent({
+      title: t('tui.dialogs.edgeGuard.returnShapingTitle'),
+      options: [
+        {
+          value: 'toggleFactCard',
+          label: `${t('tui.dialogs.edgeGuard.factCardLabel')}: ${enabled ? 'ON' : 'OFF'}`,
+        },
+        ...probes.map(([label, provider, model, proto]) => {
+          const caps = resolveProviderWireCapabilities(provider, model, proto);
+          return {
+            value: `info:${label}`,
+            label: `${label}: prefill=${caps.allowPrefillThinking ? 'on' : 'off'} · ${caps.refinerInjectionChannel}`,
+            description: `fold=${caps.thinkingFoldStrategy} · cache=${caps.cacheReadMultiplier}x/${caps.cacheWriteMultiplier}x`,
+          };
+        }),
+      ],
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (value) => {
+        if (value === 'toggleFactCard') {
+          void (async () => {
+            await saveEdgeSection(host, { factCardDistill: !enabled });
+            await showReturnShapingSubmenu(host);
+          })();
+        }
+      },
+      onCancel: () => {
+        showEdgeGuardDirectory(host);
+      },
+    }),
+  );
+}
+
+async function showCopilotToolsSubmenu(host: SlashCommandHost): Promise<void> {
+  const features = await host.harness.getExperimentalFeatures();
+  const isOn = (id: string): boolean => features.find((f) => f.id === id)?.enabled === true;
+  const toggleFlag = async (id: string): Promise<void> => {
+    await host.harness.setConfig({ experimental: { cli: { [id]: !isOn(id) } } });
+    const refreshed = await host.harness.getExperimentalFeatures();
+    setExperimentalFeatures(refreshed);
+    host.refreshSlashCommandAutocomplete();
+    host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+    await showCopilotToolsSubmenu(host);
+  };
+  const cfg = (await host.harness.getConfig({ reload: true })) as Record<string, unknown>;
+  const autoTitle = cfg['autoSessionTitle'] !== false;
+  const autoReview =
+    typeof cfg['autoReview'] === 'object' && cfg['autoReview'] !== null
+      ? { ...(cfg['autoReview'] as Record<string, unknown>) }
+      : {};
+  const reviewer = autoReview['reviewer'] === 'edge_necessary' ? 'edge_necessary' : 'llm';
+  const draftReview =
+    typeof cfg['draftReview'] === 'object' && cfg['draftReview'] !== null
+      ? { ...(cfg['draftReview'] as Record<string, unknown>) }
+      : {};
+  const drMin = Math.max(
+    1,
+    Math.round((typeof draftReview['timeoutMs'] === 'number' ? draftReview['timeoutMs'] : 1_200_000) / 60_000),
+  );
+  host.mountEditorReplacement(
+    new ChoicePickerComponent({
+      title: t('tui.dialogs.edgeGuard.copilotTitle'),
+      options: [
+        {
+          value: 'flag:prompt_optimizer',
+          label: `prompt_optimizer: ${isOn('prompt_optimizer') ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'editOptimizer',
+          label: t('tui.dialogs.edgeGuard.promptOptimizerEdit'),
+        },
+        {
+          value: 'flag:prompt_prediction',
+          label: `prompt_prediction: ${isOn('prompt_prediction') ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'flag:auto_review',
+          label: `auto_review: ${isOn('auto_review') ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'cycleReviewer',
+          label: `autoReview.reviewer: ${reviewer}`,
+        },
+        {
+          value: 'flag:associative_memory',
+          label: `associative_memory: ${isOn('associative_memory') ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'toggleTitle',
+          label: `autoSessionTitle: ${autoTitle ? 'ON' : 'OFF'}`,
+        },
+        {
+          value: 'cycleDrTimeout',
+          label: `draftReview.timeout: ${drMin}m (cycle 5/10/20/60m)`,
+        },
+      ],
+      terminalRows: () => host.state.terminal.rows,
+      onSelect: (value) => {
+        if (value === 'editOptimizer') {
+          void showPromptOptimizerSettingsPanel(host);
+        } else if (value === 'toggleTitle') {
+          void (async () => {
+            await host.harness.setConfig({ autoSessionTitle: !autoTitle });
+            host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+            await showCopilotToolsSubmenu(host);
+          })();
+        } else if (value === 'cycleReviewer') {
+          void (async () => {
+            const next = reviewer === 'llm' ? 'edge_necessary' : 'llm';
+            await host.harness.setConfig({
+              autoReview: { ...autoReview, reviewer: next },
+            } as never);
+            host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+            await showCopilotToolsSubmenu(host);
+          })();
+        } else if (value === 'cycleDrTimeout') {
+          void (async () => {
+            const presets = [5, 10, 20, 60];
+            const next = presets[(presets.indexOf(drMin) + 1) % presets.length] ?? 5;
+            await host.harness.setConfig({
+              draftReview: { ...draftReview, timeoutMs: next * 60_000 },
+            } as never);
+            host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+            await showCopilotToolsSubmenu(host);
+          })();
+        } else if (value.startsWith('flag:')) {
+          void toggleFlag(value.slice(5));
+        }
+      },
+      onCancel: () => {
+        showEdgeGuardDirectory(host);
+      },
+    }),
+  );
 }
 
 async function handleGitHubTokenInput(host: SlashCommandHost): Promise<void> {
@@ -2233,12 +2610,12 @@ async function handleGitHubTokenInput(host: SlashCommandHost): Promise<void> {
 export async function showCompletionGuardSettingsPanel(host: SlashCommandHost): Promise<void> {
   const config = await host.harness.getConfig({ reload: true });
   const stored = config.completionGuard;
-  const rawMode = typeof stored?.mode === 'string' ? stored.mode : 'prefill_thinking';
+  const rawMode = typeof stored?.mode === 'string' ? stored.mode : 'msg_only';
   const mode: CompletionGuardModeChoice = (
     COMPLETION_GUARD_MODES as readonly string[]
   ).includes(rawMode)
     ? (rawMode)
-    : 'prefill_thinking';
+    : 'msg_only';
   host.mountEditorReplacement(
     new CompletionGuardSettingsComponent({
       initial: {

@@ -1,7 +1,7 @@
 import { Text, TuiDomScreen, type Component, type Focusable, type Terminal } from '@moonshot-ai/pi-tui';
 import { DOM_ELEMENT, TextBlock, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
-import { expect, vi } from 'vitest';
+import { expect, jest } from 'bun:test';
 
 import { CLICK_GUARD_MS } from '#/tui/constant/terminal';
 import { createTUIState } from '#/tui/kimi-tui';
@@ -150,9 +150,9 @@ export async function expectSameBothWays<TPicked>(
   steps: readonly Step[],
   options: ParityOptions = {},
 ): Promise<readonly TPicked[]> {
-  if (!vi.isFakeTimers()) {
+  if (!jest.isFakeTimers()) {
     throw new Error(
-      "The clock is not frozen. The footer shows a different tip every 10 seconds, so two screens drawn one after the other can differ. Call vi.useFakeTimers({ toFake: ['Date'] }) before comparing them.",
+      "The clock is not frozen. The footer shows a different tip every 10 seconds, so two screens drawn one after the other can differ. Call jest.useFakeTimers({ toFake: ['Date'] }) before comparing them.",
     );
   }
   const picked = { before: [] as TPicked[], after: [] as TPicked[] };
@@ -230,7 +230,7 @@ export const wheel =
     pointer(down ? 65 : 64, text)(screen);
 
 export const pastClickGuard: Step = () => {
-  vi.setSystemTime(Date.now() + CLICK_GUARD_MS);
+  jest.setSystemTime(Date.now() + CLICK_GUARD_MS);
 };
 
 export const blurToEditor: Step = (screen) => {

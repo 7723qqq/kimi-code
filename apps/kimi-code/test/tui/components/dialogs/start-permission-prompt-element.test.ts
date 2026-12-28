@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { DockPart } from '#/tui/components/chrome/dock-section';
 import {
@@ -24,9 +24,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -52,9 +52,9 @@ interface Setup {
 
 function goalOptions(
   setup: Setup,
-  onSelect: (choice: GoalStartPermissionChoice) => void = vi.fn(),
+  onSelect: (choice: GoalStartPermissionChoice) => void = jest.fn(),
 ): GoalStartPermissionPromptOptions {
-  return { mode: setup.mode, onSelect, onCancel: vi.fn(), layout: { maxBodyRows: setup.maxBodyRows ?? 6 } };
+  return { mode: setup.mode, onSelect, onCancel: jest.fn(), layout: { maxBodyRows: setup.maxBodyRows ?? 6 } };
 }
 
 async function expectSameAsLines(
@@ -117,14 +117,14 @@ function backgrounds(screen: Screen, text: string): string[] {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
   currentTheme.setTerminalBackground(undefined);
@@ -160,7 +160,7 @@ describe('StartPermissionPromptComponent on the new host', () => {
 
   it('moves the choice and its description to the option under the pointer without a hover background, and picks it on a click', async () => {
     currentTheme.setTerminalBackground('#282C34');
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const screen = await showOnDomHost(
       new GoalStartPermissionPromptComponent(goalOptions({ mode: 'manual' }, onSelect)),
       WIDE,
@@ -180,7 +180,8 @@ describe('StartPermissionPromptComponent on the new host', () => {
       pastClickGuard(screen);
       click('Start in Always Ask')(screen);
       await settle(screen);
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith('manual');
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith('manual');
 
       blurToEditor(screen);
       pointer(35, 'Do not start')(screen);

@@ -2423,7 +2423,7 @@ describe('KimiTUI startup', () => {
     driver.state.appState.theme = 'dark';
     driver.refreshTerminalThemeTracking();
 
-    expect(tracking.stopListening).toHaveBeenCalledOnce();
+    expect(tracking.stopListening).toHaveBeenCalledTimes(1);
     expect(tracking.setNotifications.mock.calls).toEqual([[true], [false], [true]]);
   });
 
@@ -4602,7 +4602,7 @@ describe('KimiTUI startup', () => {
     expect(transcript).toContain("Selected session's working directory no longer exists:");
     expect(transcript).toContain(missing);
     expect(transcript).not.toContain('To resume, run:');
-    expect(stop).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
 
@@ -7155,7 +7155,7 @@ describe('KimiTUI work location', () => {
 
       resolveSecond();
       await stopping;
-      expect(harness.close).toHaveBeenCalledOnce();
+      expect(harness.close).toHaveBeenCalledTimes(1);
       expect(transcriptText(driver)).toContain('Deleted fix-login.');
     });
 
@@ -7243,7 +7243,7 @@ describe('KimiTUI work location', () => {
       panel.handleInput(CTRL_X);
       await choose(driver, [DOWN, ENTER]);
       await waitForAssertion(() => {
-        expect(removeWorktree).toHaveBeenCalledOnce();
+        expect(removeWorktree).toHaveBeenCalledTimes(1);
       });
       await waitForAssertion(() => {
         expect(panelText(driver)).toContain('fix-login is open in another Kimi Code window.');
@@ -7599,7 +7599,7 @@ describe('KimiTUI work location', () => {
       });
 
       expect(ok).toBe(false);
-      expect(resumed.close).toHaveBeenCalledOnce();
+      expect(resumed.close).toHaveBeenCalledTimes(1);
       expect(driver.state.appState.workDir).toBe(project);
       expect(driver.state.appState.worktree).toBeUndefined();
       expect(driver.state.appState.sessionId).toBe('ses-current');
@@ -8068,7 +8068,7 @@ describe('KimiTUI work location', () => {
 
       dialog.handleInput?.('\u0003');
       await waitForAssertion(() => {
-        expect(stop).toHaveBeenCalledOnce();
+        expect(stop).toHaveBeenCalledTimes(1);
       });
       expect(removeWorktree).not.toHaveBeenCalled();
       expect(driver.worktreeExit.outcome?.kind).toBe('kept');
@@ -8100,9 +8100,9 @@ describe('KimiTUI work location', () => {
       dialog.handleInput?.('\u001B[B');
       dialog.handleInput?.('\r');
       await waitForAssertion(() => {
-        expect(harness.close).toHaveBeenCalledOnce();
+        expect(harness.close).toHaveBeenCalledTimes(1);
       });
-      expect(stop).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledTimes(1);
       expect(removeWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ path: worktree, excludeSessionId: 'ses-new' }),
       );
@@ -8154,7 +8154,7 @@ describe('KimiTUI work location', () => {
 
       finishClose();
       await waitForAssertion(() => {
-        expect(harness.close).toHaveBeenCalledOnce();
+        expect(harness.close).toHaveBeenCalledTimes(1);
       });
       expect(removeWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ path: worktree, excludeSessionId: 'ses-new' }),

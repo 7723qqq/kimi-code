@@ -1,7 +1,7 @@
 import type { ExperimentalFeatureState } from '@moonshot-ai/kimi-code-sdk';
 import { DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import {
   ExperimentsSelectorComponent,
@@ -25,9 +25,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -44,12 +44,12 @@ const APPLY = '[ Apply changes and reload ]';
 
 function feature(overrides: Partial<ExperimentalFeatureState>): ExperimentalFeatureState {
   return {
-    id: 'prompt_prediction',
-    title: 'Prompt prediction',
-    description: 'Predict the next prompt after a completed main-agent turn.',
+    id: 'context_inspector',
+    title: 'Context inspector',
+    description: 'Inspect context tokens in the prompt.',
     stage: 'experimental',
     effectTiming: 'immediate',
-    env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
+    env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
     enabled: false,
     active: false,
     source: 'default',
@@ -88,8 +88,8 @@ const MANY: readonly ExperimentalFeatureState[] = [
   ),
 ];
 
-function lab(features: readonly ExperimentalFeatureState[], onApply = vi.fn()): ExperimentsSelectorComponent {
-  return new ExperimentsSelectorComponent({ features, onApply, onCancel: vi.fn() });
+function lab(features: readonly ExperimentalFeatureState[], onApply = jest.fn()): ExperimentsSelectorComponent {
+  return new ExperimentsSelectorComponent({ features, onApply, onCancel: jest.fn() });
 }
 
 function drawnByElements(component: object): Step {
@@ -110,7 +110,7 @@ function expectLabSameAsLines(
       const selector = new ExperimentsSelectorComponent({
         features,
         onApply: (changes) => onApply([...changes]),
-        onCancel: vi.fn(),
+        onCancel: jest.fn(),
       });
       if (linesOnly) return asLines(selector);
       shown = selector;
@@ -150,14 +150,14 @@ async function knowBackground(screen: Screen): Promise<void> {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -182,7 +182,7 @@ describe('ExperimentsSelectorComponent on the new host', () => {
     expect(applied).toEqual([
       [
         { id: 'beta', enabled: true },
-        { id: 'prompt_prediction', enabled: true },
+        { id: 'context_inspector', enabled: true },
         { id: 'tower', enabled: false },
       ],
     ]);
@@ -260,7 +260,7 @@ describe('ExperimentsSelectorComponent on the new host', () => {
   });
 
   it('applies from the button on a release inside it, shows hover and press, and cancels on a drag out', async () => {
-    const onApply = vi.fn();
+    const onApply = jest.fn();
     const selector = lab(FEATURES, onApply);
     const screen = await showOnDomHost(selector, { width: 100, height: 40 });
     try {
@@ -301,7 +301,7 @@ describe('ExperimentsSelectorComponent on the new host', () => {
       send(screen, 0, 'm', on);
       await settle(screen);
       expect(background(screen, on)).toBe(hovered);
-      expect(onApply).toHaveBeenCalledOnce();
+      expect(onApply).toHaveBeenCalledTimes(1);
       expect(onApply).toHaveBeenCalledWith([{ id: 'beta', enabled: true }]);
     } finally {
       screen.state.ui.stop();
@@ -348,9 +348,9 @@ describe('ExperimentsSelectorComponent on the new host', () => {
           'Turn on all Beta features at once without overwriting individual settings.',
           '',
           'Experimental  Agent explorations — still evolving, review and enable as needed',
-          'Prompt prediction  disabled',
-          'id prompt_prediction · default · KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-          'Predict the next prompt after a completed main-agent turn.',
+          'Context inspector  disabled',
+          'id context_inspector · default · KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
+          'Inspect context tokens in the prompt.',
           'Tower mode  enabled',
           'id tower · config · KIMI_CODE_EXPERIMENTAL_TOWER · restart required',
           'Coordinate multiple agents on a shared objective.',

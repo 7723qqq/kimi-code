@@ -465,6 +465,10 @@ export class AgentSwarmProgressComponent implements Component {
     this.startAnimationIfNeeded();
   }
 
+  hasSubagents(): boolean {
+    return this.membersByAgentId.size > 0;
+  }
+
   markSwarmFailed(failureText?: string): void {
     this.failed = true;
     this.projectionVersion += 1;
@@ -1242,6 +1246,13 @@ export function agentSwarmResultSummaryFromOutput(output: string): AgentSwarmRes
     aborted,
     parsed: statuses.length > 0,
   };
+}
+
+export function isAgentSwarmRejection(output: string): boolean {
+  return (
+    !/\b(?:aborted|cancelled|interrupted)\b/i.test(output) &&
+    !agentSwarmResultSummaryFromOutput(output).parsed
+  );
 }
 
 function parseAgentSwarmResultStatuses(output: string): AgentSwarmResultStatus[] {

@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { DockPart } from '#/tui/components/chrome/dock-section';
 import {
@@ -24,9 +24,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -52,8 +52,8 @@ function choices(count: number): UndoChoice[] {
   }));
 }
 
-function options(onSelect: (choice: UndoChoice) => void = vi.fn()): UndoSelectorOptions {
-  return { choices: choices(8), layout: { maxBodyRows: 5, follow: 'end' }, onSelect, onCancel: vi.fn() };
+function options(onSelect: (choice: UndoChoice) => void = jest.fn()): UndoSelectorOptions {
+  return { choices: choices(8), layout: { maxBodyRows: 5, follow: 'end' }, onSelect, onCancel: jest.fn() };
 }
 
 async function expectSameAsLines(steps: readonly Step[] = []): Promise<readonly string[]> {
@@ -72,14 +72,14 @@ async function expectSameAsLines(steps: readonly Step[] = []): Promise<readonly 
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -115,7 +115,7 @@ describe('UndoSelectorComponent on the new host', () => {
   });
 
   it('copies its title, hint and message choices without the pointer or the indentation, and drags the scrollbar', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const screen = await showOnDomHost(new UndoSelectorComponent(options(onSelect)));
     try {
       pastClickGuard(screen);
@@ -157,12 +157,12 @@ describe('UndoSelectorComponent on the new host', () => {
   });
 
   it('updates the selected turn under a stationary pointer on wheel scroll without hijacking keyboard navigation', async () => {
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const selector = new UndoSelectorComponent({
       choices: choices(12),
       layout: { maxBodyRows: 5, follow: 'end' },
       onSelect,
-      onCancel: vi.fn(),
+      onCancel: jest.fn(),
     });
     const screen = await showOnDomHost(selector);
     try {
@@ -190,7 +190,8 @@ describe('UndoSelectorComponent on the new host', () => {
 
       key('\r')(screen);
       await settle(screen);
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'turn-2' }));
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'turn-2' }));
     } finally {
       screen.state.ui.stop();
     }

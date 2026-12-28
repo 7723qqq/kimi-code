@@ -370,6 +370,25 @@ export class StreamingUIController {
     }
   }
 
+  discardToolCall(toolCallId: string): void {
+    const entry = this._toolCallEntries.get(toolCallId);
+    this._toolCallEntries.delete(toolCallId);
+    this._pendingToolComponents.delete(toolCallId);
+    this._activeToolCalls.delete(toolCallId);
+    this._runningTaskOutputWaitCalls.delete(toolCallId);
+    this._streamingToolCallArguments.delete(toolCallId);
+    this.pendingToolCallFlushIds.delete(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
+    if (entry !== undefined) {
+      this._stepOutput.toolCallIds = this._stepOutput.toolCallIds.filter((id) => id !== toolCallId);
+      this._stepOutput.entries = this._stepOutput.entries.filter((item) => item !== entry);
+      this.host.removeTranscriptEntries?.([entry]);
+    }
+    this.host.updateActivityPaneForTranscriptGrouping();
+    this.host.state.ui.requestRender();
+  }
+
   /**
    * Push the actual terminal status of a background agent task into the
    * matching `Agent` tool call component so its snapshot phase no longer
@@ -835,16 +854,20 @@ export class StreamingUIController {
     }
     const settledContinuation = continuation ?? 'none';
     if (settledContinuation === 'turn') return;
-    if (state.appState.isCompacting) {
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
       this.heldContinuation = settledContinuation;
       return;
     }
     this.settleContinuation(sendQueued, settledContinuation);
   }
 
+  hasHeldContinuation(): boolean {
+    return this.heldContinuation !== undefined;
+  }
+
   resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
     const { state } = this.host;
-    if (state.appState.isCompacting) return;
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) return;
     const held = this.heldContinuation;
     this.heldContinuation = undefined;
     if (state.queuedMessageDispatchPending) return;
@@ -900,7 +923,7 @@ export class StreamingUIController {
       this.queuedMessageDispatchTimer = undefined;
       if (this.host.session !== session) return;
       state.queuedMessageDispatchPending = false;
-      if (state.appState.isCompacting) {
+      if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
         state.queuedMessages.unshift(next);
         this.host.setAppState({ streamingPhase: 'waiting' });
         this.host.updateQueueDisplay();

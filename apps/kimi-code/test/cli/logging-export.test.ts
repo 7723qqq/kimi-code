@@ -1,3 +1,4 @@
+import { setEnv } from '#test/helpers/stubs';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as zlib from 'node:zlib';
@@ -5,8 +6,8 @@ import * as zlib from 'node:zlib';
 import { Command } from 'commander';
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base, vi } from 'vitest';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, test as base } from 'bun:test';
 
 import { registerExportCommand } from '#/cli/sub/export';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
@@ -18,8 +19,8 @@ const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...m
 
 test('exports the main wire and global log by default, and allows skipping global log', async ({ testHome, model }) => {
   const { dataDir: homeDir, workspace: workDir } = testHome;
-  vi.stubEnv('KIMI_CODE_HOME', homeDir);
-  vi.stubEnv('KIMI_LOG_LEVEL', 'info');
+  setEnv('KIMI_CODE_HOME', homeDir);
+  setEnv('KIMI_LOG_LEVEL', 'info');
   await model.listen();
   const { alias, apiKey, modelName, maxContextSize } = FAKE_PROVIDER_DEFAULTS;
   const harness = createKimiHarness({

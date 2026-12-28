@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { KimiOAuthToolkit, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
 
 import {
@@ -8,7 +8,7 @@ import {
 } from '#/utils/plugin-membership';
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  jest.restoreAllMocks();
 });
 
 describe('plugin membership helpers', () => {
@@ -27,10 +27,10 @@ describe('plugin membership helpers', () => {
   });
 
   it('refreshes the cached token via ensureFresh before checking membership', async () => {
-    const ensureFresh = vi
+    const ensureFresh = jest
       .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
       .mockResolvedValue('refreshed-token');
-    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const fetchImpl = jest.fn(async (_url: unknown, init?: RequestInit) => {
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer refreshed-token');
       return new Response(
         JSON.stringify({ user_id: 'u_1', user_level: 16, goods_version: 2 }),
@@ -42,22 +42,22 @@ describe('plugin membership helpers', () => {
       kind: 'signed-in',
       codeMember: true,
     });
-    expect(ensureFresh).toHaveBeenCalledOnce();
+    expect(ensureFresh).toHaveBeenCalledTimes(1);
   });
 
   it('treats an unauthorized token or refresh failure as signed out without probing /me', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(
+    jest.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(
       new OAuthUnauthorizedError('No token'),
     );
-    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const fetchImpl = jest.fn() as unknown as typeof fetch;
 
     await expect(probePluginInstallMembership(fetchImpl)).resolves.toEqual({ kind: 'signed-out' });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('treats HTTP 402 from /me as a signed-in non-member', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockResolvedValue('free-token');
-    const fetchImpl = vi.fn(async () => new Response('', { status: 402 })) as unknown as typeof fetch;
+    jest.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockResolvedValue('free-token');
+    const fetchImpl = jest.fn(async () => new Response('', { status: 402 })) as unknown as typeof fetch;
 
     await expect(probePluginInstallMembership(fetchImpl)).resolves.toEqual({
       kind: 'signed-in',
@@ -66,9 +66,9 @@ describe('plugin membership helpers', () => {
   });
 
   it('keeps the neutral member fallback when token refresh fails transiently and /me rejects the cached token', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(new Error('network down'));
-    vi.spyOn(KimiOAuthToolkit.prototype, 'getCachedAccessToken').mockResolvedValue('cached-token');
-    const fetchImpl = vi.fn(async () => new Response('', { status: 401 })) as unknown as typeof fetch;
+    jest.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(new Error('network down'));
+    jest.spyOn(KimiOAuthToolkit.prototype, 'getCachedAccessToken').mockResolvedValue('cached-token');
+    const fetchImpl = jest.fn(async () => new Response('', { status: 401 })) as unknown as typeof fetch;
 
     await expect(probePluginInstallMembership(fetchImpl)).resolves.toEqual({
       kind: 'signed-in',

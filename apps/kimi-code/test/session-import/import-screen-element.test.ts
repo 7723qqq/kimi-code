@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { ImportCandidate, ImportProgress, ImportReport, ImportScan } from '#/session-import/run-import';
 import { ImportSessionsScreenComponent, type ImportSessionsScreenOptions } from '#/session-import/screen';
@@ -20,9 +20,9 @@ import {
   type Step,
 } from '../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -133,7 +133,7 @@ const onRun =
 const settled: Step = () => {};
 
 const nextSpinnerFrame: Step = () => {
-  vi.advanceTimersByTime(80);
+  jest.advanceTimersByTime(80);
 };
 
 const switchTheme: Step = (screen) => {
@@ -160,7 +160,7 @@ async function frames(screen: { readonly vt: { waitForRender(): Promise<void> } 
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  jest.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
@@ -168,7 +168,7 @@ beforeEach(() => {
 afterEach(() => {
   copies.length = 0;
   shownOn.clear();
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -247,7 +247,7 @@ describe('ImportSessionsScreenComponent on the new host', () => {
   it('ends a cut row with one …, where the lines ended it with ...', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
-        const panel = importScreen(vi.fn());
+        const panel = importScreen(jest.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 40, mount });
         try {
           return screen.vt.getViewport().find((row) => row.includes('converted'))?.trimEnd();
@@ -260,7 +260,7 @@ describe('ImportSessionsScreenComponent on the new host', () => {
   });
 
   it('copies the windows and the report without the pointer, the spinner or the indentation', async () => {
-    const panel = importScreen(vi.fn());
+    const panel = importScreen(jest.fn());
     const screen = await showOnDomHost(panel, { width: 120, height: 40, mount });
     try {
       expect(await copyRows(screen, copies, 'Import sessions from', 'esc cancel')).toBe(

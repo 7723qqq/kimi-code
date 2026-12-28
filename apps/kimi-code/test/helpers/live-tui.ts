@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import type { Event } from '@moonshot-ai/kimi-code-sdk';
-import { vi, type Mock } from 'vitest';
+import { jest, type Mock } from 'bun:test';
 
 import type { SessionEventHandler } from '#/tui/controllers/session-event-handler';
 import type { StreamingUIController } from '#/tui/controllers/streaming-ui';
@@ -86,7 +86,7 @@ function fakeSession(id: string, overrides: Record<string, unknown>): FakeSessio
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    prompt: vi.fn(async (_input: unknown, _options?: unknown) => {}),
+    prompt: jest.fn(async (_input: unknown, _options?: unknown) => {}),
     getStatus: async () => ({
       model: 'k2',
       thinkingEffort: 'off',
@@ -106,9 +106,9 @@ function fakeSession(id: string, overrides: Record<string, unknown>): FakeSessio
     listMcpServers: async (): Promise<unknown[]> => [],
     listSkills: async () => [],
     listPlugins: async () => [],
-    setApprovalHandler: vi.fn(),
-    setQuestionHandler: vi.fn(),
-    setStaleReloadHandler: vi.fn(),
+    setApprovalHandler: jest.fn(),
+    setQuestionHandler: jest.fn(),
+    setStaleReloadHandler: jest.fn(),
     setPermission: async () => {},
     setPlanMode: async () => {},
     close: async () => {},
@@ -161,11 +161,11 @@ export async function startLiveTui(
   };
   const tui = new KimiTUI(fakeHarness(nextSession) as never, startup(transcript)) as unknown as TuiInternals;
   const { state } = tui;
-  vi.spyOn(state.ui, 'requestRender').mockImplementation(() => {});
+  jest.spyOn(state.ui, 'requestRender').mockImplementation(() => {});
   for (const method of ['setProgress', 'setTitle', 'hideCursor', 'showCursor'] as const) {
-    vi.spyOn(state.terminal, method).mockImplementation(() => {});
+    jest.spyOn(state.terminal, method).mockImplementation(() => {});
   }
-  const write = vi.spyOn(state.terminal, 'write').mockImplementation(() => {});
+  const write = jest.spyOn(state.terminal, 'write').mockImplementation(() => {});
   tui.persistInputHistory = async () => {};
   await tui.init();
   await tui.setSession(session);

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, jest } from 'bun:test';
 
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
 import * as sdkModule from '@moonshot-ai/kimi-code-sdk';
@@ -61,7 +61,7 @@ void mock.module('@moonshot-ai/kimi-telemetry', () => ({
   installCrashHandlers: mocks.installCrashHandlers,
   track: mocks.track,
   setTelemetryContext: mocks.setTelemetryContext,
-  setTelemetryIdentity: vi.fn(),
+  setTelemetryIdentity: jest.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
   shutdownTelemetry: mocks.shutdownTelemetry,
 }));

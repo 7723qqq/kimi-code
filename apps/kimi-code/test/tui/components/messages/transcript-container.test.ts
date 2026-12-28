@@ -2689,7 +2689,7 @@ describe('TranscriptContainer interaction', () => {
 
     click(container, 1, 60);
 
-    expect(grouping.withScrollAnchor).toHaveBeenCalledOnce();
+    expect(grouping.withScrollAnchor).toHaveBeenCalledTimes(1);
     expect(grouping.track).toHaveBeenCalledWith('transcript_group_toggle', { expanded: true });
     expect(onlyGroup(container)).toMatchObject({ title: '● Thought for 3s, read 1 file', expanded: true });
 
@@ -2712,7 +2712,7 @@ describe('TranscriptContainer interaction', () => {
 
     click(container, showLess);
 
-    expect(grouping.withBottomAnchor).toHaveBeenCalledOnce();
+    expect(grouping.withBottomAnchor).toHaveBeenCalledTimes(1);
     expect(grouping.withBottomAnchor.mock.calls[0]?.[1]).toBe(expanded.length - 3);
     expect(grouping.withScrollAnchor).not.toHaveBeenCalled();
     expect(onlyGroup(container).expanded).toBe(false);

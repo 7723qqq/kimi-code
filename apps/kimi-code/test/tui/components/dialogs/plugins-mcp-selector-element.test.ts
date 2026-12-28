@@ -1,6 +1,6 @@
 import type { PluginInfo, PluginMcpServerInfo } from '@moonshot-ai/kimi-code-sdk/lite';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { PluginMcpSelectorComponent, type PluginMcpSelection } from '#/tui/components/dialogs/plugins-selector';
 import { currentTheme } from '#/tui/theme';
@@ -20,9 +20,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -87,7 +87,7 @@ function selector(
     serverHint,
     onSelect: (selection: PluginMcpSelection) =>
       record(selection.kind === 'back' ? 'back' : `${selection.server} ${String(selection.enabled)}`),
-    onCancel: vi.fn(),
+    onCancel: jest.fn(),
   });
 }
 
@@ -100,14 +100,14 @@ function expectSameAsLines(plugin: PluginInfo, steps: readonly Step[] = [], widt
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -162,7 +162,7 @@ describe('PluginMcpSelectorComponent on the new host', () => {
 
   it('keeps its last blank row and bottom rule on the screen when a long command wraps', async () => {
     const command = `/opt/${'very-long-segment/'.repeat(7)}mcp-server-binary`;
-    const screen = await showOnDomHost(selector(info([server('data', { command })]), vi.fn()), { width: 60 });
+    const screen = await showOnDomHost(selector(info([server('data', { command })]), jest.fn()), { width: 60 });
     try {
       const rows = screen.vt.getViewport().map((row) => row.trimEnd());
       const last = rows.findIndex((row) => row.includes('Return to the local plugin manager.'));
@@ -174,7 +174,7 @@ describe('PluginMcpSelectorComponent on the new host', () => {
   });
 
   it('copies the servers and their descriptions without the pointer or the indentation', async () => {
-    const screen = await showOnDomHost(selector(SERVERS, vi.fn()), { width: 72 });
+    const screen = await showOnDomHost(selector(SERVERS, jest.fn()), { width: 72 });
     try {
       expect(await copyRows(screen, copies, 'MCP servers ·', 'Back to installed plugins')).toBe(
         [

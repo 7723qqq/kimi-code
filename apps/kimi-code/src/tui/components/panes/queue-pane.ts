@@ -5,11 +5,16 @@ import { t } from '#/i18n';
 import { currentTheme } from '#/tui/theme';
 
 import { SELECT_POINTER } from '../../constant/symbols';
-import { isQueuedCompactionBarrier, type QueuedMessage } from '../../types';
+import {
+  isQueuedCompactionBarrier,
+  type QueuedMessage,
+  type ScheduledCompaction,
+} from '../../types';
 import { modelDisplayName } from '../dialogs/model-selector';
 
 export interface QueuePaneOptions {
   readonly messages: readonly QueuedMessage[];
+  readonly scheduledCompaction?: ScheduledCompaction;
   readonly isCompacting: boolean;
   readonly isStreaming: boolean;
   readonly canSteerImmediately: boolean;
@@ -35,6 +40,7 @@ const MIN_TOTAL_ROWS = 2;
 
 export class QueuePaneComponent extends Container {
   private readonly messages: readonly QueuedMessage[];
+  private readonly scheduledCompaction: ScheduledCompaction | undefined;
   private readonly hint: string | undefined;
   private readonly terminalRows: () => number;
   private readonly availableModels: Record<string, ModelAlias>;
@@ -45,10 +51,13 @@ export class QueuePaneComponent extends Container {
   constructor(options: QueuePaneOptions) {
     super();
     this.messages = options.messages;
+    this.scheduledCompaction = options.scheduledCompaction;
     this.terminalRows = options.terminalRows ?? (() => 0);
     this.availableModels = options.availableModels ?? {};
 
-    if (options.messages.length > 0) {
+    if (options.messages.length === 0 && options.scheduledCompaction !== undefined) {
+      this.hint = t('tui.dialogs.queuePane.hintScheduled');
+    } else if (options.messages.length > 0) {
       // Bash commands (`! …`) are not steerable, and a queued /compact or
       // model switch barriers everything behind it — only advertise Ctrl-S
       // when an item ahead of the first barrier would actually steer.
@@ -119,6 +128,15 @@ export class QueuePaneComponent extends Container {
     const shell = (text: string) => currentTheme.fg('shellMode', text);
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const lines: string[] = [currentTheme.fg('border', '─'.repeat(Math.max(0, width)))];
+
+    if (this.scheduledCompaction !== undefined) {
+      const suffix =
+        this.scheduledCompaction.instruction === undefined
+          ? ''
+          : `: ${this.scheduledCompaction.instruction.replaceAll(/\s+/g, ' ').trim()}`;
+      const text = t('tui.dialogs.queuePane.scheduledCompaction', { instruction: suffix });
+      lines.push(dim(`  ${truncateToWidth(text, Math.max(1, width - 2), ELLIPSIS)}`));
+    }
 
     const visible = this.visibleMessages();
     const hidden = this.messages.length - visible.length;

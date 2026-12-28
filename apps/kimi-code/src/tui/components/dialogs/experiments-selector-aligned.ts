@@ -39,6 +39,7 @@ import {
   wrapped,
 } from './dialog-elements';
 import { ElementButtons } from './element-button';
+import { MIGRATED_EDGE_GUARD_FLAG_IDS } from './edge-guard-selector';
 import type {
   ExperimentalFeatureDraftChange,
   ExperimentsSelectorOptions,
@@ -130,7 +131,9 @@ export class AlignedExperimentsSelectorComponent extends ElementDialog<LabElemen
     super();
     this.opts = opts;
     this.betaState = opts.betaState ?? DEFAULT_BETA_STATE;
-    const visibleFeatures = opts.features.filter((feature) => feature.stage !== 'ga');
+    const visibleFeatures = opts.features.filter(
+      (feature) => feature.stage !== 'ga' && !MIGRATED_EDGE_GUARD_FLAG_IDS.has(feature.id),
+    );
     const betaItems: SelectorItem[] = [
       {
         kind: 'beta-master',

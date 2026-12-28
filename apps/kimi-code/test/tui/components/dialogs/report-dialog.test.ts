@@ -2,7 +2,7 @@ import { isViewportTUI, Text, type Terminal, type TUI } from '@moonshot-ai/pi-tu
 import { Box, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showMcpServers } from '#/tui/commands/info';
@@ -19,9 +19,9 @@ import { createEmptySessionStats } from '#/tui/utils/session-stats';
 const WIDTH = 70;
 const HEIGHT = 20;
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -149,7 +149,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  jest.useRealTimers();
   copies.length = 0;
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
@@ -558,8 +558,8 @@ describe('report content', () => {
   } as const;
 
   async function show(title: string, build: () => readonly Element[], options: { copyOnSelect?: boolean } = {}) {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(NOW);
+    jest.useFakeTimers({ toFake: ['Date'] });
+    jest.setSystemTime(NOW);
     const shown = await start(true, { height: 40, ...options });
     const dialog = new ReportDialog(shown.state.ui as never, shown.state, title);
     dialog.show([build()]);

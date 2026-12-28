@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { CacheHintDialogComponent, type CacheHintAction } from '#/tui/components/dialogs/cache-hint-dialog';
 import {
@@ -23,9 +23,9 @@ import {
   type Step,
 } from '../../../helpers/element-parity';
 
-const copies = vi.hoisted(() => [] as string[]);
+const copies: string[] = [];
 
-vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
+void mock.module('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   ...(await importOriginal<typeof import('#/utils/clipboard/clipboard-text')>()),
   copyTextToClipboard: async (text: string) => {
     copies.push(text);
@@ -35,8 +35,8 @@ vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
 
 const WIDE = { width: 100 };
 
-function cacheHint(onSelect: (action: CacheHintAction) => void = vi.fn()): CacheHintDialogComponent {
-  return new CacheHintDialogComponent({ idleSeconds: 3900, totalTokens: 182_000, onSelect, onCancel: vi.fn() });
+function cacheHint(onSelect: (action: CacheHintAction) => void = jest.fn()): CacheHintDialogComponent {
+  return new CacheHintDialogComponent({ idleSeconds: 3900, totalTokens: 182_000, onSelect, onCancel: jest.fn() });
 }
 
 function expectCacheHintSameAsLines(steps: readonly Step[] = []): Promise<readonly CacheHintAction[]> {
@@ -53,7 +53,7 @@ function expectModelSwitchSameAsLines(
 ): Promise<readonly ModelSwitchAction[]> {
   return expectSameBothWays<ModelSwitchAction>(
     (onSelect, linesOnly) => {
-      const dialog = new ModelSwitchConfirmDialogComponent({ ...options, onSelect, onCancel: vi.fn() });
+      const dialog = new ModelSwitchConfirmDialogComponent({ ...options, onSelect, onCancel: jest.fn() });
       return linesOnly ? asLines(dialog) : dialog;
     },
     steps,
@@ -70,14 +70,14 @@ const switchToLight: Step = (screen) => {
 let chalkLevel = chalk.level;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  jest.useFakeTimers({ toFake: ['Date'] });
   chalkLevel = chalk.level;
   chalk.level = 3;
 });
 
 afterEach(() => {
   copies.length = 0;
-  vi.useRealTimers();
+  jest.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
 });
@@ -109,7 +109,7 @@ describe('aligned choice dialogs on the new host', () => {
     ]);
     expect(picked).toEqual(['new']);
 
-    const onSelect = vi.fn();
+    const onSelect = jest.fn();
     const dialog = Object.assign(cacheHint(onSelect), { handleMouse: () => undefined });
     const screen = await showOnDomHost(dialog, WIDE);
     try {
@@ -119,7 +119,8 @@ describe('aligned choice dialogs on the new host', () => {
       expect(screen.vt.getViewport().find((row) => row.includes('Continue as-is'))).toContain('❯ Continue as-is');
       click('Start a new session')(screen);
       await screen.vt.waitForRender();
-      expect(onSelect).toHaveBeenCalledExactlyOnceWith('new');
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onSelect).toHaveBeenCalledWith('new');
     } finally {
       screen.state.ui.stop();
     }

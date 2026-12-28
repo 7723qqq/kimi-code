@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, mock, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import type { RunShellChildProcess } from '#/cli/run-shell';
 import { CLI_SHUTDOWN_TIMEOUT_MS, HEADLESS_FORCE_EXIT_GRACE_MS } from '#/constant/app';
 import { resetKimiRegionCache } from '#/utils/region';
 
-import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
+import { captureProcessWrite, ExitCalled, mockProcessExit, restoreProcessListenersAfterTest } from '../helpers/process';
 import { setEnv, restoreEnvs } from '../helpers/stubs';
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
@@ -209,6 +209,7 @@ const { runShell } = await import('#/cli/run-shell');
 
 describe('runShell', () => {
   beforeEach(() => {
+    restoreProcessListenersAfterTest('uncaughtException', 'unhandledRejection');
     // Pin region to cn: the telemetry endpoint assertion below must not
     // follow the dev machine's own login/marker state.
     setEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
