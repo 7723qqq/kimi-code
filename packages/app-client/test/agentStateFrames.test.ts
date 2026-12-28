@@ -180,6 +180,45 @@ describe('agent state frames', () => {
     expect(client.status.value.permission).toBe('manual');
   });
 
+  it('surfaces pending compaction from the main agent frame and clears it when omitted', async () => {
+    vi.stubGlobal('WebSocket', vi.fn());
+    vi.resetModules();
+
+    const connection = makeConnection();
+    const handlersRef: { handlers?: KimiEventHandlers } = {};
+    for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
+    Object.assign(clientApiMock, baseApi([session('s_1')], connection, handlersRef));
+
+    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const client = useKimiWebClient();
+    await client.load();
+    await client.selectSession('s_1');
+    await flush();
+
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', {
+      status: 'running',
+      compacting: false,
+      pendingCompaction: { promptId: 'c1', instruction: 'focus' },
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+    });
+    await vi.waitFor(() => {
+      expect(client.pendingCompaction.value).toEqual({ promptId: 'c1', instruction: 'focus' });
+    });
+
+    handlersRef.handlers?.onAgentState?.('s_1', 'main', {
+      status: 'idle',
+      compacting: false,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+    });
+    await vi.waitFor(() => {
+      expect(client.pendingCompaction.value).toBeUndefined();
+    });
+  });
+
   it('reads mode availability from each session frame and uses global config only for drafts', async () => {
     vi.stubGlobal('WebSocket', vi.fn());
     vi.resetModules();

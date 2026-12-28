@@ -953,6 +953,11 @@ const compaction = computed<CompactionStatus | null>(() => {
   return { status: 'running', ...(startedAt === undefined ? {} : { startedAt }) };
 });
 
+const pendingCompaction = computed(() => {
+  const sid = rawState.activeSessionId;
+  return sid === undefined ? undefined : promptStore().pendingCompactionBySession[sid];
+});
+
 const connection = computed<ConnectionState>(() => connectionStore().connection);
 
 const loading = computed<boolean>(() => rawState.loading);
@@ -1629,6 +1634,7 @@ export function useKimiWebClient() {
     swarmMembersByToolCallId,
     activationBadges,
     compaction,
+    pendingCompaction,
     status,
     unavailableModelBySession: computed(() => rawState.unavailableModelBySession),
     sessionCost,

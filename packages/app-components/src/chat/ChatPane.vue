@@ -146,6 +146,7 @@ import { openFileContextMenu } from './fileContextMenu';
 import GoalNotice from './GoalNotice.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import MediaRail from './MediaRail.vue';
+import LiveCompactionRow from './LiveCompactionRow.vue';
 import MessageTime from './MessageTime.vue';
 import NotificationCard from './NotificationCard.vue';
 import ContextCueRow from './ContextCueRow.vue';
@@ -245,6 +246,7 @@ const props = withDefaults(
     working?: boolean;
     sessionLoading?: boolean;
     compaction?: CompactionStatus | null;
+    pendingCompaction?: { promptId: string; instruction?: string } | null;
     hasMoreMessages?: boolean;
     loadingMore?: boolean;
     loadingMoreError?: boolean;
@@ -277,6 +279,7 @@ const props = withDefaults(
     turnActive: false,
     working: false,
     compaction: null,
+    pendingCompaction: null,
     hasMoreMessages: false,
     loadingMore: false,
     loadingMoreError: false,
@@ -528,6 +531,27 @@ onUnmounted(() => {
 });
 const isCompacting = computed(() => props.compaction?.status === 'running');
 const showMascot = computed(() => showWorking.value || isCompacting.value || props.turns.length > 0);
+const showLiveCompaction = computed(
+  () => isCompacting.value || (props.pendingCompaction !== null && props.pendingCompaction !== undefined),
+);
+const liveCompactionBeforeIndex = computed(() => {
+  if (!showLiveCompaction.value) return -1;
+  let index = props.turns.length;
+  while (index > 0) {
+    const turn = props.turns[index - 1];
+    if (
+      turn !== undefined &&
+      turn.role === 'user' &&
+      turn.steered === true &&
+      (turn.steerPhase === 'sending' || turn.steerPhase === 'accepted')
+    ) {
+      index -= 1;
+      continue;
+    }
+    break;
+  }
+  return index;
+});
 
 const localSettledSteerTurnIds = reactive(new Set<string>());
 
@@ -1617,6 +1641,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
     <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="historyList.props">
       <template #default="{ item: turn, index: ti }: { item: ChatTurn; index: number }">
+      <LiveCompactionRow
+        v-if="showLiveCompaction && ti === liveCompactionBeforeIndex && liveCompactionBeforeIndex < turns.length"
+        :ref="transcriptAux('compaction')"
+        class="compact-divider--before-steer"
+        :compacting="isCompacting"
+        :instruction="pendingCompaction?.instruction"
+        :started-at="compaction?.startedAt"
+        @cancel="void client.cancelScheduledCompaction()"
+      />
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
       <div v-if="turn.contextBefore?.length" class="context-cues context-cues--before">
@@ -2030,6 +2063,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         </WorkingIndicator>
       </Tooltip>
     </div>
+
+    <LiveCompactionRow
+      v-if="showLiveCompaction && liveCompactionBeforeIndex === turns.length"
+      :ref="transcriptAux('compaction')"
+      :compacting="isCompacting"
+      :instruction="pendingCompaction?.instruction"
+      :started-at="compaction?.startedAt"
+      @cancel="void client.cancelScheduledCompaction()"
+    />
 
     <!-- Inline queue — pending user messages shown after the running turn.
          The head row steers into the running turn; click to edit, × to

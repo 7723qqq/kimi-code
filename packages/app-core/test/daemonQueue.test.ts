@@ -47,7 +47,7 @@ afterEach(() => {
 
 describe('DaemonKimiWebApi prompt queue commands', () => {
   it('submits a prompt with a caller-chosen id through PUT and reports acceptance', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
+    const fetchMock = vi.fn<(...args: any[]) => any>().mockResolvedValue(
       envelope({
         prompt_id: 'p_1',
         user_message_id: 'u_1',
@@ -85,7 +85,7 @@ describe('DaemonKimiWebApi prompt queue commands', () => {
   });
 
   it('steers through PUT delivery=steer when a prompt id is present', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
+    const fetchMock = vi.fn<(...args: any[]) => any>().mockResolvedValue(
       envelope({
         prompt_id: 'p_2',
         user_message_id: 'u_2',
@@ -112,7 +112,7 @@ describe('DaemonKimiWebApi prompt queue commands', () => {
 
   it('aborts and moves queued prompts and continues and compacts a session', async () => {
     const fetchMock = vi
-      .fn()
+      .fn<(...args: any[]) => any>()
       .mockResolvedValueOnce(envelope({ aborted: true }))
       .mockResolvedValueOnce(envelope({}))
       .mockResolvedValueOnce(envelope({ continued: true }))
@@ -139,8 +139,8 @@ describe('DaemonKimiWebApi prompt queue commands', () => {
 
   it('maps queue frames and pending compaction from the event socket', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
-    const onAgentQueue = vi.fn();
-    const onAgentState = vi.fn();
+    const onAgentQueue = vi.fn<(...args: any[]) => any>();
+    const onAgentState = vi.fn<(...args: any[]) => any>();
     const api = createApi();
     const connection = api.connectEvents({
       onWireEvent: () => {},

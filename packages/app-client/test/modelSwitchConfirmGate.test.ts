@@ -106,12 +106,12 @@ afterEach(() => {
 type Gate = Awaited<ReturnType<typeof freshGate>>;
 
 function stubEventConnection(): void {
-  clientApiMock.connectEvents = vi.fn(() => ({
-    subscribeConversation: vi.fn(),
-    unsubscribeConversation: vi.fn(),
+  clientApiMock.connectEvents = vi.fn<(...args: any[]) => any>(() => ({
+    subscribeConversation: vi.fn<(...args: any[]) => any>(),
+    unsubscribeConversation: vi.fn<(...args: any[]) => any>(),
     health: () => ({ connected: true, open: true, stale: false }),
-    reconnect: vi.fn(),
-    close: vi.fn(),
+    reconnect: vi.fn<(...args: any[]) => any>(),
+    close: vi.fn<(...args: any[]) => any>(),
   }));
 }
 
@@ -134,8 +134,8 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
   effort.config = ('effortConfig' in options ? options.effortConfig : undefined) as never;
   modelsStore().setModels(MODELS as never);
   configStore().config = { models: CONFIG_MODELS } as never;
-  clientApiMock.updateSession = vi.fn(async () => ({}));
-  clientApiMock.setConfig = vi.fn(async (patch: Record<string, unknown>) => ({
+  clientApiMock.updateSession = vi.fn<(...args: any[]) => any>(async () => ({}));
+  clientApiMock.setConfig = vi.fn<(...args: any[]) => any>(async (patch: Record<string, unknown>) => ({
     models: CONFIG_MODELS,
     ...patch,
   }));
@@ -298,8 +298,8 @@ describe('model switch confirm gate', () => {
   it('loads missing cloud and model config before matching', async () => {
     const gate = await freshGate({ config: undefined });
     gate.configStore.config = null;
-    clientApiMock.getConfig = vi.fn(async () => ({ models: CONFIG_MODELS }));
-    clientApiMock.getClientConfig = vi.fn(async () => NEW_SESSION_CLOUD_CONFIG);
+    clientApiMock.getConfig = vi.fn<(...args: any[]) => any>(async () => ({ models: CONFIG_MODELS }));
+    clientApiMock.getClientConfig = vi.fn<(...args: any[]) => any>(async () => NEW_SESSION_CLOUD_CONFIG);
     gate.models.setDraftModel('kimi-code/k3');
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
@@ -318,7 +318,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate({ config: undefined });
     activateSession(gate);
     let release!: () => void;
-    clientApiMock.getClientConfig = vi.fn(
+    clientApiMock.getClientConfig = vi.fn<(...args: any[]) => any>(
       () =>
         new Promise((resolve) => {
           release = () =>{  resolve(null); };
@@ -338,7 +338,7 @@ describe('model switch confirm gate', () => {
     const gate = await freshGate({ config: undefined });
     activateSession(gate);
     let release!: () => void;
-    clientApiMock.getClientConfig = vi.fn(
+    clientApiMock.getClientConfig = vi.fn<(...args: any[]) => any>(
       () =>
         new Promise((resolve) => {
           release = () =>{  resolve(null); };
@@ -371,7 +371,7 @@ describe('model switch confirm gate', () => {
   it('switches only after the compaction completes', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({}));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({}));
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
@@ -389,8 +389,8 @@ describe('model switch confirm gate', () => {
   it('flushes queued prompts only after the post-compaction model switch is applied', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({}));
-    clientApiMock.submitPrompt = vi.fn(async () => ({ promptId: 'p1', userMessageId: 'm1', status: 'running' }));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({}));
+    clientApiMock.submitPrompt = vi.fn<(...args: any[]) => any>(async () => ({ promptId: 'p1', userMessageId: 'm1', status: 'running' }));
     const { promptStore } = await import('../src/stores/prompt');
     const { connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
     connectEventsIfNeeded();
@@ -422,7 +422,7 @@ describe('model switch confirm gate', () => {
   it('keeps the model unchanged when the compaction is cancelled', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({}));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({}));
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
@@ -439,7 +439,7 @@ describe('model switch confirm gate', () => {
     const { promptStore } = await import('../src/stores/prompt');
     const { warningsStore } = await import('../src/stores/warnings');
     let calls = 0;
-    clientApiMock.compactSession = vi.fn(async () => {
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => {
       calls += 1;
       if (calls > 1) throw new Error('already compacting');
       return { acceptedAs: 'compact' as const, promptId: 'cmd_compact' };
@@ -476,7 +476,7 @@ describe('model switch confirm gate', () => {
   it('aborts the switch immediately when the compact request is rejected', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => {
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => {
       throw new Error('429 too many requests');
     });
 
@@ -495,7 +495,7 @@ describe('model switch confirm gate', () => {
   it('does not apply the switch when a newer selection superseded it during compaction', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({}));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({}));
 
     const first = gate.client.selectModel('kimi-code/k3-256k');
     gate.msc.settle('compact');
@@ -515,7 +515,7 @@ describe('model switch confirm gate', () => {
   it('stays silent when a superseded compaction wait settles without completing', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({}));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({}));
     const { warningsStore } = await import('../src/stores/warnings');
 
     const first = gate.client.selectModel('kimi-code/k3-256k');
@@ -535,7 +535,7 @@ describe('model switch confirm gate', () => {
   it('does not act when the active session changed while the dialog was open', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({}));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({}));
 
     const p = gate.client.selectModel('kimi-code/k3-256k');
     activateSession(gate, { id: 'sess-2' });
@@ -724,7 +724,7 @@ describe('effort switch confirm gate', () => {
         maxContextSize: 1048576,
       },
     ];
-    clientApiMock.deviceApi = vi.fn((hostId: string) => ({
+    clientApiMock.deviceApi = vi.fn<(...args: any[]) => any>((hostId: string) => ({
       ...clientApiMock,
       listModels: async () => remoteModels,
       getConfig: async () => ({
@@ -747,7 +747,7 @@ describe('effort switch confirm gate', () => {
     activateSession(gate);
     await setCurrentHigh(gate);
     let release!: () => void;
-    clientApiMock.getClientConfig = vi.fn(
+    clientApiMock.getClientConfig = vi.fn<(...args: any[]) => any>(
       () =>
         new Promise((resolve) => {
           release = () =>{  resolve(EFFORT_CLOUD_CONFIG); };
@@ -768,7 +768,7 @@ describe('model switch confirm gate — prompt queue hold and busy guard', () =>
   it('does not queue a pre-switch compaction behind queued prompts that would run on the old model', async () => {
     const gate = await freshGate();
     activateSession(gate);
-    clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'queue' as const, promptId: 'cmd_compact' }));
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({ acceptedAs: 'queue' as const, promptId: 'cmd_compact' }));
     const { promptStore } = await import('../src/stores/prompt');
     const { warningsStore } = await import('../src/stores/warnings');
     promptStore().queueBySession = {
@@ -798,13 +798,13 @@ describe('model switch confirm gate — prompt queue hold and busy guard', () =>
     activateSession(gate);
     const { promptStore } = await import('../src/stores/prompt');
     const order: string[] = [];
-    clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
-    clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => {
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
+    clientApiMock.submitPrompt = vi.fn<(...args: any[]) => any>(async (_sid: string, req: { promptId: string }) => {
       order.push('submit');
       return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const };
     });
     let releaseModelUpdate!: (value: Record<string, never>) => void;
-    const updateSession = vi.fn(() => {
+    const updateSession = vi.fn<(...args: any[]) => any>(() => {
       order.push('update-model');
       return new Promise<Record<string, never>>((resolve) => {
         releaseModelUpdate = resolve;
@@ -848,8 +848,8 @@ describe('model switch confirm gate — prompt queue hold and busy guard', () =>
     const gate = await freshGate();
     activateSession(gate);
     const { promptStore } = await import('../src/stores/prompt');
-    clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
-    clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => ({
+    clientApiMock.compactSession = vi.fn<(...args: any[]) => any>(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
+    clientApiMock.submitPrompt = vi.fn<(...args: any[]) => any>(async (_sid: string, req: { promptId: string }) => ({
       promptId: req.promptId,
       userMessageId: req.promptId,
       acceptedAs: 'turn' as const,

@@ -37,13 +37,17 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
     api: {
       listHosts: vi.fn(async () => [] as AppHost[]),
       listHostSshConfig: vi.fn(async () => ({ configPath: '', exists: false, hosts: [] })),
-      connectHost: vi.fn(async () => {}),
+      connectHost: vi.fn(async () => undefined),
       listWorkspaces: vi.fn(async () => workspaces),
       listModels: vi.fn(async () => [{ id: 'model' }]),
       readHostFileContent: vi.fn(async () => ({ content: 'file' })),
       uploadFile: vi.fn(async () => ({ id: 'file' })),
+      createFeedback: vi.fn(async () => ({ feedback_id: 1 })),
+      updateFeedback: vi.fn(async () => ({ feedback_id: 1 })),
+      uploadFeedbackAttachment: vi.fn(async () => ({ upload_id: 2 })),
+      uploadFeedbackSession: vi.fn(async () => ({ upload_id: 3 })),
       getFileUrl: vi.fn(() => 'url'),
-      putHost: vi.fn(async () => {}),
+      putHost: vi.fn(async () => undefined),
       testHost: vi.fn(async () => ({ connected: true })),
       submitPrompt: vi.fn(async () => ({})),
       updateSession: vi.fn(async () => ({})),
@@ -51,21 +55,9 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
-      listManagedWorkspaces: vi.fn<() => Promise<unknown>>(() =>
-        Promise.resolve({ kind: 'ok', workspaces: [] }),
-      ),
-      switchManagedWorkspace: vi.fn<() => Promise<unknown>>(() =>
-        Promise.resolve({
-          kind: 'ok',
-          provider: 'kimi-code',
-          target: { kind: 'personal' },
-        }),
-      ),
-      listQuotaResetCards: vi.fn(async () => ({
-        kind: 'ok',
-        availableCards: [],
-        historyCards: [],
-      })),
+      listManagedWorkspaces: vi.fn(async () => ({ kind: 'ok', workspaces: [] })),
+      switchManagedWorkspace: vi.fn(async () => ({ kind: 'ok', provider: 'kimi-code', target: { kind: 'personal' } })),
+      listQuotaResetCards: vi.fn(async () => ({ kind: 'ok', availableCards: [], historyCards: [] })),
       getQuotaResetCardEligibility: vi.fn(async () => ({
         kind: 'ok',
         usable: true,
@@ -76,8 +68,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       })),
       useQuotaResetCard: vi.fn(async () => ({ kind: 'error', message: 'unused' })),
       getUsage: vi.fn(async () => ({})),
-      deleteWorkspace: vi.fn(async () => {}),
-      openInApp: vi.fn(async () => {}),
+      deleteWorkspace: vi.fn(async () => undefined),
+      openInApp: vi.fn(async () => undefined),
       getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'local-model' })),
       setConfig: vi.fn(async () => ({ providers: {} })),
       addWorkspace: vi.fn(async () => workspace('created', '/created')),
@@ -105,14 +97,37 @@ async function setup(records: AppHost[] = [host('dev')], remoteWorkspaces = [wor
   local.api.listHosts.mockResolvedValue(records);
   const remote = client(remoteWorkspaces);
   const router = new HostRouter(local.api as unknown as DaemonKimiWebApi, () => remote.api as unknown as DaemonKimiWebApi);
-  const api = router.createApi();
+  const api = router.createApi() as KimiWebApi & HostRoutingControls;
   return { local, remote, api };
 }
 
 describe('HostRouter', () => {
+  it('sends reply feedback and session archives to the owning host while keeping desktop media local', async () => {
+    const { api, local, remote } = await setup();
+    local.api.findSession.mockResolvedValue({ id: 'remote-session', hostId: 'dev' });
+    const global = { kind: 'global', source: 'sidebar', category: 'bug', content: 'Issue', session_id: 'remote-session' } as const;
+    const turn = { kind: 'turn', session_id: 'remote-session', turn_id: 'turn', reply_id: 'reply', rating: 'down' } as const;
+    const media = { kind: 'media', file: new Blob(['image']), fileName: 'image.png' } as const;
+    const signal = new AbortController().signal;
+
+    await api.createFeedback(global);
+    await api.createFeedback(turn);
+    await api.updateFeedback(1, { kind: 'cancel' }, 'remote-session');
+    await api.uploadFeedbackAttachment(1, media);
+    await api.uploadFeedbackSession(1, 'remote-session', signal);
+    await api.uploadFeedbackSession(1, 'remote-session', signal, { hostId: 'dev' });
+
+    expect(local.api.createFeedback).toHaveBeenCalledExactlyOnceWith(global);
+    expect(local.api.uploadFeedbackAttachment).toHaveBeenCalledExactlyOnceWith(1, media);
+    expect(local.api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'remote-session', signal, { hostId: 'dev' });
+    expect(remote.api.createFeedback).toHaveBeenCalledExactlyOnceWith(turn);
+    expect(remote.api.updateFeedback).toHaveBeenCalledExactlyOnceWith(1, { kind: 'cancel' });
+    expect(remote.api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'remote-session', signal);
+  });
+
   it('sends plain calls to this machine without waiting for host discovery', async () => {
     const { api, local } = await setup();
-    local.api.listHosts.mockReturnValue(new Promise(() => {}) as never);
+    local.api.listHosts.mockReturnValue(new Promise(() => undefined) as never);
 
     await api.readHostFileContent('/file');
 
@@ -211,7 +226,7 @@ describe('HostRouter', () => {
     await api.listWorkspaces();
 
     await api.deviceApi('dev').browseFs('/srv');
-    await api.deviceApi().browseFs('/home');
+    await api.deviceApi(undefined).browseFs('/home');
 
     expect(remote.api.browseFs).toHaveBeenCalledWith('/srv');
     expect(local.api.browseFs).toHaveBeenCalledWith('/home');
@@ -297,7 +312,7 @@ describe('HostRouter', () => {
     expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('local-media-url');
     expect(api.getFileDownloadUrl('unknown-session', 'a.md')).toBe('local-download-url');
 
-    await vi.waitFor(() =>{  expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('remote-media-url'); });
+    await vi.waitFor(() => expect(api.getSessionMediaUrl('remote-session', 'image.png')).toBe('remote-media-url'));
     expect(remote.api.getSessionMediaUrl).toHaveBeenCalledWith('remote-session', 'image.png');
   });
 
@@ -400,7 +415,7 @@ describe('HostRouter', () => {
     await api.listWorkspaces();
     const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
 
     hostHandlers.onEvent({ type: 'configChanged', changedFields: ['providers'], config: { providers: {} } }, { sessionId: '' });
     hostHandlers.onEvent({ type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] }, { sessionId: '' });
@@ -415,40 +430,14 @@ describe('HostRouter', () => {
     ]);
   });
 
-  it('ignores hostsChanged events reported by remote hosts', async () => {
+  it('reports the first connect of a host stream so late hosts get loaded', async () => {
     const { api, remote } = await setup();
     await api.listWorkspaces();
     const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
-    api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
-    (handlers.onEvent as ReturnType<typeof vi.fn>).mockClear();
-
-    hostHandlers.onEvent(
-      { type: 'hostsChanged', hosts: [host('behind-dev', 'pending')] },
-      { sessionId: '' },
-    );
-
-    expect(handlers.onEvent).not.toHaveBeenCalled();
-  });
-
-  it('reports the first connect of a host stream so late hosts get loaded', async () => {
-    const { api, local, remote } = await setup();
-    await api.listWorkspaces();
-    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
-    let localHandlers: KimiEventHandlers | undefined;
-    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
-      localHandlers = next;
-      return local.stream;
-    });
 
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
     hostHandlers.onConnectionChange(true);
-    expect(handlers.onConnectionChange).not.toHaveBeenCalled();
-
-    localHandlers!.onConnectionChange(true);
-    expect(handlers.onConnectionChange).toHaveBeenCalledTimes(1);
-
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenCalledTimes(1);
 
@@ -458,36 +447,18 @@ describe('HostRouter', () => {
     expect(handlers.onConnectionChange).not.toHaveBeenCalledWith(false);
   });
 
-  it('never reports a connection while this machine is disconnected', async () => {
-    const { api, local, remote } = await setup();
-    await api.listWorkspaces();
-    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
-    let localHandlers: KimiEventHandlers | undefined;
-    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
-      localHandlers = next;
-      return local.stream;
-    });
-
-    api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
-    localHandlers!.onConnectionChange(false);
-    hostHandlers.onConnectionChange(true);
-
-    expect(handlers.onConnectionChange.mock.calls).toEqual([[false, undefined]]);
-  });
   it('names the host whose stream connected and leaves the local stream unnamed', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();
     const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
 
     api.connectEvents(handlers);
-    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
-    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0][0];
-    localHandlers.onConnectionChange(true);
+    const hostHandlers = (remote.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
     hostHandlers.onConnectionChange(false);
     hostHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, 'dev');
 
+    const localHandlers = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
     localHandlers.onConnectionChange(true);
     expect(handlers.onConnectionChange).toHaveBeenLastCalledWith(true, undefined);
   });
@@ -514,7 +485,7 @@ describe('HostRouter', () => {
     expect(local.stream.subscribeConversation).toHaveBeenCalledWith('local-session', 'main');
   });
 
-  it('closes the stream of a disconnected host, surfaces its WebSocket errors, and resubscribes once ready', async () => {
+  it('closes the stream of a disconnected host without surfacing WebSocket errors and resubscribes once ready', async () => {
     const { api, local, remote } = await setup();
     await api.listWorkspaces();
     const session = await api.createSession({ workspaceId: 'remote-ws' });
@@ -534,7 +505,7 @@ describe('HostRouter', () => {
     events.subscribeConversation(session.id, 'main');
     events.watchTaskOutput(session.id, 'main', 'task-1');
     hostHandlers!.onError(0, 'WebSocket error', false);
-    expect(handlers.onError).toHaveBeenCalledWith(0, 'WebSocket error', false);
+    expect(handlers.onError).not.toHaveBeenCalled();
 
     localHandlers!.onEvent(
       { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev.example.test', status: 'disconnected', connectError: 'Connection reset' }] },
@@ -605,5 +576,479 @@ describe('HostRouter', () => {
     events.setDebugContext(false);
     expect(local.stream.setDebugContext).toHaveBeenLastCalledWith(false);
     expect(remote.stream.setDebugContext).toHaveBeenLastCalledWith(false);
+  });
+});
+
+function eventHandlers() {
+  return { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } satisfies KimiEventHandlers;
+}
+
+function streamHandlers(target: ReturnType<typeof client>, index = 0): KimiEventHandlers {
+  return (target.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[index]![0];
+}
+
+async function setupHosts(ids: readonly string[] = ['dev', 'lab']) {
+  const extra = () => ({
+    getWorkspaceTrust: vi.fn(async () => ({ trusted: true })),
+    trustWorkspace: vi.fn(async () => undefined),
+    getWorkspaceGitBranches: vi.fn(async () => ({ branches: [] })),
+    listWorkspaceDirectory: vi.fn(async () => []),
+    listSkillsForWorkspace: vi.fn(async () => []),
+    searchFiles: vi.fn(async () => []),
+    suggestFiles: vi.fn(async () => []),
+    updateWorkspace: vi.fn(async (id: string) => workspace(id)),
+    setWorkspacePrimary: vi.fn(async (id: string, root: string) => workspace(id, root)),
+    listSessionIds: vi.fn(async () => ({ items: [], hasMore: false, nextPageToken: null, total: 0 })),
+    forkSession: vi.fn(async () => ({ id: 'fork' })),
+    openFile: vi.fn(async () => undefined),
+    revealFile: vi.fn(async () => undefined),
+  });
+  const local = client([workspace('local-ws'), ...ids.map((id) => ({ ...workspace(`${id}-ws`), hostId: id }))], extra());
+  local.api.listHosts.mockResolvedValue(ids.map((id) => host(id)));
+  local.api.findSession.mockImplementation(async (id: string) => {
+    const owner = ids.find((hostId) => id.startsWith(`${hostId}-`));
+    return owner === undefined ? { id } : { id, hostId: owner };
+  });
+  const remotes: Record<string, ReturnType<typeof client>> = {};
+  const remote = (id: string) => (remotes[id] ??= client([workspace(`${id}-ws`)], extra()));
+  const createHostClient = vi.fn((id: string) => remote(id).api as unknown as DaemonKimiWebApi);
+  const router = new HostRouter(local.api as unknown as DaemonKimiWebApi, createHostClient);
+  const api = router.createApi() as KimiWebApi & HostRoutingControls;
+  await api.listWorkspaces();
+  return { api, createHostClient, local, remote };
+}
+
+function changeHosts(local: ReturnType<typeof client>, hosts: AppHost[]): void {
+  streamHandlers(local).onEvent({ type: 'hostsChanged', hosts }, { sessionId: '' });
+}
+
+describe('HostRouter with several machines', () => {
+  it('keeps this machine\'s host list when a remote machine reports the hosts it knows', async () => {
+    const { api, remote } = await setupHosts();
+    const handlers = eventHandlers();
+    api.connectEvents(handlers);
+    handlers.onEvent.mockClear();
+
+    streamHandlers(remote('dev')).onEvent({ type: 'hostsChanged', hosts: [host('behind-dev')] }, { sessionId: '' });
+
+    expect(handlers.onEvent).not.toHaveBeenCalled();
+    expect(remote('dev').stream.close).not.toHaveBeenCalled();
+    expect(remote('dev').api.dispose).not.toHaveBeenCalled();
+    expect(remote('lab').api.dispose).not.toHaveBeenCalled();
+    expect(() => api.deviceApi('lab')).not.toThrow();
+    expect(() => api.deviceApi('behind-dev')).toThrow('not configured');
+  });
+
+  it('keeps using the same client while the status of a machine changes', async () => {
+    const { api, createHostClient, local } = await setupHosts();
+    api.connectEvents(eventHandlers());
+
+    changeHosts(local, [host('dev', 'disconnected'), host('lab')]);
+    changeHosts(local, [host('dev'), host('lab')]);
+
+    expect(createHostClient.mock.calls).toEqual([['dev'], ['lab']]);
+  });
+
+  it('forgets what a removed host owned and keeps what the other machines own', async () => {
+    const { api, local, remote } = await setupHosts();
+    for (const id of ['dev', 'lab']) {
+      remote(id).api.uploadFile.mockResolvedValue({ id: `${id}-file` });
+      await api.uploadFile({ file: new Blob(['x']), hostId: id });
+      await api.submitPrompt(`${id}-session`, {} as never);
+    }
+    await api.submitPrompt('own-session', {} as never);
+    local.api.findSession.mockClear();
+    local.api.listHosts.mockResolvedValue([host('lab')]);
+
+    await api.listHosts();
+
+    expect(remote('dev').api.dispose).toHaveBeenCalledTimes(1);
+    expect(remote('lab').api.dispose).not.toHaveBeenCalled();
+    await api.getWorkspaceTrust('lab-ws');
+    await api.getWorkspaceTrust('dev-ws');
+    expect(remote('lab').api.getWorkspaceTrust).toHaveBeenCalledExactlyOnceWith('lab-ws');
+    expect(local.api.getWorkspaceTrust).toHaveBeenCalledExactlyOnceWith('dev-ws');
+    api.getFileUrl('lab-file');
+    api.getFileUrl('dev-file');
+    expect(remote('lab').api.getFileUrl).toHaveBeenCalledExactlyOnceWith('lab-file');
+    expect(local.api.getFileUrl).toHaveBeenCalledExactlyOnceWith('dev-file');
+    await api.submitPrompt('lab-session', {} as never);
+    await api.submitPrompt('own-session', {} as never);
+    expect(local.api.findSession).not.toHaveBeenCalled();
+    local.api.findSession.mockRejectedValueOnce(new Error('unknown session'));
+    await expect(api.submitPrompt('dev-session', {} as never)).rejects.toThrow('unknown session');
+  });
+
+  it('asks for the host list again after the first request failed', async () => {
+    const { local, api } = await setup();
+    local.api.listHosts.mockRejectedValueOnce(new Error('starting up'));
+
+    await expect(api.listWorkspaces()).rejects.toThrow('starting up');
+
+    await expect(api.listWorkspaces()).resolves.toHaveLength(2);
+  });
+
+  it.each([
+    'getWorkspaceTrust', 'trustWorkspace', 'getWorkspaceGitBranches', 'listWorkspaceDirectory',
+    'listSkillsForWorkspace', 'searchFiles', 'suggestFiles',
+  ] as const)('runs %s on the machine that owns the project', async (method) => {
+    const { api, local, remote } = await setupHosts();
+    const call = api[method] as unknown as (id: string, detail: string) => Promise<unknown>;
+
+    await call('dev-ws', 'detail');
+    expect(remote('dev').api[method as keyof ReturnType<typeof client>['api']]).toHaveBeenCalledExactlyOnceWith('dev-ws', 'detail');
+    expect(local.api[method as keyof ReturnType<typeof client>['api']]).not.toHaveBeenCalled();
+
+    await call('local-ws', 'detail');
+    expect(local.api[method as keyof ReturnType<typeof client>['api']]).toHaveBeenCalledExactlyOnceWith('local-ws', 'detail');
+  });
+
+  it('opens files of a session on this machine even when hosts are configured', async () => {
+    const { api, local } = await setupHosts();
+
+    await api.openInApp('own-session', 'editor', '/file');
+
+    expect(local.api.openInApp).toHaveBeenCalledExactlyOnceWith('own-session', 'editor', '/file');
+  });
+
+  it('keeps a fork on the machine of the session it was forked from', async () => {
+    const { api, local, remote } = await setupHosts();
+    remote('dev').api.forkSession.mockResolvedValue({ id: 'remote-fork' });
+    local.api.forkSession.mockResolvedValue({ id: 'local-fork' });
+
+    await api.forkSession('dev-session');
+    await api.forkSession('own-session');
+    local.api.findSession.mockClear();
+    await api.submitPrompt('remote-fork', {} as never);
+    await api.submitPrompt('local-fork', {} as never);
+
+    expect(remote('dev').api.submitPrompt).toHaveBeenCalledExactlyOnceWith('remote-fork', {});
+    expect(local.api.submitPrompt).toHaveBeenCalledExactlyOnceWith('local-fork', {});
+    expect(local.api.findSession).not.toHaveBeenCalled();
+  });
+
+  it('names the machine on remote sessions and projects and leaves local ones unnamed', async () => {
+    const { api } = await setupHosts();
+
+    expect(await api.createSession({ workspaceId: 'dev-ws' })).toEqual({ id: 'new-session', hostId: 'dev' });
+    expect(await api.createSession({ workspaceId: 'local-ws' })).toEqual({ id: 'new-session' });
+    expect((await api.updateWorkspace('dev-ws', { name: 'Renamed' })).hostId).toBe('dev');
+    expect((await api.updateWorkspace('local-ws', { name: 'Renamed' })).hostId).toBeUndefined();
+  });
+
+  it('changes and deletes a remote project on its own machine', async () => {
+    const { api, local, remote } = await setupHosts();
+
+    await api.updateWorkspace('dev-ws', { name: 'Renamed' });
+    expect((await api.setWorkspacePrimary('dev-ws', '/moved')).hostId).toBe('dev');
+    await api.deleteWorkspace('dev-ws');
+
+    expect(remote('dev').api.updateWorkspace).toHaveBeenCalledExactlyOnceWith('dev-ws', { name: 'Renamed' });
+    expect(remote('dev').api.setWorkspacePrimary).toHaveBeenCalledExactlyOnceWith('dev-ws', '/moved');
+    expect(remote('dev').api.deleteWorkspace).toHaveBeenCalledExactlyOnceWith('dev-ws');
+    for (const method of ['updateWorkspace', 'setWorkspacePrimary', 'deleteWorkspace'] as const) {
+      expect(local.api[method]).not.toHaveBeenCalled();
+    }
+  });
+
+  it('lists the sessions of a remote project on its machine and names it on every row', async () => {
+    const { api, local, remote } = await setupHosts();
+    await api.listSessions();
+    expect(local.api.listSessions).toHaveBeenCalledOnce();
+    local.api.listSessions.mockClear();
+    remote('dev').api.listSessions.mockResolvedValue({ items: [{ id: 'row' }], hasMore: false, nextPageToken: null, total: 1 } as never);
+
+    const page = await api.listSessions({ workspaceId: 'dev-ws' });
+    await api.submitPrompt('row', {} as never);
+
+    expect(page.items).toEqual([{ id: 'row', hostId: 'dev' }]);
+    expect(local.api.listSessions).not.toHaveBeenCalled();
+    expect(remote('dev').api.submitPrompt).toHaveBeenCalledExactlyOnceWith('row', {});
+  });
+
+  it('routes sessions known only from the id list to the machine the server named', async () => {
+    const { api, local, remote } = await setupHosts();
+    local.api.listSessionIds.mockResolvedValue({
+      items: [{ id: 'row-1', host_id: 'lab' }, { id: 'row-2' }], hasMore: false, nextPageToken: null, total: 2,
+    } as never);
+
+    await api.listSessionIds({});
+    await api.submitPrompt('row-1', {} as never);
+    await api.submitPrompt('row-2', {} as never);
+
+    expect(remote('lab').api.submitPrompt).toHaveBeenCalledExactlyOnceWith('row-1', {});
+    expect(local.api.submitPrompt).toHaveBeenCalledExactlyOnceWith('row-2', {});
+    expect(local.api.findSession).not.toHaveBeenCalled();
+  });
+
+  it('returns the outcome of every session in a batch that spans machines', async () => {
+    const { api, remote } = await setupHosts();
+    remote('lab').api.archiveSessions.mockResolvedValue({ results: [{ id: 'lab-session', ok: false }] });
+
+    const { results } = await api.archiveSessions(['dev-session', 'own-session', 'lab-session']);
+
+    expect(results).toHaveLength(3);
+    expect(results).toEqual(expect.arrayContaining([
+      { id: 'dev-session', ok: true }, { id: 'own-session', ok: true }, { id: 'lab-session', ok: false },
+    ]));
+  });
+
+  it.each([
+    { type: 'sessionCreated', session: { id: 'fresh' } },
+    ...['sessionArchived', 'sessionRestored', 'sessionWorkChanged', 'sessionMetaUpdated', 'approvalRequested', 'questionRequested', 'interactionsReset']
+      .map((type) => ({ type, sessionId: 'fresh' })),
+  ])('learns from $type which machine owns the session', async (event) => {
+    const { api, local, remote } = await setupHosts();
+    api.connectEvents(eventHandlers());
+
+    streamHandlers(remote('dev')).onEvent(event as never, { sessionId: 'fresh' });
+    await api.submitPrompt('fresh', {} as never);
+
+    expect(remote('dev').api.submitPrompt).toHaveBeenCalledExactlyOnceWith('fresh', {});
+    expect(local.api.findSession).not.toHaveBeenCalled();
+  });
+
+  it('looks a session up again after its machine reported it deleted', async () => {
+    const { api, local, remote } = await setupHosts();
+    api.connectEvents(eventHandlers());
+    await api.submitPrompt('dev-session', {} as never);
+    local.api.findSession.mockClear();
+
+    streamHandlers(remote('dev')).onEvent({ type: 'sessionDeleted', sessionId: 'dev-session' }, { sessionId: 'dev-session' });
+    await api.submitPrompt('dev-session', {} as never);
+
+    expect(local.api.findSession).toHaveBeenCalledExactlyOnceWith('dev-session');
+  });
+
+  it.each(['workspaceCreated', 'workspaceUpdated'] as const)('takes a project reported by %s as one on that machine', async (type) => {
+    const { api, local, remote } = await setupHosts();
+    const handlers = eventHandlers();
+    api.connectEvents(handlers);
+
+    streamHandlers(remote('dev')).onEvent({ type, workspace: workspace('fresh-ws') }, { sessionId: '' });
+
+    expect(handlers.onEvent).toHaveBeenLastCalledWith(
+      { type, workspace: { ...workspace('fresh-ws'), hostId: 'dev' } },
+      { sessionId: '', hostId: 'dev' },
+    );
+    await api.getWorkspaceTrust('fresh-ws');
+    expect(remote('dev').api.getWorkspaceTrust).toHaveBeenCalledExactlyOnceWith('fresh-ws');
+    expect(local.api.getWorkspaceTrust).not.toHaveBeenCalled();
+  });
+
+  it('stops sending calls for a project to the machine that deleted it', async () => {
+    const { api, local, remote } = await setupHosts();
+    api.connectEvents(eventHandlers());
+
+    streamHandlers(remote('dev')).onEvent({ type: 'workspaceDeleted', workspaceId: 'dev-ws', root: '/dev-ws' }, { sessionId: '' });
+    await api.getWorkspaceTrust('dev-ws');
+
+    expect(remote('dev').api.getWorkspaceTrust).not.toHaveBeenCalled();
+    expect(local.api.getWorkspaceTrust).toHaveBeenCalledExactlyOnceWith('dev-ws');
+  });
+});
+
+describe('HostRouter event streams of several machines', () => {
+  it('moves only the session whose machine became known', async () => {
+    const { api, local, remote } = await setupHosts();
+    const events = api.connectEvents(eventHandlers());
+    for (const id of ['dev-session', 'other-session']) {
+      events.subscribeConversation(id, 'main');
+      events.watchTaskOutput(id, 'main', 'task');
+    }
+    expect(local.stream.subscribeConversation.mock.calls).toEqual([['dev-session', 'main'], ['other-session', 'main']]);
+
+    await api.submitPrompt('dev-session', {} as never);
+
+    expect(remote('dev').stream.subscribeConversation.mock.calls).toEqual([['dev-session', 'main']]);
+    expect(remote('dev').stream.watchTaskOutput.mock.calls).toEqual([['dev-session', 'main', 'task']]);
+    expect(remote('lab').stream.subscribeConversation).not.toHaveBeenCalled();
+    expect(remote('lab').stream.watchTaskOutput).not.toHaveBeenCalled();
+  });
+
+  it('leaves the other machine connected and gives a returning one only its own sessions', async () => {
+    const { api, local, remote } = await setupHosts();
+    const events = api.connectEvents(eventHandlers());
+    for (const id of ['dev-session', 'lab-session', 'own-session']) {
+      await api.submitPrompt(id, {} as never);
+      events.subscribeConversation(id, 'main');
+      events.watchTaskOutput(id, 'main', 'task');
+    }
+    for (const id of ['dev', 'lab']) {
+      remote(id).stream.subscribeConversation.mockClear();
+      remote(id).stream.watchTaskOutput.mockClear();
+    }
+
+    changeHosts(local, [host('dev', 'disconnected'), host('lab')]);
+    changeHosts(local, [host('dev'), host('lab')]);
+
+    expect(remote('dev').stream.close).toHaveBeenCalledTimes(1);
+    expect(remote('dev').api.connectEvents).toHaveBeenCalledTimes(2);
+    expect(remote('dev').stream.subscribeConversation.mock.calls).toEqual([['dev-session', 'main']]);
+    expect(remote('dev').stream.watchTaskOutput.mock.calls).toEqual([['dev-session', 'main', 'task']]);
+    expect(remote('lab').stream.close).not.toHaveBeenCalled();
+    expect(remote('lab').api.connectEvents).toHaveBeenCalledTimes(1);
+    expect(remote('lab').stream.subscribeConversation).not.toHaveBeenCalled();
+  });
+
+  it('stops and backgrounds a task on the machine that runs it', async () => {
+    const { api, local, remote } = await setupHosts();
+    const events = api.connectEvents(eventHandlers());
+    await api.submitPrompt('dev-session', {} as never);
+
+    void events.stopTask('dev-session', 'main', 'task-1');
+    void events.backgroundTask('dev-session', 'main', 'task-2');
+    expect(remote('dev').stream.stopTask).toHaveBeenCalledExactlyOnceWith('dev-session', 'main', 'task-1');
+    expect(remote('dev').stream.backgroundTask).toHaveBeenCalledExactlyOnceWith('dev-session', 'main', 'task-2');
+    expect(local.stream.stopTask).not.toHaveBeenCalled();
+    expect(local.stream.backgroundTask).not.toHaveBeenCalled();
+
+    void events.stopTask('own-session', 'main', 'task-3');
+    expect(local.stream.stopTask).toHaveBeenCalledExactlyOnceWith('own-session', 'main', 'task-3');
+  });
+
+  it('follows a conversation on this machine once it is known to run here', async () => {
+    const { api, local, remote } = await setupHosts();
+    const connection = api.connectEvents(eventHandlers());
+    await api.submitPrompt('own-session', {} as never);
+
+    connection.subscribeConversation('own-session', 'main');
+    connection.watchTaskOutput('own-session', 'main', 't1');
+
+    expect(local.stream.subscribeConversation).toHaveBeenCalledExactlyOnceWith('own-session', 'main');
+    expect(local.stream.watchTaskOutput).toHaveBeenCalledExactlyOnceWith('own-session', 'main', 't1');
+    expect(remote('dev').stream.subscribeConversation).not.toHaveBeenCalled();
+  });
+
+  it('lists an open session whose machine went offline before its owner was known', async () => {
+    const { api, local, remote } = await setupHosts();
+    const connection = api.connectEvents(eventHandlers());
+    connection.subscribeConversation('dev-session', 'main');
+    changeHosts(local, [host('dev', 'disconnected'), host('lab')]);
+    const page = { items: [{ id: 'dev-session', hostId: 'dev' }], hasMore: false, nextPageToken: null, total: 1 };
+    local.api.listSessions.mockResolvedValueOnce(page as never);
+
+    await expect(api.listSessions()).resolves.toMatchObject({ items: [{ id: 'dev-session', hostId: 'dev' }] });
+    changeHosts(local, [host('dev'), host('lab')]);
+    expect(remote('dev').stream.subscribeConversation).toHaveBeenCalledExactlyOnceWith('dev-session', 'main');
+  });
+
+  it('accepts closing conversations and task output of a machine that is not connected', async () => {
+    const { api, local } = await setupHosts();
+    const connection = api.connectEvents(eventHandlers());
+    await api.submitPrompt('dev-session', {} as never);
+    changeHosts(local, [host('dev', 'disconnected'), host('lab')]);
+
+    expect(() => {
+      connection.watchTaskOutput('dev-session', 'main', 't1');
+      connection.unwatchTaskOutput('dev-session', 'main', 't1');
+      connection.unsubscribeConversation('dev-session');
+      connection.unsubscribeConversation('never-opened', ['main']);
+    }).not.toThrow();
+    expect(local.stream.unsubscribeConversation).toHaveBeenCalledExactlyOnceWith('never-opened', ['main']);
+  });
+
+  it('does not bring closed conversations back when a machine reconnects', async () => {
+    const { api, local, remote } = await setupHosts();
+    const events = api.connectEvents(eventHandlers());
+    for (const id of ['dev-kept', 'dev-closed', 'dev-emptied']) {
+      await api.submitPrompt(id, {} as never);
+      events.subscribeConversation(id, 'main');
+      events.subscribeConversation(id, 'sub');
+      events.watchTaskOutput(id, 'main', 'task');
+    }
+    const { stream } = remote('dev');
+
+    events.unsubscribeConversation('dev-kept', ['sub']);
+    events.unsubscribeConversation('dev-closed');
+    events.unsubscribeConversation('dev-emptied', ['main', 'sub']);
+    events.unwatchTaskOutput('dev-closed', 'main', 'task');
+    expect(stream.unsubscribeConversation.mock.calls).toEqual([
+      ['dev-kept', ['sub']], ['dev-closed', undefined], ['dev-emptied', ['main', 'sub']],
+    ]);
+    expect(stream.unwatchTaskOutput.mock.calls).toEqual([['dev-closed', 'main', 'task']]);
+    expect(local.stream.unsubscribeConversation).not.toHaveBeenCalled();
+    stream.subscribeConversation.mockClear();
+    stream.watchTaskOutput.mockClear();
+
+    changeHosts(local, [host('dev', 'disconnected'), host('lab')]);
+    changeHosts(local, [host('dev'), host('lab')]);
+
+    expect(stream.subscribeConversation.mock.calls).toEqual([['dev-kept', 'main']]);
+    expect(stream.watchTaskOutput.mock.calls).toEqual([['dev-kept', 'main', 'task'], ['dev-emptied', 'main', 'task']]);
+  });
+
+  it('reconnects every machine and reports the health of the connection to this one', async () => {
+    const { api, local, remote } = await setupHosts();
+    local.stream.health.mockReturnValue({ connected: false, open: false, stale: true });
+    const events = api.connectEvents(eventHandlers());
+
+    events.reconnect();
+
+    expect(events.health()).toEqual({ connected: false, open: false, stale: true });
+    for (const stream of [local.stream, remote('dev').stream, remote('lab').stream]) expect(stream.reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops following hosts and sessions once the stream is closed', async () => {
+    const { api, local, remote } = await setupHosts();
+    const handlers = eventHandlers();
+    const events = api.connectEvents(handlers);
+    events.subscribeConversation('dev-session', 'main');
+
+    events.close();
+    for (const stream of [local.stream, remote('dev').stream, remote('lab').stream]) expect(stream.close).toHaveBeenCalledTimes(1);
+    handlers.onEvent.mockClear();
+    local.api.listHosts.mockResolvedValue([host('dev', 'disconnected'), host('lab')]);
+    await api.listHosts();
+    local.api.listHosts.mockResolvedValue([host('dev'), host('lab')]);
+    await api.listHosts();
+    await api.submitPrompt('dev-session', {} as never);
+
+    expect(handlers.onEvent).not.toHaveBeenCalled();
+    expect(remote('dev').api.connectEvents).toHaveBeenCalledTimes(1);
+    expect(remote('dev').stream.subscribeConversation).not.toHaveBeenCalled();
+  });
+
+  it('releases every machine when the client is disposed', async () => {
+    const { api, local, remote } = await setupHosts();
+    const handlers = eventHandlers();
+    api.connectEvents(handlers);
+
+    api.dispose();
+
+    for (const target of [local, remote('dev'), remote('lab')]) expect(target.api.dispose).toHaveBeenCalledTimes(1);
+    expect(() => api.deviceApi('dev')).toThrow('not configured');
+  });
+
+  it('reads the host list again when a connection comes up, not when it goes down', async () => {
+    const { api, local } = await setupHosts();
+    const handlers = eventHandlers();
+    api.connectEvents(handlers);
+    handlers.onEvent.mockClear();
+    local.api.listHosts.mockClear();
+
+    streamHandlers(local).onConnectionChange(false);
+    expect(local.api.listHosts).not.toHaveBeenCalled();
+    local.api.listHosts.mockResolvedValue([host('dev'), host('lab'), host('new')]);
+    streamHandlers(local).onConnectionChange(true);
+
+    await vi.waitFor(() => expect(handlers.onEvent).toHaveBeenCalledWith(
+      { type: 'hostsChanged', hosts: [host('dev'), host('lab'), host('new')] }, { sessionId: '' },
+    ));
+  });
+
+  it('does not report an empty host list before the list was read', async () => {
+    const { api, local } = await setup();
+    let answer!: (hosts: AppHost[]) => void;
+    local.api.listHosts.mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
+    const handlers = eventHandlers();
+
+    api.connectEvents(handlers);
+    expect(handlers.onEvent).not.toHaveBeenCalled();
+    answer([host('dev')]);
+
+    await vi.waitFor(() => expect(handlers.onEvent.mock.calls).toEqual([
+      [{ type: 'hostsChanged', hosts: [host('dev')] }, { sessionId: '' }],
+    ]));
   });
 });

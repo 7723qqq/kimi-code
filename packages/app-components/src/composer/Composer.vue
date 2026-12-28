@@ -222,7 +222,9 @@ const stopButtonVisible = computed(() =>
 const starting = client.isStartingFirstPrompt;
 const queued = client.queued;
 const compacting = computed(() => client.compaction?.value?.status === 'running');
-const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, queued?.value));
+const compactPhase = computed(() =>
+  resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value),
+);
 const searchFiles = client.searchFiles;
 const uploadImage = client.uploadImage;
 const status = client.status;

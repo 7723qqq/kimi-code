@@ -19,6 +19,8 @@ const props = withDefaults(defineProps<{
   initialFocus?: 'confirm' | 'cancel';
   checkboxLabel?: string;
   checked?: boolean;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  panelClass?: string;
 }>(), {
   variant: 'danger',
   initialFocus: 'confirm',
@@ -50,7 +52,8 @@ function onKeydown(event: KeyboardEvent): void {
     target instanceof HTMLAnchorElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||
-    target instanceof HTMLInputElement
+    target instanceof HTMLInputElement ||
+    (target instanceof Element && target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
   ) {
     return;
   }
@@ -71,6 +74,8 @@ onBeforeUnmount(() => {
     ref="dialogRef"
     :open="open"
     :title="title"
+    :size="size"
+    :panel-class="panelClass"
     height="auto"
     :initial-focus="initialFocus === 'cancel' && !hideCancel ? '.confirm-dialog__cancel' : '.confirm-dialog__confirm'"
     :close-on-esc="!loading"
@@ -78,6 +83,11 @@ onBeforeUnmount(() => {
     @update:open="emit('update:open', $event)"
     @close="cancel('dismiss')"
   >
+    <template v-if="$slots.head" #head>
+      <div class="confirm-dialog__head">
+        <slot name="head" />
+      </div>
+    </template>
     <p v-if="message" class="confirm-dialog__message">{{ message }}</p>
     <div v-if="blocks && blocks.length > 0" class="confirm-dialog__blocks">
       <template v-for="(block, index) in blocks" :key="index">
@@ -139,6 +149,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.confirm-dialog__head {
+  flex: 1;
+  min-width: 0;
+}
+
 .confirm-dialog__message {
   margin: 0;
   white-space: pre-line;

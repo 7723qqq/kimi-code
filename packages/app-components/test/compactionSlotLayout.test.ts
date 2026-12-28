@@ -4,6 +4,7 @@ import { createApp, h, nextTick, type App } from 'vue';
 
 import chatPaneSource from '../src/chat/ChatPane.vue?raw';
 import workingIndicatorSource from '../src/chat/WorkingIndicator.vue?raw';
+import { resolveCompactPhase } from '../src/composer/compactPhase';
 
 const styles = document.createElement('style');
 let app: App | null = null;
@@ -59,5 +60,17 @@ describe('chat status slot layout', () => {
           rule.selectorText === '.sending-placeholder .working-indicator',
       );
     expect(indicatorRule?.style.getPropertyValue('align-self')).toBe('center');
+  });
+});
+
+describe('compact phase resolution', () => {
+  it('maps server-scheduled pending compaction objects and legacy queue arrays', () => {
+    expect(
+      resolveCompactPhase({ status: 'running' }, { promptId: 'c1', instruction: 'focus' }),
+    ).toBe('compacting');
+    expect(resolveCompactPhase(null, { promptId: 'c1', instruction: 'focus' })).toBe('queued');
+    expect(resolveCompactPhase(undefined, null)).toBe('idle');
+    expect(resolveCompactPhase(null, [{ kind: 'prompt' }])).toBe('idle');
+    expect(resolveCompactPhase(null, [{ kind: 'compact' }])).toBe('queued');
   });
 });

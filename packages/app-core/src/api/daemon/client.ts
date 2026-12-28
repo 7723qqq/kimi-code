@@ -2380,6 +2380,65 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toProviderRefreshResult(data);
   }
 
+  async getEdgeStatus(): Promise<{
+    active: boolean;
+    gpuLoaded: boolean;
+    quant: 'nvfp4' | 'q4k';
+    backend?: string;
+    guardMode: 'off' | 'shadow' | 'warn' | 'block';
+    modelPath?: string;
+    loraPath?: string;
+    wireMatrix: {
+      label: string;
+      providerFamily: string;
+      allowPrefillThinking: boolean;
+      supportsThinkingShaping: boolean;
+      refinerInjectionChannel: string;
+      thinkingFoldStrategy: string;
+      cacheReadMultiplier: number;
+      cacheWriteMultiplier: number;
+    }[];
+  }> {
+    const data = await this.http.get<{
+      active: boolean;
+      gpu_loaded: boolean;
+      quant: 'nvfp4' | 'q4k';
+      backend?: string;
+      guard_mode: 'off' | 'shadow' | 'warn' | 'block';
+      model_path?: string;
+      lora_path?: string;
+      wire_matrix?: {
+        label: string;
+        provider_family: string;
+        allow_prefill_thinking: boolean;
+        supports_thinking_shaping: boolean;
+        refiner_injection_channel: string;
+        thinking_fold_strategy: string;
+        cache_read_multiplier: number;
+        cache_write_multiplier: number;
+      }[];
+    }>('/edge/status');
+    return {
+      active: data.active,
+      gpuLoaded: data.gpu_loaded,
+      quant: data.quant,
+      backend: data.backend,
+      guardMode: data.guard_mode,
+      modelPath: data.model_path,
+      loraPath: data.lora_path,
+      wireMatrix: (data.wire_matrix ?? []).map((row) => ({
+        label: row.label,
+        providerFamily: row.provider_family,
+        allowPrefillThinking: row.allow_prefill_thinking,
+        supportsThinkingShaping: row.supports_thinking_shaping,
+        refinerInjectionChannel: row.refiner_injection_channel,
+        thinkingFoldStrategy: row.thinking_fold_strategy,
+        cacheReadMultiplier: row.cache_read_multiplier,
+        cacheWriteMultiplier: row.cache_write_multiplier,
+      })),
+    };
+  }
+
   async getConfig(): Promise<AppConfig> {
     const data = await this.http.get<WireConfig>('/config');
     return toAppConfig(data);
@@ -2410,6 +2469,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
       experimental: 'experimental',
       promptOptimizer: 'prompt_optimizer',
       advisor: 'advisor',
+      edge: 'edge',
+      draftReview: 'draft_review',
+      completionGuard: 'completion_guard',
+      autoReview: 'auto_review',
       github: 'github',
       telemetry: 'telemetry',
       disableFeedbackSurvey: 'disable_feedback_survey',
@@ -2439,6 +2502,75 @@ export class DaemonKimiWebApi implements KimiWebApi {
           if (adv.effort !== undefined) wireAdv['effort'] = adv.effort;
           if (adv.timeoutMs !== undefined) wireAdv['timeout_ms'] = adv.timeoutMs;
           wirePatch[wireKey] = wireAdv;
+        } else if (key === 'edge' && value && typeof value === 'object') {
+          const e = value as {
+            enabled?: boolean;
+            mode?: 'auto' | 'native' | 'off';
+            quant?: 'nvfp4' | 'q4k';
+            idleUnloadMs?: number;
+            guardMode?: 'off' | 'shadow' | 'warn' | 'block';
+            factCardDistill?: boolean;
+            interferenceThreshold?: number;
+            guardian?: boolean;
+            goalJudge?: boolean;
+            visionDigest?: boolean;
+            toolSelect?: boolean;
+            knowledgeLearner?: boolean;
+            contextProjector?: boolean;
+            localRefiner?: boolean;
+          };
+          const wireEdge: Record<string, unknown> = {};
+          if (e.enabled !== undefined) wireEdge['enabled'] = e.enabled;
+          if (e.mode !== undefined) wireEdge['mode'] = e.mode;
+          if (e.quant !== undefined) wireEdge['quant'] = e.quant;
+          if (e.idleUnloadMs !== undefined) wireEdge['idle_unload_ms'] = e.idleUnloadMs;
+          if (e.guardMode !== undefined) wireEdge['guard_mode'] = e.guardMode;
+          if (e.factCardDistill !== undefined) wireEdge['fact_card_distill'] = e.factCardDistill;
+          if (e.interferenceThreshold !== undefined) {
+            wireEdge['interference_threshold'] = e.interferenceThreshold;
+          }
+          if (e.guardian !== undefined) wireEdge['guardian'] = e.guardian;
+          if (e.goalJudge !== undefined) wireEdge['goal_judge'] = e.goalJudge;
+          if (e.visionDigest !== undefined) wireEdge['vision_digest'] = e.visionDigest;
+          if (e.toolSelect !== undefined) wireEdge['tool_select'] = e.toolSelect;
+          if (e.knowledgeLearner !== undefined) wireEdge['knowledge_learner'] = e.knowledgeLearner;
+          if (e.contextProjector !== undefined) wireEdge['context_projector'] = e.contextProjector;
+          if (e.localRefiner !== undefined) wireEdge['local_refiner'] = e.localRefiner;
+          wirePatch[wireKey] = wireEdge;
+        } else if (key === 'draftReview' && value && typeof value === 'object') {
+          const dr = value as { timeoutMs?: number };
+          const wireDr: Record<string, unknown> = {};
+          if (dr.timeoutMs !== undefined) wireDr['timeout_ms'] = dr.timeoutMs;
+          wirePatch[wireKey] = wireDr;
+        } else if (key === 'completionGuard' && value && typeof value === 'object') {
+          const cg = value as Record<string, unknown>;
+          const wireCg: Record<string, unknown> = {};
+          const cgKeyMap: Record<string, string> = {
+            enabled: 'enabled',
+            mode: 'mode',
+            activationTier: 'activation_tier',
+            maxStopsWithoutProgress: 'max_stops_without_progress',
+            maxAttemptsPerItem: 'max_attempts_per_item',
+            stripPrematureText: 'strip_premature_text',
+            proactiveCheckpoints: 'proactive_checkpoints',
+            proactiveEditThreshold: 'proactive_edit_threshold',
+            proactiveLineThreshold: 'proactive_line_threshold',
+            detectBlindWrite: 'detect_blind_write',
+            repeatActionThreshold: 'repeat_action_threshold',
+            rehydrateAfterCompaction: 'rehydrate_after_compaction',
+            injectHostVerifyResult: 'inject_host_verify_result',
+            refinerEnabled: 'refiner_enabled',
+            refinerModel: 'refiner_model',
+            auditLog: 'audit_log',
+            stateFile: 'state_file',
+            checks: 'checks',
+            providers: 'providers',
+          };
+          for (const [k, v] of Object.entries(cg)) {
+            const wk = cgKeyMap[k];
+            if (wk !== undefined && v !== undefined) wireCg[wk] = v;
+          }
+          wirePatch[wireKey] = wireCg;
         } else {
           wirePatch[wireKey] = value;
         }

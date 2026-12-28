@@ -1514,6 +1514,60 @@ export function toAppConfig(wire: WireConfig): AppConfig {
             effort: wire.advisor.effort,
             timeoutMs: wire.advisor.timeout_ms,
           },
+    edge:
+      wire.edge === undefined
+        ? undefined
+        : {
+            enabled: wire.edge.enabled,
+            mode: wire.edge.mode,
+            quant: wire.edge.quant,
+            idleUnloadMs: wire.edge.idle_unload_ms,
+            guardMode: wire.edge.guard_mode,
+            factCardDistill: wire.edge.fact_card_distill,
+            interferenceThreshold: wire.edge.interference_threshold,
+            guardian: wire.edge.guardian,
+            goalJudge: wire.edge.goal_judge,
+            visionDigest: wire.edge.vision_digest,
+            toolSelect: wire.edge.tool_select,
+            knowledgeLearner: wire.edge.knowledge_learner,
+            contextProjector: wire.edge.context_projector,
+            localRefiner: wire.edge.local_refiner,
+          },
+    draftReview:
+      typeof wire.draft_review === 'object' && wire.draft_review !== null
+        ? {
+            timeoutMs:
+              typeof (wire.draft_review as Record<string, unknown>)['timeout_ms'] === 'number'
+                ? ((wire.draft_review as Record<string, unknown>)['timeout_ms'] as number)
+                : typeof (wire.draft_review as Record<string, unknown>)['timeoutMs'] === 'number'
+                  ? ((wire.draft_review as Record<string, unknown>)['timeoutMs'] as number)
+                  : undefined,
+          }
+        : undefined,
+    completionGuard:
+      wire.completion_guard === undefined
+        ? undefined
+        : {
+            enabled: wire.completion_guard.enabled,
+            mode: wire.completion_guard.mode,
+            activationTier: wire.completion_guard.activation_tier,
+            maxStopsWithoutProgress: wire.completion_guard.max_stops_without_progress,
+            maxAttemptsPerItem: wire.completion_guard.max_attempts_per_item,
+            stripPrematureText: wire.completion_guard.strip_premature_text,
+            proactiveCheckpoints: wire.completion_guard.proactive_checkpoints,
+            proactiveEditThreshold: wire.completion_guard.proactive_edit_threshold,
+            proactiveLineThreshold: wire.completion_guard.proactive_line_threshold,
+            detectBlindWrite: wire.completion_guard.detect_blind_write,
+            repeatActionThreshold: wire.completion_guard.repeat_action_threshold,
+            rehydrateAfterCompaction: wire.completion_guard.rehydrate_after_compaction,
+            injectHostVerifyResult: wire.completion_guard.inject_host_verify_result,
+            refinerEnabled: wire.completion_guard.refiner_enabled,
+            refinerModel: wire.completion_guard.refiner_model,
+            auditLog: wire.completion_guard.audit_log,
+            stateFile: wire.completion_guard.state_file,
+            checks: wire.completion_guard.checks,
+            providers: wire.completion_guard.providers,
+          },
     telemetry: wire.telemetry,
     disableFeedbackSurvey: wire.disable_feedback_survey,
     updateChannel: wire.update_channel,
@@ -1527,12 +1581,24 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
   const record = raw as Record<string, unknown>;
   const model = typeof record['model'] === 'string' ? record['model'] : undefined;
   const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
+  const reviewer =
+    record['reviewer'] === 'llm' || record['reviewer'] === 'edge_necessary'
+      ? record['reviewer']
+      : undefined;
   const timeoutRaw = record['timeoutMs'] ?? record['timeout_ms'];
   const timeoutMs = typeof timeoutRaw === 'number' ? timeoutRaw : undefined;
-  if (model === undefined && effort === undefined && timeoutMs === undefined) return {};
+  if (
+    model === undefined &&
+    effort === undefined &&
+    reviewer === undefined &&
+    timeoutMs === undefined
+  ) {
+    return {};
+  }
   return {
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
+    ...(reviewer === undefined ? {} : { reviewer }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }

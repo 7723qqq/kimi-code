@@ -668,6 +668,16 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
       outcome = unsent.stopped ? 'ok' : 'rejected';
       return outcome;
     };
+    const noteAnswered = (): boolean => {
+      const missing =
+        promptStore().optimisticMessagesBySession[sid]?.find((message) => message.id === tempId)
+          ?.metadata?.['kimiWeb.missingFromQueue'] === true;
+      promptStore().patchOptimisticMessage(sid, tempId, {
+        'kimiWeb.unanswered': undefined,
+        'kimiWeb.missingFromQueue': undefined,
+      });
+      return missing;
+    };
     const markDelivery = (steered: boolean) =>
       steered
         ? { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'sending' }
@@ -678,6 +688,11 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
       const content = buildPromptContent(prompt);
       if (content.length === 0) return 'rejected';
 
+      const promptMetadata = buildPromptMetadata(prompt);
+      const metadata =
+        opts?.editText === undefined
+          ? promptMetadata
+          : { ...promptMetadata, edit_text: opts.editText };
       const expectQueued =
         opts?.throughWorktreeHold !== true &&
         delivery !== 'steer' &&
@@ -692,8 +707,10 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
       promptStore().addOptimisticMessage(sid, buildOptimisticUserMessage(sid, tempId, content, skills, {
         'kimiWeb.promptId': promptId,
         'kimiWeb.queued': expectQueued ? true : undefined,
+        'kimiWeb.unanswered': true,
         ...markDelivery(delivery === 'steer'),
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
+        ...(metadata === undefined ? {} : { 'kimiWeb.clientMetadata': metadata }),
       }));
 
       if (!(await commitArmedPlanMode(sid))) return withdraw();
@@ -718,11 +735,10 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
         });
       }
 
-      const metadata = buildPromptMetadata(prompt);
       const request = {
         promptId,
         content,
-        metadata: opts?.editText === undefined ? metadata : { ...metadata, edit_text: opts.editText },
+        metadata,
         skills: skills.length > 0 ? skills : undefined,
         ...(modernRuntime() || delivery !== 'queue' ? { delivery } : {}),
       };
@@ -742,15 +758,26 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
         outcome = 'stopped';
         return outcome;
       }
+      const missing = noteAnswered();
       if (opts?.throughWorktreeHold === true) {
         sentToWorktreeHold.set(sid, { promptId, prompt });
         outcome = 'ok';
         return outcome;
       }
 
+      if (result.acceptedAs === 'queue' && missing) {
+        promptStore().removeOptimisticMessage(sid, tempId);
+        outcome = 'queued';
+        return outcome;
+      }
       if (result.acceptedAs === 'queue') {
+        const shown = (promptStore().optimisticMessagesBySession[sid] ?? []).some(
+          (message) =>
+            message.id === tempId && message.metadata?.['kimiWeb.queued'] !== true,
+        );
         promptStore().patchOptimisticMessage(sid, tempId, {
           'kimiWeb.queued': true,
+          ...(shown ? { 'kimiWeb.shownBeforeQueued': true } : {}),
           ...markDelivery(false),
         });
         outcome = 'queued';
@@ -777,6 +804,7 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
         return outcome;
       }
       if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
+        noteAnswered();
         promptStore().patchOptimisticMessage(sid, tempId, {
           'kimiWeb.queued': true,
           ...markDelivery(false),
@@ -1277,7 +1305,17 @@ function buildPromptPipeline(rawState: ExtendedState, deps: PromptPipelineDeps, 
     void getKimiWebApi()
       .compactSession(sid, item.instruction)
       .then(
-        () =>{  promptStore().holdCompactStartGrace(sid); },
+        (result) => {
+          if (result.acceptedAs === 'queue') {
+            promptStore().settleCompactStart(sid);
+            promptStore().setPendingCompaction(sid, {
+              promptId: result.promptId,
+              ...(item.instruction === undefined ? {} : { instruction: item.instruction }),
+            });
+            return;
+          }
+          promptStore().holdCompactStartGrace(sid);
+        },
         (error) => {
           promptStore().settleCompactStart(sid);
           if (!promptStore().releaseCompactFlush(sid)) return;

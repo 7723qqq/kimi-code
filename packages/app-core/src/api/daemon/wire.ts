@@ -864,6 +864,50 @@ export interface WireConfig {
   experimental?: { cli?: Record<string, boolean>; desktop?: Record<string, boolean> };
   prompt_optimizer?: { timeout_ms?: number; effort?: string };
   advisor?: { enabled?: boolean; model?: string; effort?: string; timeout_ms?: number };
+  edge?: {
+    enabled?: boolean;
+    mode?: 'auto' | 'native' | 'off';
+    quant?: 'nvfp4' | 'q4k';
+    idle_unload_ms?: number;
+    guard_mode?: 'off' | 'shadow' | 'warn' | 'block';
+    fact_card_distill?: boolean;
+    interference_threshold?: number;
+    guardian?: boolean;
+    goal_judge?: boolean;
+    vision_digest?: boolean;
+    tool_select?: boolean;
+    knowledge_learner?: boolean;
+    context_projector?: boolean;
+    local_refiner?: boolean;
+  };
+  draft_review?: { timeout_ms?: number; timeoutMs?: number };
+  completion_guard?: {
+    enabled?: boolean;
+    mode?:
+      | 'off'
+      | 'observe'
+      | 'msg_only'
+      | 'thinking_only'
+      | 'thinking_and_msg'
+      | 'prefill_thinking';
+    activation_tier?: 'off' | 'auto_light' | 'queue_driven';
+    max_stops_without_progress?: number;
+    max_attempts_per_item?: number;
+    strip_premature_text?: boolean;
+    proactive_checkpoints?: boolean;
+    proactive_edit_threshold?: number;
+    proactive_line_threshold?: number;
+    detect_blind_write?: boolean;
+    repeat_action_threshold?: number;
+    rehydrate_after_compaction?: boolean;
+    inject_host_verify_result?: boolean;
+    refiner_enabled?: boolean;
+    refiner_model?: string;
+    audit_log?: string;
+    state_file?: string;
+    checks?: Record<string, unknown>;
+    providers?: Record<string, Record<string, unknown>>;
+  };
   telemetry?: boolean;
   disable_feedback_survey?: boolean;
   update_channel?: 'latest' | 'canary' | 'stable';

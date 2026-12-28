@@ -134,6 +134,7 @@ export { default as HelloWorldStatusDialog } from './dialogs/HelloWorldStatusDia
 export { default as SpecStatusDialog } from './dialogs/SpecStatusDialog.vue';
 export { default as HelpDialog } from './dialogs/HelpDialog.vue';
 export { default as SkillsDialog } from './dialogs/SkillsDialog.vue';
+export { default as EdgeGuardPanel } from './settings/EdgeGuardPanel.vue';
 export { default as McpPanel } from './settings/McpPanel.vue';
 export { default as SuperAgentPanel } from './settings/SuperAgentPanel.vue';
 export { default as MobileTopBar } from './mobile/MobileTopBar.vue';

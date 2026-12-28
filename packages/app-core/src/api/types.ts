@@ -1363,6 +1363,7 @@ export interface AppConfig {
   autoReview?: {
     model?: string;
     effort?: string;
+    reviewer?: 'llm' | 'edge_necessary';
     timeoutMs?: number;
   };
   tools?: AppToolsConfig;
@@ -1383,6 +1384,25 @@ export interface AppConfig {
   experimental?: AppExperimentalConfig;
   promptOptimizer?: { timeoutMs?: number; effort?: string };
   advisor?: { enabled?: boolean; model?: string; effort?: string; timeoutMs?: number };
+  edge?: {
+    enabled?: boolean;
+    mode?: 'auto' | 'native' | 'off';
+    quant?: 'nvfp4' | 'q4k';
+    idleUnloadMs?: number;
+    guardMode?: 'off' | 'shadow' | 'warn' | 'block';
+    factCardDistill?: boolean;
+    interferenceThreshold?: number;
+    guardian?: boolean;
+    goalJudge?: boolean;
+    visionDigest?: boolean;
+    toolSelect?: boolean;
+    knowledgeLearner?: boolean;
+    contextProjector?: boolean;
+    localRefiner?: boolean;
+  };
+  draftReview?: {
+    timeoutMs?: number;
+  };
   completionGuard?: {
     enabled?: boolean;
     mode?:
@@ -1392,6 +1412,7 @@ export interface AppConfig {
       | 'thinking_only'
       | 'thinking_and_msg'
       | 'prefill_thinking';
+    activationTier?: 'off' | 'auto_light' | 'queue_driven';
     maxStopsWithoutProgress?: number;
     maxAttemptsPerItem?: number;
     stripPrematureText?: boolean;
@@ -1402,6 +1423,8 @@ export interface AppConfig {
     repeatActionThreshold?: number;
     rehydrateAfterCompaction?: boolean;
     injectHostVerifyResult?: boolean;
+    refinerEnabled?: boolean;
+    refinerModel?: string;
     auditLog?: string;
     stateFile?: string;
     checks?: Record<string, unknown>;
@@ -1413,6 +1436,28 @@ export interface AppConfig {
   updateChannel?: 'latest' | 'canary' | 'stable';
   raw?: Record<string, unknown>;
   warnings?: readonly { domain?: string; message: string }[];
+}
+
+export interface AppWireCapabilityRow {
+  label: string;
+  providerFamily: string;
+  allowPrefillThinking: boolean;
+  supportsThinkingShaping: boolean;
+  refinerInjectionChannel: string;
+  thinkingFoldStrategy: string;
+  cacheReadMultiplier: number;
+  cacheWriteMultiplier: number;
+}
+
+export interface AppEdgeStatus {
+  active: boolean;
+  gpuLoaded: boolean;
+  quant: 'nvfp4' | 'q4k';
+  backend?: string;
+  guardMode: 'off' | 'shadow' | 'warn' | 'block';
+  modelPath?: string;
+  loraPath?: string;
+  wireMatrix: AppWireCapabilityRow[];
 }
 
 export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
