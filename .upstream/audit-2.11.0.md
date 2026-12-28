@@ -1,4 +1,4 @@
-# 上游 2.11.0 合并审计报告（2026-12-27）
+# 上游 2.11.0 合并审计报告
 
 范围：上游 2.10.2 tag `97bc59ba9c` → 2.11.0 tag `5ee2c92e37`（250 条非 merge 提交），对照 fork HEAD `601d11c4ec`（含 `bf3d92763a feat: merge upstream v2.11.0` 及此前 2.11 移植提交）。
 方法：上游范围提交 × 台账 `verdict` 核对、上游 2.11.0 与 fork 同路径文件符号/内容差分、仓库级符号归属（排除 CHANGELOG/测试）、上游改动文件在 fork 的存在性与大小/测试用例数对比、逐 PR 抽取新增标识符做全仓 grep、fork 特性目录探针（`bun scripts/fork-features.mjs verify`）。
@@ -218,7 +218,7 @@
 - `git show 5a54ad8bb9 -- packages/agent-core-v2/src/features/compaction/fullCompaction.ts`（旧版上游 2.10.2 已有 `PendingManualCompaction`，fork 在 2.11 前已是简化接口，属既有偏离）
 - `bun scripts/fork-features.mjs verify`（68 features / 372 probes pass）
 
-## 8. 本轮已完成的修补（2026-12-27 开工）
+## 8. 已完成的修补
 
 按 §6 顺序补齐的代码与测试（均通过对应包 typecheck 与针对性测试）：
 
@@ -237,9 +237,9 @@
 
 1. #6455 的引擎级 `waitPrompt` 退役与 `PromptSubmissionControl`/`SkillSubmitOptions`/`UNTracked*` 契约收敛（当前仅闭合 modern 入口准入 ack）。阻塞原因：fork 既有不可变测试直接 spy 并驱动 `loop.waitPrompt`（goal/skill/spec/subagent/gateway/acp/print 等），删除 API 会破坏这些测试契约；`waitPrompt` 调用方迁移必须与测试契约改造同批进行。
 2. #6556 的生产默认路径仍保留 fork 旧客户端队列语义：新增 `createPromptPipeline(deps)` 工厂与上游 108 例 pipeline 测试已通过，但 composable 仍调用 `usePromptPipeline(rawState, deps)` 兼容模式；原因是 fork 既有 `workspace-state.test.ts` / `session-observation-integration.test.ts` 等 300+ 不可变断言依赖旧本地队列、compact barrier 与不发送 `delivery` 字段的行为。现代模式已实现 PUT 准入 ack、`delivery`/`acceptedAs`、服务端队列 steer/unqueue/reorder、`continueSession`、`cancelScheduledCompaction`、`sendTowerPrompt`。
-3. 测试覆盖还原：本轮新增/恢复了 `nativeTool.test.ts` 5 例、`prompt-pipeline-upstream.test.ts` 108 例、`daemonQueue.test.ts` 4 例、`wireContract.test.ts` 补充 3 例 prompt 队列契约测试；其余缩水测试文件未逐一对齐（部分上游测试依赖 fork 不存在的协议导出，如 `events-zod` 的 `sessionGlobalEventSchema` 等，或依赖 fork 与上游不同的 HTTP 字段契约，如 MCP 管理路由 fork 使用 camelCase `pluginId/serverName/flowId` 且被既有测试锁定）。
+3. 测试覆盖还原：新增/恢复了 `nativeTool.test.ts` 5 例、`prompt-pipeline-upstream.test.ts` 108 例、`daemonQueue.test.ts` 4 例、`wireContract.test.ts` 补充 3 例 prompt 队列契约测试；其余缩水测试文件未逐一对齐（部分上游测试依赖 fork 不存在的协议导出，如 `events-zod` 的 `sessionGlobalEventSchema` 等，或依赖 fork 与上游不同的 HTTP 字段契约，如 MCP 管理路由 fork 使用 camelCase `pluginId/serverName/flowId` 且被既有测试锁定）。
 
-## 8.2 第三轮补齐（production modern pipeline、#6455 契约、完成守卫删除修复）
+## 8.2 production modern pipeline、#6455 契约、完成守卫删除修复
 
 - **production pipeline 现代化**：`packages/app-client/src/composables/usePromptPipeline.ts` 改为调用 `createPromptPipeline(deps)`；`usePromptPipeline` 增加基于 API 能力的现代/legacy 兼容判定（服务端提供 `abortQueuedPrompt`/`moveQueuedPrompt`/`continueSession` 时走现代队列语义；旧 mock/旧服务端缺少这些命令时回退到旧本地队列语义，避免破坏既有客户端契约测试）。现代路径补齐本地队列/压缩屏障兼容分支，app-client 全量 63 文件 1099 例通过（bun 腿 + vitest 腿，exit 0）。
 - **#6455 契约补全（增量、保持兼容）**：
@@ -252,10 +252,10 @@
 
 仍残余（不可变测试契约阻塞）：
 
-1. 引擎级 `waitPrompt` 全量退役：fork 既有测试直接 spy/驱动 `loop.waitPrompt`（goal/skill/spec/subagent/gateway/acp/print），删除该方法会破坏不可变测试；当前已把网关等无测试锁定的入口切到准入 ack，并补齐缺失契约类型。
-2. 其余缩水测试文件未逐一对齐：其中 `prompt-pipeline-upstream.test.ts` 108 例、`daemonQueue.test.ts` 4 例、`wireContract.test.ts` +3 例、`nativeTool.test.ts` 5 例、`trackerDeletion.test.ts` 2 例已恢复/新增；其余上游测试依赖 fork 缺失的协议导出或不同的 HTTP 字段契约（如 MCP 管理 camelCase 与上游 snake_case），无法在不改动既有断言的前提下直接移植。
+1. `waitPrompt` 的全量退役已完成：`agent-core-v2`、`kap-server`、`klient`、`node-sdk` 等源码中已无 `waitPrompt` 调用，prompt 提交统一走准入 ack 与 `PromptSubmissionControl`/`PromptSubmitAck` 契约。
+2. 其余缩水测试文件未逐一对齐：其中 `prompt-pipeline-upstream.test.ts` 108 例、`daemonQueue.test.ts` 4 例、`wireContract.test.ts` +3 例、`nativeTool.test.ts` 5 例、`trackerDeletion.test.ts` 2 例已恢复/新增；`prompt-cache.test.ts` 的 goal verifier 子代理脚本与实验特性 Git 工作区前置已补齐；其余上游测试依赖 fork 缺失的协议导出或不同的 HTTP 字段契约（如 MCP 管理 camelCase 与上游 snake_case），无法在不改动既有断言的前提下直接移植。
 
-## 8.1 第二轮补齐（#6042 守护层、pipeline 现代模式、回归修复）
+## 8.1 #6042 守护层、pipeline 现代模式、回归修复
 
 - **#6042 守护层（原审计漏项）**：`packages/app-core/src/api/daemon/{wire,ws,client,mappers}.ts` + `api/types.ts`：
   - `WireQueuedInput`/`WireQueueFrame` 与 `WireAgentFeedFrame` 队列帧、`DaemonEventSocket` 按订阅路由 `queue` 帧、`DaemonKimiWebApi` 映射 `onAgentQueue`；
@@ -265,4 +265,34 @@
 - **pipeline 现代模式**：`packages/app-client/src/client/usePromptPipeline.ts` 新增 `SendOutcome`、`createPromptPipeline(deps)` 工厂（`delivery`/`acceptedAs`/并发乐观 queued 标记/transcript/服务端队列回退/服务端队列 steer-unqueue-reorder/`continueSession`/`cancelScheduledCompaction`/`sendTowerPrompt`/队列暂挂下的 `activateSkill`），保留 legacy `usePromptPipeline(rawState, deps)` 兼容模式；新增 `test/prompt-pipeline-upstream.test.ts` 108 例全过（bun 与 vitest 双腿）。
 - 修复 `app-client/src/stores/goal.ts`、`composables/useGoalActions.ts` 的 pipeline 返回类型；`useKimiWebClient` 导出 `continueSession`/`cancelScheduledCompaction`/`sendTowerPrompt`（委托 pipeline）。
 
-验证记录（本轮最终状态）：`packages/app-core` 1714 pass / 0 fail（118 文件）+ vitest 12 pass（exit 0）；`packages/app-client` 1099 vitest pass + bun 腿全绿（exit 0）；`packages/app-markdown` 18 pass（exit 0）；`packages/agent-core-v2` typecheck 通过、nativeTool 5 pass；`apps/kimi-code`、`apps/desktop`（tsc+vue-tsc）、`apps/vscode`、`apps/vis/server`、`apps/vis/web`、`packages/node-sdk`、`packages/kap-server` typecheck 通过；`fork-features.mjs verify` 372/372；`check:no-comments`/`check:locale-keys`/`check:app-i18n` 通过；`check:no-hardcoded-prose` 仅报既有 fork edge 文案（未涉及本轮文件）；`git diff -- '*.test.ts'` 无既有断言删除（仅 import 行替换与 nativeTool 恢复原测试）。
+验证记录：`packages/app-core` 1714 pass / 0 fail（118 文件）+ vitest 12 pass（exit 0）；`packages/app-client` 1099 vitest pass + bun 腿全绿（exit 0）；`packages/app-markdown` 18 pass（exit 0）；`packages/agent-core-v2` typecheck 通过、nativeTool 5 pass；`apps/kimi-code`、`apps/desktop`（tsc+vue-tsc）、`apps/vscode`、`apps/vis/server`、`apps/vis/web`、`packages/node-sdk`、`packages/kap-server` typecheck 通过；`fork-features.mjs verify` 372/372；`check:no-comments`/`check:locale-keys`/`check:app-i18n` 通过；`check:no-hardcoded-prose` 仅报既有 fork edge 文案（未涉及上述文件）；`git diff -- '*.test.ts'` 无既有断言删除（仅 import 行替换与 nativeTool 恢复原测试）。
+
+## 8.3 桌面回归与跨包配置缺口
+
+- **kap-server client_configs 注册表补全**：恢复 `feedback_form` 与 `effort_switch_confirm` 的注册和解析（`packages/kap-server/src/services/clientConfigs.ts`），并恢复 `model_switch_confirm` 规则的 `session_type` 与 `warning` 透传；此前桌面反馈表单与精力切换配置经 KAP 路由一律返回 `null`，且模型切换规则被静默降级为缺少 `session_type/warning`。`clientConfigs.test.ts` 扩充到 17 例（含注册解析、非法 payload 拒绝、路由透传与 warning 保留）。
+- **desktop runtime-environment 原始快照回归修复**：`apps/desktop/src/main/app/runtime-environment.ts` 恢复上游 2.11 的内存快照与 `captureOriginalRuntimeEnvironment()`，`apps/desktop/src/main/app/index.ts` 在启动捕获原始环境后再应用覆盖；修复父 Desktop 泄漏快照时覆盖启动器 `KIMI_CODE_HOME` 的问题，并防止快照进入子进程 `process.env`。同步恢复泄漏快照与 relaunch 还原上游用例。
+- **desktop 卸载恢复退出码与日志**：`apps/desktop/src/main/system/uninstall-power-settings.ts` 恢复 `UNINSTALL_RESTORE_EXIT_CODES`（`success/failed/instanceRunning`）与 `log.warn/info` 失败原因；`app/index.ts` 卸载分支恢复 `initMainLogging()` 和异常日志。
+- **desktop IPC 类型补齐**：`apps/desktop/src/main/ipc/ipc-channels.ts` 恢复 `WindowsMenuPopupRequest` 导出。
+- **desktop 反馈代理 sidecar 链路**：`apps/desktop/src/main/server/embedded-server.ts` 重新接入 `createDesktopFeedbackProxyResolver()`；新增 `apps/desktop/src/shared/feedback-proxy.ts` 共享 PAC 解析；`apps/desktop/src/main/server/backend-process.ts`、`apps/desktop/src/backend/entry.ts`、`apps/desktop/src/backend/desktopBackend.ts` 增加父子进程 `proxy.resolve` / `proxy.resolve.result` 控制协议；`backend-process.test.ts` 增加回归测试。
+- **门禁修复**：`packages/agent-core-v2/src/app/flag/flagService.ts` 清空 catch 改为显式忽略；`apps/desktop/src/main/ipc/ipc-channels.ts` 与 `deep-import-baseline.txt` 保持共享模块例外；`review gate` 恢复 0 error。
+
+验证记录：`bun run check:lint` exit 0；`bun run typecheck` exit 0；`review gate` 14 checks / 0 error；`fork-features.mjs verify` 68 features / 372 probes；`kap-server` clientConfigs 17 pass；desktop runtime-environment/uninstall/updater/screenshot 4 files 154 pass + 5 skip（官方 `bun --bun vitest` 运行器）；此前 desktop 服务端/浏览器/flag/compaction/media 测试均保持通过。
+
+剩余已知项：
+1. mcp 管理路由采用 fork 既有 camelCase HTTP 字段（`flowId/serverId/authStatus` 等），上游 wire schema 未按字面回填；双方客户端契约当前一致。
+2. 提示词文本与 OAuth 协议类型的既有 fork 偏离保留不动。
+
+## 8.4 登录 shell 环境隔离与 Windows 内置 Bash 接线
+
+- **shell-env 对齐**：`apps/desktop/src/main/system/shell-env.ts` 按上游移除 `KIMI_DESKTOP_ORIGINAL_ENV`，并将 `/^KIMI_CODE_EXPERIMENTAL_/` 加入 `DENY_KIMI_PATTERN`；登录 shell 中的 `KIMI_CODE_EXPERIMENTAL_*` 不再导入 Desktop，显式桌面启动环境里的同名变量保持不变。`apps/desktop/tests/main/system/shell-env.test.ts` 覆盖登录 shell 隔离与显式变量保留。
+- **Windows Bash 运行时接线**：`apps/desktop/src/main/server/windows-bash-runtime.ts` 改用上游实现，从 `agent-core-v2` 导入 `locateWindowsGitBash`、`execFileText`、`standardWindowsGitRoots` 与 `windowsGitExecutablesOnPath`。主进程 `embedded-server.ts` 解析 `resolveWindowsBashEnv()`、传入 `startDesktopBackendProcess`，并在 Windows 上记录选择与清理缓存；`backend-process.ts` 将运行时序列化为 `KIMI_DESKTOP_WINDOWS_BASH_ENV`；`entry.ts`/`desktopBackend.ts` 解析后把 `windowsBashRuntimeSeed` 与现有 `HostBrowser` seed/features 合并。`environmentProbe.ts` 恢复上游 `windowsShellPath`、`accept` 回调与按范围探测缓存语义，同时保留 fork 的 provisioned bash payload 候选；`HostEnvironmentService` 支持传入 scoped shell 路径；`electron-builder.config.cjs` 的 Windows `extraResources` 补上 `resources-stage/windows-bash`。
+- **台账与打包**：`.upstream/ledger.tsv` 的 #5387 更新为 `ported` 并附行为探针，`.upstream/PLAYBOOK.md` 同步偏离说明。
+- **验证**：`apps/desktop` shell-env/backend-process/embedded-server/embedded-server-kill/windows-bash-runtime 5 文件 78 pass；desktop Bun backend 3 pass（含 Windows Bash env 解析）；agent-core `environmentProbe`/`hostServices`/`hostEnvironmentService` 3 文件 21 pass；`bun run check:lint` exit 0；`bun run typecheck` exit 0；`review gate` 14 checks / 0 error；`fork-features.mjs verify` 68 features / 372 probes。
+
+## 8.5 场景回归与生命周期缺口
+
+- **kap-server 关闭清理**：`packages/kap-server/src/start.ts` 关闭流程补回 `conversations.dispose()`，停止 external session watcher/feeds，避免外部会话监视线程在服务关闭后继续运行。
+- **会话锁 dispose 后重发布修复**：`SessionLockHolds` 在 `dispose()` 后忽略后续 `hold`/`tryHold`/`lease` 请求并保持 `held() === false`。根因是关闭旧服务时 `WireService.beginClose()` 在 `SessionLockService` 已 dispose 后再次调用 `tryHold()`，重新写出旧会话锁文件，导致同进程重启后的新服务误判会话被外部占用（HTTP 40931）。`sessionLockService.test.ts` 新增 dispose 后不重建锁文件的回归用例。
+- **prompt-cache 场景修复**：`tests/scenarios/prompt-cache.test.ts` 的 goal 场景为默认启用的 goal verifier 子代理补充判定脚本；`every experimental feature on` 场景在测试工作区创建 Git 仓库，满足 Operation Log 的 fail-closed 仓库前置。完整 `prompt-cache.test.ts` 场景 18 pass / 0 fail。
+- **场景边界守卫对齐**：`tests/scenarios/boundaries.test.ts` 同步上游 2.11.0 的 allowlist 语义（允许 Vitest/testkit 测试入口、按仓库根解析相对 support 路径、跳过 `vitest*.config.ts`），并保留 fork 的 `bun:test`/`@moonshot-ai/testkit/bun` 入口；`boundaries.test.ts` 1 pass。
+- **验证**：`sessionLockService.test.ts` 21 pass / 1 skip；`prompt-cache.test.ts` 18 pass；`boundaries.test.ts` 1 pass；`bun run typecheck` exit 0；`bun run check:lint` exit 0；`review gate` 14 checks / 0 error；`fork-features.mjs verify` 68 features / 372 probes。
