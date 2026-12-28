@@ -153,7 +153,7 @@ export interface MenuActionEvent {
 }
 
 export interface TrayActionEvent {
-  action: 'open-session' | 'new-chat' | 'show-window' | 'quit' | 'export-diagnostics' | 'open-logs-folder';
+  action: 'open-session' | 'new-chat' | 'show-window' | 'reload-window' | 'quit' | 'force-quit' | 'export-diagnostics' | 'open-logs-folder';
   pending_count?: number;
 }
 
@@ -336,7 +336,8 @@ export interface DesktopEventPayloads {
   feedback_attachment_upload: RendererEventPayloads['feedback_attachment_upload'];
   global_feedback_dialog: RendererEventPayloads['global_feedback_dialog'];
   reply_feedback_action: RendererEventPayloads['reply_feedback_action'];
-  reply_feedback_popover_closed: RendererEventPayloads['reply_feedback_popover_closed'];  browser_operation_result: BrowserOperationResultEvent;
+  reply_feedback_popover_closed: RendererEventPayloads['reply_feedback_popover_closed'];
+  browser_operation_result: BrowserOperationResultEvent;
   browser_control_changed: BrowserControlChangedEvent;
   browser_mcp_reconnect: BrowserMcpReconnectEvent;
 }

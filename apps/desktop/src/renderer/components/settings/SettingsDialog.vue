@@ -32,6 +32,7 @@ import {
   useSettingsSubpage,
 } from '@moonshot-ai/app-components';
 import {
+  EdgeGuardPanel,
   HostsPanel,
   McpPanel,
   PluginsPanel,
@@ -176,17 +177,6 @@ const contextInspectorLocked = computed(
   () => contextInspectorLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
 );
 
-const promptPredictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
-const promptPredictionEnabled = computed(
-  () =>
-    promptPredictionFeature.value?.enabled ??
-    (betaMasterEnabled.value || configStore().experimentalFlags['prompt_prediction'] === true),
-);
-const promptPredictionLockedByEnv = computed(() => promptPredictionFeature.value?.source === 'env');
-const promptPredictionLocked = computed(
-  () => promptPredictionLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
-);
-
 const notifyUserFeature = computed(() => findExperimentalFeature('notify_user'));
 const notifyUserEnabled = computed(
   () => notifyUserFeature.value?.enabled ?? configStore().experimentalFlags['notify_user'] === true,
@@ -213,6 +203,8 @@ const sidebarTabsLocked = computed(() => sidebarTabsLockedByEnv.value || labProf
 const LAB_ROW_FLAG_IDS: ReadonlySet<string> = new Set([
   'context_inspector',
   'prompt_prediction',
+  'prompt_optimizer',
+  'associative_memory',
   'notify_user',
   'session_mentions',
   'sidebar_multi_tab',
@@ -287,16 +279,6 @@ async function onContextInspectorChange(on: boolean): Promise<void> {
   }
 }
 
-async function onPromptPredictionChange(on: boolean): Promise<void> {
-  if (await configStore().setPromptPredictionEnabled(on)) {
-    track('settings_changed', {
-      key: 'prompt-prediction',
-      value: on ? 'on' : 'off',
-      source_panel: 'settings',
-    });
-  }
-}
-
 async function onNotifyUserChange(on: boolean): Promise<void> {
   if (await configStore().setNotifyUserEnabled(on)) {
     track('settings_changed', {
@@ -335,7 +317,11 @@ async function onTowerChange(on: boolean): Promise<void> {
 
 async function onAutoReviewChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('auto_review', on)) {
-    track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
+    track('settings_changed', {
+      key: 'auto-review',
+      value: on ? 'on' : 'off',
+      source_panel: 'settings',
+    });
     if (on && showAutoReviewFallbackNotice.value) {
       void confirm({
         title: t('settings.lab.autoReviewFallbackNoticeTitle'),
@@ -345,49 +331,6 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
         hideCancel: true,
       });
     }
-  }
-}
-
-const OPTIMIZER_FOLLOW_EFFORT = '__follow__';
-const optimizerEffort = ref(OPTIMIZER_FOLLOW_EFFORT);
-const optimizerTimeoutSeconds = ref<number | null>(null);
-const savingOptimizer = ref(false);
-
-const optimizerEffortOptions = computed(() => [
-  { value: OPTIMIZER_FOLLOW_EFFORT, label: t('settings.lab.promptOptimizerFollowMain') },
-  { value: 'off', label: t('settings.lab.promptOptimizerEffortOff') },
-  { value: 'on', label: t('settings.lab.promptOptimizerEffortOn') },
-  { value: 'low', label: t('providers.effort.low') },
-  { value: 'medium', label: t('providers.effort.medium') },
-  { value: 'high', label: t('providers.effort.high') },
-  { value: 'xhigh', label: t('providers.effort.xhigh') },
-  { value: 'max', label: t('providers.effort.max') },
-]);
-
-watch(
-  () => configStore().config?.promptOptimizer,
-  (po) => {
-    const effort = po?.effort;
-    optimizerEffort.value = effort ? effort : OPTIMIZER_FOLLOW_EFFORT;
-    optimizerTimeoutSeconds.value =
-      po?.timeoutMs === undefined ? null : Math.round(po.timeoutMs / 1000);
-  },
-  { immediate: true },
-);
-
-async function onSaveOptimizer(): Promise<void> {
-  savingOptimizer.value = true;
-  try {
-    const seconds = optimizerTimeoutSeconds.value;
-    await configStore().setPromptOptimizerConfig({
-      effort:
-        optimizerEffort.value === OPTIMIZER_FOLLOW_EFFORT
-          ? undefined
-          : optimizerEffort.value.trim() || undefined,
-      timeoutMs: seconds === null || seconds === undefined ? undefined : Math.round(seconds) * 1000,
-    });
-  } finally {
-    savingOptimizer.value = false;
   }
 }
 
@@ -1028,11 +971,6 @@ function toggleTelemetry(): void {
 
 function setSessionRatingPrompts(enabled: boolean): void {
   emit('updateConfig', { disableFeedbackSurvey: !enabled } as Partial<AppConfig>);
-}
-
-function toggleAutoSessionTitle(): void {
-  const enabled = props.config?.autoSessionTitle !== false;
-  emit('updateConfig', { autoSessionTitle: !enabled } as Partial<AppConfig>);
 }
 
 const globalAgentsMdSettingRef = ref<InstanceType<typeof GlobalAgentsMdSetting> | null>(null);
@@ -2026,22 +1964,6 @@ defineExpose({ confirmDiscard });
                 </div>
               </section>
 
-              <section class="sec">
-                <h3 class="sec-title">{{ t('settings.sessionTitleSection') }}</h3>
-                <div class="settings-group">
-                  <div class="row">
-                    <span class="rlabel">
-                      {{ t('settings.autoSessionTitle') }}
-                      <span class="hint">{{ t('settings.autoSessionTitleHint') }}</span>
-                    </span>
-                    <Switch
-                      :model-value="config?.autoSessionTitle !== false"
-                      :label="t('settings.autoSessionTitle')"
-                      @update:model-value="toggleAutoSessionTitle"
-                    />
-                  </div>
-                </div>
-              </section>
             </div>
 
             <DefaultToolsSetting
@@ -2307,24 +2229,6 @@ defineExpose({ confirmDiscard });
                     @update:model-value="onContextInspectorChange"
                   />
                 </div>
-                <div class="row">
-                  <span class="rlabel">
-                    {{ t('settings.lab.promptPrediction') }}
-                    <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
-                    <span
-                      v-if="promptPredictionLockedByEnv && promptPredictionFeature"
-                      class="hint"
-                    >
-                      {{ t('settings.lab.lockedByEnv', { env: promptPredictionFeature.env }) }}
-                    </span>
-                  </span>
-                  <Switch
-                    :model-value="promptPredictionEnabled"
-                    :disabled="promptPredictionLocked"
-                    :label="t('settings.lab.promptPrediction')"
-                    @update:model-value="onPromptPredictionChange"
-                  />
-                </div>
               </div>
             </section>
 
@@ -2438,43 +2342,6 @@ defineExpose({ confirmDiscard });
                       (on: boolean) => onOtherExperimentalFeatureChange(feature.id, on)
                     "
                   />
-                </div>
-              </div>
-            </section>
-
-            <section class="sec">
-              <div class="sec-head lab-sec-head">
-                <div class="lab-sec-heading">
-                  <h3 class="sec-title">{{ t('settings.lab.promptOptimizerTitle') }}</h3>
-                  <span class="lab-sec-desc">{{ t('settings.lab.promptOptimizerHint') }}</span>
-                </div>
-              </div>
-              <div class="settings-group">
-                <div class="row">
-                  <Field :label="t('settings.lab.promptOptimizerEffort')">
-                    <Select v-model="optimizerEffort" :options="optimizerEffortOptions" />
-                  </Field>
-                </div>
-                <div class="row">
-                  <Field :label="t('settings.lab.promptOptimizerTimeout')">
-                    <NumberInput
-                      v-model="optimizerTimeoutSeconds"
-                      :min="10"
-                      :max="3600"
-                      :step="1"
-                      :placeholder="90"
-                    />
-                  </Field>
-                </div>
-                <div class="row">
-                  <span class="rlabel"></span>
-                  <Button
-                    variant="primary"
-                    :disabled="savingOptimizer"
-                    @click="onSaveOptimizer"
-                  >
-                    {{ t('settings.lab.promptOptimizerSave') }}
-                  </Button>
                 </div>
               </div>
             </section>
@@ -2601,6 +2468,10 @@ defineExpose({ confirmDiscard });
 
           <section v-if="activeTab === 'superagent'" class="panel">
             <SuperAgentPanel />
+          </section>
+
+          <section v-if="activeTab === 'edgeGuard'" class="panel">
+            <EdgeGuardPanel />
           </section>
 
           <!-- Hotkeys (desktop-only). v-if (not v-show): the panel

@@ -8,7 +8,10 @@ import { log } from '../diagnostics/log';
 import { setDesktopTrackImpl } from '../diagnostics/track';
 import { isPrPreviewActive, resolvePrPreviewBackendExecutable } from '../release/pr-preview-runtime';
 import { descendantsOf, parseUnixProcessMemory } from '../terminal/processes';
+import type { WindowsBashRuntimeEnv } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
+
 import { desktopServerSecret } from './server-auth';
+import type { DesktopFeedbackProxyResolver } from './feedback-proxy';
 
 const READY_TIMEOUT_MS = 60_000;
 const EXIT_TIMEOUT_MS = 5_000;
@@ -22,6 +25,8 @@ export interface DesktopBackendProcessOptions {
   readonly extraCorsOrigins?: readonly string[];
   readonly debugEndpoints?: boolean;
   readonly browserHost?: { readonly url: string; readonly token: string };
+  readonly feedbackProxy?: DesktopFeedbackProxyResolver;
+  readonly windowsBashEnv?: WindowsBashRuntimeEnv;
   readonly telemetry?: {
     readonly deviceId: string;
     readonly theme: 'dark' | 'light';
@@ -48,6 +53,39 @@ interface ReadyMessage {
   readonly port: number;
   readonly telemetry?: { readonly url: string; readonly token: string };
   readonly browserTestEndpoint?: { readonly url: string };
+}
+
+interface ProxyResolveMessage {
+  readonly id: number;
+  readonly url: string;
+}
+
+function parseProxyResolveMessage(line: string): ProxyResolveMessage | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const fields = value as Record<string, unknown>;
+  if (fields['type'] !== 'proxy.resolve') return undefined;
+  const id = fields['id'];
+  const url = fields['url'];
+  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0 || typeof url !== 'string' || url.length === 0) {
+    return undefined;
+  }
+  return { id, url };
+}
+
+function proxyResolutionError(error: unknown): Record<string, unknown> {
+  if (!(error instanceof Error)) return { message: String(error) };
+  const code = (error as Error & { readonly code?: unknown }).code;
+  return {
+    name: error.name,
+    message: error.message,
+    ...(typeof code === 'string' ? { code } : {}),
+  };
 }
 
 export function parseBackendReady(line: string): ReadyMessage | null {
@@ -165,6 +203,7 @@ export async function startDesktopBackendProcess(
       KIMI_DESKTOP_TOKEN: token,
       KIMI_DESKTOP_VERSION: app.getVersion(),
       KIMI_DESKTOP_DEBUG_ENDPOINTS: options.debugEndpoints === true ? '1' : '0',
+      KIMI_DESKTOP_WINDOWS_BASH_ENV: options.windowsBashEnv === undefined ? '' : JSON.stringify(options.windowsBashEnv),
       ...(options.webAssetsDir === undefined ? {} : { KIMI_DESKTOP_WEB_ASSETS: options.webAssetsDir }),
       ...(options.extraCorsOrigins === undefined || options.extraCorsOrigins.length === 0
         ? {}
@@ -175,6 +214,7 @@ export async function startDesktopBackendProcess(
             KIMI_DESKTOP_BROWSER_HOST_URL: options.browserHost.url,
             KIMI_DESKTOP_BROWSER_HOST_TOKEN: options.browserHost.token,
           }),
+      ...(options.feedbackProxy === undefined ? {} : { KIMI_DESKTOP_FEEDBACK_PROXY: '1' }),
       ...(options.telemetry === undefined
         ? {}
         : {
@@ -273,6 +313,37 @@ export async function startDesktopBackendProcess(
     }
   });
 
+  const writeControlMessage = (message: unknown): void => {
+    if (exited) return;
+    try {
+      child.stdin?.write(`${JSON.stringify(message)}\n`);
+    } catch (error) {
+      log.warn(`[kimi-desktop-backend] control message failed: ${String(error)}`);
+    }
+  };
+
+  const handleProxyResolve = async (request: ProxyResolveMessage): Promise<void> => {
+    const resolver = options.feedbackProxy;
+    if (resolver === undefined || typeof resolver.resolvePac !== 'function') {
+      writeControlMessage({
+        type: 'proxy.resolve.result',
+        id: request.id,
+        error: { name: 'Error', message: 'Feedback proxy resolver is unavailable' },
+      });
+      return;
+    }
+    try {
+      const pac = await resolver.resolvePac(request.url);
+      writeControlMessage({ type: 'proxy.resolve.result', id: request.id, pac });
+    } catch (error) {
+      writeControlMessage({
+        type: 'proxy.resolve.result',
+        id: request.id,
+        error: proxyResolutionError(error),
+      });
+    }
+  };
+
   const ready = await new Promise<ReadyMessage>((resolve, reject) => {
     let buffer = '';
     let settled = false;
@@ -281,7 +352,6 @@ export async function startDesktopBackendProcess(
     }, READY_TIMEOUT_MS);
     const cleanup = (): void => {
       clearTimeout(timer);
-      child.stdout?.removeListener('data', onData);
       child.removeListener('exit', onExit);
       child.removeListener('error', onError);
     };
@@ -289,6 +359,7 @@ export async function startDesktopBackendProcess(
       if (settled) return;
       settled = true;
       cleanup();
+      child.stdout?.removeListener('data', onData);
       void stopChild().then(
         () => reject(error),
         () => reject(error),
@@ -301,15 +372,19 @@ export async function startDesktopBackendProcess(
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
         if (line !== '') {
-          const message = parseBackendReady(line);
+          const message = settled ? null : parseBackendReady(line);
           if (message !== null) {
-            if (settled) return;
             settled = true;
             cleanup();
             resolve(message);
-            return;
+          } else {
+            const proxyRequest = parseProxyResolveMessage(line);
+            if (proxyRequest === undefined) {
+              log.info(`[kimi-desktop-backend] ${line}`);
+            } else {
+              void handleProxyResolve(proxyRequest);
+            }
           }
-          log.info(`[kimi-desktop-backend] ${line}`);
         }
         newline = buffer.indexOf('\n');
       }

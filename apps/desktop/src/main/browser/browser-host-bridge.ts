@@ -8,7 +8,7 @@ import type { DesktopEventName } from '../diagnostics/telemetry-events';
 import { trySendDesktopEvent } from '../diagnostics/track';
 import { browserAgentControl, browserSubagentControl } from './browser-agent-control';
 import { agentLocalFilesEnabled } from './browser-view';
-import { collectBrowserDialogReminder, forgetSessionBrowserDialogs, runBrowserAutomation } from './browser-automation';
+import { browserTakeoverRefusal, collectBrowserDialogReminder, forgetSessionBrowserDialogs, runBrowserAutomation } from './browser-automation';
 import { observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
 import type { DesktopBrowserSubagentRun } from './browser-subagent-control';
 
@@ -98,7 +98,7 @@ export async function startBrowserHostBridge(): Promise<BrowserHostBridgeHandle>
         return;
       }
       const controller = new AbortController();
-      request.once('aborted', () => controller.abort());
+      request.once('aborted', () => { controller.abort(); });
       response.once('close', () => {
         if (!response.writableEnded) controller.abort();
       });
@@ -122,6 +122,22 @@ export async function startBrowserHostBridge(): Promise<BrowserHostBridgeHandle>
           ? fields.imageMaxEdgePx
           : undefined;
       const result = await runBrowserAutomation(fields.input, controller.signal, fields.sessionId, caller, imageMaxEdgePx);
+      sendJson(response, 200, { result });
+      return;
+    }
+    if (url.pathname === '/takeover-refusal') {
+      const fields = (body ?? {}) as { input?: unknown; sessionId?: unknown; run?: unknown };
+      if (!isRun(fields.input) || typeof fields.sessionId !== 'string') {
+        sendJson(response, 400, { error: 'invalid takeover refusal input' });
+        return;
+      }
+      const controller = new AbortController();
+      request.once('aborted', () => { controller.abort(); });
+      response.once('close', () => {
+        if (!response.writableEnded) controller.abort();
+      });
+      const run = isSubagentRun(fields.run) ? fields.run : undefined;
+      const result = await browserTakeoverRefusal(fields.input, fields.sessionId, run, controller.signal);
       sendJson(response, 200, { result });
       return;
     }
@@ -188,7 +204,7 @@ export async function startBrowserHostBridge(): Promise<BrowserHostBridgeHandle>
       if (closed) return;
       closed = true;
       await new Promise<void>((resolve) => {
-        server.close(() => resolve());
+        server.close(() => { resolve(); });
         server.closeIdleConnections();
       });
     },

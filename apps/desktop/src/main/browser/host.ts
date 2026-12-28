@@ -28,6 +28,12 @@ export interface DesktopBrowserHost {
     caller: BrowserSubagentRun | { mainTurnNumber: number } | undefined,
     imageMaxEdgePx?: number,
   ): Promise<BrowserRunResult>;
+  takeoverRefusal?(
+    input: BrowserRunRequest,
+    sessionId: string,
+    run: BrowserSubagentRun | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<BrowserRunResult | undefined>;
   collectDialogs(sessionId: string): Promise<BrowserDialogReminder | undefined>;
   forgetSession(sessionId: string): void;
   restoreSubagentRuns(): void;

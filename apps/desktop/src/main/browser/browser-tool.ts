@@ -141,7 +141,55 @@ function refusal(text: string): DesktopBrowserToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
-export type DesktopBrowserBridge = Pick<DesktopBrowserHost, 'localFilesEnabled' | 'run' | 'track'>;
+export type DesktopBrowserBridge = Pick<DesktopBrowserHost, 'localFilesEnabled' | 'run' | 'track' | 'takeoverRefusal'>;
+
+function trackBrowserOperation(
+  bridge: Pick<DesktopBrowserHost, 'track'>,
+  operation: BrowserOperationResultEvent['operation'],
+  errorCode: BrowserOperationErrorCode | undefined,
+  startedAt: number,
+  caller: BrowserOperationResultEvent['caller'],
+  sessionId: string,
+): void {
+  try {
+    bridge.track('browser_operation_result', {
+      operation,
+      ok: errorCode === undefined,
+      ...(errorCode === undefined ? {} : { error_code: errorCode }),
+      duration_ms: Date.now() - startedAt,
+      caller,
+      session_id: sessionId,
+    });
+  } catch (error) {
+    console.warn('[browser-tool] failed to track browser_operation_result', error);
+  }
+}
+
+export async function refuseDesktopBrowserToolAfterTakeover(
+  bridge: Pick<DesktopBrowserHost, 'localFilesEnabled' | 'track' | 'takeoverRefusal'>,
+  access: Pick<DesktopBrowserAccess, 'allows'>,
+  request: DesktopBrowserToolRequest,
+): Promise<DesktopBrowserToolResult | undefined> {
+  if (bridge.takeoverRefusal === undefined) return undefined;
+  const { sessionId, args, run, signal } = request;
+  if (!access.allows(sessionId)) return undefined;
+  const input = asBrowserRunRequest(args, {
+    isLocalFileAddress: (url: string): boolean => bridge.localFilesEnabled() && localFileAddressUrl(url) !== null,
+  });
+  if (input === null) return undefined;
+  const startedAt = Date.now();
+  const result = await bridge.takeoverRefusal(input, sessionId, run, signal);
+  if (result === undefined) return undefined;
+  trackBrowserOperation(
+    bridge,
+    result.operation,
+    result.error?.code ?? 'INTERNAL_ERROR',
+    startedAt,
+    run === undefined ? 'main' : 'subagent',
+    sessionId,
+  );
+  return refusal(formatBrowserToolResult(result));
+}
 
 export async function runDesktopBrowserTool(
   bridge: DesktopBrowserBridge,
@@ -188,17 +236,6 @@ export async function runDesktopBrowserTool(
     }
     return { content, isError: !result.ok };
   } finally {
-    try {
-      bridge.track('browser_operation_result', {
-        operation,
-        ok: errorCode === undefined,
-        ...(errorCode === undefined ? {} : { error_code: errorCode }),
-        duration_ms: Date.now() - startedAt,
-        caller,
-        session_id: sessionId,
-      });
-    } catch (error) {
-      console.warn('[browser-tool] failed to track browser_operation_result', error);
-    }
+    trackBrowserOperation(bridge, operation, errorCode, startedAt, caller, sessionId);
   }
 }

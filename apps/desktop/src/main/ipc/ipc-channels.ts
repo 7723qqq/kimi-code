@@ -2,6 +2,7 @@ export const IPC = {
   theme: 'kimi:theme',
   openExternal: 'kimi:open-external',
   writeClipboardText: 'kimi:write-clipboard-text',
+  collectFeedbackDiagnostics: 'kimi:feedback-diagnostics-collect',
   failureToast: 'kimi:failure-toast',
   serverCredential: 'kimi:server-credential',
   dialogOpen: 'kimi:dialog-open',
@@ -208,6 +209,12 @@ export const IPC = {
 export type ColorScheme = 'light' | 'dark' | 'system';
 
 export type WindowsMenuId = 'file' | 'edit' | 'view' | 'help';
+
+export interface WindowsMenuPopupRequest {
+  id: WindowsMenuId;
+  x: number;
+  y: number;
+}
 
 export type LaunchActionPayload =
   | { action: 'new-chat' }

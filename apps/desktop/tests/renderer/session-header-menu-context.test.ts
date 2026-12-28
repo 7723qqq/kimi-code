@@ -4,7 +4,7 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import type { BrowserOverlayMenuRegistration } from '../../src/renderer/lib/browserOverlayMenu';
-const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
+const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn<(...args: any[]) => any>(), reload: vi.fn<(...args: any[]) => any>(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(k:string)=>k})}));
 const overlayOpen = ref(false);
 const showOverlay = vi.fn<(labels: string[]) => void>();
@@ -21,7 +21,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
     };
   },
 }));
-vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
+vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn<(...args: any[]) => any>(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn<(...args: any[]) => any>(()=>null),safeSetJson:vi.fn<(...args: any[]) => any>(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
 vi.mock('@moonshot-ai/app-core',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('@moonshot-ai/app-components',()=>({OpenInMenu:{}}));
 vi.mock('@moonshot-ai/app-client/contracts',()=>({track(){}}));
@@ -156,9 +156,9 @@ it('reloads the session from the menu and hides the item when archived', async (
 });
 
 function mountHeaderForActions() {
-  const emit = vi.fn();
-  const fork = vi.fn();
-  const exportSession = vi.fn();
+  const emit = vi.fn<(...args: any[]) => any>();
+  const fork = vi.fn<(...args: any[]) => any>();
+  const exportSession = vi.fn<(...args: any[]) => any>();
   const client = {
     activeSessionId: ref('A'), activeSessionArchived: ref(false),
     status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null),

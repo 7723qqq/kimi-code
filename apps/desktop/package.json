@@ -1,6 +1,6 @@
 {
   "name": "kimi-code-app",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "private": true,
   "description": "Kimi Code Desktop — Everything you love about Kimi Code, now on desktop",
   "author": "Moonshot AI",
@@ -8,7 +8,7 @@
   "type": "module",
   "main": "out/main.cjs",
   "scripts": {
-    "prepare:windows-bash": "node scripts/prepare-windows-bash.mjs",
+    "prepare:windows-bash": "bun scripts/prepare-windows-bash.mjs",
     "predev": "bun run prepare:windows-bash && bun run build:native:screenshot && bun run build:native:clamshell",
     "build:native:screenshot": "bun native/screenshot-window-list/build.mjs",
     "build:native:clamshell": "bun native/clamshell-tool/build.mjs",

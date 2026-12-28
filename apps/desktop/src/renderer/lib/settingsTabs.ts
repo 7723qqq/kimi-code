@@ -14,6 +14,7 @@ export type SettingsTab =
   | 'advanced'
   | 'lab'
   | 'superagent'
+  | 'edgeGuard'
   | 'archived'
   | 'shortcuts';
 
@@ -35,6 +36,7 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
   { id: 'worktrees', labelKey: 'worktreeManage.tabLabel', icon: 'git-fork' },
   { id: 'plugins', labelKey: 'settings.tabs.plugins', icon: 'plugin' },
   { id: 'superagent', labelKey: 'settings.tabs.superagent', icon: 'sparkles' },
+  { id: 'edgeGuard', labelKey: 'settings.tabs.edgeGuard', icon: 'shield-question' },
   { id: 'shortcuts', labelKey: 'settings.tabs.shortcuts', icon: 'keyboard' },
   { id: 'advanced', labelKey: 'settings.tabs.advanced', icon: 'info' },
   { id: 'lab', labelKey: 'settings.tabs.lab', icon: 'flask' },

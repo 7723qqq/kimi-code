@@ -53,6 +53,11 @@ vi.mock('../../../src/main/diagnostics/system-metrics', () => ({
 vi.mock('../../../src/main/server/feedback-proxy', () => ({
   createDesktopFeedbackProxyResolver: () => undefined,
 }));
+vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+  resolveWindowsBashEnv: () => Promise.resolve(undefined),
+  logWindowsBashSelection: () => Promise.resolve(),
+  pruneUnusedWindowsBashRuntimes: () => Promise.resolve(),
+}));
 
 interface WireRecord {
   readonly type: string;

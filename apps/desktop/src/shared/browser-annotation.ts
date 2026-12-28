@@ -10,6 +10,8 @@ export const BrowserAnnotationPickOptionsSchema = Type.Object({
   borderColor: StyleValue, ancestorColor: StyleValue, fillColor: StyleValue, borderRadius: StyleValue,
   transitionDuration: StyleValue, transitionTiming: StyleValue, labelColor: StyleValue, labelFont: StyleValue,
   labelFontSize: StyleValue, labelPadding: StyleValue, labelGap: StyleValue, labelMaxWidth: StyleValue, regionLabel: StyleValue,
+  hintLabel: Type.Optional(StyleValue),
+  modifierKey: Type.Optional(Type.Union([Type.Literal('Meta'), Type.Literal('Alt')])),
   contextTargetId: Type.Optional(ContextTargetId),
   ordinal: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
 });
@@ -67,6 +69,10 @@ export function asBrowserAnnotationPickRequest(value: unknown): { browserId: Sta
 
 export const BrowserAnnotationCaptureActionSchema = Type.Enum(['prepare', 'commit', 'cancel']);
 export type BrowserAnnotationCaptureAction = Static<typeof BrowserAnnotationCaptureActionSchema>;
+
+export function isBrowserAnnotationCaptureAction(value: unknown): value is BrowserAnnotationCaptureAction {
+  return browserValidators.captureAction.Check(value);
+}
 
 const ReferenceId = Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$' });
 const Completion = Type.Object({ id: ReferenceId, action: BrowserAnnotationCaptureActionSchema });

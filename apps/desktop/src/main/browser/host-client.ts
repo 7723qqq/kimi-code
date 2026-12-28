@@ -145,6 +145,20 @@ export function createDesktopBrowserHostClient(url: string, token: string, optio
       if (payload.result === undefined) throw new Error(payload.error ?? 'Browser host returned no result');
       return payload.result;
     },
+    async takeoverRefusal(
+      input: BrowserRunRequest,
+      sessionId: string,
+      run: BrowserSubagentRun | undefined,
+      signal: AbortSignal | undefined,
+    ): Promise<BrowserRunResult | undefined> {
+      const response = await request('/takeover-refusal', {
+        method: 'POST',
+        body: JSON.stringify({ input, sessionId, ...(run === undefined ? {} : { run }) }),
+        signal,
+      }, controlTimeoutMs);
+      const payload = (await response.json()) as HostRunResponse;
+      return payload.result;
+    },
     async collectDialogs(sessionId: string): Promise<BrowserDialogReminder | undefined> {
       const response = await request(`/dialogs?sessionId=${encodeURIComponent(sessionId)}`, {}, controlTimeoutMs);
       const payload = (await response.json()) as { reminder?: BrowserDialogReminder };

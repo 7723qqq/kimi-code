@@ -10,6 +10,7 @@ import { bootActivePrPreview, logPrPreviewBootOutcome } from '../release/pr-prev
 import { consumePendingStableImport } from '../release/stable-settings-import';
 import {
   applyRuntimeEnvironmentOverrides,
+  captureOriginalRuntimeEnvironment,
   logRuntimeEnvironmentBootIssue,
 } from './runtime-environment';
 
@@ -35,38 +36,45 @@ if (isCanaryVersion(app.getVersion())) {
 if (e2eWindowMode() === 'quiet' && process.platform === 'darwin') app.setActivationPolicy('prohibited');
 
 if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-on-uninstall')) {
+  initMainLogging();
   void import('../system/uninstall-power-settings')
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
-    .catch(() => app.exit(1));
-} else if (!bootActivePrPreview()) {
-  applyRuntimeEnvironmentOverrides();
-  initMainLogging();
-  logRuntimeEnvironmentBootIssue(log);
-  logLaunchBanner();
-  logPrPreviewBootOutcome(log);
-  startCrashReporter();
-  if (isCanaryVersion(app.getVersion())) {
-    try {
-      consumePendingStableImport(app.getPath('userData'), log);
-    } catch (error) {
-      log.warn(`[kimi-desktop] stable UI-settings import errored: ${error instanceof Error ? error.message : String(error)}`);
+    .catch((error: unknown) => {
+      log.error('[uninstall] unexpected failure while restoring lid-close power settings', error);
+      app.exit(1);
+    });
+} else {
+  captureOriginalRuntimeEnvironment();
+  if (!bootActivePrPreview()) {
+    applyRuntimeEnvironmentOverrides();
+    initMainLogging();
+    logRuntimeEnvironmentBootIssue(log);
+    logLaunchBanner();
+    logPrPreviewBootOutcome(log);
+    startCrashReporter();
+    if (isCanaryVersion(app.getVersion())) {
+      try {
+        consumePendingStableImport(app.getPath('userData'), log);
+      } catch (error) {
+        log.warn(`[kimi-desktop] stable UI-settings import errored: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
-  }
-  registerAppSchemes();
+    registerAppSchemes();
 
-  void startShellEnvProbe();
+    void startShellEnvProbe();
 
-  app.commandLine.appendSwitch(
-    'enable-features',
-    [
-      'DocumentPolicyIncludeJSCallStacksInCrashReports',
-      ...(process.platform === 'linux' ? ['GlobalShortcutsPortal'] : []),
-    ].join(','),
-  );
+    app.commandLine.appendSwitch(
+      'enable-features',
+      [
+        'DocumentPolicyIncludeJSCallStacksInCrashReports',
+        ...(process.platform === 'linux' ? ['GlobalShortcutsPortal'] : []),
+      ].join(','),
+    );
 
-  if (process.argv.includes('--screenshot-diagnostics')) {
-    void import('../screenshot/screenshot-diagnostics').then(({ runScreenshotDiagnostics }) => runScreenshotDiagnostics());
-  } else {
-    void import('./lifecycle').then(({ main }) => main());
+    if (process.argv.includes('--screenshot-diagnostics')) {
+      void import('../screenshot/screenshot-diagnostics').then(({ runScreenshotDiagnostics }) => runScreenshotDiagnostics());
+    } else {
+      void import('./lifecycle').then(({ main }) => main());
+    }
   }
 }

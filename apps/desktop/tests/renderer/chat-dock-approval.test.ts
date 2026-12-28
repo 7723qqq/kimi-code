@@ -14,10 +14,10 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       planArmed: ref(false),
       activeSessionWorktree: ref(undefined),
       status: ref({ cwd: '/workspace' }),
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
-      cancelTask: vi.fn(),
-      dismissQuestion: vi.fn(),
+      controlGoal: vi.fn<(...args: any[]) => any>(),
+      togglePlanMode: vi.fn<(...args: any[]) => any>(),
+      cancelTask: vi.fn<(...args: any[]) => any>(),
+      dismissQuestion: vi.fn<(...args: any[]) => any>(),
     }),
   };
 });
@@ -26,7 +26,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
   return {
     ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
+    useConfirmDialog: () => ({ confirm: vi.fn<(...args: any[]) => any>(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
   };
 });
@@ -123,7 +123,7 @@ describe('ChatDock pending approvals', () => {
             approvalId: 'approval-1', sessionId: 'session-1', toolCallId: 'call-1', toolName, action, display,
           }),
         },
-        onApproval: vi.fn(),
+        onApproval: vi.fn<(...args: any[]) => any>(),
       }),
     });
     app.use(createKimiI18n({ locale: 'en' }));
@@ -220,7 +220,7 @@ describe('ChatDock pending approvals', () => {
             ],
           },
         },
-        onApproval: vi.fn(),
+        onApproval: vi.fn<(...args: any[]) => any>(),
       }),
     });
     app.use(createKimiI18n({ locale: 'en' }));
@@ -281,7 +281,7 @@ describe('ChatDock pending approvals', () => {
             },
           },
         },
-        onApproval: vi.fn(),
+        onApproval: vi.fn<(...args: any[]) => any>(),
       }),
     });
     app.use(createKimiI18n({ locale: 'en' }));
@@ -321,7 +321,7 @@ describe('ChatDock pending approvals', () => {
             approvalDetail: { outcome: 'failed', reason: 'Review timed out.' },
           }),
         },
-        onApproval: vi.fn(),
+        onApproval: vi.fn<(...args: any[]) => any>(),
       }),
     });
     app.use(createKimiI18n({ locale: 'en' }));

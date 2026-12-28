@@ -4,6 +4,7 @@ import type { BrowserWindow } from 'electron';
 const mocks = vi.hoisted(() => {
   const goneListeners: Array<() => void> = [];
   const closeInterceptors: Array<() => boolean> = [];
+  const unresponsiveListeners: Array<() => void> = [];
   return {
     embeddedServerOrigin: vi.fn((): string | null => 'http://127.0.0.1:54321'),
     desktopServerSecret: vi.fn((): string => 'launch-secret'),
@@ -12,6 +13,15 @@ const mocks = vi.hoisted(() => {
     logWarn: vi.fn(),
     getLocale: vi.fn(() => 'zh-CN'),
     isRendererReady: vi.fn(() => false),
+    isRendererUnresponsive: vi.fn<() => boolean>(() => false),
+    rendererUnresponsiveListeners: unresponsiveListeners,
+    onRendererUnresponsive: vi.fn<(listener: () => void) => () => void>((listener) => {
+      unresponsiveListeners.push(listener);
+      return () => {
+        const index = unresponsiveListeners.indexOf(listener);
+        if (index >= 0) unresponsiveListeners.splice(index, 1);
+      };
+    }),
     isQuitConfirmSkipped: vi.fn(() => false),
     sendToRenderer: vi.fn(),
     showMainWindow: vi.fn(),
@@ -59,6 +69,8 @@ vi.mock('../../../src/main/app/ui-state', () => ({
 
 vi.mock('../../../src/main/window/main-window', () => ({
   isRendererReady: mocks.isRendererReady,
+  isRendererUnresponsive: mocks.isRendererUnresponsive,
+  onRendererUnresponsive: mocks.onRendererUnresponsive,
   isQuitConfirmSkipped: mocks.isQuitConfirmSkipped,
   sendToRenderer: mocks.sendToRenderer,
   showMainWindow: mocks.showMainWindow,
@@ -81,11 +93,16 @@ import { IPC } from '../../../src/main/ipc/ipc-channels';
 
 const QUIT_DETAILS = { purpose: 'quit', sessionTitles: [] };
 
-function fakeWindow(visible: boolean): BrowserWindow {
+function fakeWindow(visible: boolean): BrowserWindow & { setAlwaysOnTop: ReturnType<typeof vi.fn> } {
+  let alwaysOnTop = false;
   return {
     isDestroyed: () => false,
     isVisible: () => visible,
-  } as unknown as BrowserWindow;
+    isAlwaysOnTop: () => alwaysOnTop,
+    setAlwaysOnTop: vi.fn<(flag: boolean) => void>((flag) => {
+      alwaysOnTop = flag;
+    }),
+  } as unknown as BrowserWindow & { setAlwaysOnTop: ReturnType<typeof vi.fn> };
 }
 
 function envelope(items: unknown[]): unknown {
@@ -134,6 +151,8 @@ beforeEach(() => {
   mocks.desktopServerSecret.mockReturnValue('launch-secret');
   mocks.getLocale.mockReturnValue('zh-CN');
   mocks.isRendererReady.mockReturnValue(false);
+  mocks.isRendererUnresponsive.mockReturnValue(false);
+  mocks.rendererUnresponsiveListeners.length = 0;
   mocks.isQuitConfirmSkipped.mockReturnValue(false);
   setQuitConfirmLocale('en');
 });

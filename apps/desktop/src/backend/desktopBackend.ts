@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 
 import { IEnvironmentService, IImageLimitsService, ISessionManager } from '@moonshot-ai/agent-core-v2';
+import { windowsBashRuntimeSeed, type WindowsBashRuntimeEnv } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
 import { startServer, type RunningServer, type ServerHostIdentity } from '@moonshot-ai/kap-server';
 import { createDesktopAuthTokenService } from './auth';
 import { installGlobalProxyDispatcher, resolveKimiHome, type PluginNodeRunner } from '@moonshot-ai/kimi-code-sdk';
@@ -16,11 +17,30 @@ import type { DesktopBrowserHostClient } from '../main/browser/host-client';
 import { startTelemetryInbox, type TelemetryInbox } from './diagnostics/inbox';
 import { wireDesktopTelemetry, type DesktopTelemetryIdentity } from './diagnostics/telemetry';
 import { DESKTOP_CLIENT_KIND } from '../shared/identity';
+import type { FeedbackProxyResolver } from '../shared/feedback-proxy';
 
 export interface DesktopBackendAuth {
   readonly _serviceBrand: undefined;
   getToken(): string;
   isValid(candidate: string): Promise<boolean>;
+}
+
+export function parseWindowsBashEnv(raw: string | undefined): WindowsBashRuntimeEnv | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const env: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string') return undefined;
+    env[key] = entry;
+  }
+  if ((env['KIMI_SHELL_PATH'] ?? '').trim().length === 0) return undefined;
+  return env as WindowsBashRuntimeEnv;
 }
 
 export interface DesktopBackendOptions {
@@ -36,6 +56,8 @@ export interface DesktopBackendOptions {
   readonly logLevel?: 'silent' | 'error' | 'warn' | 'info' | 'debug';
   readonly browserHost?: DesktopBrowserHostClient;
   readonly telemetry?: DesktopTelemetryIdentity;
+  readonly feedbackProxy?: FeedbackProxyResolver;
+  readonly windowsBashEnv?: WindowsBashRuntimeEnv;
   readonly env?: Record<string, string | undefined>;
 }
 
@@ -100,7 +122,7 @@ export function resolveDesktopPluginNodeRunner(
 }
 
 export async function startDesktopBackend(options: DesktopBackendOptions = {}): Promise<DesktopBackend> {
-  installGlobalProxyDispatcher();
+  const envProxyInstalled = installGlobalProxyDispatcher();
   const token = options.token ?? randomBytes(32).toString('base64url');
   const auth = options.authTokenService
     ?? (options.token === undefined ? tokenService(token) : createDesktopAuthTokenService(options.homeDir ?? resolveKimiHome(), options.token));
@@ -111,6 +133,7 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
   };
   const env = options.env ?? { ...process.env };
   const host = options.browserHost;
+  const runtimeSeeds = options.windowsBashEnv === undefined ? [] : windowsBashRuntimeSeed(options.windowsBashEnv);
   let nativeHost: NativeDesktopBrowserHost | undefined;
   let server: RunningServer | undefined;
   let browserTestEndpoint: BrowserTestEndpoint | undefined;
@@ -153,7 +176,14 @@ export async function startDesktopBackend(options: DesktopBackendOptions = {}): 
       authTokenService: auth,
       disableAuth: options.disableAuth,
       pluginNodeRunner: resolveDesktopPluginNodeRunner(),
-      ...(nativeHost === undefined ? {} : { seeds: [[IHostBrowser, nativeHost]], features: [HostBrowserFeature] }),
+      ...(envProxyInstalled || options.feedbackProxy === undefined ? {} : { feedbackProxy: options.feedbackProxy }),
+      ...((nativeHost === undefined && runtimeSeeds.length === 0) ? {} : {
+        seeds: [
+          ...(nativeHost === undefined ? [] : [[IHostBrowser, nativeHost] as const]),
+          ...runtimeSeeds,
+        ],
+      }),
+      ...(nativeHost === undefined ? {} : { features: [HostBrowserFeature] }),
     });
     telemetry = options.telemetry === undefined ? null : await wireDesktopTelemetry(server.core, options.telemetry);
     inbox = telemetry === null ? undefined : await startTelemetryInbox();

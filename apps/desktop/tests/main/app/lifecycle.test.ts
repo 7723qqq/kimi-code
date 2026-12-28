@@ -102,6 +102,7 @@ vi.mock('../../../src/main/window/main-window', () => ({
   isQuitConfirmSkipped: mocks.isQuitConfirmSkipped,
   markQuitting: mocks.markQuitting,
   reportIfStillRunning: mocks.reportIfStillRunning,
+  reloadMainWindow: vi.fn<() => void>(),
   selectSessionInRenderer: vi.fn(),
   sendLaunchAction: mocks.sendLaunchAction,
   sendToRenderer: mocks.sendToRenderer,
@@ -839,13 +840,20 @@ describe('app startup telemetry', () => {
       mocks.createWindow.mock.invocationCallOrder[0]!,
     );
     const actions = mocks.createTray.mock.calls[0]?.[0] as {
+      reloadWindow: () => void;
       exportDiagnostics: (locale: 'en' | 'zh') => void;
       openLogsFolder: () => void;
+      forceQuit: () => void;
     };
     actions.exportDiagnostics('zh');
     expect(mocks.exportDiagnostics).toHaveBeenCalledWith('zh');
     actions.openLogsFolder();
     expect(mocks.openLogsFolder).toHaveBeenCalledOnce();
+    actions.reloadWindow();
+    expect(vi.mocked(await import('../../../src/main/window/main-window')).reloadMainWindow).toHaveBeenCalledOnce();
+    actions.forceQuit();
+    expect(mocks.markQuitting).toHaveBeenCalledOnce();
+    expect(mocks.markQuitting.mock.invocationCallOrder[0]).toBeLessThan(mocks.app.quit.mock.invocationCallOrder[0]!);
   });
 
   it('tracks app_crashed only for GPU child-process exits', async () => {

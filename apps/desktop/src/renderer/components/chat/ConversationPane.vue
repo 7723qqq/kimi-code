@@ -132,7 +132,10 @@ const turnActive = client.turnActive;
 const starting = client.isStartingFirstPrompt;
 const sessionLoading = client.sessionLoading;
 const compaction = client.compaction;
-const compactPhase = computed(() => resolveCompactPhase(compaction.value, props.queued));
+const pendingCompaction = client.pendingCompaction;
+const compactPhase = computed(() =>
+  resolveCompactPhase(compaction.value, pendingCompaction?.value),
+);
 const externalOwner = client.activeExternalOwner;
 const externalSyncEnabled = client.externalSessionSyncEnabled;
 const takingOverExternal = ref(false);
@@ -1183,6 +1186,7 @@ defineExpose({ loadComposerForEdit, optimizeComposerDraft, insertComposerQuote, 
               :working="working"
               :session-loading="sessionLoading"
               :compaction="compaction"
+              :pending-compaction="pendingCompaction"
               :has-more-messages="hasMoreMessages"
               :loading-more="loadingMore"
               :loading-more-error="loadingMoreError"

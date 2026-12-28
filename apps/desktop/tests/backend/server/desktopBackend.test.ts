@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  parseWindowsBashEnv,
   resolveDesktopPluginNodeRunner,
   startDesktopBackend,
   type DesktopBackend,
@@ -38,6 +39,20 @@ describe('desktop Bun backend', () => {
     expect(body.code).toBe(0);
     expect(body.data).toBeDefined();
   }, 30_000);
+
+  it('parses the serialized Windows Bash runtime environment', () => {
+    const runtime = {
+      KIMI_SHELL_PATH: 'C:\\Kimi\\windows-bash\\usr\\bin\\bash.exe',
+      PATH: 'C:\\Kimi\\windows-bash\\usr\\bin;C:\\Windows\\System32',
+    };
+    expect(parseWindowsBashEnv(JSON.stringify(runtime))).toEqual(runtime);
+    expect(parseWindowsBashEnv(undefined)).toBeUndefined();
+    expect(parseWindowsBashEnv('')).toBeUndefined();
+    expect(parseWindowsBashEnv('{')).toBeUndefined();
+    expect(parseWindowsBashEnv('[]')).toBeUndefined();
+    expect(parseWindowsBashEnv('{"KIMI_SHELL_PATH":""}')).toBeUndefined();
+    expect(parseWindowsBashEnv('{"KIMI_SHELL_PATH":"x","PATH":1}')).toBeUndefined();
+  });
 
   it('resolves the plugin node fallback runner for dev entry, compiled binary, and Electron', () => {
     expect(

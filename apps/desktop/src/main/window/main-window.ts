@@ -201,10 +201,41 @@ export function installWindowsSessionEndWatch(
 
 let rendererReady = false;
 let rendererActionsReady = false;
+let rendererUnresponsive = false;
+let manualRendererReload = false;
 let pendingTraySessionSelect: string | null = null;
 
 export function isRendererReady(): boolean {
   return rendererReady;
+}
+
+export function isRendererUnresponsive(): boolean {
+  return rendererUnresponsive;
+}
+
+const rendererUnresponsiveListeners = new Set<() => void>();
+
+export function onRendererUnresponsive(listener: () => void): () => void {
+  rendererUnresponsiveListeners.add(listener);
+  return () => {
+    rendererUnresponsiveListeners.delete(listener);
+  };
+}
+
+export function reloadMainWindow(): void {
+  showMainWindow();
+  const current = getMainWindow();
+  if (current === null || current.isDestroyed() || current.webContents.isDestroyed()) return;
+  try {
+    if (rendererUnresponsive && !current.webContents.isCrashed()) {
+      manualRendererReload = true;
+      current.webContents.forcefullyCrashRenderer();
+    }
+    current.webContents.reload();
+  } catch (error) {
+    manualRendererReload = false;
+    log.error('[proc] manual renderer reload failed', error);
+  }
 }
 
 const mainWindowGoneListeners = new Set<() => void>();
@@ -606,6 +637,8 @@ export function createWindow(): void {
   win.once('closed', () => nativeTheme.removeListener('updated', syncBackground));
   rendererReady = false;
   rendererActionsReady = false;
+  rendererUnresponsive = false;
+  manualRendererReload = false;
   installEmbeddedServerAuthInjection(win.webContents.session);
   registerAppWebContents(win.webContents);
   attachWindowDiagnostics(win.webContents);
@@ -692,6 +725,8 @@ export function createWindow(): void {
     if (mainWindow === win) {
       mainWindow = null;
       rendererActionsReady = false;
+      rendererUnresponsive = false;
+      manualRendererReload = false;
     }
     notifyMainWindowGone();
   });
@@ -706,10 +741,20 @@ export function createWindow(): void {
     if (!details.isMainFrame || details.isSameDocument) return;
     clearStartupHistoryAfterLoad = win.webContents.getURL().startsWith('data:') && isAppRendererUrl(details.url);
     rendererReady = false;
+    rendererUnresponsive = false;
+    manualRendererReload = false;
     notifyMainWindowGone();
     abortedNavTerminalFocus = getTerminalMenuFocus();
     bumpTerminalGeneration();
     setTerminalMenuFocus(false);
+  });
+  win.webContents.on('unresponsive', () => {
+    if (win.isDestroyed() || !isAppRendererUrl(win.webContents.getURL()) || rendererUnresponsive) return;
+    rendererUnresponsive = true;
+    for (const listener of rendererUnresponsiveListeners) listener();
+  });
+  win.webContents.on('responsive', () => {
+    rendererUnresponsive = false;
   });
   win.webContents.on('did-navigate', () => {
     rendererActionsReady = false;
@@ -745,15 +790,22 @@ export function createWindow(): void {
   let rendererRecoveryAttempts = 0;
   let rendererRecoveryResetTimer: ReturnType<typeof setTimeout> | null = null;
   win.webContents.on('render-process-gone', (_event, details) => {
+    const replacedForManualReload = manualRendererReload && details.reason === 'killed';
+    manualRendererReload = false;
     if (rendererRecoveryResetTimer !== null) clearTimeout(rendererRecoveryResetTimer);
     rendererRecoveryResetTimer = null;
     rendererReady = false;
     rendererActionsReady = false;
+    rendererUnresponsive = false;
     notifyMainWindowGone();
     bumpTerminalGeneration();
     killAllTerminals();
     setTerminalMenuFocus(false);
     if (details.reason === 'clean-exit') return;
+    if (replacedForManualReload) {
+      log.info('[proc] replaced unresponsive renderer for manual reload');
+      return;
+    }
     const crash = {
       reason: details.reason === 'memory-eviction' ? 'oom' : details.reason,
       exit_code: details.exitCode,

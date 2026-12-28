@@ -8,8 +8,9 @@ import { DESKTOP_DISPLAY_NAME, DESKTOP_MSH_PLATFORM, DESKTOP_PRODUCT_NAME, DESKT
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
 import { KIMI_NODE_FALLBACK_SUBCOMMAND } from '@moonshot-ai/kimi-code-sdk/runtime';
 
-import { startDesktopBackend } from './desktopBackend';
+import { parseWindowsBashEnv, startDesktopBackend } from './desktopBackend';
 import { createDesktopBrowserHostClient } from '../main/browser/host-client';
+import { createPacFeedbackProxyResolver } from '../shared/feedback-proxy';
 
 function isWithinPluginRoot(candidate: string, root: string): boolean {
   const relative = path.relative(root, candidate);
@@ -47,10 +48,24 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
   const browserHost = browserHostUrl !== undefined && browserHostToken !== undefined
     ? createDesktopBrowserHostClient(browserHostUrl, browserHostToken)
     : undefined;
+  const windowsBashEnv = parseWindowsBashEnv(process.env['KIMI_DESKTOP_WINDOWS_BASH_ENV']);
   const corsOrigins = (process.env['KIMI_DESKTOP_CORS_ORIGINS'] ?? '')
     .split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
+  const proxyResolutionEnabled = process.env['KIMI_DESKTOP_FEEDBACK_PROXY'] === '1';
+  const proxyRequests = new Map<number, { resolve: (pac: string) => void; reject: (error: Error) => void }>();
+  let nextProxyRequestId = 1;
+  const requestProxyResolution = (url: string): Promise<string> =>
+    new Promise<string>((resolve, reject) => {
+      const id = nextProxyRequestId;
+      nextProxyRequestId += 1;
+      proxyRequests.set(id, { resolve, reject });
+      process.stdout.write(`${JSON.stringify({ type: 'proxy.resolve', id, url })}\n`);
+    });
+  const feedbackProxy = proxyResolutionEnabled
+    ? createPacFeedbackProxyResolver(requestProxyResolution)
+    : undefined;
 
   const backend = await startDesktopBackend({
     homeDir,
@@ -60,6 +75,8 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
     serverVersion,
     corsOrigins,
     browserHost,
+    feedbackProxy,
+    ...(windowsBashEnv === undefined ? {} : { windowsBashEnv }),
     telemetry: process.env['KIMI_DESKTOP_DEVICE_ID'] === undefined ? undefined : {
       deviceId: process.env['KIMI_DESKTOP_DEVICE_ID'],
       theme: process.env['KIMI_DESKTOP_THEME'] === 'dark' ? 'dark' : 'light',
@@ -112,8 +129,30 @@ if (process.argv[2] === KIMI_NODE_FALLBACK_SUBCOMMAND) {
       return;
     }
     if (typeof message !== 'object' || message === null) return;
-    const type = (message as Record<string, unknown>)['type'];
-    if (type === 'engine.stop') {
+    const record = message as Record<string, unknown>;
+    const type = record['type'];
+    if (type === 'proxy.resolve.result') {
+      const id = record['id'];
+      if (typeof id !== 'number') return;
+      const pending = proxyRequests.get(id);
+      if (pending === undefined) return;
+      proxyRequests.delete(id);
+      const pac = record['pac'];
+      if (typeof pac === 'string') {
+        pending.resolve(pac);
+        return;
+      }
+      const rawError = record['error'];
+      const fields = typeof rawError === 'object' && rawError !== null
+        ? rawError as Record<string, unknown>
+        : {};
+      const error = new Error(
+        typeof fields['message'] === 'string' ? fields['message'] : 'Feedback proxy resolution failed',
+      );
+      if (typeof fields['name'] === 'string') error.name = fields['name'];
+      if (typeof fields['code'] === 'string') Object.assign(error, { code: fields['code'] });
+      pending.reject(error);
+    } else if (type === 'engine.stop') {
       void shutdown(0, true);
     } else if (type === 'hosts.recover') {
       backend.recoverHosts();

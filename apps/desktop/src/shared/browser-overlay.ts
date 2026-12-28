@@ -82,6 +82,7 @@ export type BrowserOverlayAnchor = Static<typeof BrowserBoundsSchema>;
 export type BrowserOverlayMenuItem = Static<typeof MenuItem>;
 export type BrowserOverlayMenuRequest = Omit<Static<typeof BrowserOverlayMenuRequestSchema>, 'modelMenu'> & { modelMenu?: ModelSelectMenuPayload };
 export type BrowserOverlayDialogRequest = Omit<Static<typeof BrowserOverlayDialogRequestSchema>, 'annotation'> & { annotation?: BrowserAnnotationDetails };
+export type BrowserOverlayDialogVariant = NonNullable<BrowserOverlayDialogRequest['variant']>;
 export type BrowserOverlayViewport = Static<typeof Viewport>;
 export type BrowserOverlayRendered = Static<typeof Rendered>;
 export type BrowserOverlayVisibilityRequest = Static<typeof Visibility>;

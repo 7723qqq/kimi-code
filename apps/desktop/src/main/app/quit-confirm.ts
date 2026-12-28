@@ -17,7 +17,7 @@ import {
 } from '../../shared/quit-confirm';
 import { setRemoteControlPreviousEnabled } from './ui-state';
 import type { TrayLocale } from '../shell/tray';
-import { addMainWindowCloseInterceptor, isQuitConfirmSkipped, isRendererReady, onMainWindowGone, sendToRenderer, showMainWindow } from '../window/main-window';
+import { addMainWindowCloseInterceptor, isQuitConfirmSkipped, isRendererReady, isRendererUnresponsive, onMainWindowGone, onRendererUnresponsive, sendToRenderer, showMainWindow } from '../window/main-window';
 
 const BUSY_SESSIONS_QUERY_TIMEOUT_MS = 1_500;
 const RENDERER_CONFIRM_TIMEOUT_MS = 12_000;
@@ -272,20 +272,32 @@ function confirmQuitInApp(win: BaseWindow, prompt: QuitConfirmPrompt): Promise<Q
   return new Promise<QuitConfirmAnswer | null>((resolve) => {
     const requestId = ++quitConfirmRequestSeq;
     let settled = false;
-    const timer = setTimeout(() => {
+    let offUnresponsive = (): void => undefined;
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      offUnresponsive();
+    };
+    const fallbackToNative = (reason: string): void => {
       if (settled) return;
       settled = true;
+      cleanup();
       pendingQuitConfirmResolve = null;
       pendingQuitConfirmRequestId = null;
       sendToRenderer(IPC.quitConfirmCancel, requestId);
-      log.warn('[kimi-desktop] quit confirmation: renderer did not answer in time, falling back to native dialog');
+      log.warn(`[kimi-desktop] quit confirmation: ${reason}, falling back to native dialog`);
       void confirmQuitNative(win, prompt).then(resolve);
+    };
+    const timer = setTimeout(() => {
+      fallbackToNative('renderer did not answer in time');
     }, RENDERER_CONFIRM_TIMEOUT_MS);
     timer.unref?.();
+    offUnresponsive = onRendererUnresponsive(() => {
+      fallbackToNative('renderer became unresponsive');
+    });
     pendingQuitConfirmResolve = (choice, continueSessions) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cleanup();
       if (choice === 'unavailable') {
         sendToRenderer(IPC.quitConfirmCancel, requestId);
         log.warn('[kimi-desktop] quit confirmation: renderer unavailable, falling back to native dialog');
@@ -357,12 +369,21 @@ async function confirmQuitNative(
   prompt: QuitConfirmPrompt,
 ): Promise<QuitConfirmAnswer | null> {
   const options = quitConfirmDialogOptions(effectiveQuitConfirmLocale(), prompt);
+  const canAttachToWindow = win !== null && !win.isDestroyed() && win.isVisible() && !isRendererUnresponsive();
   try {
-    const { response, checkboxChecked } =
-      win !== null && !win.isDestroyed() && win.isVisible()
-        ? await dialog.showMessageBox(win, options)
-        : await dialog.showMessageBox(options);
-    return { quit: response === 1, continueSessionIds: sessionsToContinue(prompt, checkboxChecked) };
+    if (!canAttachToWindow) {
+      const { response, checkboxChecked } = await dialog.showMessageBox(options);
+      return { quit: response === 1, continueSessionIds: sessionsToContinue(prompt, checkboxChecked) };
+    }
+    const wasAlwaysOnTop = win.isAlwaysOnTop();
+    if (!wasAlwaysOnTop) win.setAlwaysOnTop(true);
+    showMainWindow();
+    try {
+      const { response, checkboxChecked } = await dialog.showMessageBox(win, options);
+      return { quit: response === 1, continueSessionIds: sessionsToContinue(prompt, checkboxChecked) };
+    } finally {
+      if (!win.isDestroyed() && !wasAlwaysOnTop) win.setAlwaysOnTop(false);
+    }
   } catch (error) {
     log.warn(`[kimi-desktop] quit confirmation skipped: dialog failed (${error instanceof Error ? error.message : String(error)})`);
     return null;
@@ -382,7 +403,7 @@ async function runQuitConfirmation(
     if (prompt.reasons.length === 0) return null;
     const answer = await enqueueQuitConfirm(() => {
       trackQuitConfirmation('shown');
-      return win !== null && !win.isDestroyed() && isRendererReady()
+      return win !== null && !win.isDestroyed() && isRendererReady() && !isRendererUnresponsive()
         ? confirmQuitInApp(win, prompt)
         : confirmQuitNative(win, prompt);
     });

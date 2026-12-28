@@ -29,11 +29,14 @@ import {
   environmentTempTarget,
   onCoreTurnLifecycle,
   rejectedToolResult,
+  mcpResultToToolResultData,
   mcpResultToToolReturn,
+  rejectToolCall,
 } from '@moonshot-ai/agent-core-v2';
+import type { AgentToolDecisionContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
 
 import { BrowserMainTurns } from './browser-main-turn';
-import { ISessionHostBrowserService, type IAgentHostBrowserService, type IHostBrowser } from './browser-host-contract';
+import { ISessionHostBrowserService, type HostBrowserRunRequest, type IAgentHostBrowserService, type IHostBrowser } from './browser-host-contract';
 
 export const HOST_BROWSER_REMINDER_VARIANT = 'desktop_browser';
 export const HOST_BROWSER_DIALOGS_REMINDER_VARIANT = 'desktop-browser-dialogs';
@@ -119,6 +122,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       return { content: enabled ? enabledReminder : host.messages.disabledReminder, disclosure: { enabled } };
     }));
     this._register(executor.registerHook({
+      starting: (context) => this.refuseAfterTakeover(host, context),
       afterExecute: (context) => {
         const guidance = blockedHostBrowserGuidance(host, didExecuteContextOf(context), session.available());
         return guidance === undefined ? undefined : rejectedToolResult(context, guidance);
@@ -191,6 +195,30 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
 
   private toolTimeoutMs(): number {
     return this.configService.get<McpSection | undefined>(MCP_SECTION)?.toolTimeoutMs ?? HOST_BROWSER_DEFAULT_TIMEOUT_MS;
+  }
+
+  private browserTakeoverRequest(args: unknown, turnId: number, signal: AbortSignal): HostBrowserRunRequest {
+    const { agentId, generation } = this.scope.agentContext;
+    return {
+      sessionId: this.sessionContext.sessionId,
+      args,
+      signal,
+      imageMaxEdgePx: this.imageLimits.maxEdgePx(),
+      ...(this.isSubagent() ? { run: { agentId, generation, turnId } } : {}),
+    };
+  }
+
+  private async refuseAfterTakeover(host: IHostBrowser, context: AgentToolDecisionContext) {
+    if (context.call.name !== host.tool.name) return;
+    const refusal = await host.refuseBeforeApproval(this.browserTakeoverRequest(context.args, context.context.turnId, context.signal));
+    if (refusal === undefined) return;
+    const data = await mcpResultToToolResultData(refusal, host.tool.name, {
+      signal: context.signal,
+      attachmentStore: this.attachmentStore,
+      telemetry: this.telemetry,
+      providerType: this.loop.getModelProviderType(),
+    });
+    return rejectToolCall(context, data);
   }
 
   private createTool(host: IHostBrowser): ExecutableTool<Record<string, unknown>, { readonly approvalRule: string }, AgentToolContext, AgentToolFields> {

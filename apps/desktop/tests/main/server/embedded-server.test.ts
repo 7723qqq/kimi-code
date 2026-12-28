@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
   startDesktopSystemMetrics: vi.fn(),
   stopDesktopSystemMetrics: vi.fn(),
   createDesktopFeedbackProxyResolver: vi.fn<() => unknown>(),
+  resolveWindowsBashEnv: vi.fn<() => Promise<Record<string, string> | undefined>>(),
+  logWindowsBashSelection: vi.fn<(path: string) => Promise<void>>(),
+  pruneUnusedWindowsBashRuntimes: vi.fn<(path: string) => Promise<void>>(),
 }));
 
 vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: false } }));
@@ -22,6 +25,11 @@ vi.mock('../../../src/main/browser/browser-host-bridge', () => ({
 vi.mock('../../../src/main/diagnostics/log', () => ({
   launchId: () => 'launch-id',
   launchChannel: () => 'stable',
+  log: {
+    info: vi.fn<(...args: unknown[]) => void>(),
+    warn: vi.fn<(...args: unknown[]) => void>(),
+    error: vi.fn<(...args: unknown[]) => void>(),
+  },
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ getRuntimeLocale: () => 'en' }));
 vi.mock('../../../src/main/diagnostics/system-metrics', () => ({
@@ -33,6 +41,11 @@ vi.mock('../../../src/main/server/backend-process', () => ({
 }));
 vi.mock('../../../src/main/server/feedback-proxy', () => ({
   createDesktopFeedbackProxyResolver: mocks.createDesktopFeedbackProxyResolver,
+}));
+vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+  resolveWindowsBashEnv: mocks.resolveWindowsBashEnv,
+  logWindowsBashSelection: mocks.logWindowsBashSelection,
+  pruneUnusedWindowsBashRuntimes: mocks.pruneUnusedWindowsBashRuntimes,
 }));
 
 import { startDesktopServer } from '../../../src/main/server/embedded-server';
@@ -51,6 +64,8 @@ beforeEach(() => {
   exitListenersBefore = process.listeners('exit');
   vi.clearAllMocks();
   mocks.createDesktopFeedbackProxyResolver.mockReturnValue(undefined);
+  mocks.resolveWindowsBashEnv.mockResolvedValue(undefined);
+  mocks.pruneUnusedWindowsBashRuntimes.mockResolvedValue(undefined);
   mocks.startBrowserHostBridge.mockResolvedValue({
     url: 'http://127.0.0.1:1',
     token: 'host-token',
@@ -188,6 +203,50 @@ describe('startDesktopServer', () => {
 
     expect(killChildProcessesSync).not.toHaveBeenCalled();
     expect(addedExitListeners()).toHaveLength(1);
+  });
+
+  it('passes the resolved Windows Bash runtime to the backend', async () => {
+    const windowsBashEnv = { KIMI_SHELL_PATH: 'C:\\Program Files\\Git\\bin\\bash.exe' };
+    mocks.resolveWindowsBashEnv.mockResolvedValue(windowsBashEnv);
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync: vi.fn<() => void>(),
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      close: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    });
+
+    const handle = await startDesktopServer({});
+    try {
+      expect(mocks.startDesktopBackendProcess).toHaveBeenCalledWith(
+        expect.objectContaining({ windowsBashEnv }),
+      );
+      expect(mocks.resolveWindowsBashEnv).toHaveBeenCalledOnce();
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('reports the selected Windows Bash runtime after startup', async () => {
+    const windowsBashEnv = { KIMI_SHELL_PATH: 'C:\\Program Files\\Git\\bin\\bash.exe' };
+    mocks.resolveWindowsBashEnv.mockResolvedValue(windowsBashEnv);
+    mocks.startDesktopBackendProcess.mockResolvedValue({
+      origin: 'http://127.0.0.1:54321',
+      port: 54321,
+      shutdownTelemetry: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      killChildProcessesSync: vi.fn<() => void>(),
+      stopChildProcesses: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+      close: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+    });
+
+    const handle = await startDesktopServer({});
+    try {
+      expect(mocks.logWindowsBashSelection).toHaveBeenCalledWith(windowsBashEnv.KIMI_SHELL_PATH);
+      expect(mocks.pruneUnusedWindowsBashRuntimes).toHaveBeenCalledWith(windowsBashEnv.KIMI_SHELL_PATH);
+    } finally {
+      await handle.close();
+    }
   });
 
   it('stops the engine and kills its child processes through the bounded fallback', async () => {

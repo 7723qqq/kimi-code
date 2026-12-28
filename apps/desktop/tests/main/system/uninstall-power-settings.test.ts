@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ lock: vi.fn(), ready: vi.fn(), exit: vi.fn(), restore: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  lock: vi.fn<() => boolean>(),
+  ready: vi.fn<() => Promise<void>>(),
+  exit: vi.fn<(code?: number) => void>(),
+  restore: vi.fn<(enabled: boolean) => Promise<void>>(),
+  logInfo: vi.fn<(message: string) => void>(),
+  logWarn: vi.fn<(message: string) => void>(),
+}));
 vi.mock('electron', () => ({ app: { requestSingleInstanceLock: mocks.lock, whenReady: mocks.ready, exit: mocks.exit } }));
 vi.mock('../../../src/main/system/prevent-lid-sleep', () => ({ setLidSleepPreventionEnabled: mocks.restore }));
-import { restorePowerSettingsForUninstall } from '../../../src/main/system/uninstall-power-settings';
+vi.mock('../../../src/main/diagnostics/log', () => ({
+  log: { info: mocks.logInfo, warn: mocks.logWarn, error: vi.fn<(message: string) => void>() },
+}));
+import { restorePowerSettingsForUninstall, UNINSTALL_RESTORE_EXIT_CODES } from '../../../src/main/system/uninstall-power-settings';
 
 const platform = process.platform;
 beforeEach(() => {
@@ -27,15 +37,17 @@ it('returns success only after power settings have been restored', async () => {
   expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(0);
 });
 
-it('blocks uninstall if restoration fails or elevation is cancelled', async () => {
+it('reports the failure reason when restoration fails or elevation is cancelled', async () => {
   mocks.restore.mockRejectedValue(new Error('cancelled'));
   await restorePowerSettingsForUninstall();
-  expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(1);
+  expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('cancelled'));
+  expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(UNINSTALL_RESTORE_EXIT_CODES.failed);
 });
 
-it('refuses to restore while another app instance can change settings', async () => {
+it('distinguishes a running instance from a failed power-settings restore', async () => {
   mocks.lock.mockReturnValue(false);
   await restorePowerSettingsForUninstall();
   expect(mocks.restore).not.toHaveBeenCalled();
-  expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(1);
+  expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('single-instance lock'));
+  expect(mocks.exit).toHaveBeenCalledExactlyOnceWith(UNINSTALL_RESTORE_EXIT_CODES.instanceRunning);
 });

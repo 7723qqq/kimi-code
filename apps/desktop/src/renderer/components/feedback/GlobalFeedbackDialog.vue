@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+// oxlint-disable-next-line typescript/consistent-type-imports -- Input is used in the template.
 import { Button, Checkbox, Dialog, Icon, IconButton, Input, Pill, Textarea } from '@moonshot-ai/app-ui';
 import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { canCollectFeedbackDiagnostics } from '../../lib/feedbackDiagnostics';
@@ -13,14 +14,15 @@ import {
   type GlobalFeedbackTarget,
 } from '../../composables/useDesktopFeedback';
 import { trackFeedbackMediaValidation } from '../../lib/feedbackTelemetry';
-import { track } from '../../lib/track';import FeedbackGuideLink from './FeedbackGuideLink.vue';
+import { track } from '../../lib/track';
+import FeedbackGuideLink from './FeedbackGuideLink.vue';
 import GlobalFeedbackMedia from './GlobalFeedbackMedia.vue';
 import { addFeedbackMedia, FEEDBACK_MEDIA_LIMIT, type FeedbackMedia } from './feedbackMedia';
 
 const props = defineProps<{ target: GlobalFeedbackTarget | null; supportsSessionUpload: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
-const feedback = inject(DesktopFeedbackKey, undefined);
+const feedback = inject(DesktopFeedbackKey);
 const descriptionId = useId();
 const contactErrorId = useId();
 const contactInput = ref<InstanceType<typeof Input>>();
@@ -159,6 +161,7 @@ function addMedia(files: FileList): void {
   if (busy.value) return;
   resetMediaErrors();
   mediaErrors.value = addFeedbackMedia(draft.value.media, files);
+  trackFeedbackMediaValidation(mediaErrors.value, files, availableSessionId.value ?? draft.value.sessionId);
   if (mediaErrors.value.length > 0) errorTimer = setTimeout(resetMediaErrors, 6000);
 }
 

@@ -14,7 +14,7 @@ import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
-import { createWindow, cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, sendToRenderer, setScreenActionHandler, showMainWindow, showStartupScreen, type MainWindow } from '../window/main-window';
+import { createWindow, cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, reloadMainWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, sendToRenderer, setScreenActionHandler, showMainWindow, showStartupScreen, type MainWindow } from '../window/main-window';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
 import { e2eWindowMode } from './e2e-mode';
@@ -311,6 +311,7 @@ export function main(): void {
           showMainWindow();
           selectSessionInRenderer(sessionId);
         },
+        reloadWindow: reloadMainWindow,
         exportDiagnostics: (locale) => {
           void exportDiagnostics(locale);
         },
@@ -318,6 +319,10 @@ export function main(): void {
           void openLogsFolder();
         },
         quit: () => app.quit(),
+        forceQuit: () => {
+          markQuitting();
+          app.quit();
+        },
       });
     }
     if (!isPreviewVersion(app.getVersion())) {

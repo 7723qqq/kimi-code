@@ -680,7 +680,7 @@ describe('screen recording permissions', () => {
   it('keeps the runtime environment and does not relaunch when the restart quit confirmation is cancelled', async () => {
     const runtimeEnvironment = await import('../../../src/main/app/runtime-environment');
     vi.stubEnv('KIMI_CODE_HOME', '/original/kimi-home');
-    runtimeEnvironment.applyRuntimeEnvironmentOverrides();
+    runtimeEnvironment.captureOriginalRuntimeEnvironment();
     vi.stubEnv('KIMI_CODE_HOME', '/override/kimi-home');
     shouldBlockQuit.mockResolvedValue(true);
     getMediaAccessStatus.mockReturnValue('denied');

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setPrPreviewRuntimeContext, type PrPreviewRuntimeContext } from '../../../src/main/release/pr-preview-runtime';
 import { startDesktopBackendProcess } from '../../../src/main/server/backend-process';
+import type { FeedbackProxyResolver } from '../../../src/shared/feedback-proxy';
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -429,5 +430,46 @@ describe('startDesktopBackendProcess', () => {
     mocks.existsSync.mockImplementation((path) => path !== previewExecutable);
     await expect(startDesktopBackendProcess({})).rejects.toThrow(/refusing to fall back to the host backend/);
     expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('serializes the Windows Bash runtime into the backend environment', async () => {
+    const windowsBashEnv = {
+      KIMI_SHELL_PATH: 'C:\\Kimi\\windows-bash\\usr\\bin\\bash.exe',
+      PATH: 'C:\\Kimi\\windows-bash\\usr\\bin;C:\\Windows\\System32',
+    };
+    const child = spawnFakeChild(undefined, true);
+    const pending = startDesktopBackendProcess({ windowsBashEnv });
+    const spawnOptions = mocks.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string | undefined> };
+    expect(JSON.parse(String(spawnOptions.env['KIMI_DESKTOP_WINDOWS_BASH_ENV']))).toEqual(windowsBashEnv);
+    emitReady(child);
+    const handle = await pending;
+    await handle.close();
+  });
+
+  it('answers sidecar feedback proxy resolution requests over stdout and the control pipe', async () => {
+    const child = spawnFakeChild(undefined, true);
+    const resolvePac = vi.fn<(url: string) => Promise<string>>(() =>
+      Promise.resolve('PROXY 127.0.0.1:7890; DIRECT'),
+    );
+    const feedbackProxy = Object.assign(
+      vi.fn<FeedbackProxyResolver>(() => Promise.resolve(undefined)),
+      { resolvePac },
+    );
+    const pending = startDesktopBackendProcess({ feedbackProxy });
+    const spawnOptions = mocks.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string | undefined> };
+    expect(spawnOptions.env['KIMI_DESKTOP_FEEDBACK_PROXY']).toBe('1');
+    emitReady(child);
+    const handle = await pending;
+    try {
+      child.stdout.emit('data', `${JSON.stringify({ type: 'proxy.resolve', id: 7, url: 'https://api.example.test/feedback' })}\n`);
+      await vi.waitFor(() => {
+        expect(child.stdin.write).toHaveBeenCalledWith(
+          `${JSON.stringify({ type: 'proxy.resolve.result', id: 7, pac: 'PROXY 127.0.0.1:7890; DIRECT' })}\n`,
+        );
+      });
+      expect(resolvePac).toHaveBeenCalledWith('https://api.example.test/feedback');
+    } finally {
+      await handle.close();
+    }
   });
 });

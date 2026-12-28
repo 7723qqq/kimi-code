@@ -206,6 +206,7 @@ describe('browser annotation captures', () => {
       isConnected = true;
       innerText = 'Frozen target';
       getAttribute(_name: string) { return null; }
+      setAttribute(_name: string, _value: string) {}
       getRootNode(): object { return context.document; }
       tagName = 'BUTTON';
       localName = 'button';
@@ -228,21 +229,35 @@ describe('browser annotation captures', () => {
     const documentListeners = new Map<string, (event?: { isTrusted: boolean; composedPath(): unknown[] }) => void>();
     const windowListeners = new Map<string, () => void>();
     const frames: (() => void)[] = [];
-    const ancestryTimers = new Map<number, () => void>();
+    const ancestryTimers = new Map<number, { at: number; callback: () => void }>();
     let ancestryTimerId = 0;
+    let now = 10_000;
+    class FakeDate extends Date {
+      static override now() { return now; }
+    }
+    const advance = (ms: number) => {
+      now += ms;
+      [...ancestryTimers]
+        .filter(([, timer]) => timer.at <= now)
+        .forEach(([id, timer]) => {
+          ancestryTimers.delete(id);
+          timer.callback();
+        });
+    };
     let underPointer = button;
     const context = {
       document: { title: 'Example', querySelectorAll: () => [button], documentElement: root, body: new ElementStub(), createElement: () => new ElementStub(), elementFromPoint: () => underPointer, addEventListener(type: string, listener: () => void) { documentListeners.set(type, listener); }, removeEventListener(type: string) { documentListeners.delete(type); } },
       window: { addEventListener(type: string, listener: () => void) { windowListeners.set(type, listener); }, removeEventListener(type: string) { windowListeners.delete(type); } },
       requestAnimationFrame(callback: () => void) { frames.push(callback); return frames.length; },
       cancelAnimationFrame: vi.fn(),
-      setTimeout(callback: () => void) { ancestryTimers.set(++ancestryTimerId, callback); return ancestryTimerId; },
+      setTimeout(callback: () => void, delay = 0) { ancestryTimers.set(++ancestryTimerId, { at: now + delay, callback }); return ancestryTimerId; },
       clearTimeout(id: number) { ancestryTimers.delete(id); },
+      Date: FakeDate,
       CSS: { escape: (value: string) => value }, location: { href: 'https://example.test' }, HTMLInputElement: class {}, HTMLTextAreaElement: class {},
       Element: ElementStub, innerWidth: 800, innerHeight: 600, scrollX: 0, scrollY: 0, devicePixelRatio: 1,
       __kimiBrowserAnnotations: { targets: new Map(), cancel: null as null | (() => void), contextElement: null as ElementStub | null, contextTarget: null as { id: string; element: ElementStub } | null },
     };
-    const result = new Script(browserAnnotationPickerScript('capture', pickStyle)).runInNewContext(context) as Promise<unknown>;
+    const result = new Script(browserAnnotationPickerScript('capture', { ...pickStyle, modifierKey: 'Meta' })).runInNewContext(context) as Promise<unknown>;
     const glass = root.children[0]!;
     const highlight = glass.children[0]!;
     glass.listeners.get('pointermove')!({ clientX: 20, clientY: 25 });
@@ -281,13 +296,14 @@ describe('browser annotation captures', () => {
     grandparent.id = 'grandparent';
     grandparent.getBoundingClientRect = () => ({ x: 0, y: 0, width: 600, height: 300 });
     parent.parentElement = grandparent;
-    const wheel = { clientX: 20, clientY: 25, deltaY: -48, deltaMode: 0, isTrusted: true, preventDefault() {}, stopImmediatePropagation() {} };
+    const wheel = { clientX: 20, clientY: 25, deltaY: -60, deltaMode: 0, isTrusted: true, metaKey: true, preventDefault() {}, stopImmediatePropagation() {} };
     glass.listeners.get('wheel')!(wheel);
     expect(highlight.style).toMatchObject({ width: '50px', borderStyle: 'dashed' });
     expect(glass.children[2]!.style).toMatchObject({ width: '300px', display: 'block', borderColor: pickStyle.ancestorColor });
+    advance(400);
     glass.listeners.get('wheel')!(wheel);
     expect(glass.children[2]!.style['width']).toBe('600px');
-    [...ancestryTimers.values()].at(-1)!();
+    advance(1000);
     expect(highlight.style).toMatchObject({ width: '600px', borderStyle: 'solid' });
     expect(glass.children[2]!.style['display']).toBe('none');
     expect(badge.textContent).toContain('#grandparent');
