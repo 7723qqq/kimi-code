@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { call, say } from '@moonshot-ai/testkit/model';
-import { expect, test as base } from 'vitest';
+import { expect, test as base } from 'bun:test';
 
 import { Emitter } from '#/_base/event';
 import { IFlagService } from '#/app/flag/flag';
@@ -54,9 +54,11 @@ mergedTest('starts a merged session without ReadMediaFile in wire tools', async 
     .toContain('an image, or a video file');
   const baseline = agent.get(IAgentLoopService).baselineTools();
   expect(baseline.map((tool) => tool.name)).not.toContain('ReadMediaFile');
-  expect(baseline.find((tool) => tool.name === 'Read')).toEqual(
-    request.view.tools.find((tool) => tool.name === 'Read'),
-  );
+  const baselineRead = baseline.find((tool) => tool.name === 'Read');
+  const requestRead = request.view.tools.find((tool) => tool.name === 'Read');
+  expect(requestRead?.name).toBe(baselineRead?.name);
+  expect(requestRead?.description).toBe(baselineRead?.description);
+  expect(requestRead?.parameters).toEqual(baselineRead?.parameters);
   expect(agent.get(IAgentReadMediaModeService).merged()).toBe(true);
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });

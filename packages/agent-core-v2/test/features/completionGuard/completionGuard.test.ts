@@ -170,12 +170,23 @@ function createFakeService(options: {
 }
 
 describe('completionGuardConfig', () => {
-  test('defaults DeepSeek-Flash on minimax-cn-coding-plan to thinking_and_msg and LongCat to msg_only', () => {
+  test('defaults DeepSeek-Flash on minimax-cn-coding-plan and LongCat to msg_only even when global mode is prefill_thinking', () => {
     const cfg: CompletionGuardConfig = { enabled: true };
     const ds = resolveEffectivePolicy(cfg, 'minimax-cn-coding-plan', 'DeepSeek-Flash', new Set());
     expect(ds.active).toBe(true);
-    expect(ds.mode).toBe('thinking_and_msg');
-    expect(ds.thinkingMutable).toBe(true);
+    expect(ds.mode).toBe('msg_only');
+    expect(ds.thinkingMutable).toBe(false);
+    expect(ds.supportsPrefill).toBe(false);
+
+    const dsGlobalPrefill = resolveEffectivePolicy(
+      { enabled: true, mode: 'prefill_thinking' },
+      'minimax-cn-coding-plan',
+      'DeepSeek-Flash',
+      new Set(),
+    );
+    expect(dsGlobalPrefill.mode).toBe('msg_only');
+    expect(dsGlobalPrefill.supportsPrefill).toBe(false);
+    expect(dsGlobalPrefill.controlRoutingMode).toBe('append_only_tail');
 
     const lc = resolveEffectivePolicy(cfg, 'LongCat', 'LongCat-2.6-Flash-Preview', new Set());
     expect(lc.active).toBe(true);
@@ -225,9 +236,9 @@ describe('completionGuardConfig', () => {
 
 describe('tracker, classifier, and predicate', () => {
   const policy = resolveEffectivePolicy(
-    { enabled: true },
-    'minimax-cn-coding-plan',
-    'DeepSeek-Flash',
+    { enabled: true, providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } } },
+    'test-mutable',
+    'mock-thinker',
     new Set(),
   );
 
@@ -519,9 +530,14 @@ describe('tracker, classifier, and predicate', () => {
       createAssistantMessage([{ type: 'text', text: '未跑验证。' }], []),
     ];
     const pyPolicy = resolveEffectivePolicy(
-      { enabled: true, mode: 'thinking_and_msg', checks: { goalCheckCmd: 'python manifest.py' } },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      {
+        enabled: true,
+        mode: 'thinking_and_msg',
+        checks: { goalCheckCmd: 'python manifest.py' },
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
+      },
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const pyState = deriveWorkState(pyMsgs, pyPolicy.checks);
@@ -545,9 +561,14 @@ describe('rewriter & protocol survival', () => {
   test('rewrites only the final think part, clears signature, folds premature summary, and survives Anthropic stripUnsignedThinking', () => {
     const messages = makePrematureStopHistory();
     const policy = resolveEffectivePolicy(
-      { enabled: true, mode: 'thinking_and_msg', stripPrematureText: true },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      {
+        enabled: true,
+        mode: 'thinking_and_msg',
+        stripPrematureText: true,
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
+      },
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const state = deriveWorkState(messages, policy.checks);
@@ -666,9 +687,10 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
             goalRedRegex: 'RED:\\s*(\\d+)',
             goalCheckTimeoutMs: 5000,
           },
+          providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
         },
-        provider: 'minimax-cn-coding-plan',
-        model: 'DeepSeek-Flash',
+        provider: 'test-mutable',
+        model: 'mock-thinker',
         cwd: dir,
       });
 
@@ -761,9 +783,10 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
         enabled: true,
         mode: 'thinking_and_msg',
         stripPrematureText: true,
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
       },
-      provider: 'minimax-cn-coding-plan',
-      model: 'DeepSeek-Flash',
+      provider: 'test-mutable',
+      model: 'mock-thinker',
     });
 
     const registry = createLoopHookRegistry();
@@ -838,9 +861,14 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
   test('lowers rewritten thinking cleanly on both Anthropic and OpenAI wire formats', () => {
     const policy = resolveEffectivePolicy(
-      { enabled: true, mode: 'thinking_and_msg', stripPrematureText: true },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      {
+        enabled: true,
+        mode: 'thinking_and_msg',
+        stripPrematureText: true,
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
+      },
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const messages = makePrematureStopHistory();
@@ -888,9 +916,10 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
         enabled: true,
         mode: 'thinking_and_msg',
         stripPrematureText: true,
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
       },
-      provider: 'minimax-cn-coding-plan',
-      model: 'DeepSeek-Flash',
+      provider: 'test-mutable',
+      model: 'mock-thinker',
     });
 
     const registry = createLoopHookRegistry();
@@ -1126,9 +1155,10 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
         enabled: true,
         mode: 'prefill_thinking',
         maxStopsWithoutProgress: 3,
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
       },
-      provider: 'minimax-cn-coding-plan',
-      model: 'DeepSeek-Flash',
+      provider: 'test-mutable',
+      model: 'mock-thinker',
     });
 
     const msgs = makePrematureStopHistory();
@@ -1327,9 +1357,10 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
         enabled: true,
         mode: 'prefill_thinking',
         checks: { goalCheckCmd: 'python manifest.py' },
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
       },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const prefillPlan = buildRewritePlan({
@@ -1416,11 +1447,12 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
               auditLog,
               stateFile,
               checks: { goalCheckCmd: '' },
+              providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
             }),
           } as never,
           {
             resolveModelContext: () => ({
-              model: { provider: 'minimax-cn-coding-plan', name: 'DeepSeek-Flash' },
+              model: { provider: 'test-mutable', name: 'mock-thinker' },
             }),
           } as never,
           { effectiveCwd: cwd } as never,
@@ -1537,9 +1569,10 @@ describe('refiner LLM wiring', () => {
         mode: 'prefill_thinking',
         refinerEnabled,
         checks: { goalCheckCmd: '' },
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
       },
-      provider: 'minimax-cn-coding-plan',
-      model: 'DeepSeek-Flash',
+      provider: 'test-mutable',
+      model: 'mock-thinker',
     });
     service.setRefiner(async () => {
       calls.count += 1;
@@ -1809,11 +1842,12 @@ describe('implicit verification inference without goal_check_cmd', () => {
             mode: 'thinking_and_msg',
             auditLog: auditPath,
             stateFile: join(dir, 'guard-state.json'),
+            providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
           }),
         } as never,
         {
           resolveModelContext: () => ({
-            model: { provider: 'minimax-cn-coding-plan', name: 'DeepSeek-Flash' },
+            model: { provider: 'test-mutable', name: 'mock-thinker' },
           }),
         } as never,
         { effectiveCwd: dir } as never,
@@ -1881,9 +1915,13 @@ describe('implicit verification inference without goal_check_cmd', () => {
 describe('thinking-chain rewrite hardening', () => {
   test('strips ANSI codes, surfaces invariant findings, preserves ledger tag in prefill, and clamps plan on model switch', () => {
     const prefillPolicy = resolveEffectivePolicy(
-      { enabled: true, mode: 'prefill_thinking' },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      {
+        enabled: true,
+        mode: 'prefill_thinking',
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
+      },
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const anthropicPolicy = resolveEffectivePolicy(
@@ -2138,20 +2176,20 @@ describe('thinking-chain rewrite hardening', () => {
       {
         enabled: true,
         mode: 'prefill_thinking',
-        providers: { 'minimax-cn-coding-plan': { rewriteLanguage: 'zh' } },
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true, rewriteLanguage: 'zh' } },
       },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const enPolicy = resolveEffectivePolicy(
       {
         enabled: true,
         mode: 'prefill_thinking',
-        providers: { 'minimax-cn-coding-plan': { rewriteLanguage: 'en' } },
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true, rewriteLanguage: 'en' } },
       },
-      'minimax-cn-coding-plan',
-      'DeepSeek-Flash',
+      'test-mutable',
+      'mock-thinker',
       new Set(),
     );
     const baseState = deriveWorkState(makePrematureStopHistory(), zhPolicy.checks);
@@ -2372,9 +2410,10 @@ describe('thinking-chain rewrite hardening', () => {
         mode: 'prefill_thinking',
         refinerEnabled: true,
         refinerModel: 'strong-reasoner-v1',
+        providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
       },
-      provider: 'minimax-cn-coding-plan',
-      model: 'DeepSeek-Flash',
+      provider: 'test-mutable',
+      model: 'mock-thinker',
     });
     const captured: { trigger?: string; modelAlias?: string; stateSummary?: string }[] = [];
     service.setRefiner(async (input) => {
@@ -2465,11 +2504,12 @@ describe('thinking-chain rewrite hardening', () => {
           mode: 'prefill_thinking',
           refinerEnabled: true,
           refinerModel: 'strong-reasoner-v1',
+          providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
         }),
       } as never,
       {
         resolveModelContext: () => ({
-          model: { provider: 'minimax-cn-coding-plan', name: 'DeepSeek-Flash' },
+          model: { provider: 'test-mutable', name: 'mock-thinker' },
         }),
       } as never,
       { effectiveCwd: tmpdir() } as never,

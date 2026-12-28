@@ -169,12 +169,14 @@ describe('AgentFileHistoryService', () => {
                 ? 'sessions/wd_test/test-session'
                 : `sessions/wd_test/test-session/${subKey}`,
           } as ISessionContext,
+          { environmentId: 'local', cwd: WORK_DIR } as never,
           new JsonAtomicDocumentStore(ix.get(IFileSystemStorageService)),
           {
             readdir: async () => [],
             remove: async () => {},
           } as unknown as IHostFileSystem,
           { handleOf: () => {} } as unknown as IAgentLifecycleService,
+          { ISessionProjectInfo: {} } as never,
         ),
       );
     } finally {

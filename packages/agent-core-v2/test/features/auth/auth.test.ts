@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, type Mock, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, type Mock } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1380,7 +1380,7 @@ describe('OAuthService', () => {
       return Promise.reject(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'));
     });
     await svc.startLogin(OAUTH_PROVIDER);
-    await vi.waitFor(() =>
+    await waitForAssertion(() =>
       expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
         provider: OAUTH_PROVIDER,
         status: 'denied',
@@ -1582,7 +1582,7 @@ describe('OAuthService', () => {
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
     await svc.startLogin(OAUTH_PROVIDER);
-    await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
+    await waitForAssertion(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
     expect(track2).toHaveBeenCalledWith('oauth_login_finished', {
       provider: OAUTH_PROVIDER,
       status: 'authenticated',
@@ -1618,7 +1618,7 @@ describe('OAuthService', () => {
     const svc = createService();
 
     await svc.startLogin(OAUTH_PROVIDER);
-    await vi.waitFor(() => expect(toolkit.ensureIdentity).toHaveBeenCalledOnce());
+    await waitForAssertion(() => expect(toolkit.ensureIdentity).toHaveBeenCalledTimes(1));
     await svc.cancelLogin(OAUTH_PROVIDER);
     releaseIdentity({ userId: 'u_1', businessId: 'biz_1' });
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
@@ -1647,8 +1647,8 @@ describe('OAuthService', () => {
       provider: OAUTH_PROVIDER,
       trigger: 'user',
     });
-    expect(telemetryFlush).toHaveBeenCalledOnce();
-    expect(toolkit.logout).toHaveBeenCalledOnce();
+    expect(telemetryFlush).toHaveBeenCalledTimes(1);
+    expect(toolkit.logout).toHaveBeenCalledTimes(1);
   });
 
   it('keeps business identity on logout until credentials are removed', async () => {

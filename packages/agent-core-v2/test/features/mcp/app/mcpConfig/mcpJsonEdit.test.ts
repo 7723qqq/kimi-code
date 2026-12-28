@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import { editMcpServers } from '#/features/mcp/app/mcpConfig/mcpJsonEdit';
 import type { McpJsonFormat } from '#/features/mcp/app/mcpConfig/mcpJsonFile';

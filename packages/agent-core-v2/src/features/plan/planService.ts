@@ -27,6 +27,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { realpathExistingPrefix } from '#/environment/environment';
 import { Error2, ErrorCodes } from '#/errors';
 import { PlanModeInjection } from '#/features/plan/injection/planModeInjection';
+import { specKey } from '#/features/spec/specOps';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -212,7 +213,12 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   private restoreTelemetryMode(): void {
-    this.telemetry.setContext({ mode: this.isActive ? 'plan' : 'agent' });
+    const mode = this.isActive
+      ? 'plan'
+      : this.agentState.get(specKey).active
+        ? 'spec'
+        : 'agent';
+    this.telemetry.setContext({ mode });
   }
 
   private createPlanId(): string {
@@ -269,7 +275,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     void this.dispatcher
       .dispatch(new PlanModeCancel({ agentId: this.agentCtx.agentId, id }))
       .catch(onUnexpectedError);
-    this.telemetry.setContext({ mode: 'agent' });
+    this.restoreTelemetryMode();
   }
 
   async clear(): Promise<void> {
@@ -293,7 +299,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
       }
       await this.dispatcher.dispatch(new PlanModeExit({ agentId: this.agentCtx.agentId, id }));
     } finally {
-      this.telemetry.setContext({ mode: 'agent' });
+      this.restoreTelemetryMode();
     }
   }
 

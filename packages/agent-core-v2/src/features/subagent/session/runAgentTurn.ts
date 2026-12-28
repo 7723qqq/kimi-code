@@ -288,7 +288,8 @@ function classifyTurnResult(result: TurnResult): CompletedTurnResult {
         throw new Error2(ErrorCodes.AGENT_MAX_TOKENS_EXCEEDED, SUBAGENT_MAX_TOKENS_ERROR);
       }
       return result;
-    case 'failed': {
+    case 'failed':
+    case 'blocked': {
       const error = result.error;
       if (isProviderRateLimitError(error)) throw toRunError(error);
       const payload = toKimiErrorPayload(error);

@@ -780,8 +780,8 @@ describe('loop journal terminal records', () => {
           retryable: false,
         },
       },
-      { turnId: 2, reason: 'blocked' },
+      { turnId: 2, reason: 'blocked', error: { code: 'prompt.blocked' }, promptIds: [] },
     ]);
-    expect(records.filter((record) => record.type === 'turn.ended')[2]?.['error']).toBeUndefined();
+    expect(records.filter((record) => record.type === 'turn.prompt').map((record) => record['turnId'])).not.toContain(2);
   });
 });

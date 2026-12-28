@@ -36,7 +36,7 @@ const FAILED: NightlyOutcome = {
     steps: ['start on openai_responses with image input off', 'prompt: answer', 'restart'],
     shrinks: 12,
     replays: { failed: 3, passed: 0, unfinished: 0 },
-    replay: 'RANDOM_SEQUENCES_REPLAY=e30 pnpm exec vitest run packages/agent-core-v2/test/integration/conversation/randomSequences/openai.test.ts',
+    replay: 'RANDOM_SEQUENCES_REPLAY=e30 bun test packages/agent-core-v2/test/integration/conversation/randomSequences/openai.test.ts',
   },
 };
 

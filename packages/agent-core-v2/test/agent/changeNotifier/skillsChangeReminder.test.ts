@@ -1,5 +1,5 @@
 import { say } from '@moonshot-ai/testkit/model';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import { Emitter } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';

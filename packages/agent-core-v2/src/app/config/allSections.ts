@@ -30,6 +30,7 @@ import '#/agent/tools/github/configSection';
 import '#/features/advisor/configSection';
 import '#/features/completionGuard/completionGuardConfigSection';
 import '#/features/draftReview/configSection';
+import '#/features/edgeCoProcessor/configSection';
 import '#/features/lsp/configSection';
 import '#/features/operationLog/configSection';
 import '#/features/promptOptimizer/configSection';

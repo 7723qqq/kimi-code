@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (51 sections · 3 overlay(s))
+# Index (52 sections · 3 overlay(s))
 #   advisor                  (unresolved)
 #   autoReview               src/features/autoReview/configSection.ts
 #   background               src/features/task/agent/configSection.ts
@@ -20,6 +20,7 @@
 #   defaultPermissionMode    src/agent/permissionMode/configSection.ts
 #   defaultPlanMode          src/features/plan/configSection.ts
 #   draft_review             src/features/draftReview/configSection.ts
+#   edge                     src/features/edgeCoProcessor/configSection.ts
 #   environments             src/remote/declaration/configSection.ts
 #   experimental             src/app/flag/flag.ts
 #   extraAgentDirs           src/project/projectAgentProfileLoader/configSection.ts
@@ -239,6 +240,29 @@ default_plan_mode = false
 
 [draft_review]
 timeout_ms = 1200000
+
+# ##########################################################################
+# edge
+#   owner: src/features/edgeCoProcessor/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml
+# ##########################################################################
+
+[edge]
+# enabled: boolean
+# mode: "auto" | "native" | "off"
+# quant: "nvfp4" | "q4k"
+# idle_unload_ms: integer
+# guard_mode: "off" | "shadow" | "warn" | "block"
+# fact_card_distill: boolean
+# interference_threshold: number
+# guardian: boolean
+# goal_judge: boolean
+# vision_digest: boolean
+# tool_select: boolean
+# knowledge_learner: boolean
+# context_projector: boolean
+# local_refiner: boolean
 
 # ##########################################################################
 # environments

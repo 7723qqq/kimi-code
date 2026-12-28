@@ -11,12 +11,9 @@ import {
 } from '#/agent/media/mediaRef';
 import { MEDIA_SNIFF_BYTES, detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import {
-  IMAGE_BYTE_BUDGET,
   MAX_IMAGE_DECODE_BYTES,
   cropImageForModel,
-  formatByteSize,
   isRecodableImage,
-  verifyImageDecodable,
   type ImageCropRegion,
 } from '#/agent/media/image-compress';
 import {
@@ -24,13 +21,10 @@ import {
   buildOversizedImageConversionGuidance,
   isModelAcceptedImageMime,
 } from '#/agent/media/image-format-policy';
-import { sniffMediaMetadataFromBytes } from '@moonshot-ai/core/llm/media-metadata';
-import { inlineVideoPart, isMediaUploadAuthError } from '#/agent/media/videoUpload';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { isUnknownCapability, type ModelCapability } from '#/llm-adapter/contract/capability';
-import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
 import type { HostEnvironmentInfo } from '#/os/interface/hostEnvironment';
 import type { HostFileHead, IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
@@ -88,10 +82,8 @@ export interface MediaReadContext {
 
 interface ImageDelivery {
   readonly kind: 'crop' | 'full';
-  readonly width: number;
-  readonly height: number;
   readonly region?: ImageCropRegion;
-  readonly resized?: boolean;
+  readonly nativeResolution?: boolean;
 }
 
 function buildMediaNote(input: {
@@ -114,17 +106,22 @@ function buildMediaNote(input: {
   const delivery = input.delivery;
   if (delivery?.kind === 'crop' && delivery.region) {
     const { x, y, width, height } = delivery.region;
-    parts.push(
-      `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
-        `of the original image${
-          delivery.resized === true
-            ? `, downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels`
-            : ' at native resolution'
-        }.`,
-      delivery.resized === true
-        ? `Map crop pixels (u, v) to original pixels: x = ${String(x)} + u * ${String(width)}/${String(delivery.width)}, y = ${String(y)} + v * ${String(height)}/${String(delivery.height)}.`
-        : `For original-image coordinates, add the region offset (x=${String(x)}, y=${String(y)}) to crop pixels.`,
-    );
+    if (delivery.nativeResolution === true) {
+      parts.push(
+        `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
+          'of the original image at native resolution.',
+        'To output coordinates in original-image pixels, locate them within this crop and add ' +
+          `the region offset (x=${String(x)}, y=${String(y)}).`,
+      );
+    } else {
+      parts.push(
+        `Showing region (x=${String(x)}, y=${String(y)}, width=${String(width)}, height=${String(height)}) ` +
+          'of the original image.',
+        'To output coordinates in original-image pixels, output relative coordinates within this crop first, ' +
+          `scale by the region size (${String(width)}x${String(height)}), and add ` +
+          `the region offset (x=${String(x)}, y=${String(y)}).`,
+      );
+    }
   } else if (delivery?.kind === 'full') {
     parts.push('Shown at native resolution; no downscaling applied.');
   }
@@ -140,20 +137,6 @@ function buildMediaNote(input: {
   return `<system>${parts.join(' ')}</system>`;
 }
 
-function buildImageDeliveryLimitError(input: {
-  readonly finalBytes: number;
-  readonly byteLimit: number;
-  readonly maxEdge: number;
-}): string {
-  return (
-    `Image is too large to send safely after compression (${String(input.finalBytes)} bytes; ` +
-    `limit ${String(input.byteLimit)} bytes and ${String(input.maxEdge)}px on the longest edge). ` +
-    'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-    'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-    'then call Read on the smaller copy.'
-  );
-}
-
 function buildImageDecodeLimitError(finalBytes: number): string {
   return (
     `Image is too large to process safely for region or full_resolution (${String(finalBytes)} bytes; ` +
@@ -162,52 +145,6 @@ function buildImageDecodeLimitError(finalBytes: number): string {
     'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
     'region into a separate image, then call Read on the resulting file.'
   );
-}
-
-function buildFullResolutionLimitError(
-  path: string,
-  finalBytes: number,
-  inlineByteBudget: number,
-): string {
-  return (
-    `"${path}" is ${String(finalBytes)} bytes (${formatByteSize(finalBytes)}), ` +
-    `over the ${String(inlineByteBudget)}-byte (${formatByteSize(inlineByteBudget)}) ` +
-    'per-image limit, so full_resolution cannot be honored. ' +
-    'Use region to view a crop at full fidelity instead.'
-  );
-}
-
-function shouldSurfaceVideoUploadError(error: unknown, inlineVideoSupported: boolean): boolean {
-  if (error instanceof VideoUploadUnsupportedError) return !inlineVideoSupported;
-  return isMediaUploadAuthError(error);
-}
-
-async function videoContentPart(
-  ctx: MediaReadContext,
-  data: Buffer,
-  mimeType: string,
-  safePath: string,
-  signal?: AbortSignal,
-): Promise<ContentPart> {
-  signal?.throwIfAborted();
-  const media = sniffMediaMetadataFromBytes(data, 'video');
-  if (ctx.videoUploader !== undefined) {
-    try {
-      const uploaded = await ctx.videoUploader(
-        {
-          data,
-          mimeType,
-          filename: safePath.split(/[\\/]/).at(-1),
-        },
-        { signal },
-      );
-      return media === undefined ? uploaded : { ...uploaded, media };
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      if (shouldSurfaceVideoUploadError(error, ctx.inlineVideoSupported)) throw error;
-    }
-  }
-  return inlineVideoPart(data, mimeType, media);
 }
 
 export async function executeMediaRead(
@@ -316,38 +253,6 @@ export async function executeMediaRead(
       };
     }
 
-    const imageDeliveryLimits = {
-      byteLimit: Math.max(IMAGE_BYTE_BUDGET, ctx.imageLimits.readByteBudget()),
-      maxEdge: ctx.imageLimits.maxEdgePx(),
-    };
-    if (
-      fileType.kind === 'image' &&
-      args.region === undefined &&
-      args.full_resolution === true &&
-      stat.size > imageDeliveryLimits.byteLimit
-    ) {
-      return {
-        isError: true,
-        output: buildFullResolutionLimitError(args.path, stat.size, imageDeliveryLimits.byteLimit),
-      };
-    }
-    if (
-      fileType.kind === 'image' &&
-      args.region === undefined &&
-      args.full_resolution !== true &&
-      stat.size > MAX_IMAGE_DECODE_BYTES &&
-      stat.size > imageDeliveryLimits.byteLimit
-    ) {
-      return {
-        isError: true,
-        output: buildImageDeliveryLimitError({
-          finalBytes: stat.size,
-          byteLimit: imageDeliveryLimits.byteLimit,
-          maxEdge: imageDeliveryLimits.maxEdge,
-        }),
-      };
-    }
-
     const data = Buffer.from(await fs.readBytes(safePath));
     let dimensions = fileType.kind === 'image' ? sniffImageDimensions(data) : null;
     let partDimensions = dimensions;
@@ -358,9 +263,6 @@ export async function executeMediaRead(
     if (fileType.kind === 'image') {
       if (args.region !== undefined) {
         const outcome = await cropImageForModel(data, fileType.mimeType, args.region, {
-          maxEdge: imageDeliveryLimits.maxEdge,
-          byteBudget: imageDeliveryLimits.byteLimit,
-          skipResize: args.full_resolution === true,
           signal,
           telemetry,
           telemetrySource,
@@ -377,73 +279,46 @@ export async function executeMediaRead(
           outcome.width > 0 && outcome.height > 0
             ? { width: outcome.width, height: outcome.height }
             : null;
+        const nativeResolution = args.full_resolution === true;
         delivery = {
           kind: 'crop',
-          width: outcome.width,
-          height: outcome.height,
           region: outcome.region,
-          resized: outcome.resized,
+          nativeResolution,
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
+        if (nativeResolution) deliveryBudget = 'original';
       } else if (args.full_resolution === true) {
-        if (data.length > imageDeliveryLimits.byteLimit) {
+        delivery = { kind: 'full' };
+        deliveryBudget = 'original';
+      } else if (!isRecodableImage(data, fileType.mimeType)) {
+        const inlineLimit = Math.max(
+          ctx.imageLimits.readByteBudget(),
+          providerImagePolicy(ctx.providerType).inlineByteBudget,
+        );
+        if (data.length > inlineLimit) {
           return {
             isError: true,
-            output: buildFullResolutionLimitError(args.path, data.length, imageDeliveryLimits.byteLimit),
+            output: buildOversizedImageConversionGuidance(
+              args.path,
+              fileType.mimeType,
+              env?.osKind ?? '',
+              data.length,
+              inlineLimit,
+            ),
           };
         }
-        delivery = {
-          kind: 'full',
-          width: dimensions?.width ?? 0,
-          height: dimensions?.height ?? 0,
-        };
-      } else {
-        const { byteLimit, maxEdge } = imageDeliveryLimits;
-        if (!isRecodableImage(data, fileType.mimeType)) {
-          const inlineLimit = Math.max(
-            ctx.imageLimits.readByteBudget(),
-            providerImagePolicy(ctx.providerType).inlineByteBudget,
-          );
-          if (data.length > inlineLimit) {
-            return {
-              isError: true,
-              output: buildOversizedImageConversionGuidance(
-                args.path,
-                fileType.mimeType,
-                env?.osKind ?? '',
-                data.length,
-                inlineLimit,
-              ),
-            };
-          }
-        }
-        const longestEdge = dimensions === null ? 0 : Math.max(dimensions.width, dimensions.height);
-        const requiresCompression = data.length > byteLimit || longestEdge > maxEdge;
-        if (requiresCompression && isRecodableImage(data, fileType.mimeType)) {
-          const decoded = await verifyImageDecodable(data, fileType.mimeType, signal);
-          if (decoded === null) {
-            return {
-              isError: true,
-              output: buildImageDeliveryLimitError({
-                finalBytes: data.length,
-                byteLimit,
-                maxEdge,
-              }),
-            };
-          }
-          dimensions = decoded;
-        }
-        deliveryBudget = 'read';
       }
     }
     let mediaPart: ContentPart;
-    if (fileType.kind === 'image') {
+    if (fileType.kind === 'image' || fileType.kind === 'video') {
       const store = ctx.attachmentStore ?? fallbackAttachmentStore;
+      const storedBytes = fileType.kind === 'image' ? mediaBytes : data;
+      const storedMime = fileType.kind === 'image' ? mediaMimeType : fileType.mimeType;
       let reference: string;
       if (store !== undefined) {
         const storedUrl = await store.put({
-          bytes: mediaBytes,
-          mimeType: mediaMimeType,
+          bytes: storedBytes,
+          mimeType: storedMime,
           filename: safePath.split(/[\\/]/).at(-1) ?? safePath,
           signal,
         });
@@ -452,18 +327,24 @@ export async function executeMediaRead(
           ? buildDaemonFileUrl(storedFileId, { budget: deliveryBudget })
           : storedUrl;
       } else {
-        reference = `data:${mediaMimeType};base64,${Buffer.from(mediaBytes).toString('base64')}`;
+        reference = `data:${storedMime};base64,${Buffer.from(storedBytes).toString('base64')}`;
       }
-      mediaPart = {
-        type: 'image_url',
-        imageUrl: {
-          url: reference,
-          ...(partDimensions !== null && partDimensions.width > 0 && partDimensions.height > 0
-            ? { dimensions: { width: partDimensions.width, height: partDimensions.height } }
-            : {}),
-        },
-      };
-    } else if (fileType.kind === 'document') {
+      mediaPart =
+        fileType.kind === 'image'
+          ? {
+              type: 'image_url',
+              imageUrl: {
+                url: reference,
+                ...(partDimensions !== null && partDimensions.width > 0 && partDimensions.height > 0
+                  ? { dimensions: { width: partDimensions.width, height: partDimensions.height } }
+                  : {}),
+              },
+            }
+          : {
+              type: 'video_url',
+              videoUrl: { url: reference },
+            };
+    } else {
       mediaPart = {
         type: 'document_url',
         documentUrl: {
@@ -472,8 +353,6 @@ export async function executeMediaRead(
           name: safePath,
         },
       };
-    } else {
-      mediaPart = await videoContentPart(ctx, data, fileType.mimeType, safePath, signal);
     }
 
     const tag = fileType.kind === 'image' ? 'image' : fileType.kind;
@@ -482,8 +361,8 @@ export async function executeMediaRead(
 
     const note = buildMediaNote({
       kind: fileType.kind,
-      mimeType: fileType.kind === 'image' ? mediaMimeType : fileType.mimeType,
-      byteSize: fileType.kind === 'image' ? mediaBytes.byteLength : data.byteLength,
+      mimeType: fileType.mimeType,
+      byteSize: stat.size,
       dimensions,
       delivery,
     });

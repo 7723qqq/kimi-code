@@ -21,8 +21,6 @@ import { resolveRequestByteBudget } from '#/agent/llmRequester/configSection';
 import type { ILogService } from '#/_base/log/log';
 import type { IConfigService } from '#/app/config/config';
 
-export const REQUEST_BUDGET_RESOLVER_ID = 'agent-request-budget';
-
 export interface RequestBudgetResolverDeps {
   readonly config: IConfigService;
   readonly logger: ILogService;
@@ -139,7 +137,7 @@ export function createRequestBudgetResolver({
 }: RequestBudgetResolverDeps): LlmResolver {
   const state: BudgetEvictionState = { omittedKeys: new Set(), strippedAll: false };
   return {
-    id: REQUEST_BUDGET_RESOLVER_ID,
+    id: 'agent-request-budget',
     resolve: (request, control) =>
       Promise.resolve(applyRequestBudget(request, control, config, logger, state)),
   };

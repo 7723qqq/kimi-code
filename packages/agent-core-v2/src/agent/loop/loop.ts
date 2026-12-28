@@ -23,8 +23,9 @@ import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
-import type { LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
+import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 export interface AgentActivityRetrySnapshot {
   readonly failedAttempt: number;
   readonly nextAttempt: number;
@@ -100,6 +101,8 @@ export interface BeforeStepContext {
   readonly signal: AbortSignal;
 }
 
+export type LoopStepTool = AfterStepTool;
+
 export interface AfterStepTool {
   readonly toolCall: ToolCall;
   readonly outcome: ToolCallOutcome;
@@ -154,6 +157,11 @@ export type LoopRunResult =
       readonly error: unknown;
     }
   | {
+      readonly type: 'blocked';
+      readonly steps: number;
+      readonly error: unknown;
+    }
+  | {
       readonly type: 'cancelled';
       readonly steps: number;
       readonly reason: unknown;
@@ -163,7 +171,7 @@ export type TurnResult = LoopRunResult;
 
 export interface Turn {
   readonly id?: number;
-  readonly state?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  readonly state?: 'queued' | 'running' | 'completed' | 'failed' | 'blocked' | 'cancelled';
   readonly signal: AbortSignal;
   readonly ready: Promise<void>;
   readonly started: Promise<void>;
@@ -179,6 +187,14 @@ export interface LoopSubmitOptions {
 export interface LoopSubmitResult {
   readonly id: string;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
+}
+
+export interface LoopSuspensionBarrier {
+  hasPendingWork(): boolean;
+  hasUserContinuation(): boolean;
+  ownsPrompt(promptId: string): boolean;
+  cancel(promptId: string | undefined, reason?: unknown): boolean;
+  settled(): Promise<void>;
 }
 
 export interface LoopCancelTarget {
@@ -300,7 +316,7 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   baselineTools(): readonly Tool[];
 
-  settledTools?(): readonly Tool[] | undefined;
+  settledTools(): readonly Tool[] | undefined;
 
   bindingSnapshot(): ProfileBindingSnapshot;
 
@@ -340,6 +356,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   canDispatchImmediately(): boolean;
 
+  moveQueued(promptId: string, beforePromptId?: string): boolean;
+
   resetLoop(seededMessages?: readonly Message[]): Promise<void>;
 
   steer(promptIds: readonly string[]): Promise<void>;
@@ -351,6 +369,12 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   suppressTaskNotifications(taskIds: readonly string[]): void;
 
   abortTool(toolCallId: string, reason?: unknown): void;
+
+  addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable;
+
+  addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable;
+
+  stepTools(): readonly LoopStepTool[];
 
   registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable;
 
@@ -365,6 +389,10 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   close(): Promise<void>;
 
   tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
+
+  acquireGate(): LoopGate | undefined;
+
+  registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;
 
   quiesceAndClose(options?: QuiesceAndCloseOptions): Promise<void>;
 

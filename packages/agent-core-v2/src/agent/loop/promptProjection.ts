@@ -72,19 +72,25 @@ const EMPTY_HANDLE_MESSAGE = { role: 'user', content: [] } as unknown as Context
 
 const MAX_RETAINED_WAITERS = 512;
 
+function resolveLaunchedUndefined(waiter: PromptWaiter): void {
+  const value: Turn | undefined = undefined;
+  waiter.launched.resolve(value);
+}
+
 export class AgentPromptProjection {
   private readonly waiters = new Map<string, PromptWaiter>();
   private readonly steered = new Map<string, PromptProjection>();
-  private pendingSteer:
-    | {
-        readonly content: readonly unknown[];
-        readonly promptIds: readonly string[];
-        readonly messageId: string;
-        readonly origin: PromptOrigin;
-        readonly message: UserMessage;
-        readonly turnSteerSent?: boolean;
-      }
-    | undefined;
+  private readonly pendingSteers = new Map<
+    string,
+    {
+      readonly content: readonly unknown[];
+      readonly promptIds: readonly string[];
+      readonly messageId: string;
+      readonly origin: PromptOrigin;
+      readonly message: UserMessage;
+      readonly turnSteerSent?: boolean;
+    }
+  >();
   private readonly terminalStates = new Map<string, PromptTerminal>();
   private readonly pendingTurns = new Map<number, PendingTurn>();
   private readonly entriesByTurn = new Map<number, UserMessage>();
@@ -204,6 +210,10 @@ export class AgentPromptProjection {
     return this.active?.prompt;
   }
 
+  hasPendingSteer(): boolean {
+    return this.pendingSteers.size > 0;
+  }
+
   hasPendingTurns(): boolean {
     return this.pendingTurns.size > 0;
   }
@@ -288,18 +298,18 @@ export class AgentPromptProjection {
   materialized(turn: Turn): void {
     const active = this.active;
     if (active === undefined) return;
-    let steeredMaterialized = false;
+    const materializedIds = new Set<string>();
     for (const [id, turnId] of this.materializedTurnIds) {
       if (turnId !== turn.id) continue;
       active.steeredPromptIds.add(id);
-      if (this.pendingSteer?.promptIds.includes(id) === true) steeredMaterialized = true;
+      materializedIds.add(id);
       const waiter = this.waiters.get(id);
       if (waiter !== undefined) this.launched(waiter, turn);
       this.materializedTurnIds.delete(id);
     }
-    if (steeredMaterialized && this.pendingSteer !== undefined) {
-      const pending = this.pendingSteer;
-      this.pendingSteer = undefined;
+    for (const [messageId, pending] of this.pendingSteers) {
+      if (!pending.promptIds.some((id) => materializedIds.has(id))) continue;
+      this.pendingSteers.delete(messageId);
       if (pending.turnSteerSent !== true) {
         void this.dispatcher.dispatch(this.turnSteer(pending, turn.id)).catch(onUnexpectedError);
       }
@@ -341,7 +351,8 @@ export class AgentPromptProjection {
         if (waiter !== undefined) this.launched(waiter, turn);
       }
     };
-    if (this.pendingSteer !== undefined && samePromptIds(this.pendingSteer.promptIds, promptIds)) {
+    const pendingSteer = [...this.pendingSteers.values()].find((pending) => samePromptIds(pending.promptIds, promptIds));
+    if (pendingSteer !== undefined) {
       resolveLaunched();
       return true;
     }
@@ -366,13 +377,14 @@ export class AgentPromptProjection {
     }
     if (accepted.length === 0) return undefined;
     const promptIds = accepted.map(({ id }) => id);
-    if (this.pendingSteer !== undefined && samePromptIds(this.pendingSteer.promptIds, promptIds)) {
-      if (turnId !== undefined && this.pendingSteer.turnSteerSent !== true) {
-        const pending = { ...this.pendingSteer, turnSteerSent: true };
-        this.pendingSteer = pending;
+    const existing = [...this.pendingSteers.values()].find((pending) => samePromptIds(pending.promptIds, promptIds));
+    if (existing !== undefined) {
+      if (turnId !== undefined && existing.turnSteerSent !== true) {
+        const pending = { ...existing, turnSteerSent: true };
+        this.pendingSteers.set(pending.messageId, pending);
         void this.dispatcher.dispatch(this.turnSteer(pending, turnId)).catch(onUnexpectedError);
       }
-      return this.pendingSteer.message;
+      return existing.message;
     }
     const merged = mergeSteerMessages(
       accepted.map(({ projection }) => ({
@@ -399,7 +411,7 @@ export class AgentPromptProjection {
       message,
       turnSteerSent: turnId !== undefined,
     };
-    this.pendingSteer = pending;
+    this.pendingSteers.set(pending.messageId, pending);
     void this.dispatcher.dispatch(new PromptSteered({
       agentId: this.agentId,
       ...(active.prompt === undefined ? {} : { activePromptId: active.prompt.id }),
@@ -418,13 +430,18 @@ export class AgentPromptProjection {
     if (event.source !== 'normal' && event.source !== 'notify') return;
     const entry = event.message as UserMessage;
     this.entriesByTurn.set(event.turnId, entry);
-    this.ensure(entry, false);
     const id = entry.attributes?.promptId;
+    const pendingSteer = id === undefined ? undefined : this.pendingSteers.get(id);
+    const mergedSteer = event.source === 'notify'
+      && id !== undefined
+      && pendingSteer !== undefined
+      && pendingSteer.messageId === id
+      && !pendingSteer.promptIds.includes(id);
+    if (!mergedSteer) this.ensure(entry, false);
     if (event.source === 'notify' && id !== undefined) {
-      this.materializedTurnIds.set(id, event.turnId);
-      const pending = this.pendingSteer;
-      if (pending !== undefined && pending.messageId === id) {
-        for (const promptId of pending.promptIds) this.materializedTurnIds.set(promptId, event.turnId);
+      if (!mergedSteer) this.materializedTurnIds.set(id, event.turnId);
+      if (mergedSteer) {
+        for (const promptId of pendingSteer.promptIds) this.materializedTurnIds.set(promptId, event.turnId);
       }
     }
   }
@@ -437,17 +454,25 @@ export class AgentPromptProjection {
     this.entriesByTurn.delete(turnId);
   }
 
-  gateRejected(turnId: number, state: 'blocked' | 'failed'): void {
+  gateRejected(turnId: number, state: 'blocked' | 'failed', promptIds?: readonly string[]): void {
     const pending = this.pendingTurns.get(turnId);
     this.pendingTurns.delete(turnId);
-    const waiter = pending?.waiter;
-    if (waiter === undefined || waiter.settled === true) return;
-    waiter.settled = true;
-    if (state === 'failed') waiter.failedEntry = pending?.entry;
-    this.terminalStates.set(waiter.id, { state });
-    waiter.launched.resolve(undefined);
-    waiter.completion.resolve({ promptId: waiter.id, result: undefined, state });
-    this.publishCompleted(waiter.id, state);
+    const ids = promptIds !== undefined && promptIds.length > 0
+      ? promptIds
+      : pending?.waiter !== undefined
+        ? [pending.waiter.id]
+        : [];
+    for (const id of ids) {
+      const waiter = this.waiters.get(id);
+      if (waiter === undefined || waiter.settled === true) continue;
+      waiter.settled = true;
+      if (state === 'failed') waiter.failedEntry = pending?.waiter === waiter ? pending.entry : waiter.entry;
+      this.terminalStates.set(waiter.id, { state });
+      this.steered.delete(waiter.id);
+      resolveLaunchedUndefined(waiter);
+      waiter.completion.resolve({ promptId: waiter.id, result: undefined, state });
+      this.publishCompleted(waiter.id, state);
+    }
   }
 
   project(event: LoopEmitted): void {
@@ -470,7 +495,7 @@ export class AgentPromptProjection {
     waiter.settled = true;
     this.terminalStates.set(id, { state: 'cancelled' });
     this.steered.delete(id);
-    waiter.launched.resolve(undefined);
+    resolveLaunchedUndefined(waiter);
     waiter.completion.resolve({ promptId: id, result: undefined, state: 'cancelled' });
     this.publishAborted(id);
     return true;
@@ -486,7 +511,7 @@ export class AgentPromptProjection {
       waiter.settled = true;
       this.terminalStates.set(waiter.id, { state: 'failed' });
       waiter.failedEntry = waiter.entry;
-      waiter.launched.resolve(undefined);
+      resolveLaunchedUndefined(waiter);
       waiter.completion.resolve({ promptId: waiter.id, result: undefined, state: 'failed' });
       this.publishCompleted(waiter.id, 'failed');
     }
@@ -499,7 +524,7 @@ export class AgentPromptProjection {
       if (waiter.settled === true) continue;
       waiter.settled = true;
       this.terminalStates.set(waiter.id, { state: 'cancelled' });
-      waiter.launched.resolve(undefined);
+      resolveLaunchedUndefined(waiter);
       waiter.completion.resolve({ promptId: waiter.id, result: undefined, state: 'cancelled' });
     }
     this.pendingTurns.clear();
@@ -544,7 +569,11 @@ export class AgentPromptProjection {
   private settleCompletion(waiter: PromptWaiter, result: TurnResult): void {
     if (waiter.settled === true) return;
     waiter.settled = true;
-    const state = result.type === 'cancelled' ? 'cancelled' : result.type === 'failed' ? 'failed' : 'completed';
+    const state = result.type === 'cancelled'
+      ? 'cancelled'
+      : result.type === 'failed' || result.type === 'blocked'
+        ? result.type
+        : 'completed';
     this.terminalStates.set(waiter.id, { state, result });
     this.steered.delete(waiter.id);
     waiter.completion.resolve({ promptId: waiter.id, result, state });

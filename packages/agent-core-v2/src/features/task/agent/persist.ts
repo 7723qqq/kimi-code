@@ -8,7 +8,7 @@ import { BugIndicatingError } from '#/errors';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import type { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { ExternalFileBody, OutputBody } from '@moonshot-ai/core/tool/output-store';
+import { ExternalFileBody, OutputBody, TOOL_OUTPUT_CLOSED_ERROR } from '@moonshot-ai/core/tool/output-store';
 import type { ToolOutput } from '@moonshot-ai/core/tool/types';
 
 import { alignToCharacterStart } from './textAlign';
@@ -416,7 +416,7 @@ export class AgentTaskPersistence {
 
   private async flushTaskOutput(taskId: string): Promise<void> {
     const output = this.outputs.get(taskId);
-    if (output !== undefined && output.error() !== 'Tool output is closed') await output.flush();
+    if (output !== undefined && output.error() !== TOOL_OUTPUT_CLOSED_ERROR) await output.flush();
   }
 
   private async physicalFileSize(taskId: string): Promise<number | undefined> {

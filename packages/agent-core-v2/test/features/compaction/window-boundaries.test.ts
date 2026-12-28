@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it } from 'bun:test';
 
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';

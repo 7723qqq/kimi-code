@@ -1044,6 +1044,7 @@ export interface SessionStateSnapshot {
   };
   'sessionActivity.folds': Map<string, /* AgentWorkFold — packages/agent-core-v2/src/session/sessionActivity/sessionActivityService.ts */ {
     turnActive: boolean;
+    queueBusy: boolean;
     background: ReadonlySet<string>;
     compacting: boolean;
     lastTurnReason?: 'completed' | 'cancelled' | 'failed';
@@ -1170,6 +1171,13 @@ export interface AgentStateSnapshot {
       };
       omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
       blockIndex?: number;
+      media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+        readonly width?: number;
+        readonly height?: number;
+        readonly durationSeconds?: number;
+        readonly fps?: number;
+        readonly byteLength?: number;
+      };
     } | /* AudioURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'audio_url';
       audioUrl: {
@@ -1178,6 +1186,13 @@ export interface AgentStateSnapshot {
       };
       omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
       blockIndex?: number;
+      media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+        readonly width?: number;
+        readonly height?: number;
+        readonly durationSeconds?: number;
+        readonly fps?: number;
+        readonly byteLength?: number;
+      };
     } | /* VideoURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'video_url';
       videoUrl: {
@@ -1187,6 +1202,13 @@ export interface AgentStateSnapshot {
       };
       omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
       blockIndex?: number;
+      media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+        readonly width?: number;
+        readonly height?: number;
+        readonly durationSeconds?: number;
+        readonly fps?: number;
+        readonly byteLength?: number;
+      };
     } | /* DocumentURLPart — packages/agent-core-v2/src/human/llm/message.ts */ {
       type: 'document_url';
       documentUrl: {

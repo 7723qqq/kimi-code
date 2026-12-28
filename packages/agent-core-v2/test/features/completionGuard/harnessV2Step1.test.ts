@@ -28,12 +28,13 @@ describe('Harness v2 Step 1 — Three-Tier Control Routing', () => {
     expect(decision.useAppendOnlyTail).toBe(false);
   });
 
-  test('routes mutable DeepSeek to Tier 1 thinking shaping by default', () => {
+  test('routes minimax DeepSeek-Flash to Tier 3 append-only fallback by default', () => {
     const caps = resolveProviderWireCapabilities('minimax-cn-coding-plan', 'DeepSeek-Flash');
     const decision = resolveControlRouting(caps);
-    expect(decision.mode).toBe(CONTROL_ROUTING_MODES.THINKING_ONLY);
-    expect(decision.useThinkingShaping).toBe(true);
+    expect(decision.mode).toBe(CONTROL_ROUTING_MODES.APPEND_ONLY_TAIL);
+    expect(decision.useThinkingShaping).toBe(false);
     expect(decision.useRequiredToolChoice).toBe(false);
+    expect(decision.useAppendOnlyTail).toBe(true);
   });
 
   test('routes Anthropic to Tier 3 append-only fallback and downgrades Tier 2 on 400 rejection', () => {

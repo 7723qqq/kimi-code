@@ -1166,7 +1166,7 @@ describe('cropImageForModel', () => {
     expect(result.error).toContain('2100x1050');
   });
 
-  it('downscales an oversized crop to the edge cap by default', async () => {
+  it('keeps an oversized crop at native resolution for request-time fitting', async () => {
     const png = await solidPng(2500, 1250);
     const result = await cropImageForModel(png, 'image/png', {
       x: 0,
@@ -1176,37 +1176,10 @@ describe('cropImageForModel', () => {
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.resized).toBe(true);
-    expect(Math.max(result.width, result.height)).toBeLessThanOrEqual(MAX_IMAGE_EDGE_PX);
-    expect(result.region).toEqual({ x: 0, y: 0, width: 2400, height: 1200 });
-  });
-
-  it('keeps native resolution with skipResize', async () => {
-    const png = await solidPng(3000, 1500);
-    const result = await cropImageForModel(
-      png,
-      'image/png',
-      { x: 0, y: 0, width: 2500, height: 1200 },
-      { skipResize: true },
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
     expect(result.resized).toBe(false);
-    expect(result.width).toBe(2500);
+    expect(result.width).toBe(2400);
     expect(result.height).toBe(1200);
-  });
-
-  it('fails explicitly when a skipResize crop exceeds the byte budget', async () => {
-    const png = await noisePng(400, 400);
-    const result = await cropImageForModel(
-      png,
-      'image/png',
-      { x: 0, y: 0, width: 400, height: 400 },
-      { skipResize: true, byteBudget: 8 * 1024 },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatch(/smaller region/i);
+    expect(result.region).toEqual({ x: 0, y: 0, width: 2400, height: 1200 });
   });
 
   it('rejects non-recodable formats explicitly', async () => {
@@ -1267,7 +1240,7 @@ describe('cropImageForModel', () => {
 });
 
 describe('buildImageCompressionCaption', () => {
-  it('describes the original and sent variants with a readback path', () => {
+  it('describes the original and sent variants with a readback path without tool-specific guidance', () => {
     const caption = buildImageCompressionCaption({
       original: { width: 5184, height: 3456, byteLength: 13002342, mimeType: 'image/png' },
       final: { width: 2000, height: 1333, byteLength: 1153433, mimeType: 'image/jpeg' },
@@ -1276,8 +1249,9 @@ describe('buildImageCompressionCaption', () => {
     expect(caption).toMatch(/^<system>.*<\/system>$/s);
     expect(caption).toContain('5184x3456 image/png (12.4 MB)');
     expect(caption).toContain('2000x1333 image/jpeg (1.1 MB)');
-    expect(caption).toContain('/tmp/originals/ab.png');
-    expect(caption).toContain('region');
+    expect(caption).toContain('The uncompressed original is saved at "/tmp/originals/ab.png".');
+    expect(caption).not.toContain('ReadMediaFile');
+    expect(caption).not.toContain('region');
   });
 
   it('omits dimensions when unknown and notes a missing original', () => {
@@ -1785,20 +1759,6 @@ describe('cropImageForModel — telemetry', () => {
       { telemetry: format.telemetry, telemetrySource: 'read_media' },
     );
     expect(format.events[0]!.props['error_kind']).toBe('unsupported_format');
-
-    const budget = captureTelemetry();
-    await cropImageForModel(
-      await noisePng(400, 400),
-      'image/png',
-      { x: 0, y: 0, width: 400, height: 400 },
-      {
-        skipResize: true,
-        byteBudget: 8 * 1024,
-        telemetry: budget.telemetry,
-        telemetrySource: 'read_media',
-      },
-    );
-    expect(budget.events[0]!.props['error_kind']).toBe('budget');
   });
 
   it('uses the declared provider inline byte budget when byteBudget is omitted', async () => {

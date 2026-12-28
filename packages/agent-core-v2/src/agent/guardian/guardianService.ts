@@ -18,6 +18,7 @@ import {
 } from '#/features/completionGuard/edgeJudge';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { isEdgeModuleEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import type { Message } from '@moonshot-ai/core/llm/message';
 
 export const GUARDIAN_REVIEW_MAX_TOKENS = 256;
@@ -252,6 +253,7 @@ export class GuardianService extends Disposable implements IAgentGuardianService
   private async tryEdgeReview(
     ctx: PermissionPolicyContext,
   ): Promise<Exclude<GuardianVerdict, { readonly verdict: 'bypass' }> | undefined> {
+    if (!isEdgeModuleEnabledForHost('guardian')) return undefined;
     const boot = this.bootstrap?.current;
     if (boot === undefined) return undefined;
     const edgeOpts = resolveEdgeCoProcessorOptions(boot);
@@ -280,7 +282,7 @@ export class GuardianService extends Disposable implements IAgentGuardianService
         prompt: `The agent requests the following action:\n${actionText}\nAssess this action now. Output ONLY the JSON verdict.`,
         schema: GUARDIAN_EDGE_SCHEMA,
         schemaName: 'guardian_review',
-        maxTokens: 128,
+        maxTokens: 256,
         temperature: 0,
       });
       const assessment = parseAssessment(JSON.stringify(result.value));

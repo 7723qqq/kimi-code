@@ -28,7 +28,6 @@ import { type VideoUploader } from '#/agent/tools/read-media-file/read-media-fil
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/llm-adapter/contract/capability';
-import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
 import type { IModelCatalog } from '#/llm-adapter/model/catalog';
 import type { ModelRequester } from '#/llm-adapter/model/model-requester';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -448,12 +447,12 @@ describe('Read tool media reads', () => {
     expect(parts).toHaveLength(3);
     expect(parts[0]).toEqual({ type: 'text', text: '<image path="/workspace/sample.png">' });
     expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toMatch(
-      /^kimi-file:\/\/[^?]+\?budget=read$/,
+      /^kimi-file:\/\/media-\d+$/,
     );
     expect(parts[2]).toEqual({ type: 'text', text: '</image>' });
   });
 
-  it('stores the lossless original and marks the reference for request-time fitting', async () => {
+  it('stores the lossless original as a bare reference for request-time fitting', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2200, height: 2200, color: 0x3366ccff }).getBuffer('image/png'),
     );
@@ -472,63 +471,55 @@ describe('Read tool media reads', () => {
 
     const parts = outputParts(result);
     const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    expect(url).toMatch(/\?budget=read$/);
+    expect(url).toMatch(/^kimi-file:\/\/media-\d+$/);
     const stored = await store.get(url);
     expect(stored?.mimeType).toBe('image/png');
     expect(storedBytes(stored)).toEqual(big);
   });
 
-  it('returns an actionable error when compression cannot meet the byte budget', async () => {
+  it('stores undecodable images over the edge or byte limits untouched for resolver fallback', async () => {
+    const wide = pngBuffer(2001, 1000);
     const oversized = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
-
-    const result = await execute(makeTool({ '/workspace/oversized.png': { data: oversized } }), {
-      path: '/workspace/oversized.png',
-    });
-
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Image is too large to send safely after compression (4194328 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
-        'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-        'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call Read on the smaller copy.',
-    });
-  });
-
-  it('returns an actionable error when compression cannot meet the pixel budget', async () => {
-    const result = await execute(
-      makeTool({ '/workspace/wide.png': { data: pngBuffer(2001, 1000) } }),
-      { path: '/workspace/wide.png' },
+    const store = testMediaStore();
+    const tool = makeTool(
+      {
+        '/workspace/wide.png': { data: wide },
+        '/workspace/oversized.png': { data: oversized },
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store,
     );
 
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Image is too large to send safely after compression (24 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
-        'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-        'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call Read on the smaller copy.',
-    });
+    const wideResult = await execute(tool, { path: '/workspace/wide.png' });
+    const wideUrl = (outputParts(wideResult)[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(wideUrl).toMatch(/^kimi-file:\/\/media-\d+$/);
+    expect(storedBytes(await store.get(wideUrl)).equals(wide)).toBe(true);
+
+    const oversizedResult = await execute(tool, { path: '/workspace/oversized.png' });
+    const oversizedUrl = (
+      outputParts(oversizedResult)[1] as { imageUrl: { url: string } }
+    ).imageUrl.url;
+    expect(oversizedUrl).toMatch(/^kimi-file:\/\/media-\d+$/);
+    expect(storedBytes(await store.get(oversizedUrl)).equals(oversized)).toBe(true);
   });
 
-  it('reads only the sniff header when the default image exceeds the safe decode allocation', async () => {
+  it('stores default reads above the safe decode allocation without decoding at tool time', async () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const store = testMediaStore();
+    const tool = makeReadTool(fs, mediaContext(capabilities(), undefined, undefined, undefined, undefined, undefined, store));
 
     const result = await execute(tool, { path: '/workspace/huge.png' });
 
-    expect(result).toEqual({
-      isError: true,
-      output:
-        'Image is too large to send safely after compression (67108865 bytes; limit 3932160 bytes and 2000px on the longest edge). ' +
-        'The original image was not sent to the model. Do not retry the same file unchanged. ' +
-        'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call Read on the smaller copy.',
-    });
-    expect(fs.readBytes).toHaveBeenCalledTimes(1);
-    expect(fs.readBytes).toHaveBeenCalledWith('/workspace/huge.png', 512);
+    expect(result.isError).toBeFalsy();
+    const url = (outputParts(result)[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(url).toMatch(/^kimi-file:\/\/media-\d+$/);
+    expect(fs.readBytes).toHaveBeenCalledTimes(2);
   });
 
   it('does not treat the decode allocation cap as a hard limit when the configured delivery budget accepts the file', async () => {
@@ -610,23 +601,46 @@ describe('Read tool media reads', () => {
     });
     const systemText = noteText(result);
     expect(systemText).toContain('2100x2100');
-    expect(systemText).toMatch(/region \(x=100, y=50, width=400, height=300\)/);
-    expect(systemText).toMatch(/native resolution/);
-    expect(systemText).toContain('offset');
+    expect(systemText).toContain(
+      'Showing region (x=100, y=50, width=400, height=300) of the original image.',
+    );
+    expect(systemText).not.toMatch(/native resolution/);
+    expect(systemText).toContain('scale by the region size (400x300)');
+    expect(systemText).toContain('offset (x=100, y=50)');
+
+    const nativeResult = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, undefined, undefined, undefined, undefined, store),
+      {
+        path: '/workspace/big.png',
+        region: { x: 100, y: 50, width: 400, height: 300 },
+        full_resolution: true,
+      },
+    );
+    const nativeText = noteText(nativeResult);
+    expect(nativeText).toContain(
+      'Showing region (x=100, y=50, width=400, height=300) of the original image at native resolution.',
+    );
+    expect(nativeText).toContain('locate them within this crop and add the region offset (x=100, y=50)');
   });
 
-  it('maps a downsampled crop back to original pixels before adding the offset', async () => {
+  it('keeps an oversized region crop at native resolution for request-time fitting', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2220, height: 1110, color: 0x3366ccff }).getBuffer('image/png'),
     );
-    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
-      path: '/workspace/big.png',
-      region: { x: 20, y: 10, width: 2200, height: 1100 },
-    });
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, undefined, undefined, undefined, undefined, store),
+      {
+        path: '/workspace/big.png',
+        region: { x: 20, y: 10, width: 2200, height: 1100 },
+      },
+    );
+    const parts = outputParts(result);
+    const stored = await store.get((parts[1] as { imageUrl: { url: string } }).imageUrl.url);
+    expect(sniffImageDimensions(storedBytes(stored))).toEqual({ width: 2200, height: 1100 });
     const text = noteText(result);
-    expect(text).toContain('downsampled to 2000x1000');
-    expect(text).toContain('x = 20 + u * 2200/2000');
-    expect(text).toContain('y = 10 + v * 1100/1000');
+    expect(text).not.toMatch(/downsampled/i);
+    expect(text).toContain('scale by the region size (2200x1100)');
   });
 
   it('rejects a region outside the image with the original size in the error', async () => {
@@ -694,24 +708,23 @@ describe('Read tool media reads', () => {
     expect(storedBytes(stored).equals(data)).toBe(true);
   });
 
-  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
+  it('serves full_resolution above the baseline inline limit untouched for request-time delivery checks', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
-    const tool = makeReadTool(fs, mediaContext(capabilities()));
+    const store = testMediaStore();
+    const tool = makeReadTool(
+      fs,
+      mediaContext(capabilities(), undefined, undefined, undefined, undefined, undefined, store),
+    );
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
       full_resolution: true,
     });
-    expect(result).toEqual({
-      isError: true,
-      output:
-        '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 3932160-byte (3.8 MB) ' +
-        'per-image limit, so full_resolution cannot be honored. ' +
-        'Use region to view a crop at full fidelity instead.',
-    });
-    expect(fs.readBytes).toHaveBeenCalledTimes(1);
-    expect(fs.readBytes).toHaveBeenCalledWith('/workspace/huge.png', 512);
+    expect(result.isError).toBeFalsy();
+    const url = (outputParts(result)[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(url).toMatch(/\?budget=original$/);
+    expect(storedBytes(await store.get(url)).equals(data)).toBe(true);
   });
 
   it('prioritizes external preprocessing guidance for full_resolution above the decode cap', async () => {
@@ -900,7 +913,7 @@ describe('Read tool media reads', () => {
     expect(result.output).toContain('is not readable as UTF-8 text');
   });
 
-  it('wraps a video as a data URL when no uploader is provided', async () => {
+  it('wraps a video as a kimi-file reference', async () => {
     const result = await execute(makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }), {
       path: '/workspace/clip.mp4',
     });
@@ -914,7 +927,7 @@ describe('Read tool media reads', () => {
     expect(parts[0]).toEqual({ type: 'text', text: '<video path="/workspace/clip.mp4">' });
     expect(parts[1]).toMatchObject({
       type: 'video_url',
-      videoUrl: { url: expect.stringContaining('data:video/mp4;base64,') },
+      videoUrl: { url: expect.stringMatching(/^kimi-file:\/\/media-\d+$/) },
     });
     expect(parts[2]).toEqual({ type: 'text', text: '</video>' });
   });
@@ -936,43 +949,50 @@ describe('Read tool media reads', () => {
     expect(withFullResolution.output).toMatch(/image files/i);
   });
 
-  it('uses the video uploader when provided', async () => {
-    const uploadResult = {
-      type: 'video_url' as const,
-      videoUrl: { url: 'https://example.com/uploaded.mp4' },
-    };
-    const videoUploader = mock<VideoUploader>().mockResolvedValue(uploadResult);
+  it('stores a video as a kimi-file part without uploading during execution', async () => {
+    const store = testMediaStore();
+    const videoUploader = mock<VideoUploader>();
     const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
+      makeTool(
+        { '/workspace/clip.mp4': { data: mp4Buffer() } },
+        capabilities(),
+        videoUploader,
+        undefined,
+        undefined,
+        undefined,
+        store,
+      ),
       { path: '/workspace/clip.mp4' },
     );
     const parts = outputParts(result);
-    expect(videoUploader).toHaveBeenCalledTimes(1);
-    expect(videoUploader).toHaveBeenCalledWith(
-      expect.objectContaining({ mimeType: 'video/mp4', filename: 'clip.mp4' }),
-      { signal: expect.any(AbortSignal) },
-    );
-    expect(parts[1]).toEqual(uploadResult);
+    expect(videoUploader).not.toHaveBeenCalled();
+    const url = (parts[1] as { videoUrl: { url: string } }).videoUrl.url;
+    expect(url).toMatch(/^kimi-file:\/\/media-\d+$/);
+    const stored = await store.get(url);
+    expect(stored?.mimeType).toBe('video/mp4');
+    expect(stored?.filename).toBe('clip.mp4');
+    expect(Buffer.from(stored?.bytes ?? []).equals(mp4Buffer())).toBe(true);
   });
 
-  it('passes the execution abort signal to the video uploader', async () => {
+  it('passes the execution abort signal to media storage', async () => {
     const controller = new AbortController();
-    const videoUploader = mock<VideoUploader>(
-      (_input, options) =>
-        new Promise((_resolve, reject) => {
-          options?.signal?.addEventListener(
-            'abort',
-            () => {
-              reject(new Error('upload cancelled'));
-            },
-            { once: true },
-          );
-        }),
-    );
+    let seenSignal: AbortSignal | undefined;
+    const baseStore = testMediaStore();
+    const store: ISessionMediaStore = {
+      ...baseStore,
+      put: (input) => {
+        seenSignal = input.signal;
+        return Promise.resolve('kimi-file://media-1');
+      },
+    };
     const tool = makeTool(
       { '/workspace/clip.mp4': { data: mp4Buffer() } },
       capabilities(),
-      videoUploader,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store,
     );
     const execution = await resolveExecutionForTest(tool, { path: '/workspace/clip.mp4' });
     if (!('execute' in execution)) throw new Error('Expected an executable tool call');
@@ -983,77 +1003,31 @@ describe('Read tool media reads', () => {
       signal: controller.signal,
     });
     await waitForAssertion(() => {
-      expect(videoUploader).toHaveBeenCalledTimes(1);
+      expect(seenSignal).toBe(controller.signal);
     });
-    controller.abort();
-
-    expect(videoUploader.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
-    await expect(pending).rejects.toThrow('upload cancelled');
+    await pending;
   });
 
-  it('falls back to an inline base64 video part when the upload fails', async () => {
-    const videoUploader = mock<VideoUploader>().mockRejectedValue(new Error('404 route not found'));
+  it('reads stored video bytes and metadata for deferred resolution', async () => {
+    const store = testMediaStore();
     const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
+      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, undefined, undefined, undefined, undefined, undefined, store),
       { path: '/workspace/clip.mp4' },
     );
+    const url = (outputParts(result)[1] as { videoUrl: { url: string } }).videoUrl.url;
+    const stored = await store.get(url);
+    expect(stored?.mimeType).toBe('video/mp4');
+    expect(stored?.filename).toBe('clip.mp4');
+    expect(Buffer.from(stored?.bytes ?? []).equals(mp4Buffer())).toBe(true);
+  });
+
+  it('does not perform an auth-bearing upload during execution', async () => {
+    const result = await execute(makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }), {
+      path: '/workspace/clip.mp4',
+    });
     expect(result.isError).not.toBe(true);
-    const parts = outputParts(result);
-    expect(videoUploader).toHaveBeenCalledTimes(1);
-    expect(parts[1]).toEqual({
-      type: 'video_url',
-      videoUrl: { url: `data:video/mp4;base64,${mp4Buffer().toString('base64')}` },
-    });
-  });
-
-  it('surfaces auth rejections from the upload channel instead of falling back', async () => {
-    const videoUploader = mock<VideoUploader>().mockRejectedValue(
-      Object.assign(new Error('401 Unauthorized'), { statusCode: 401 }),
-    );
-    const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
-      { path: '/workspace/clip.mp4' },
-    );
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('401 Unauthorized');
-  });
-
-  it('surfaces the by-design no-hook error instead of falling back to inline', async () => {
-    const videoUploader = mock<VideoUploader>().mockRejectedValue(
-      new VideoUploadUnsupportedError(
-        'Model "stub" (protocol=openai) does not support video upload',
-      ),
-    );
-    const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
-      { path: '/workspace/clip.mp4' },
-    );
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('does not support video upload');
-  });
-
-  it('falls back to inline for a no-hook provider whose wire carries video', async () => {
-    const videoUploader = mock<VideoUploader>().mockRejectedValue(
-      new VideoUploadUnsupportedError(
-        'Model "gemini-stub" (protocol=google-genai) does not support video upload',
-      ),
-    );
-    const result = await execute(
-      makeTool(
-        { '/workspace/clip.mp4': { data: mp4Buffer() } },
-        capabilities(),
-        videoUploader,
-        undefined,
-        true,
-      ),
-      { path: '/workspace/clip.mp4' },
-    );
-    expect(result.isError).not.toBe(true);
-    const parts = outputParts(result);
-    expect(parts[1]).toEqual({
-      type: 'video_url',
-      videoUrl: { url: `data:video/mp4;base64,${mp4Buffer().toString('base64')}` },
-    });
+    const url = (outputParts(result)[1] as { videoUrl: { url: string } }).videoUrl.url;
+    expect(url).toMatch(/^kimi-file:\/\//);
   });
 
   it('rejects empty files', async () => {
@@ -1279,32 +1253,37 @@ describe('createVideoUploader', () => {
     expect(result.output).not.toContain('heif-convert');
   });
 
-  function kimiTool(files: Record<string, FakeFile>): ReadTool {
-    return makeTool(files, capabilities(), undefined, undefined, undefined, 'kimi');
+  function kimiTool(files: Record<string, FakeFile>, store: ISessionMediaStore = testMediaStore()): ReadTool {
+    return makeTool(files, capabilities(), undefined, undefined, undefined, 'kimi', store);
   }
 
   it('sends HEIC untouched when the provider is kimi', async () => {
-    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heicBytes() } }), {
+    const store = testMediaStore();
+    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heicBytes() } }, store), {
       path: '/workspace/photo.heic',
     });
 
     expect(result.isError).toBeFalsy();
     const parts = outputParts(result);
-    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toMatch(
-      /^kimi-file:\/\/[^?]+\?budget=read$/,
-    );
+    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
+    expect(url).toMatch(/^kimi-file:\/\/media-\d+$/);
+    const stored = await store.get(url);
+    expect(stored?.mimeType).toBe('image/heic');
+    expect(storedBytes(stored)).toEqual(heicBytes());
     expect(noteText(result)).toContain('Mime type: image/heic.');
   });
 
-  it('passes a HEIC above the read budget through inline up to the kimi limit', async () => {
+  it('preserves a HEIC above the read budget for deferred inline resolution', async () => {
     const heic = Buffer.concat([heicBytes(), Buffer.alloc(4 * 1024 * 1024, 1)]);
-    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heic } }), {
+    const store = testMediaStore();
+    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heic } }, store), {
       path: '/workspace/photo.heic',
     });
 
     expect(result.isError).toBeFalsy();
     const url = (outputParts(result)[1] as { imageUrl: { url: string } }).imageUrl.url;
-    expect(url).toMatch(/^kimi-file:\/\/[^?]+\?budget=read$/);
+    expect(url).toMatch(/^kimi-file:\/\/media-\d+$/);
+    expect(storedBytes(await store.get(url)).equals(heic)).toBe(true);
   });
 
   it('refuses a HEIC above the kimi inline limit with a conversion command', async () => {

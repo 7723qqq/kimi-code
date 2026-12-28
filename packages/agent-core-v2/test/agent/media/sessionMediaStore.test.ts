@@ -549,11 +549,12 @@ describe('SessionMediaStoreService', () => {
   it('resolves budget-qualified daemon references against the single content-addressed file', async () => {
     const plain = await store.put({ bytes: BYTES, mimeType: 'image/png', filename: 'shot.png' });
     const ref = parseDaemonFileUrl(plain)!;
-    const readRef = buildDaemonFileUrl(ref.fileId, { budget: 'read' });
+    const originalRef = buildDaemonFileUrl(ref.fileId, { budget: 'original' });
 
     expect(parseDaemonFileUrl(plain)).toEqual({ fileId: ref.fileId });
-    expect(parseDaemonFileUrl(readRef)).toEqual({ fileId: ref.fileId, budget: 'read' });
-    expect(Buffer.from((await store.get(readRef))!.bytes)).toEqual(BYTES);
+    expect(parseDaemonFileUrl(originalRef)).toEqual({ fileId: ref.fileId, budget: 'original' });
+    expect(parseDaemonFileUrl(`kimi-file://${ref.fileId}?budget=read`)).toEqual({ fileId: ref.fileId });
+    expect(Buffer.from((await store.get(originalRef))!.bytes)).toEqual(BYTES);
   });
 
   it('opens canonical media with its persisted download metadata', async () => {

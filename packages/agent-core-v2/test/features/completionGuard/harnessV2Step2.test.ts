@@ -94,7 +94,7 @@ describe('Step 2: config activation tiers, ablation toggles, and control routing
       'DeepSeek-Flash',
     );
     expect(light.activationTier).toBe(ACTIVATION_TIERS.AUTO_LIGHT);
-    expect(light.controlRoutingMode).toBe(CONTROL_ROUTING_MODES.THINKING_ONLY);
+    expect(light.controlRoutingMode).toBe(CONTROL_ROUTING_MODES.APPEND_ONLY_TAIL);
     expect(light.immutableOracle).toBe(true);
     expect(light.diffAntiCheat).toBe(true);
     expect(light.quarantineBreaker).toBe(true);
@@ -196,9 +196,13 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
       );
 
       const service = createFakeService({
-        config: { enabled: true, mode: 'thinking_and_msg' },
-        provider: 'minimax-cn-coding-plan',
-        model: 'DeepSeek-Flash',
+        config: {
+          enabled: true,
+          mode: 'thinking_and_msg',
+          providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
+        },
+        provider: 'test-mutable',
+        model: 'mock-thinker',
         cwd: repo,
       });
 
@@ -266,9 +270,13 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
       );
 
       const service = createFakeService({
-        config: { enabled: true, mode: 'thinking_and_msg' },
-        provider: 'minimax-cn-coding-plan',
-        model: 'DeepSeek-Flash',
+        config: {
+          enabled: true,
+          mode: 'thinking_and_msg',
+          providers: { 'test-mutable': { thinkingMutable: true, supportsPrefill: true } },
+        },
+        provider: 'test-mutable',
+        model: 'mock-thinker',
         cwd: repo,
       });
 

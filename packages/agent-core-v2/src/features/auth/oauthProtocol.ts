@@ -82,6 +82,9 @@ const providerRefreshFailureSchema = z.object({
   reason: z.string().min(1),
 });
 
+export type OAuthProviderRefreshChange = z.infer<typeof providerRefreshChangeSchema>;
+export type OAuthProviderRefreshFailure = z.infer<typeof providerRefreshFailureSchema>;
+
 export const refreshOAuthProviderModelsResponseSchema = z.object({
   changed: z.array(providerRefreshChangeSchema),
   unchanged: z.array(z.string().min(1)),
@@ -133,6 +136,8 @@ const oauthManagedWorkspacesErrorSchema = z.object({
   status: z.number().int().optional(),
   error_code: z.string().optional(),
 });
+
+export type OAuthManagedWorkspacesError = z.infer<typeof oauthManagedWorkspacesErrorSchema>;
 
 export const oauthManagedWorkspacesResultSchema = z.discriminatedUnion('kind', [
   z.object({

@@ -4,8 +4,10 @@ import { join } from 'node:path';
 
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, call, held, say, taskOutput, taskStop, type ModelRequest } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, test as base } from 'bun:test';
+
+import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { IConfigService } from '#/app/config/config';
 import { openTestAgent, permissionModeServices, realHostServices } from '../../harness/agent';
@@ -48,7 +50,9 @@ test('keeps live output and stop receipts with the selected background task', as
     const south = idFor('south');
     expect(north).not.toBe(south);
     for (const route of ['north', 'south']) {
-      await expect.poll(() => existsSync(join(cwd, `${route}.ready`)), { timeout: TIMEOUTS.wait }).toBe(true);
+      await waitForAssertion(() => {
+        expect(existsSync(join(cwd, `${route}.ready`))).toBe(true);
+      }, { timeout: TIMEOUTS.wait });
     }
 
     model.script(
@@ -62,7 +66,9 @@ test('keeps live output and stop receipts with the selected background task', as
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'List the tasks, read the north log, stop north and check the result.' }] });
     const listed = await model.hold('listed').reached();
     model.hold('listed').release();
-    await expect.poll(() => listed.state).toBe('finished');
+    await waitForAssertion(() => {
+      expect(listed.state).toBe('finished');
+    });
     const requests = model.requests('main');
     expect(requests).toHaveLength(9);
     const result = (id: string) => resultFor(listed, id);

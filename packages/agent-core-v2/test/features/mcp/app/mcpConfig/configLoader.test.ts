@@ -1,10 +1,11 @@
+import { setEnv } from '#test/helpers/stubs';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { join } from 'pathe';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import { ErrorCodes, Error2 } from '#/errors';
 import { loadMcpServers, resolveMcpJsonPaths } from '#/features/mcp/app/mcpConfig/configLoader';
@@ -383,7 +384,7 @@ describe('loadMcpServers', () => {
     await writeJson(join(home, 'mcp.json'), {
       mcpServers: { from_env: { transport: 'stdio', command: 'env-cmd' } },
     });
-    vi.stubEnv('KIMI_CODE_HOME', home);
+    setEnv('KIMI_CODE_HOME', home);
     const servers = await loadMcpServers({ fs, cwd });
     expect(servers['from_env']).toEqual({ transport: 'stdio', command: 'env-cmd' });
   });

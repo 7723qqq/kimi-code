@@ -1,10 +1,12 @@
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 
-import { homeFixtures, type HomeFixtures } from '@moonshot-ai/testkit/vitest';
+import { homeFixtures, type HomeFixtures } from '@moonshot-ai/testkit/bun';
 import { FSWatcher } from 'chokidar';
 import { join, normalize } from 'pathe';
-import { expect, test as base, vi } from 'vitest';
+import { expect, test as base, jest } from 'bun:test';
+
+import { waitForAssertion } from '#test/helpers/waitFor';
 
 import { logSeed, resolveLoggingConfig } from '#/_base/log/logConfig';
 import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
@@ -30,7 +32,7 @@ for (const { setting, override, enabled } of [
     await writeMode('manual');
 
     const previous = isWatchEnabled();
-    const add = vi.spyOn(FSWatcher.prototype, 'add');
+    const add = jest.spyOn(FSWatcher.prototype, 'add');
     const start = () => bootstrap(
       { homeDir, osHomeDir: testHome.home, cwd: testHome.workspace, clientIdentity: stubClientIdentity, env },
       logSeed(resolveLoggingConfig({ homeDir, env })),
@@ -47,7 +49,9 @@ for (const { setting, override, enabled } of [
       expect(config.get(DEFAULT_PERMISSION_MODE_SECTION)).toBe('manual');
 
       await writeMode('auto');
-      await expect.poll(() => config.get(DEFAULT_PERMISSION_MODE_SECTION), { timeout: 5000 }).toBe(enabled ? 'auto' : 'manual');
+      await waitForAssertion(() => {
+        expect(config.get(DEFAULT_PERMISSION_MODE_SECTION)).toBe(enabled ? 'auto' : 'manual');
+      }, { timeout: 5000 });
 
       app.dispose();
       await app.instantiation.disposeAsync();

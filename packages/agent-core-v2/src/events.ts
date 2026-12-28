@@ -2,6 +2,7 @@ import type {
   CompactionBlockedEvent,
   CompactionCancelledEvent,
   CompactionCompletedEvent,
+  CompactionScheduleChangedEvent,
   CompactionStartedEvent,
 } from '#/features/compaction/compactionOps';
 import type {
@@ -114,6 +115,7 @@ export type AgentEvent =
   | CompactionBlockedEvent
   | CompactionCancelledEvent
   | CompactionCompletedEvent
+  | CompactionScheduleChangedEvent
   | TaskStartedEvent
   | TaskTerminatedEvent
   | BackgroundTaskStartedEvent

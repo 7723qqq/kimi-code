@@ -231,7 +231,10 @@ describe('returnShaping (P0-P2 hardened)', () => {
     expect(resolveProviderWireCapabilities('anthropic', 'claude-sonnet-4').allowPrefillThinking).toBe(false);
     expect(resolveProviderWireCapabilities('google', 'gemini-2.5-pro').allowPrefillThinking).toBe(false);
     expect(resolveProviderWireCapabilities('openai', 'o3-mini').allowPrefillThinking).toBe(false);
-    expect(resolveProviderWireCapabilities('minimax-cn-coding-plan', 'DeepSeek-Flash').allowPrefillThinking).toBe(true);
+    const minimaxDeepSeek = resolveProviderWireCapabilities('minimax-cn-coding-plan', 'DeepSeek-Flash');
+    expect(minimaxDeepSeek.allowPrefillThinking).toBe(false);
+    expect(minimaxDeepSeek.supportsThinkingShaping).toBe(false);
+    expect(minimaxDeepSeek.refinerInjectionChannel).toBe('tail_tool_result');
 
     const policy = resolveEffectivePolicy(
       { enabled: true, mode: 'prefill_thinking', providers: { anthropic: { thinkingMutable: true, supportsPrefill: true } } },
@@ -241,6 +244,26 @@ describe('returnShaping (P0-P2 hardened)', () => {
     );
     expect(policy.supportsPrefill).toBe(false);
     expect(policy.mode).not.toBe('prefill_thinking');
+
+    const minimaxPolicy = resolveEffectivePolicy(
+      { enabled: true, mode: 'prefill_thinking' },
+      'minimax-cn-coding-plan',
+      'DeepSeek-Flash',
+      new Set(),
+    );
+    expect(minimaxPolicy.supportsPrefill).toBe(false);
+    expect(minimaxPolicy.thinkingMutable).toBe(false);
+    expect(minimaxPolicy.mode).toBe('msg_only');
+
+    const minimaxOverridePolicy = resolveEffectivePolicy(
+      { enabled: true, mode: 'prefill_thinking', providers: { 'minimax-cn-coding-plan': { thinkingMutable: true, supportsPrefill: true } } },
+      'minimax-cn-coding-plan',
+      'DeepSeek-Flash',
+      new Set(),
+    );
+    expect(minimaxOverridePolicy.supportsPrefill).toBe(false);
+    expect(minimaxOverridePolicy.thinkingMutable).toBe(false);
+    expect(minimaxOverridePolicy.mode).toBe('msg_only');
 
     expect(computeCacheHitRatio({ inputTokens: 10_000, cacheWriteTokens: 0, cacheReadTokens: 90_000 })).toBe(0.9);
     expect(

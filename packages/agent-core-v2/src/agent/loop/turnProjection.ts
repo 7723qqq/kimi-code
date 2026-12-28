@@ -56,6 +56,7 @@ import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 import type { TurnEndedCommit } from './journal';
 import { turnInterruptReason, type TurnReplyModel } from './turnOps';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
+import { isTurnStartingBlocked, turnStartingBlockedError } from './coreLoopEvent';
 import { ChatProviderError, errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import type {
   AfterStepContext,
@@ -64,6 +65,7 @@ import type {
   LoopErrorHandler,
   LoopRunResult,
   LoopSnapshot,
+  LoopStepTool,
   Turn,
   TurnResult,
 } from './loop';
@@ -176,6 +178,10 @@ export class AgentTurnProjection {
 
   isActive(turnId: number): boolean {
     return this.active?.id === turnId;
+  }
+
+  stepTools(): readonly LoopStepTool[] {
+    return this.active?.current?.tools ?? [];
   }
 
   abort(turnId: number, reason: unknown): void {
@@ -692,15 +698,10 @@ export class AgentTurnProjection {
         return;
       }
       case 'turn.ended': {
-        const outcome = event.outcome;
-        if (outcome.type === 'blocked' && this.active === undefined) {
-          this.options.prompts.gateRejected(event.turnId, outcome.cause.reason === 'blocked' ? 'blocked' : 'failed');
-          if (outcome.cause.reason !== 'blocked') this.options.logger.warn('prompt gate failed', { error: outcome.cause });
-          return;
-        }
         const turn = this.active;
-        if (turn === undefined) return;
-        return this.finishTurn(turn, event);
+        if (turn !== undefined && turn.id === event.turnId) return this.finishTurn(turn, event);
+        if (!isTurnStartingBlocked(event.outcome)) return;
+        return this.endBlockedTurn(event, event.outcome);
       }
       case 'prompt.notified':
       case 'prompt.steered': {
@@ -788,6 +789,26 @@ export class AgentTurnProjection {
     this.options.prompts.materialized(turn);
   }
 
+  private async endBlockedTurn(
+    event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+    outcome: Extract<LoopEmitted, { type: 'turn.ended' }>['outcome'] & { readonly type: 'blocked' },
+  ): Promise<void> {
+    const blocked = outcome.cause.reason === 'blocked';
+    const error = turnStartingBlockedError(outcome.cause);
+    const result: TurnResult = blocked
+      ? { type: 'blocked', steps: 0, error }
+      : { type: 'failed', steps: 0, error };
+    const turnEnded = this.options.commitTurnEnded({ event, result, durationMs: 0, requestId: undefined });
+    if (this.turnTriggers.get(event.turnId) === 'notify') this.options.prompts.activatePending(event.turnId);
+    else this.options.prompts.gateRejected(event.turnId, blocked ? 'blocked' : 'failed', event.promptIds);
+    if (!blocked) this.options.logger.warn('prompt gate failed', { error: outcome.cause });
+    await turnEnded;
+  }
+
+  commitsTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>): boolean {
+    return this.isActive(event.turnId) || isTurnStartingBlocked(event.outcome);
+  }
+
   private async finishTurn(turn: ActiveTurn, event: Extract<LoopEmitted, { type: 'turn.ended' }>): Promise<void> {
     if (this.active !== turn) return;
     const outcome = event.outcome;
@@ -838,7 +859,9 @@ export class AgentTurnProjection {
       else turn.ready.reject(new Error2(ErrorCodes.INTERNAL, 'Turn ended before first step'));
     }
     const durationMs = promptOnly ? 0 : Date.now() - turn.startedAt;
-    const error = result.type === 'failed' ? toKimiErrorPayload(result.error) : undefined;
+    const error = result.type === 'failed' || result.type === 'blocked'
+      ? toKimiErrorPayload(result.error)
+      : undefined;
     const requestId = this.turnRequestId(promptOnly, result.type === 'cancelled', result.type === 'completed');
     const interruptReason = result.type === 'completed' ? undefined : turnInterruptReason(result);
     const turnEnded = this.options.commitTurnEnded({
@@ -865,7 +888,7 @@ export class AgentTurnProjection {
     }
     const ended: TurnEndedTelemetryEvent = {
       turn_id: turn.id,
-      reason: result.type,
+      reason: result.type === 'blocked' ? 'failed' : result.type,
       duration_ms: durationMs,
       mode: turn.mode ?? 'agent',
       error_type: error?.code,

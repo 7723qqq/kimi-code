@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { LiveRef, ServiceIdentifier } from '#/_base/di/instantiation';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
@@ -554,7 +554,7 @@ describe('SessionAutoReviewService', () => {
     }), signal, undefined, 'kimi-code/kimi-primary');
     expect(viaExplicitTimeout.timeoutMs).toBe(60_000);
 
-    const loadCloud = vi.fn(() => Promise.resolve(cloudConfig));
+    const loadCloud = jest.fn(() => Promise.resolve(cloudConfig));
     const cloudService = { _serviceBrand: undefined, load: loadCloud };
     const bothExplicit = makeSessionService({
       model: 'kimi-code/kimi-fast',
@@ -857,7 +857,7 @@ describe('SessionAutoReviewService', () => {
   });
 
   it('starts the request timeout only after a concurrency slot is acquired', async () => {
-    vi.useFakeTimers();
+    jest.useFakeTimers();
     try {
       const releases: Array<() => void> = [];
       const svc = makeSessionService({
@@ -866,23 +866,23 @@ describe('SessionAutoReviewService', () => {
         }),
       });
       const firstFour = Array.from({ length: 4 }, () => execute(svc));
-      await vi.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(0);
       expect(releases).toHaveLength(4);
 
       const queued = execute(svc, signal, 30);
-      await vi.advanceTimersByTimeAsync(120);
+      await jest.advanceTimersByTimeAsync(120);
       releases.shift()!();
-      await vi.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(0);
       releases.splice(0).forEach((release) =>{  release(); });
 
       await expect(queued).resolves.toMatchObject({ outcome: { decision: 'allow', risk: 'low' } });
       await Promise.all(firstFour);
     } finally {
-      vi.useRealTimers();
+      jest.useRealTimers();
     }
   });
   it('marks timed-out reviews with the deadline failure reason so unavailable warnings stay silent', async () => {
-    vi.useFakeTimers();
+    jest.useFakeTimers();
     try {
       const svc = makeSessionService({
         respond: (requestSignal) => new Promise((_resolve, reject) => {
@@ -894,12 +894,12 @@ describe('SessionAutoReviewService', () => {
         }),
       });
       const pending = execute(svc, signal, 50);
-      await vi.advanceTimersByTimeAsync(100);
+      await jest.advanceTimersByTimeAsync(100);
       await expect(pending).resolves.toMatchObject({
         outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' },
       });
     } finally {
-      vi.useRealTimers();
+      jest.useRealTimers();
     }
   });
 });
@@ -1174,8 +1174,8 @@ describe('autoReview cloud config', () => {
   });
 
   it('fetches permission_auto_review once with the managed token after hydrating region, then caches, dedupes, and cools down after failure', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(1_000_000);
+    jest.useFakeTimers({ toFake: ['Date'] });
+    jest.setSystemTime(1_000_000);
     const services = await startKimiServices({ accessToken: 'tok-123' });
     try {
       const expected = { model: 'kimi-for-coding-highspeed', timeout_ms: 20_000 };
@@ -1184,8 +1184,8 @@ describe('autoReview cloud config', () => {
         cacheDir: '/tmp/unused',
         getEnv: envLookupFor(services.baseUrl),
       } as unknown as IBootstrapService;
-      const getRegionAsync = vi.fn(async () => 'global' as const);
-      const getCachedAccessToken = vi.fn(async () => 'tok-123');
+      const getRegionAsync = jest.fn(async () => 'global' as const);
+      const getCachedAccessToken = jest.fn(async () => 'tok-123');
       const auth = { getRegion: () => 'global', getRegionAsync, getCachedAccessToken } as unknown as IOAuthService;
       const client = () => new ClientConfigClient({
         region: () => 'global',
@@ -1212,7 +1212,7 @@ describe('autoReview cloud config', () => {
       expect(await failing.load(signal)).toBeUndefined();
       expect(await failing.load(signal)).toBeUndefined();
       expect(services.requests('client-configs')).toHaveLength(2);
-      vi.setSystemTime(1_000_000 + 6 * 60 * 1000);
+      jest.setSystemTime(1_000_000 + 6 * 60 * 1000);
       expect(await failing.load(signal)).toBeUndefined();
       expect(services.requests('client-configs')).toHaveLength(3);
 
@@ -1223,7 +1223,7 @@ describe('autoReview cloud config', () => {
       services.verify();
     } finally {
       await services.close();
-      vi.useRealTimers();
+      jest.useRealTimers();
     }
   });
 });

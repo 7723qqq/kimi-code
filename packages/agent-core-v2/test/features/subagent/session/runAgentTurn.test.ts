@@ -109,7 +109,7 @@ function pendingTurn(
         const outcome =
           value.type === 'completed'
             ? { type: 'done' as const }
-            : value.type === 'failed'
+            : value.type === 'failed' || value.type === 'blocked'
               ? { type: 'failed' as const, error: value.error }
               : { type: 'aborted' as const, reason: value.reason };
         events.emit(turnEnded(id, 'none', outcome));
@@ -199,6 +199,13 @@ function stepStarted(turnId: number, stepId: string, step = 1): CoreLoopEvent {
   return new CoreLoopEvent({
     agentId: 'agent-child',
     event: { type: 'step.started', turnId, step, stepId },
+  });
+}
+
+function promptTurnStarted(turnId: number): CoreLoopEvent {
+  return new CoreLoopEvent({
+    agentId: 'agent-child',
+    event: { type: 'turn.started', turnId, trigger: 'normal', promptId: 'p', promptIds: ['p'] },
   });
 }
 
@@ -358,7 +365,7 @@ function handleWith(
           return { id: 'p' };
         },
         promptHandle: () => ({ launched: Promise.resolve(turn) }),
-        waitPrompt: async () => turn,
+        promptSnapshot: () => undefined,
         settled: settled ?? (async () => (await turn).result),
         snapshot: () => events.snapshot(),
         cancel: (target?: unknown, reason?: unknown, options?: unknown) => {
@@ -541,6 +548,7 @@ describe('runAgentTurn partial output', () => {
     launched.resolve(turn);
     const run = await runPromise;
 
+    events.emit(promptTurnStarted(7));
     events.emit(stepStarted(7, 'step-1'));
     events.emit(thinking(7, 'hidden reasoning'));
     events.emit(thinking(7, 'redacted reasoning', true));
@@ -564,6 +572,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Checked the parser.'));
     events.emit(stepStarted(1, 'step-2', 2));
@@ -586,6 +595,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Dropped on backoff.'));
     events.emit(retrying(1, 'backoff'));
@@ -615,6 +625,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Dropped.'));
     events.emit(retrying(1, 'backoff'));
@@ -636,6 +647,7 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'Earlier answer.'));
     first.finish({ type: 'completed', steps: 1, truncated: false });
@@ -647,6 +659,7 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'continue' },
       { signal },
     );
+    events.emit(promptTurnStarted(2));
     events.emit(delta(1, 'late text from the earlier turn'));
     second.finish(cancelled);
     await rejection(secondRun.completion);
@@ -664,6 +677,7 @@ describe('runAgentTurn partial output', () => {
       { signal },
     );
 
+    events.emit(promptTurnStarted(1));
     events.emit(stepStarted(1, 'step-1'));
     events.emit(delta(1, 'oldest finding '));
     for (let index = 0; index < 50; index += 1) {
@@ -773,8 +787,9 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
-    expect(events.listenerCount()).toBe(5);
+    expect(events.listenerCount()).toBe(6);
 
+    events.emit(promptTurnStarted(1));
     events.emit(delta(1, 'Done.'));
     finish({ type: 'completed', steps: 1, truncated: false });
     await run.completion;

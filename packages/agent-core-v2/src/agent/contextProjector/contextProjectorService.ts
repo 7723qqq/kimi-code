@@ -8,6 +8,7 @@ import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { isEdgeModuleEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import {
   formatVisionDigestNote,
   requestVisionDigest,
@@ -188,6 +189,7 @@ export class AgentContextProjectorService implements IAgentContextProjectorServi
   }
 
   private async digestEvictedImages(urls: readonly string[]): Promise<void> {
+    if (!isEdgeModuleEnabledForHost('contextProjector')) return;
     const boot = this.bootstrap?.current;
     if (boot === undefined) return;
     const options = resolveEdgeCoProcessorOptions(boot);

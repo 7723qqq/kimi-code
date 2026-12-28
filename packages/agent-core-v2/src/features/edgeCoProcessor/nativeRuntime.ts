@@ -117,9 +117,17 @@ export interface InProcessEdgeNativeRuntime {
     readonly draftModel: string;
     readonly tokenizer: string;
     readonly contextSize?: number;
+    readonly mergeLora?: string;
+    readonly mergeLoraScale?: number;
+    readonly impPath?: string;
   }): Promise<{
     readonly pid: number;
-    readonly spark: { readonly running: true; readonly maxCtx: number; readonly calls: number };
+    readonly spark: {
+      readonly running: true;
+      readonly maxCtx: number;
+      readonly calls: number;
+      readonly quant?: string;
+    };
   }>;
   sparkStop?(): Promise<{
     readonly pid: number;
@@ -330,7 +338,7 @@ export function jsonSchemaToGbnf(schema: Readonly<Record<string, unknown>>): str
     `root ::= ${rootRef}`,
     ...rules,
     'ws ::= [ \\t\\n\\r]*',
-    'string ::= "\\"" ([^"\\\\] | "\\\\" (["\\\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\\""',
+    'string ::= "\\"" ([^"\\\\\\x00-\\x1F] | "\\\\" (["\\\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\\""',
     'boolean ::= "true" | "false"',
     'null ::= "null"',
     'integer ::= "-"? ([0-9] | [1-9] [0-9]*)',

@@ -44,6 +44,7 @@ import { ICompletionGuardService } from '#/features/completionGuard/completionGu
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { isFactCardDistillEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import type { IEdgeCoProcessorClient } from '#/features/edgeCoProcessor/types';
 import { distillToolOutput } from '#/features/returnShaping/distiller';
 import { distillFactCardConstraintsAsync } from '#/features/returnShaping/edgeFactCard';
@@ -797,6 +798,7 @@ export class AgentMicroCompactionService
     card: ReturnType<typeof buildFactCard>,
     receipts: ReturnType<typeof collectReturnReceipts>['receipts'],
   ): Promise<void> {
+    if (!isFactCardDistillEnabledForHost()) return;
     const client = this.ensureEdgeClient();
     if (client === undefined) return;
     try {

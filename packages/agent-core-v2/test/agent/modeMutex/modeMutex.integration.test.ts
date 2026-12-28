@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it, vi, type TestContext } from 'vitest';
+import { type FixtureContext, createFixtureContext } from '@moonshot-ai/testkit/bun';
+import { describe, expect, jest, test } from 'bun:test';
 
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { Event } from '#/_base/event';
@@ -33,8 +34,24 @@ import {
 
 _setTowerFeatureAssembledForTests(true);
 
+function it(name: string, body: (context: FixtureContext) => Promise<void>): void {
+  test(
+    name,
+    async () => {
+      const handle = createFixtureContext(name);
+      try {
+        await body(handle.context);
+      } catch (error) {
+        await handle.runFailureHooks(error);
+        throw error;
+      }
+    },
+    30_000,
+  );
+}
+
 async function withAgent(
-  context: TestContext,
+  context: FixtureContext,
   body: (agent: TestAgentContext) => Promise<void>,
   ...extraInputs: readonly TestAgentInput[]
 ): Promise<void> {
@@ -216,7 +233,7 @@ describe('AgentModeMutexService integration', () => {
     await withAgent(context, async (agent) => {
       await agent.get(IAgentPlanService).enter();
       await agent.get(IAgentGoalService).createGoal({ objective: 'keep it' });
-      const adopt = vi
+      const adopt = jest
         .spyOn(TowerStore.prototype, 'adopt')
         .mockRejectedValueOnce(new Error('roster lock failed'));
       try {
@@ -235,7 +252,7 @@ describe('AgentModeMutexService integration', () => {
   it('keeps tower active when plan directory creation fails', async (context) => {
     await withAgent(context, async (agent) => {
       await agent.get(IAgentTowerService).enter();
-      const mkdir = vi
+      const mkdir = jest
         .spyOn(agent.get(IHostFileSystem), 'mkdir')
         .mockRejectedValueOnce(new Error('EACCES: read-only file system'));
       try {

@@ -24,6 +24,8 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import {
   hostWorkspacePathSemantics,
@@ -75,9 +77,11 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     @IBlobStore private readonly blobs: IBlobStore,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
+    @ISessionWorkdir private readonly workdir: ISessionWorkdir,
     @IAtomicDocumentStore private readonly docs: IAtomicDocumentStore,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
+    @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
     @IFlagService private readonly flags?: IFlagService,
     @IAgentFileCaptureService private readonly fileCapture?: IAgentFileCaptureService,
   ) {
@@ -440,6 +444,11 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
       docs: this.docs,
       hostFs: this.hostFs,
       workspaceId: this.sessionCtx.workspaceId,
+      projectRoot: this.projectInfo.ISessionProjectInfo[this.sessionCtx.workspaceId],
+      placement: {
+        environmentId: this.workdir.environmentId,
+        environmentCwd: this.workdir.cwd,
+      },
       sessionDir: this.sessionCtx.sessionDir,
       sessionId: this.sessionCtx.sessionId,
     }).catch(onUnexpectedError);

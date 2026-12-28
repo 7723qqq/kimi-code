@@ -2,7 +2,7 @@ import { ContentBlockSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { Jimp } from 'jimp';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'bun:test';
 
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import {
@@ -437,9 +437,9 @@ describe('mcpResultToToolResultData', () => {
 
   test('keeps explanatory blocks when another text block contains the complete JSON', async () => {
     const content = [
-      { type: 'text', text: 'Found 1 row.' },
-      { type: 'text', text: '{"rows":[1]}' },
-      { type: 'text', text: 'More rows are available.' },
+      { type: 'text' as const, text: 'Found 1 row.' },
+      { type: 'text' as const, text: '{"rows":[1]}' },
+      { type: 'text' as const, text: 'More rows are available.' },
     ];
     const out = await runMcpOutput({
       content,

@@ -1,6 +1,6 @@
 import type { ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import {
   isLegacyTowerToolName,

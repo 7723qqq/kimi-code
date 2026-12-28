@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { downloadZip } from '#/features/plugin/app/archive';
 import { PluginManager } from '#/features/plugin/app/manager';

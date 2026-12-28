@@ -702,6 +702,7 @@ export * from '#/app/gateway/gatewayService';
 
 export * from '#/session/workspaceContext/workspaceContext';
 export * from '#/session/workspaceContext/workspaceContextService';
+export { sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
 import '#/session/workspaceContext/agentWorkspaceContextService';
 export * from '#/app/projectLocalConfig/projectLocalConfig';
 export * from '#/app/project/project';
@@ -936,7 +937,7 @@ export * from '#/features/mcp/agent/mcp';
 export * from '#/features/mcp/agent/mcpService';
 export * from '#/features/mcp/agent/mcpDiscoveryOps';
 export * from '#/features/mcp/agent/mcpFailureOps';
-export { mcpResultToExecutableOutput, mcpResultToToolReturn } from '#/features/mcp/agent/output';
+export { mcpResultToExecutableOutput, mcpResultToToolResultData, mcpResultToToolReturn } from '#/features/mcp/agent/output';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaReadContext';

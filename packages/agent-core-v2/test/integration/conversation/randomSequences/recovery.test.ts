@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { expect, it } from 'vitest';
+import { expect, it } from 'bun:test';
 
 import { readResults } from '../../../../../../scripts/e2e-nightly-notify.mjs';
 import type { WireRecord } from '#/wire/record';
@@ -68,7 +68,7 @@ it('archives recovery traces without creating extra protocol verdicts and gives 
     expect(notes[0]).toContain('2 条实际压缩，2 条异常');
     expect(notes[1]).toContain('应收 [recovery-1]，实收 空');
     expect(notes.filter(note => note.includes('RANDOM_SEQUENCES_RECOVERY_START=19 '))).toHaveLength(1);
-    expect(notes.at(-1)).toContain("vitest run kimi.test.ts -t 'replays interrupted sequences'");
+    expect(notes.at(-1)).toContain("bun test kimi.test.ts -t 'replays interrupted sequences'");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -146,6 +146,7 @@ packages/kap-server/src/routes/worktrees.ts features/worktree/app/worktreeChecko
 packages/kap-server/src/search/wireExtract.ts agent/media/mediaRef
 packages/kap-server/src/services/conversation/conversationFeed.ts features/mcp/agent/mcpEvents
 packages/kap-server/src/services/conversation/conversationFeed.ts agent/profile/profileOps
+packages/kap-server/src/services/conversation/conversationFeed.ts agent/toolExecutor/toolExecutorEvents
 packages/kap-server/src/services/conversation/conversationFold.ts agent/contextMemory/hookParts
 packages/kap-server/src/services/conversation/conversationFold.ts human/agent/errors
 packages/kap-server/src/services/conversation/conversationFold.ts human/agent/origin
@@ -169,6 +170,12 @@ packages/kap-server/test/prompts.test.ts environment/fakeEnvironment
 packages/kap-server/test/rpc.test.ts environment/fakeEnvironment
 packages/kap-server/test/rpc.test.ts runtime/fakeRuntime
 packages/kap-server/test/services/transcript.test.ts features/tower/protocol/index
+packages/kap-server/test/services/conversation.test.ts agent/profile/profileOps
+packages/kap-server/test/services/conversation.test.ts agent/state/agentStateService
+packages/kap-server/test/services/conversation.test.ts agent/toolExecutor/toolExecutorEvents
+packages/kap-server/test/services/conversation.test.ts app/event/eventBusService
+packages/kap-server/test/services/conversation.test.ts state/eventDispatcherService
+packages/kap-server/test/services/conversationFeed.test.ts agent/toolExecutor/toolExecutorEvents
 packages/kap-server/test/sessionEventBroadcaster.test.ts agent/loop/turnEvents
 packages/kap-server/test/sessionEventBroadcaster.test.ts app/event/event2
 packages/kap-server/test/sessionEventBroadcaster.test.ts app/event/eventBusService
@@ -431,7 +438,10 @@ packages/kap-server/src/protocol/rest-oauth.ts features/auth/oauthProtocol
 packages/kap-server/src/services/feedback/feedbackService.ts _base/utils/proxy
 packages/kap-server/test/feedbackUploadTelemetry.test.ts features/feedback/upload
 apps/desktop/src/main/server/feedback-proxy.ts _base/utils/proxy
+apps/desktop/src/shared/feedback-proxy.ts _base/utils/proxy
 apps/desktop/tests/main/server/feedback-proxy.test.ts _base/utils/proxy
+apps/desktop/src/main/server/windows-bash-runtime.ts _base/execEnv/environmentProbe
+apps/desktop/src/backend/desktopBackend.ts os/backends/node-local/hostServices
 packages/node-sdk/src/config/toml.ts app/config/toml
 packages/node-sdk/src/config/toml.ts app/config/tomlWriteback
 packages/kap-server/test/feedback.e2e.test.ts _base/utils/proxy

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import {
   TOWER_OVERLOAD_BASE_BACKOFF_MS,
@@ -48,7 +48,7 @@ describe('readTowerWakeFailure — user quota exhaustion', () => {
       { code: 'internal', message: 'turn failed', cause: { name: 'APIProviderQuotaExhaustedError', message: 'quota', retryAfterMs: 2_000 } },
       { kind: 'quota_exhausted', retryAfterMs: 2_000 },
     ],
-  ])('detects %s as quota_exhausted', (_label, error, expected) => {
+  ] as const)('detects %s as quota_exhausted', (_label, error, expected) => {
     expect(readTowerWakeFailure(error)).toEqual(expected);
   });
 });
@@ -100,7 +100,7 @@ describe('readTowerWakeFailure — provider overload and transient failures', ()
       { code: 'provider.connection_error', name: 'APITimeoutError', message: 'timed out', retryable: true },
       { kind: 'overloaded' },
     ],
-  ])('detects %s as overloaded', (_label, error, expected) => {
+  ] as const)('detects %s as overloaded', (_label, error, expected) => {
     expect(readTowerWakeFailure(error)).toEqual(expected);
   });
 

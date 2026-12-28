@@ -10,7 +10,7 @@ import {
   releasedCorpus,
 } from '@moonshot-ai/testkit/fixtures';
 import { call, say } from '@moonshot-ai/testkit/model';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';

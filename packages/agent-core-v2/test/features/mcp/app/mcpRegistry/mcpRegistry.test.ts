@@ -1,3 +1,4 @@
+import { setEnv } from '#test/helpers/stubs';
 import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync, realpathSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'pathe';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Event } from '#/_base/event';
@@ -75,7 +76,7 @@ describe('McpRegistryService', () => {
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'kimi-mcp-registry-home-'));
-    vi.stubEnv('KIMI_CODE_HOME', home);
+    setEnv('KIMI_CODE_HOME', home);
     disposables = new DisposableStore();
     tempDirs = [home];
     pluginEntries = [];
@@ -347,18 +348,18 @@ describe('McpRegistryService', () => {
 
         const entries = await registry.list({ cwd: repository[queried] });
 
-        expect(entries.map((entry) => entry.name).toSorted()).toEqual(expected);
+        expect(entries.map((entry) => entry.name).toSorted()).toEqual([...expected]);
       });
 
       it.each(listedInSessions)('lists for %s the project layers a session there loads when no directory has to be trusted', async (queried, expected) => {
         const repository = await makeRepository();
         trusted = false;
         env = { [TRUST_WORKSPACE_ENV]: '1' };
-        expect((await registry.list({ cwd: repository[queried] })).map((entry) => entry.name).toSorted()).toEqual(expected);
+        expect((await registry.list({ cwd: repository[queried] })).map((entry) => entry.name).toSorted()).toEqual([...expected]);
 
         env = {};
         workspaceTrustEnabled = false;
-        expect((await registry.list({ cwd: repository[queried] })).map((entry) => entry.name).toSorted()).toEqual(expected);
+        expect((await registry.list({ cwd: repository[queried] })).map((entry) => entry.name).toSorted()).toEqual([...expected]);
       });
 
       it.each([
@@ -370,7 +371,7 @@ describe('McpRegistryService', () => {
 
         const entries = await registry.list({ cwd: repository[queried] });
 
-        expect(entries.map((entry) => entry.name).toSorted()).toEqual(expected);
+        expect(entries.map((entry) => entry.name).toSorted()).toEqual([...expected]);
         expect((await registry.list({ cwd: repository.main })).map((entry) => entry.name)).toEqual([]);
       });
 

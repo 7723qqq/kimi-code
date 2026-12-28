@@ -1,9 +1,10 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, type Mock } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -29,6 +30,7 @@ import {
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { RefCountedMcpServerPool } from '#/mcpCore/refCountedPool';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import type { IHostProcess } from '#/os/interface/hostProcess';
 import { IProjectContext } from '#/project/projectContext/projectContext';
 import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
@@ -65,6 +67,15 @@ function stdioServer(): McpServerConfig {
   };
 }
 
+function spawnedProcesses(spawn: Mock<typeof HostProcessService.prototype.spawn>): Promise<IHostProcess[]> {
+  return Promise.all(
+    spawn.mock.results.map((result) => {
+      if (result.type !== 'return') throw new Error('spawn did not return a process');
+      return result.value;
+    }),
+  );
+}
+
 describe('SessionMcpService', () => {
   let cwd: string;
   let disposables: DisposableStore;
@@ -97,7 +108,7 @@ describe('SessionMcpService', () => {
     current = {};
     trackedSessions = [];
     tunablesValue = {};
-    tunablesFn = vi.fn(() => tunablesValue);
+    tunablesFn = jest.fn(() => tunablesValue);
     configChanges = disposables.add(new AsyncEmitter<McpServersChangeEvent>());
     sourceChanges = disposables.add(new AsyncEmitter<McpSourceServersChangeEvent>());
     tunablesChanges = disposables.add(new Emitter<McpTunables>());
@@ -139,7 +150,7 @@ describe('SessionMcpService', () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
+    jest.restoreAllMocks();
     await Promise.all(sessions.map((session) => session.disposeAsync()));
     if (projectService !== undefined) await (projectService as ProjectMcpService).disposeAsync();
     await manager?.shutdown();
@@ -245,7 +256,7 @@ describe('SessionMcpService', () => {
   it('starts no ephemeral server once disposed before its first load', async () => {
     const project = createProject();
     await project.ready;
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = createSession(project.sources(), { eph: stdioServer() });
     await session.disposeAsync();
@@ -272,7 +283,7 @@ describe('SessionMcpService', () => {
     try {
       const empty = createSession(project.sources(), {}, { sessionCwd });
       await empty.ready;
-      const connect = vi.spyOn(McpConnectionManager.prototype, 'connect');
+      const connect = jest.spyOn(McpConnectionManager.prototype, 'connect');
       const session = createSession(
         project.sources().map((source) => ({ ...source, stdioCwd: () => cwd })),
         { eph: stdioServer() },
@@ -312,7 +323,7 @@ describe('SessionMcpService', () => {
     await session.ready;
 
     const lateManager = new McpConnectionManager();
-    const connect = vi.spyOn(lateManager, 'connectAll').mockResolvedValue(undefined);
+    const connect = jest.spyOn(lateManager, 'connectAll').mockResolvedValue(undefined);
     await lateManager.connect('late', { transport: 'stdio', command: 'unused', enabled: false });
     session.registerSource({
       id: 'runtime',
@@ -331,7 +342,7 @@ describe('SessionMcpService', () => {
     const project = createProject();
     const session = createSession(project.sources());
     await session.disposeAsync();
-    const dispose = vi.fn();
+    const dispose = jest.fn();
     session.registerSource({
       id: 'late',
       priority: 1,
@@ -483,11 +494,11 @@ describe('SessionMcpService', () => {
     current = { alpha: stdioServer() };
     const project = createProject();
     const session = createSession(project.sources());
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
     await session.ready;
     expect(session.connectionManager.get('alpha')?.status).toBe('connected');
     expect(spawn).toHaveBeenCalledTimes(1);
-    const [firstChild] = await Promise.all(spawn.mock.results.map((result) => result.value));
+    const [firstChild] = await spawnedProcesses(spawn);
 
     const updated: McpServerConfig = {
       transport: 'stdio',
@@ -501,9 +512,9 @@ describe('SessionMcpService', () => {
       configChanges.fireAsync({ upsert: current, remove: [] }, signal),
       sourceChanges.fireAsync({ sourceId: 'workspace', upsert: current, remove: [] }, signal),
     ]);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(spawn).toHaveBeenCalledTimes(2);
-      expect(firstChild.exitCode).not.toBeNull();
+      expect(firstChild!.exitCode).not.toBeNull();
       expect(session.connectionManager.get('alpha')?.status).toBe('connected');
     });
 
@@ -516,7 +527,7 @@ describe('SessionMcpService', () => {
       configChanges.fireAsync({ upsert: {}, remove: ['alpha'] }, signal),
       sourceChanges.fireAsync({ sourceId: 'workspace', upsert: {}, remove: ['alpha'] }, signal),
     ]);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(manager?.get('alpha')).toBeUndefined();
     });
     unsubscribe();
@@ -536,7 +547,7 @@ describe('SessionMcpService', () => {
     let overrideEntries: Record<string, { deferred?: boolean; disabledTools?: string[] }> = {};
     const overrideChanges = new Emitter<void>();
     const workspaceManager = new McpConnectionManager();
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
     const session = createSession([
       {
         id: 'user',
@@ -573,20 +584,20 @@ describe('SessionMcpService', () => {
 
     overrideEntries = { tuned: { disabledTools: ['echo'] } };
     overrideChanges.fire();
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(session.connectionManager.get('tuned')?.toolCount).toBe(3);
     });
     expect([...(session.connectionManager.resolved('tuned')?.enabledNames ?? [])].toSorted()).toEqual(['boom', 'read_env', 'whoami']);
 
     overrideEntries = { tuned: { disabledTools: ['boom'] } };
     overrideChanges.fire();
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect([...(session.connectionManager.resolved('tuned')?.enabledNames ?? [])].toSorted()).toEqual(['echo', 'read_env', 'whoami']);
     });
 
     overrideEntries = { tuned: { deferred: false } };
     overrideChanges.fire();
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(seen.some((entry) => !entry.deferred)).toBe(true);
     });
     unsubscribe();
@@ -626,7 +637,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
+    jest.restoreAllMocks();
     await Promise.all(sessions.map((session) => session.disposeAsync()));
     await Promise.all(managers.map((manager) => manager.shutdown()));
     await oauthService.dispose();
@@ -679,7 +690,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
   it('never spawns a shadowed lower-priority server and fails over when the winner source is disabled', async () => {
     const user = leasedSource('user', MCP_SOURCE_PRIORITY.user, { shared: stdioServer() });
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession([user, workspace]);
     await session.ready;
@@ -689,7 +700,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(workspace.view.get('shared')?.status).toBe('connected');
 
     session.setSourceEnabled('workspace', false);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(user.view.get('shared')?.status).toBe('connected');
     });
     expect(spawn).toHaveBeenCalledTimes(2);
@@ -699,40 +710,40 @@ describe('SessionMcpService pre-connect arbitration', () => {
 
   it('shares one child process across sessions of the same source until the last session releases it', async () => {
     const shared = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const first = openSession([shared]);
     const second = openSession([shared]);
     await Promise.all([first.ready, second.ready]);
 
     expect(spawn).toHaveBeenCalledTimes(1);
-    const [child] = await Promise.all(spawn.mock.results.map((result) => result.value));
-    expect(child.exitCode).toBeNull();
+    const [child] = await spawnedProcesses(spawn);
+    expect(child!.exitCode).toBeNull();
 
     await first.disposeAsync();
-    expect(child.exitCode).toBeNull();
+    expect(child!.exitCode).toBeNull();
     expect(second.connectionManager.get('shared')?.status).toBe('connected');
 
     await second.disposeAsync();
-    await vi.waitFor(() => {
-      expect(child.exitCode).not.toBeNull();
+    await waitForAssertion(() => {
+      expect(child!.exitCode).not.toBeNull();
     });
     expect(shared.view.get('shared')).toBeUndefined();
   }, 20000);
 
   it('closes ephemeral caller processes immediately when the caller source is disabled', async () => {
     const shared = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {});
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
     const session = openSession([shared], { eph: stdioServer() });
     await session.ready;
 
     expect(spawn).toHaveBeenCalledTimes(1);
-    const [child] = await Promise.all(spawn.mock.results.map((result) => result.value));
+    const [child] = await spawnedProcesses(spawn);
     expect(session.connectionManager.get('eph')?.status).toBe('connected');
 
     session.setSourceEnabled('caller', false);
-    await vi.waitFor(() => {
-      expect(child.exitCode).not.toBeNull();
+    await waitForAssertion(() => {
+      expect(child!.exitCode).not.toBeNull();
     });
     expect(session.connectionManager.get('eph')?.status).toBe('removed');
     expect(spawn).toHaveBeenCalledTimes(1);
@@ -741,20 +752,20 @@ describe('SessionMcpService pre-connect arbitration', () => {
   it('fails over to a lower-priority source when a dynamic source registration is disposed', async () => {
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
     const feature = leasedSource('feature', MCP_SOURCE_PRIORITY.workspace + 10, { shared: stdioServer() });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
     const session = openSession([workspace]);
     await session.ready;
     expect(spawn).toHaveBeenCalledTimes(1);
 
     const registration = session.registerSource(feature);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(feature.view.get('shared')?.status).toBe('connected');
       expect(workspace.view.get('shared')).toBeUndefined();
     });
     expect(spawn).toHaveBeenCalledTimes(2);
 
     registration.dispose();
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(workspace.view.get('shared')?.status).toBe('connected');
       expect(feature.view.get('shared')).toBeUndefined();
     });
@@ -771,7 +782,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
       mcpPath: '/etc/kimi/code/mcp.json',
       mcpServers: { shared: stdioServer(), 'org-only': stdioServer() },
     });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession(
       [workspace],
@@ -827,7 +838,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     });
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { ws: stdioServer() });
     const dynamic = leasedSource('dynamic', MCP_SOURCE_PRIORITY.workspace + 10, { dyn: stdioServer() });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession([workspace], { caller: stdioServer() }, { managedPolicy });
     session.registerSource(dynamic);
@@ -845,7 +856,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
 
     (managedPolicy as { policy: ManagedPolicy }).policy = EMPTY_MANAGED_POLICY;
     reloadEmitter.fire();
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(session.connectionManager.get('ws')?.status).toBe('connected');
       expect(session.connectionManager.get('caller')?.status).toBe('connected');
       expect(session.connectionManager.get('dyn')?.status).toBe('connected');
@@ -854,7 +865,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
 
     (managedPolicy as { policy: ManagedPolicy }).policy = managedOnly;
     reloadEmitter.fire();
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(workspace.view.get('ws')).toBeUndefined();
       expect(dynamic.view.get('dyn')).toBeUndefined();
       expect(session.connectionManager.get('org')?.status).toBe('connected');
@@ -875,7 +886,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
       'allowed-blocked': stdioServer(),
       'other-ws': stdioServer(),
     });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession([workspace], {}, { managedPolicy });
     await session.ready;
@@ -894,7 +905,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
       mcpServers: { shared: { enabled: false } },
     });
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession([workspace], { shared: stdioServer() }, { managedPolicy });
     await session.ready;
@@ -915,7 +926,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     const managedPolicy = stubManagedPolicyService({
       mcpServers: { shared: stdioServer() },
     });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession([user, workspace], {}, { managedPolicy });
     await session.ready;
@@ -935,7 +946,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
       policy: { ...EMPTY_MANAGED_POLICY, mcp: { allowManagedOnly: true } },
       mcpServers: { 'org-clash': stdioServer() },
     });
-    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const spawn = jest.spyOn(HostProcessService.prototype, 'spawn');
 
     const session = openSession(
       [managedPlugin],

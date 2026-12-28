@@ -58,9 +58,9 @@ export async function waitUntil<T>(
   }
 }
 
-export async function waitForAssertion(
-  probe: () => unknown,
+export function waitForAssertion<T>(
+  probe: () => T | Promise<T>,
   options: PollOptions = {},
-): Promise<void> {
-  await waitUntil(probe, { ...options, until: () => true });
+): Promise<T> {
+  return waitUntil(probe, { ...options, until: () => true });
 }

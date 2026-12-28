@@ -310,7 +310,7 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
           'List concrete blocking scope or contradiction findings if the draft violates the user request.',
         schema: DRAFT_REVIEW_EDGE_SCHEMA,
         schemaName: 'draft_review_verdict',
-        maxTokens: 256,
+        maxTokens: 768,
         temperature: 0,
       });
       return normalizeVerdict(res.value);

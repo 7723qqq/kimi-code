@@ -62,6 +62,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   private readonly heldSessions = new Map<string, HeldState>();
   private readonly holdEmitter = this._register(new Emitter<SessionLockHeldEvent>());
   readonly onDidHold: Event<SessionLockHeldEvent> = this.holdEmitter.event;
+  private lockDisposed = false;
 
   protected abstract publish(sessionId: string, required?: boolean): string;
   protected isCurrent?(sessionId: string, token: string): boolean;
@@ -69,10 +70,12 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   protected abstract evict(sessionId: string): void;
 
   hold(sessionId: string, options?: { required?: boolean }): void {
+    if (this.lockDisposed) return;
     this.stateFor(sessionId, options?.required === true).held = true;
   }
 
   tryHold(sessionId: string): boolean {
+    if (this.lockDisposed) return false;
     try {
       this.hold(sessionId);
       return true;
@@ -90,6 +93,9 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   }
 
   lease(sessionId: string): SessionLockLease {
+    if (this.lockDisposed) {
+      return { sessionId, release: () => undefined };
+    }
     const state = this.stateFor(sessionId);
     state.leases += 1;
     let released = false;
@@ -105,15 +111,19 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   }
 
   held(sessionId: string): boolean {
+    if (this.lockDisposed) return false;
     return this.currentState(sessionId) !== undefined;
   }
 
   takeover(sessionId: string): void {
+    if (this.lockDisposed) return;
     if (this.currentState(sessionId) !== undefined) return;
     this.evict(sessionId);
   }
 
   override dispose(): void {
+    if (this.lockDisposed) return;
+    this.lockDisposed = true;
     this.releaseAll();
     super.dispose();
   }

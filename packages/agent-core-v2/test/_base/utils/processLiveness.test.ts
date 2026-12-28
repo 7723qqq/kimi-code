@@ -1,16 +1,17 @@
+import * as childProcessModule from 'node:child_process';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
 
-vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
-});
+void mock.module('node:child_process', () => ({
+  ...childProcessModule,
+  execFileSync: jest.fn(childProcessModule.execFileSync),
+}));
 
 const startTimeObservable = process.platform !== 'win32';
 
@@ -18,8 +19,8 @@ const children: ChildProcess[] = [];
 
 afterEach(() => {
   for (const child of children.splice(0)) child.kill('SIGKILL');
-  vi.restoreAllMocks();
-  vi.mocked(execFileSync).mockClear();
+  jest.restoreAllMocks();
+  jest.mocked(execFileSync).mockClear();
 });
 
 async function startLiveChild(): Promise<number> {
@@ -38,7 +39,7 @@ async function exitedPid(): Promise<number> {
 }
 
 describe('processStampAlive', () => {
-  it.runIf(process.platform === 'win32')('keeps a live Windows owner with an empty liveness token', () => {
+  it.skipIf(process.platform !== 'win32')('keeps a live Windows owner with an empty liveness token', () => {
     expect(processStampAlive({ pid: process.pid, startedAt: Date.now(), liveness: '' })).toBe(true);
   });
 
@@ -76,15 +77,15 @@ describe('processStampAlive', () => {
   });
 
   it('rejects a zombie owner', () => {
-    vi.mocked(execFileSync).mockReturnValueOnce('Z\n');
+    jest.mocked(execFileSync).mockReturnValueOnce('Z\n');
 
     expect(processStampAlive({ pid: process.pid, startedAt: Date.now() })).toBe(!startTimeObservable);
   });
 
   it('reads process ages that span days', () => {
-    vi.spyOn(os, 'uptime').mockReturnValue(30 * 86_400);
+    jest.spyOn(os, 'uptime').mockReturnValue(30 * 86_400);
     const age = (2 * 86_400 + 3 * 3_600 + 4 * 60 + 5) * 1000;
-    vi.mocked(execFileSync)
+    jest.mocked(execFileSync)
       .mockReturnValueOnce('Ss   2-03:04:05\n')
       .mockReturnValueOnce('Ss   2-03:04:05\n');
 
@@ -99,20 +100,20 @@ describe('processStampAlive', () => {
   });
 
   it('keeps the owner when the process table cannot be read', () => {
-    vi.mocked(execFileSync).mockImplementationOnce(() => {
+    jest.mocked(execFileSync).mockImplementationOnce(() => {
       throw new Error('ps unavailable');
     });
 
     expect(processStampAlive({ pid: process.pid, startedAt: Date.now() })).toBe(true);
   });
 
-  it.runIf(process.platform !== 'win32')('returns undefined for currentProcessLiveness on POSIX', () => {
+  it.skipIf(process.platform === 'win32')('returns undefined for currentProcessLiveness on POSIX', () => {
     expect(currentProcessLiveness()).toBeUndefined();
     expect(currentProcessLiveness()).toBeUndefined();
   });
 });
 
-describe.runIf(process.platform === 'win32')('Windows named-pipe liveness', () => {
+describe.skipIf(process.platform !== 'win32')('Windows named-pipe liveness', () => {
   it('returns a stable named-pipe token for the current process', () => {
     const first = currentProcessLiveness();
     const second = currentProcessLiveness();
@@ -194,7 +195,7 @@ describe.runIf(process.platform === 'win32')('Windows named-pipe liveness', () =
   });
 
   it('keeps the owner when the Windows pipe directory cannot be listed', () => {
-    vi.spyOn(fs, 'readdirSync').mockImplementationOnce(() => {
+    jest.spyOn(fs, 'readdirSync').mockImplementationOnce(() => {
       throw new Error('pipe listing unavailable');
     });
 

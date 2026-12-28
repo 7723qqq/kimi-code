@@ -1,7 +1,7 @@
 import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
 import { startHttpProxy, type HttpProxy } from '@moonshot-ai/testkit/services';
 import { fetch as undiciFetch, type Dispatcher } from '#/_base/utils/undici-npm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { createProxyDispatcher } from '#/_base/utils/proxy';
 

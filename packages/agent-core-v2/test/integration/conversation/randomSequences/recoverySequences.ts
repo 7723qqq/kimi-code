@@ -1,5 +1,5 @@
 import * as fc from 'fast-check';
-import { expect } from 'vitest';
+import { expect } from 'bun:test';
 import { createFakeModel, held, say, withUsage, type FakeModel } from '@moonshot-ai/testkit/model';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemoryWireRecordPersistence, MOCK_PROVIDER, testAgent, type TestAgentContext } from '../../../harness';

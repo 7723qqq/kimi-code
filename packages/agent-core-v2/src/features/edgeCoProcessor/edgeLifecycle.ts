@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import {
@@ -60,11 +61,13 @@ export interface ResolvedDefaultNativeEdgePaths {
   readonly sparkTokenizerPath?: string;
   readonly sparkBaseModelPath?: string;
   readonly sparkDefaultLoraPath?: string;
+  readonly sparkImpPath?: string;
 }
 
-function findRepoRootFromModule(): string | undefined {
-  let cursor = import.meta.dirname;
-  for (let i = 0; i < 8; i += 1) {
+function walkUpForRepoRoot(start: string | undefined): string | undefined {
+  if (start === undefined || start.trim().length === 0) return undefined;
+  let cursor = start;
+  for (let i = 0; i < 10; i += 1) {
     if (existsSync(join(cursor, 'specs', 'local-memory-model-rust', 'edge-models.manifest.json'))) {
       return cursor;
     }
@@ -73,6 +76,14 @@ function findRepoRootFromModule(): string | undefined {
     cursor = parent;
   }
   return undefined;
+}
+
+function findRepoRootFromModule(): string | undefined {
+  return (
+    walkUpForRepoRoot(import.meta.dirname) ??
+    walkUpForRepoRoot(dirname(process.execPath)) ??
+    walkUpForRepoRoot(process.cwd())
+  );
 }
 
 function readEdgeManifestDefaults(repoRoot: string | undefined): {
@@ -110,6 +121,129 @@ function readEdgeManifestDefaults(repoRoot: string | undefined): {
   }
 }
 
+export type EdgeModuleSwitchKey =
+  | 'guardian'
+  | 'goalJudge'
+  | 'visionDigest'
+  | 'toolSelect'
+  | 'knowledgeLearner'
+  | 'contextProjector'
+  | 'localRefiner';
+
+const EDGE_MODULE_TOML_KEYS: Readonly<Record<string, EdgeModuleSwitchKey>> = {
+  guardian: 'guardian',
+  goal_judge: 'goalJudge',
+  vision_digest: 'visionDigest',
+  tool_select: 'toolSelect',
+  knowledge_learner: 'knowledgeLearner',
+  context_projector: 'contextProjector',
+  local_refiner: 'localRefiner',
+};
+
+function readEdgeTomlDefaults(env: NodeJS.ProcessEnv = process.env): {
+  readonly enabled?: boolean;
+  readonly mode?: 'auto' | 'native' | 'off';
+  readonly quant?: 'nvfp4' | 'q4k';
+  readonly idleUnloadMs?: number;
+  readonly guardMode?: EdgeHostGuardMode;
+  readonly factCardDistill?: boolean;
+  readonly interferenceThreshold?: number;
+  readonly guardian?: boolean;
+  readonly goalJudge?: boolean;
+  readonly visionDigest?: boolean;
+  readonly toolSelect?: boolean;
+  readonly knowledgeLearner?: boolean;
+  readonly contextProjector?: boolean;
+  readonly localRefiner?: boolean;
+} {
+  try {
+    const configuredHome = env['KIMI_CODE_HOME']?.trim();
+    let shareDir: string;
+    if (configuredHome) shareDir = configuredHome;
+    else shareDir = join(homedir(), '.kimi-code');
+    const cfgPath = join(shareDir, 'config.toml');
+    if (!existsSync(cfgPath)) return {};
+    const text = readFileSync(cfgPath, 'utf8');
+    const sectionStart = text.search(/^\[edge\]\s*$/m);
+    if (sectionStart === -1) return {};
+    const afterHeader = text.slice(sectionStart).replace(/^\[edge\]\s*\r?\n?/, '');
+    const nextSection = afterHeader.search(/^\[/m);
+    const body = nextSection === -1 ? afterHeader : afterHeader.slice(0, nextSection);
+    const out: Record<string, unknown> = {};
+    for (const rawLine of body.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.length === 0 || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      const rawVal = line.slice(eq + 1).trim().replaceAll(/^["']|["']$/g, '');
+      if (key === 'enabled' && (rawVal === 'true' || rawVal === 'false')) {
+        out['enabled'] = rawVal === 'true';
+      } else if (key === 'mode' && (rawVal === 'auto' || rawVal === 'native' || rawVal === 'off')) {
+        out['mode'] = rawVal;
+      } else if (key === 'quant' && (rawVal === 'nvfp4' || rawVal === 'q4k')) {
+        out['quant'] = rawVal;
+      } else if (key === 'idle_unload_ms') {
+        const n = Number(rawVal);
+        if (Number.isFinite(n) && n >= 0) out['idleUnloadMs'] = Math.trunc(n);
+      } else if (key === 'guard_mode') {
+        const gm = parseEdgeGuardModeForHost(rawVal);
+        if (gm !== undefined) out['guardMode'] = gm;
+      } else if (key === 'fact_card_distill' && (rawVal === 'true' || rawVal === 'false')) {
+        out['factCardDistill'] = rawVal === 'true';
+      } else if (key === 'interference_threshold') {
+        const n = Number(rawVal);
+        if (Number.isFinite(n) && n >= 0 && n <= 1) out['interferenceThreshold'] = n;
+      } else if (key in EDGE_MODULE_TOML_KEYS && (rawVal === 'true' || rawVal === 'false')) {
+        const moduleKey = EDGE_MODULE_TOML_KEYS[key];
+        if (moduleKey !== undefined) out[moduleKey] = rawVal === 'true';
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function isEdgeModuleEnabledForHost(
+  moduleKey: EdgeModuleSwitchKey,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const toml = readEdgeTomlDefaults(env);
+  if (moduleKey === 'localRefiner') return toml.localRefiner === true;
+  return toml[moduleKey] !== false;
+}
+
+export function isFactCardDistillEnabledForHost(env: NodeJS.ProcessEnv = process.env): boolean {
+  return readEdgeTomlDefaults(env).factCardDistill !== false;
+}
+
+export function getEdgeRuntimeStatusForHost(env: NodeJS.ProcessEnv = process.env): {
+  readonly active: boolean;
+  readonly gpuLoaded: boolean;
+  readonly quant: 'nvfp4' | 'q4k';
+  readonly backend: string | undefined;
+  readonly guardMode: EdgeHostGuardMode;
+  readonly modelPath: string | undefined;
+  readonly loraPath: string | undefined;
+} {
+  const defaults = resolveDefaultNativeEdgePathsForHost(env);
+  const toml = readEdgeTomlDefaults(env);
+  const envGuard = parseEdgeGuardModeForHost(env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE']);
+  const isNvfp4 =
+    defaults.gpuModelPath !== undefined && !defaults.gpuModelPath.toLowerCase().endsWith('.gguf');
+  const lifecycleState = getNativeLifecycleState();
+  return {
+    active: lifecycleState.activeNativeHandle !== undefined,
+    gpuLoaded: lifecycleState.activeNativeHandle !== undefined && lifecycleState.gpuLoaded,
+    quant: isNvfp4 ? 'nvfp4' : 'q4k',
+    backend: defaults.gpuBackend,
+    guardMode: envGuard ?? toml.guardMode ?? DEFAULT_EDGE_GUARD_MODE,
+    modelPath: defaults.gpuModelPath,
+    loraPath: defaults.sparkDefaultLoraPath,
+  };
+}
+
 export function resolveDefaultNativeEdgePathsForHost(
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedDefaultNativeEdgePaths {
@@ -122,7 +256,8 @@ export function resolveDefaultNativeEdgePathsForHost(
       : process.platform === 'win32'
         ? DEFAULT_WINDOWS_EDGE_BENCH_DIR
         : undefined;
-  const addonCandidate =
+  const execDirAddon = join(dirname(process.execPath), 'kimi_edge_native.node');
+  const repoAddon =
     repoRoot === undefined
       ? undefined
       : resolve(
@@ -135,7 +270,11 @@ export function resolveDefaultNativeEdgePathsForHost(
           'kimi_edge_native.node',
         );
   const addonPath =
-    addonCandidate !== undefined && existsSync(addonCandidate) ? addonCandidate : undefined;
+    existsSync(execDirAddon)
+      ? execDirAddon
+      : repoAddon !== undefined && existsSync(repoAddon)
+        ? repoAddon
+        : undefined;
   if (benchDir === undefined || !existsSync(benchDir)) {
     return { addonPath };
   }
@@ -148,10 +287,19 @@ export function resolveDefaultNativeEdgePathsForHost(
   const gpuModelFile = manifest.gpuModel ?? 'Spark-X2.6-4B-Q4_K_M.gguf';
   const draftFile = manifest.sparkCudaDraft ?? 'Spark-X2.6-4B-DSpark-Q4_0.gguf';
   const defaultLoraRel = manifest.gpuDefaultLora ?? 'loras/modular/task_core_unified.gguf';
-  const gpuModelPath = existing(join(modelsDir, gpuModelFile));
+  const tomlEdge = readEdgeTomlDefaults(env);
+  const quantOverride = env['KIMI_CODE_EDGE_SPARK_QUANT']?.trim().toLowerCase() ?? tomlEdge.quant;
+  const nvfp4DirCandidate = join(modelsDir, 'Spark-X2.6-4B-HF');
+  const nvfp4Dir =
+    quantOverride !== 'q4k' && existsSync(join(nvfp4DirCandidate, 'config.json'))
+      ? nvfp4DirCandidate
+      : undefined;
+  const ggufModelPath = existing(join(modelsDir, gpuModelFile));
+  const gpuModelPath = nvfp4Dir ?? ggufModelPath;
   const gpuDraftModelPath = existing(join(modelsDir, draftFile));
   const sparkTokenizerPath = existing(join(modelsDir, 'Spark-X2.6-4B-HF', 'tokenizer.json'));
   const sparkDefaultLoraPath = existing(join(modelsDir, defaultLoraRel));
+  const sparkImpPath = existing(join(modelsDir, 'nvfp4_imp_4b.bin'));
   const gpuBackend: EdgeNativeGpuBackend | undefined =
     manifest.gpuBackend ?? (gpuDraftModelPath !== undefined && sparkTokenizerPath !== undefined ? 'spark-cuda' : undefined);
   return {
@@ -165,6 +313,7 @@ export function resolveDefaultNativeEdgePathsForHost(
     sparkTokenizerPath,
     sparkBaseModelPath: gpuModelPath,
     sparkDefaultLoraPath,
+    sparkImpPath,
   };
 }
 
@@ -197,6 +346,9 @@ export interface NativeSparkStartOptionsForHost {
   readonly draftModel: string;
   readonly tokenizer: string;
   readonly contextSize?: number;
+  readonly mergeLora?: string;
+  readonly mergeLoraScale?: number;
+  readonly impPath?: string;
 }
 
 export interface NativeSparkStartResultForHost {
@@ -293,6 +445,7 @@ const EDGE_NATIVE_LIFECYCLE_GLOBAL = '__KIMI_CODE_EDGE_NATIVE_LIFECYCLE__';
 interface NativeEdgeLifecycleState {
   activeNativeHandle: NativeEdgeRuntimeHandle | undefined;
   activeIdleTimer: ReturnType<typeof setInterval> | undefined;
+  gpuLoaded: boolean;
 }
 
 function getNativeLifecycleState(): NativeEdgeLifecycleState {
@@ -302,6 +455,7 @@ function getNativeLifecycleState(): NativeEdgeLifecycleState {
   const created: NativeEdgeLifecycleState = {
     activeNativeHandle: undefined,
     activeIdleTimer: undefined,
+    gpuLoaded: false,
   };
   host[EDGE_NATIVE_LIFECYCLE_GLOBAL] = created;
   return created;
@@ -329,6 +483,30 @@ export function hasExplicitNativeEdgeEnv(env: NodeJS.ProcessEnv = process.env): 
   return (
     env['KIMI_CODE_EDGE_LLM_MODE']?.trim().toLowerCase() === 'native' ||
     (env[EDGE_NATIVE_RUNTIME_ENV]?.trim().length ?? 0) > 0
+  );
+}
+
+export function shouldAutoStartNativeEdgeForHost(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (process.platform !== 'win32') return false;
+  const tomlEdge = readEdgeTomlDefaults(env);
+  const mode = env['KIMI_CODE_EDGE_LLM_MODE']?.trim().toLowerCase();
+  if (mode === 'off' || mode === 'none' || mode === 'disabled') return false;
+  if (mode === undefined && (tomlEdge.enabled === false || tomlEdge.mode === 'off')) return false;
+  const enabled = env['KIMI_CODE_EDGE_LLM_ENABLED']?.trim().toLowerCase();
+  if (enabled === '0' || enabled === 'false' || enabled === 'no') return false;
+  if (
+    (mode === 'sidecar' || mode === 'llama-server') &&
+    (env['KIMI_CODE_EDGE_LLM_URL']?.trim().length ?? 0) > 0
+  ) {
+    return false;
+  }
+  const defaults = resolveDefaultNativeEdgePathsForHost(env);
+  return (
+    defaults.addonPath !== undefined &&
+    defaults.npuRuntimeDir !== undefined &&
+    defaults.npuModelsDir !== undefined &&
+    defaults.npuCacheDir !== undefined &&
+    defaults.gpuModelPath !== undefined
   );
 }
 
@@ -534,6 +712,9 @@ export async function startNativeSparkForHost(
       draft_model: options.draftModel,
       tokenizer: options.tokenizer,
       context_size: options.contextSize,
+      ...(options.mergeLora === undefined ? {} : { merge_lora: options.mergeLora }),
+      ...(options.mergeLoraScale === undefined ? {} : { merge_lora_scale: options.mergeLoraScale }),
+      ...(options.impPath === undefined ? {} : { imp_path: options.impPath }),
     }),
   );
   const payload = parseNativeResponse(op, raw);
@@ -927,11 +1108,12 @@ export async function startBuiltInEdgeRuntimeForHost(
   const rawBackend = (options.gpuBackend ?? env[EDGE_GPU_BACKEND_ENV] ?? defaults.gpuBackend)?.trim().toLowerCase();
   const useSparkBackend = rawBackend === 'spark-cuda';
   const riskModel = options.riskModelPath ?? env[EDGE_NATIVE_RISK_MODEL_ENV];
+  const tomlEdge = readEdgeTomlDefaults(env);
   const idleUnloadMs =
     options.idleUnloadMs ??
     parseNonNegativeInt(
       env[EDGE_NATIVE_GPU_IDLE_UNLOAD_ENV],
-      DEFAULT_EDGE_NATIVE_GPU_IDLE_UNLOAD_MS,
+      tomlEdge.idleUnloadMs ?? DEFAULT_EDGE_NATIVE_GPU_IDLE_UNLOAD_MS,
     );
   const addon = createRequire(import.meta.url)(addonPath) as RawNativeEdgeAddon;
   const instance = new addon.EdgeRuntime();
@@ -966,27 +1148,33 @@ export async function startBuiltInEdgeRuntimeForHost(
     if (gpuStarted) {
       await stopNativeSparkForHost(instance).catch(() => { return; });
       gpuStarted = false;
+      lifecycleState.gpuLoaded = false;
       activeSparkModelPath = undefined;
     }
+    const hasMergedLora =
+      targetModelPath === gpuModel &&
+      sparkDefaultLora !== undefined &&
+      sparkDefaultLora.trim().length > 0 &&
+      existsSync(sparkDefaultLora);
     await startNativeSparkForHost(
       {
         model: targetModelPath,
         draftModel: gpuDraft,
         tokenizer: sparkTokenizer,
         contextSize: DEFAULT_EDGE_NATIVE_GPU_CONTEXT_SIZE,
+        ...(hasMergedLora
+          ? { mergeLora: sparkDefaultLora.trim(), mergeLoraScale: 1.0 }
+          : {}),
+        ...(defaults.sparkImpPath === undefined ? {} : { impPath: defaults.sparkImpPath }),
       },
       instance,
     );
-    if (
-      targetModelPath === gpuModel &&
-      sparkDefaultLora !== undefined &&
-      sparkDefaultLora.trim().length > 0 &&
-      existsSync(sparkDefaultLora)
-    ) {
+    if (hasMergedLora) {
       await loadNativeSparkLoraForHost('default_core', sparkDefaultLora.trim(), instance);
       await setNativeSparkLorasForHost([{ name: 'default_core', scale: 1.0 }], instance);
     }
     gpuStarted = true;
+    lifecycleState.gpuLoaded = true;
     activeSparkModelPath = targetModelPath;
     lastSparkUsedMs = Date.now();
     return true;
@@ -1069,6 +1257,7 @@ export async function startBuiltInEdgeRuntimeForHost(
           if (Date.now() - lastSparkUsedMs >= idleMs) {
             await stopNativeSparkForHost(instance);
             gpuStarted = false;
+            lifecycleState.gpuLoaded = false;
             activeSparkModelPath = undefined;
             gpuStartPromise = undefined;
             return true;
@@ -1080,6 +1269,7 @@ export async function startBuiltInEdgeRuntimeForHost(
       const parsed = JSON.parse(raw) as { readonly stopped?: boolean };
       if (parsed.stopped === true) {
         gpuStarted = false;
+        lifecycleState.gpuLoaded = false;
         gpuStartPromise = undefined;
         return true;
       }
@@ -1382,7 +1572,8 @@ export async function startBuiltInEdgeRuntimeForHost(
     if (options.guardMode !== undefined) {
       env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE'] = options.guardMode;
     } else {
-      env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE'] ??= DEFAULT_EDGE_GUARD_MODE;
+      const tomlEdge = readEdgeTomlDefaults(env);
+      env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE'] ??= tomlEdge.guardMode ?? DEFAULT_EDGE_GUARD_MODE;
     }
     return true;
   } catch (error) {
@@ -1404,10 +1595,50 @@ export async function stopBuiltInEdgeRuntimeForHost(): Promise<void> {
   if (lifecycleState.activeNativeHandle === undefined) return;
   const runtime = lifecycleState.activeNativeHandle;
   lifecycleState.activeNativeHandle = undefined;
+  lifecycleState.gpuLoaded = false;
   await runtime.request(JSON.stringify({ op: 'stop' }));
   const host = globalThis as typeof globalThis & Record<string, unknown>;
   delete host[EDGE_NATIVE_RISK_GLOBAL];
   delete host[EDGE_NATIVE_RUNTIME_GLOBAL];
+}
+
+export async function reconcileBuiltInEdgeRuntimeForHost(
+  env: NodeJS.ProcessEnv = process.env,
+  nextEdge?: {
+    readonly enabled?: boolean;
+    readonly mode?: 'auto' | 'native' | 'off';
+    readonly quant?: 'nvfp4' | 'q4k';
+    readonly guardMode?: EdgeHostGuardMode;
+  },
+): Promise<{
+  readonly active: boolean;
+  readonly gpuLoaded: boolean;
+  readonly quant: 'nvfp4' | 'q4k';
+  readonly backend: string | undefined;
+  readonly guardMode: EdgeHostGuardMode;
+  readonly modelPath: string | undefined;
+  readonly loraPath: string | undefined;
+}> {
+  if (nextEdge?.guardMode !== undefined) {
+    env['KIMI_CODE_COMPLETION_GUARD_EDGE_MODE'] = nextEdge.guardMode;
+  }
+  const shouldStop = nextEdge?.enabled === false || nextEdge?.mode === 'off';
+  const lifecycleState = getNativeLifecycleState();
+  if (shouldStop && lifecycleState.activeNativeHandle !== undefined) {
+    await stopBuiltInEdgeRuntimeForHost();
+    return getEdgeRuntimeStatusForHost(env);
+  }
+  if (nextEdge?.quant !== undefined && lifecycleState.activeNativeHandle !== undefined) {
+    await stopBuiltInEdgeRuntimeForHost();
+    if (shouldAutoStartNativeEdgeForHost(env)) {
+      await startBuiltInEdgeRuntimeForHost(env).catch(() => false);
+    }
+    return getEdgeRuntimeStatusForHost(env);
+  }
+  if (!shouldStop && lifecycleState.activeNativeHandle === undefined) {
+    await activateEdgeRuntimeForHost(env).catch(() => false);
+  }
+  return getEdgeRuntimeStatusForHost(env);
 }
 
 export async function activateEdgeRuntimeForHost(
@@ -1416,7 +1647,7 @@ export async function activateEdgeRuntimeForHost(
   if (process.platform !== 'win32') {
     return { builtInNativeActive: false, attachedSidecar: false };
   }
-  if (hasExplicitNativeEdgeEnv(env)) {
+  if (hasExplicitNativeEdgeEnv(env) || shouldAutoStartNativeEdgeForHost(env)) {
     const builtInNativeActive = await startBuiltInEdgeRuntimeForHost(env).catch(() => false);
     if (builtInNativeActive) {
       return { builtInNativeActive: true, attachedSidecar: false };

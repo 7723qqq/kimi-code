@@ -72,6 +72,7 @@ import { IAgentCronService } from '#/features/cron/cronService';
 import { IAgentFileHistoryService } from '#/features/fileHistory/fileHistory';
 import {
   dropFileHistorySession,
+  relocateFileHistorySession,
   touchForkedFileHistory,
 } from '#/features/fileHistory/fileHistoryRetention';
 import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryService';
@@ -463,6 +464,20 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         oldMeta.clientKind,
         oldMeta.visibility,
       );
+      await relocateFileHistorySession({
+        docs: this.docs,
+        workspaceId: this.workspaceId,
+        projectRoot: this.workspaceContext.meta.root,
+        sessionId,
+        fromPlacement: {
+          environmentId: oldMeta.environmentId,
+          environmentCwd: oldMeta.environmentCwd,
+        },
+        toPlacement: {
+          environmentId: oldMeta.environmentId,
+          environmentCwd: opts.environmentCwd,
+        },
+      });
       await this.indexMirror.drain();
 
       await this.teardownLiveSession(sessionId, oldHandle, 'reclaim', true);
@@ -481,6 +496,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           sessionId,
           oldMeta,
           oldWorkDir,
+          failedEnvironmentCwd: opts.environmentCwd,
           relocation,
           additionalDirs,
           mcpServers,
@@ -626,7 +642,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           { details: { sessionId, agentId: agent.agentId } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.TURN_AGENT_BUSY,
           `Session "${sessionId}" cannot be moved while compaction is running`,
@@ -677,6 +694,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     readonly sessionId: string;
     readonly oldMeta: SessionMeta;
     readonly oldWorkDir: string;
+    readonly failedEnvironmentCwd: string | undefined;
     readonly relocation: PreparedWorkdirRelocation;
     readonly additionalDirs: readonly string[];
     readonly mcpServers: ResumeSessionOptions['mcpServers'];
@@ -718,6 +736,20 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       restoredMeta.clientKind,
       restoredMeta.visibility,
     );
+    await relocateFileHistorySession({
+      docs: this.docs,
+      workspaceId: this.workspaceId,
+      projectRoot: this.workspaceContext.meta.root,
+      sessionId,
+      fromPlacement: {
+        environmentId: oldMeta.environmentId,
+        environmentCwd: input.failedEnvironmentCwd,
+      },
+      toPlacement: {
+        environmentId: oldMeta.environmentId,
+        environmentCwd: oldMeta.environmentCwd,
+      },
+    });
     const agentIds = new Set<string>([MAIN_AGENT_ID, ...Object.keys(oldMeta.agents ?? {})]);
     for (const agentId of agentIds) {
       await this.appendColdAgentLocalBinding(
@@ -1278,7 +1310,13 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await this.hostFs.remove(sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId));
       await this.index.remove(sessionId);
       this.forkedPendingFirstResume.delete(sessionId);
-      await dropFileHistorySession({ docs: this.docs, workspaceId: this.workspaceId, sessionId });
+      await dropFileHistorySession({
+        docs: this.docs,
+        workspaceId: this.workspaceId,
+        projectRoot: this.workspaceContext.meta.root,
+        placement: summary ?? {},
+        sessionId,
+      });
       this.appendLogStore.append('', 'session_index.jsonl', { sessionId, deleted: true });
       await this.appendLogStore.flush();
       this.event.publish(
@@ -1331,6 +1369,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           return handle === undefined ? [] : [handle];
         });
         for (const agentHandle of sourceAgentHandles) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
+            throw new Error2(
+              ErrorCodes.SESSION_FORK_ACTIVE_TURN,
+              `Session "${sourceId}" cannot be forked while compaction is scheduled or running`,
+              { details: { sessionId: sourceId, agentId: agentHandle.id } },
+            );
+          }
           const loop = agentHandle.accessor.get(IAgentLoopService);
           const snapshot = loop.snapshot();
           const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;
@@ -1445,6 +1491,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           docs: this.docs,
           hostFs: this.hostFs,
           workspaceId: this.workspaceId,
+          projectRoot: this.workspaceContext.meta.root,
+          placement: sourceMeta ?? {},
           sessionDir: targetSessionDir,
           sessionId: targetId,
         });

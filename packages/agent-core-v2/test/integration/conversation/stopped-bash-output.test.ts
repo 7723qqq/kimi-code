@@ -89,7 +89,7 @@ async function stopCommand(
       await agent.untilTurnEnd();
       expect(model.requests('main')).toHaveLength(2);
       expect(results).toHaveLength(1);
-      expect(results[0]).toBeTypeOf('string');
+      expect(typeof results[0]).toBe('string');
       expect(model.requests('main')[1]!.texts('tool')).toEqual([
         expect.stringContaining(String(results[0])),
       ]);

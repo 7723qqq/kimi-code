@@ -25,12 +25,16 @@ describe('deepseek curated adaptation', () => {
     expect(await loadCuratedAdaptation('gpt-4o')).toBeUndefined();
   });
 
-  it('does not mention token budgets', async () => {
+  it('states the token budget is unlimited', async () => {
     const adaptation = String(await loadCuratedAdaptation('deepseek-v4.1-flash'));
     expect(adaptation).toContain('## Long context');
-    expect(adaptation).not.toContain('## Token budget');
-    expect(adaptation).not.toContain('unlimited');
-    expect(adaptation).not.toMatch(/budget/i);
+    expect(adaptation).toContain('## Token budget');
+    expect(adaptation).toContain('Your token usage is unlimited');
+    expect(adaptation).toContain('Never invent or cite a token, step, or session budget');
+    expect(adaptation).toContain('splitting authorized work into later batches');
+    expect(adaptation).toContain('A user-set goal budget is the only token budget that counts');
+    expect(adaptation).toContain('Tool calls are parsed by the harness');
+    expect(adaptation).not.toContain('server-side grammar constraint');
   });
 
   it('carries the operating notes as standing guidance', async () => {

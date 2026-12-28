@@ -1,9 +1,9 @@
 import { type FlagDefinitionInput, registerFlagDefinition } from '#/app/flag/flagRegistry';
 
-import { TOWER_FLAG_ID } from './tower';
+import { TOWER_FLAG_ENV, TOWER_FLAG_ID } from './tower';
 import { isTowerFeatureAssembled } from './towerFeature';
 
-export const TOWER_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_TOWER';
+export { TOWER_FLAG_ENV };
 
 export const towerFlag: FlagDefinitionInput = {
   id: TOWER_FLAG_ID,

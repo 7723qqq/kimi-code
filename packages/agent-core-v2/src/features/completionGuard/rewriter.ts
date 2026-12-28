@@ -585,7 +585,6 @@ export function buildUserNudge(
   activeItemLabel?: string,
   rollbackReceipt?: RollbackReceipt,
 ): string {
-  const hasHallucinated = violations.some((v) => v.code === 'hallucinated_pass');
   const oracleViolation = violations.find((v) => v.code === 'oracle_tampering');
   const cheatViolation = violations.find(
     (v) => v.code === 'stub_or_skeleton_added' || v.code === 'test_cheating_in_diff',
@@ -605,10 +604,8 @@ export function buildUserNudge(
     state !== undefined
       ? buildVerifyHint(state, goalCheck, goalCheckCmd)
       : 'the verification command';
-  const prefixZh = hasHallucinated ? '[校验矛盾：草稿声称通过但客观未通过] ' : '[校验未通过] ';
-  const prefixEn = hasHallucinated
-    ? '[Completion check — draft falsely claimed pass] '
-    : '[Completion check] ';
+  const prefixZh = '[完成检查] ';
+  const prefixEn = '[Completion check] ';
 
   if (rollbackReceipt !== undefined) {
     return `${lang === 'zh' ? prefixZh : prefixEn}${formatRollbackReceipt(rollbackReceipt, lang, verifyHint)}`;
@@ -622,25 +619,25 @@ export function buildUserNudge(
       return `${prefixZh}反作弊探针拦截：${clipSteeringText(cheatViolation.message, 160)}。移除占位/跳过/类型压制代码，补齐真实实现；全部修复完成后再重跑 ${verifyHint}。`;
     }
     if (pseudoBlockerViolation !== undefined && !hasFailed && !hasUnverified) {
-      return `${prefixZh}仍有未完成项，禁止询问是否继续或主动分批收尾。直接调用工具完成剩余工作；全部完成后再运行 ${verifyHint} 验证。`;
+      return `${prefixZh}仍有未完成项，请直接继续处理；全部完成后再运行 ${verifyHint} 验证。`;
     }
     if (hasFailed) {
       const locPart = errorLoc !== undefined ? ` @ ${errorLoc}` : '';
       const errDetail = errorLine !== undefined ? `：${errorLine}` : '';
-      return `${prefixZh}验证失败（exit ${state?.lastVerifyExit ?? '非0'}${locPart}${errDetail}）。直接修复该位置；完成全部剩余修改后再重跑 ${verifyHint}（跳过目录浏览）。`;
+      return `${prefixZh}验证失败（exit ${state?.lastVerifyExit ?? '非0'}${locPart}${errDetail}）。请修复该位置；完成剩余修改后再重跑 ${verifyHint}。`;
     }
     if (hasUnverified && !hasRemaining && state !== undefined) {
-      return `${prefixZh}未验证改动：${formatEditedShort(state.editedFiles)}。直接运行 ${verifyHint}（跳过目录浏览）。`;
+      return `${prefixZh}未验证改动：${formatEditedShort(state.editedFiles)}。完成前请运行 ${verifyHint}。`;
     }
     if (hasRemaining && nextHint !== undefined) {
       const firstTok = extractFirstItemToken(nextHint);
       const actionZh =
         firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
-          ? `直接用 rg/grep 搜索 "${firstTok}"`
-          : `直接处理剩余项`;
-      return `${prefixZh}已知剩余项：${nextHint}。${actionZh}（跳过 ls/pwd/find 与 manifest 搜索）。`;
+          ? `可用 rg/grep 搜索 "${firstTok}"`
+          : `请继续处理剩余项`;
+      return `${prefixZh}已知剩余项：${nextHint}。${actionZh}。`;
     }
-    return `${prefixZh}${violations.map((v) => v.message).join('；')}。直接调用工具继续，不要汇报收工。`;
+    return `${prefixZh}${violations.map((v) => v.message).join('；')}。请继续处理未完成工作。`;
   }
 
   if (oracleViolation !== undefined) {
@@ -650,25 +647,25 @@ export function buildUserNudge(
     return `${prefixEn}Diff anti-cheat rejected change: ${clipSteeringText(cheatViolation.message, 160)}. Remove stubs/skips/suppressions, implement real logic; re-run ${verifyHint} once all fixes are in place.`;
   }
   if (pseudoBlockerViolation !== undefined && !hasFailed && !hasUnverified) {
-    return `${prefixEn}Unfinished work remains; do not ask to continue or defer batches. Call tools directly to finish the remaining work, then verify with ${verifyHint}.`;
+    return `${prefixEn}Unfinished work remains; continue with the remaining work, then verify with ${verifyHint}.`;
   }
   if (hasFailed) {
     const locPart = errorLoc !== undefined ? ` @ ${errorLoc}` : '';
     const errDetail = errorLine !== undefined ? `: ${errorLine}` : '';
-    return `${prefixEn}Verification failed (exit ${state?.lastVerifyExit ?? 'non-zero'}${locPart}${errDetail}). Fix that location; once all remaining changes are in place, re-run ${verifyHint} directly.`;
+    return `${prefixEn}Verification failed (exit ${state?.lastVerifyExit ?? 'non-zero'}${locPart}${errDetail}). Fix that location; once all remaining changes are in place, re-run ${verifyHint}.`;
   }
   if (hasUnverified && !hasRemaining && state !== undefined) {
-    return `${prefixEn}Unverified edits: ${formatEditedShort(state.editedFiles)}. Run ${verifyHint} directly first (skip directory listing).`;
+    return `${prefixEn}Unverified edits: ${formatEditedShort(state.editedFiles)}. Run ${verifyHint} before finishing.`;
   }
   if (hasRemaining && nextHint !== undefined) {
     const firstTok = extractFirstItemToken(nextHint);
     const actionEn =
       firstTok !== undefined && !firstTok.includes('/') && !firstTok.includes('\\')
-        ? `Search directly with rg/grep for "${firstTok}" (do not guess paths or run ls/pwd/find)`
-        : `Proceed directly with the remaining work (skip ls/pwd/find and manifest search)`;
+        ? `Search for "${firstTok}" with rg/grep`
+        : `Continue with the remaining work`;
     return `${prefixEn}Known remaining item(s): ${nextHint}. ${actionEn}.`;
   }
-  return `${prefixEn}${violations.map((v) => v.message).join('; ')}. Call tools directly to continue.`;
+  return `${prefixEn}${violations.map((v) => v.message).join('; ')}. Continue with the remaining work.`;
 }
 
 export interface BuildPlanInput {

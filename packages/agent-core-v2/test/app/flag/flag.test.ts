@@ -1,3 +1,7 @@
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -13,9 +17,11 @@ import {
   MASTER_ENV,
 } from '#/app/flag/experimentalConfig';
 import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
-import { IFlagRegistry, type FlagDefinitionInput } from '#/app/flag/flagRegistry';
+import { IFlagRegistry, type ExperimentalProfile, type ExperimentalSurface, type FlagDefinitionInput } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
-import { FlagService } from '#/app/flag/flagService';
+import { EXPERIMENTAL_MIGRATIONS_FILENAME, FlagService } from '#/app/flag/flagService';
+import { TOWER_FLAG_ENV, TOWER_FLAG_ID } from '#/features/tower/tower';
+import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -51,8 +57,31 @@ const betaFlag: FlagDefinitionInput = {
   stages: { tui: 'beta', desktop: 'beta', web: 'beta' },
 };
 
+async function verifySymlinkMigration(
+  tempDir: string,
+  bootDiskFlags: (options?: {
+    readonly env?: NodeJS.ProcessEnv;
+  }) => { readonly flags: IFlagService; readonly startupTowerEnabled: boolean },
+): Promise<void> {
+  if (process.platform === 'win32') {
+    rmSync(join(tempDir, 'config.toml'), { force: true });
+    return;
+  }
+  const configPath = join(tempDir, 'config.toml');
+  const dotfileTarget = join(tempDir, 'dotfiles-config.toml');
+  rmSync(configPath, { force: true });
+  writeFileSync(dotfileTarget, 'default_model = "kimi-k2"\n', 'utf8');
+  symlinkSync(dotfileTarget, configPath);
+
+  const symlinked = bootDiskFlags({ env: { [MASTER_ENV]: '1' } });
+  expect(symlinked.startupTowerEnabled).toBe(true);
+  await symlinked.flags.ready;
+  expect(lstatSync(configPath).isSymbolicLink()).toBe(true);
+  expect(readFileSync(dotfileTarget, 'utf8')).toBe('default_model = "kimi-k2"\n');
+}
+
 describe('experimental config section', () => {
-  it('migrates every legacy flat key into both profile buckets', () => {
+  it('normalizes legacy flat [experimental] TOML keys without leaking CLI-only keys into desktop', () => {
     const parsed = experimentalFromToml({
       notify_user: true,
       wait_for: true,
@@ -70,7 +99,6 @@ describe('experimental config section', () => {
         tower: false,
       },
       desktop: {
-        notify_user: true,
         wait_for: true,
         prompt_prediction: false,
         tower: false,
@@ -466,5 +494,123 @@ describe('FlagService', () => {
     const { config, flags } = makeFlags();
     await config.set(EXPERIMENTAL_SECTION, { cli: { 'off-flag': true } });
     expect(flags.enabled('off_flag')).toBe(true);
+  });
+});
+
+describe('FlagService legacy tower migration', () => {
+  let disposables: DisposableStore;
+  let tempDir: string;
+
+  const towerTestFlag: FlagDefinitionInput = {
+    id: TOWER_FLAG_ID,
+    title: 'Tower',
+    description: 'Tower test flag.',
+    env: TOWER_FLAG_ENV,
+    stages: { tui: 'experimental', desktop: 'experimental', web: 'experimental' },
+    effectTiming: 'restart',
+  };
+
+  beforeEach(() => {
+    disposables = new DisposableStore();
+    tempDir = mkdtempSync(join(tmpdir(), 'kimi-legacy-tower-migration-'));
+  });
+
+  afterEach(() => {
+    disposables.dispose();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  function bootDiskFlags(options: {
+    readonly homeDir?: string;
+    readonly configPath?: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly profile?: ExperimentalProfile;
+  } = {}) {
+    const targetHome = options.homeDir ?? tempDir;
+    const targetConfigPath = options.configPath ?? join(targetHome, 'config.toml');
+    const profile = options.profile ?? 'cli';
+    const surface: ExperimentalSurface = profile === 'desktop' ? 'desktop' : 'tui';
+    const base = stubBootstrap(targetHome, options.env ?? {}, { surface, experimentalProfile: profile });
+    const store = disposables.add(new DisposableStore());
+    const ix = store.add(new TestInstantiationService());
+    ix.stub(IBootstrapService, {
+      ...base,
+      configPath: targetConfigPath,
+      configKey: basename(targetConfigPath),
+    });
+    ix.stub(ILogService, stubLog());
+    ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
+    ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+    ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
+    ix.set(IFlagService, new SyncDescriptor(FlagService));
+    ix.get(IFlagRegistry).register(towerTestFlag);
+    const flags = ix.get(IFlagService);
+    return { store, flags, startupTowerEnabled: flags.enabled(TOWER_FLAG_ID) };
+  }
+
+  it('stamps both profiles on fresh install without writing config.toml', async () => {
+    const first = bootDiskFlags({ env: { [MASTER_ENV]: '1' }, profile: 'desktop' });
+    await first.flags.ready;
+    expect(existsSync(join(tempDir, 'config.toml'))).toBe(false);
+
+    mkdirSync(join(tempDir, 'sessions'));
+    writeFileSync(join(tempDir, 'config.toml'), 'default_model = "kimi-k2"\n', 'utf8');
+    const second = bootDiskFlags({ env: { [MASTER_ENV]: '1' }, profile: 'cli' });
+    await second.flags.ready;
+    expect(readFileSync(join(tempDir, 'config.toml'), 'utf8')).toBe('default_model = "kimi-k2"\n');
+  });
+
+  it('migrates existing installations per profile while preserving comments and subsequent opt-outs', async () => {
+    const configPath = join(tempDir, 'config.toml');
+    writeFileSync(configPath, '# user comment\ndefault_model = "kimi-k2"\n', 'utf8');
+
+    const cliRun = bootDiskFlags({ env: { [MASTER_ENV]: '1' }, profile: 'cli' });
+    expect(cliRun.startupTowerEnabled).toBe(true);
+    await cliRun.flags.ready;
+    expect(cliRun.flags.explain(TOWER_FLAG_ID)).toMatchObject({
+      enabled: true,
+      source: 'config',
+      configValue: true,
+    });
+    const cliText = readFileSync(configPath, 'utf8');
+    expect(cliText).toContain('# user comment');
+    expect(cliText).toContain('[experimental.cli]');
+    expect(cliText).not.toContain('[experimental.desktop]');
+
+    const desktopRun = bootDiskFlags({ env: { [MASTER_ENV]: '1' }, profile: 'desktop' });
+    expect(desktopRun.startupTowerEnabled).toBe(true);
+    await desktopRun.flags.ready;
+    expect(readFileSync(configPath, 'utf8')).toContain('[experimental.desktop]');
+
+    writeFileSync(configPath, '[experimental]\ntower = false\n', 'utf8');
+    const afterOptOut = bootDiskFlags({ env: { [MASTER_ENV]: '1' }, profile: 'cli' });
+    expect(afterOptOut.startupTowerEnabled).toBe(false);
+    await afterOptOut.flags.ready;
+    expect(readFileSync(configPath, 'utf8')).toContain('tower = false');
+  });
+
+  it('keeps tower active in memory without writing when config.toml is invalid or symlinked, and recovers once fixed', async () => {
+    const configPath = join(tempDir, 'config.toml');
+    writeFileSync(configPath, '[experimental\nbroken =', 'utf8');
+
+    const broken = bootDiskFlags({ env: { [MASTER_ENV]: '1' } });
+    expect(broken.startupTowerEnabled).toBe(true);
+    await broken.flags.ready;
+    expect(broken.flags.explain(TOWER_FLAG_ID)).toMatchObject({
+      enabled: true,
+      source: 'env',
+      configValue: undefined,
+    });
+    expect(existsSync(join(tempDir, EXPERIMENTAL_MIGRATIONS_FILENAME))).toBe(false);
+
+    await verifySymlinkMigration(tempDir, bootDiskFlags);
+
+    rmSync(configPath, { force: true });
+    writeFileSync(configPath, 'default_model = "kimi-k2"\n', 'utf8');
+    const fixed = bootDiskFlags({ env: { [MASTER_ENV]: '1' } });
+    await fixed.flags.ready;
+    expect(readFileSync(configPath, 'utf8')).toContain('tower = true');
   });
 });

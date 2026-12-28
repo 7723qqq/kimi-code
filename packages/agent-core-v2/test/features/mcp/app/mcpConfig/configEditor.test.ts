@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -29,7 +29,7 @@ let disposables: DisposableStore;
 let storage: InMemoryStorageService;
 let trusted: Set<string>;
 let registered: McpConfigProject[];
-let probe: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<McpServerProbeResult>>>;
+let probe: ReturnType<typeof jest.fn<(...args: unknown[]) => Promise<McpServerProbeResult>>>;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'kimi-mcp-editor-'));
@@ -37,7 +37,7 @@ beforeEach(async () => {
   storage = new InMemoryStorageService();
   trusted = new Set();
   registered = [];
-  probe = vi.fn(async () => ({ status: 'connected', toolCount: 2 }) as McpServerProbeResult);
+  probe = jest.fn(async () => ({ status: 'connected', toolCount: 2 }) as McpServerProbeResult);
 });
 
 afterEach(async () => {
@@ -126,7 +126,7 @@ describe('McpConfigEditor.parse', () => {
     [{ type: 'stdio', command: 'npx' }, 'stdio'],
     [{ transport: 'sse', url: 'https://example.com/sse' }, 'sse'],
     [{ url: 'https://example.com/mcp' }, 'http'],
-  ])('reads %j as %s, the transport the runtime infers', (entry, transport) => {
+  ] as const)('reads %j as %s, the transport the runtime infers', (entry, transport) => {
     expect(createEditor().parse(JSON.stringify({ x: entry })).servers).toEqual([{ name: 'x', transport, entry }]);
   });
 

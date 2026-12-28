@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import {
   encodeWorkDirKey,
@@ -7,6 +7,7 @@ import {
   normalizeDir,
   sameDir,
   toAbsoluteDir,
+  type AbsoluteDir,
 } from '#/_base/utils/workdir-slug';
 
 describe('directory identity', () => {
@@ -33,11 +34,11 @@ describe('directory identity', () => {
   });
 
   it('normalizes absolute directories and rejects relative or empty input', () => {
-    expect(toAbsoluteDir('/repo/app/')).toBe('/repo/app');
-    expect(toAbsoluteDir('/repo/app/src/..')).toBe('/repo/app');
-    expect(toAbsoluteDir('C:\\Users\\Foo\\App\\')).toBe('C:/Users/Foo/App');
-    expect(toAbsoluteDir('/')).toBe('/');
-    expect(toAbsoluteDir('C:\\')).toBe('C:/');
+    expect(toAbsoluteDir('/repo/app/')).toBe('/repo/app' as AbsoluteDir);
+    expect(toAbsoluteDir('/repo/app/src/..')).toBe('/repo/app' as AbsoluteDir);
+    expect(toAbsoluteDir('C:\\Users\\Foo\\App\\')).toBe('C:/Users/Foo/App' as AbsoluteDir);
+    expect(toAbsoluteDir('/')).toBe('/' as AbsoluteDir);
+    expect(toAbsoluteDir('C:\\')).toBe('C:/' as AbsoluteDir);
     expect(toAbsoluteDir('repo/app')).toBeUndefined();
     expect(toAbsoluteDir('')).toBeUndefined();
   });

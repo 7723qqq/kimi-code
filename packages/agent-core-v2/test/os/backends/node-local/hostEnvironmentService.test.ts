@@ -5,7 +5,7 @@ import { ProbeShellNotFoundError } from '#/_base/execEnv/environmentProbe';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostProcessError, OsProcessErrors } from '#/os/interface/hostProcess';
 
-spyOn(environmentProbe, 'probeHostEnvironmentFromNode').mockImplementation(() =>
+const probeSpy = spyOn(environmentProbe, 'probeHostEnvironmentFromNode').mockImplementation(() =>
   Promise.reject(
     new ProbeShellNotFoundError('Git Bash missing (stubbed)', [
       'C:\\Program Files\\Git\\bin\\bash.exe',
@@ -52,5 +52,12 @@ describe('HostEnvironmentService', () => {
 
     expect(() => service.shellPath).toThrow(HostProcessError);
     expect(() => service.osKind).toThrow(HostProcessError);
+  });
+
+  it('passes the scoped Windows shell path to the probe', async () => {
+    const shellPath = 'D:\\Kimi\\windows-bash\\usr\\bin\\bash.exe';
+    const service = new HostEnvironmentService(shellPath);
+    await service.ready.catch(() => {});
+    expect(probeSpy).toHaveBeenLastCalledWith(shellPath);
   });
 });

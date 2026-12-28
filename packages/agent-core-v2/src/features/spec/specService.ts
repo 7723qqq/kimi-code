@@ -39,6 +39,7 @@ import { SpecErrors } from './errors';
 import { ExitSpecModeReview } from './exitSpecModeReview';
 import { installResultIssue } from './specInstallResult';
 import { mergeReferenceAudit } from './specAudit';
+import { planKey } from '#/features/plan/planOps';
 import { SpecModeInjection } from './injection/specModeInjection';
 import {
   IAgentSpecService,
@@ -142,7 +143,12 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   }
 
   private restoreTelemetryMode(): void {
-    this.telemetry.setContext({ mode: this.isActive ? 'spec' : 'agent' });
+    const mode = this.isActive
+      ? 'spec'
+      : this.agentState.get(planKey).active
+        ? 'plan'
+        : 'agent';
+    this.telemetry.setContext({ mode });
   }
 
   private createSpecId(): string {
@@ -358,7 +364,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     void this.dispatcher
       .dispatch(new SpecModeCancel({ agentId: this.agentCtx.agentId, id }))
       .catch(onUnexpectedError);
-    this.telemetry.setContext({ mode: 'agent' });
+    this.restoreTelemetryMode();
   }
 
   async exit(id?: string): Promise<void> {
@@ -369,7 +375,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     try {
       await this.dispatcher.dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }));
     } finally {
-      this.telemetry.setContext({ mode: 'agent' });
+      this.restoreTelemetryMode();
     }
   }
 

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { waitForAssertion } from '#test/helpers/waitFor';
+import { describe, expect, it, jest } from 'bun:test';
 
 import type { ToolCall, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -82,11 +83,11 @@ function stubHandler(options: {
 function setup() {
   const dispatched: Array<TaskStarted | TaskTerminated> = [];
   const dispatcher = {
-    dispatch: vi.fn(async (event: TaskStarted | TaskTerminated) => {
+    dispatch: jest.fn(async (event: TaskStarted | TaskTerminated) => {
       dispatched.push(event);
     }),
   } as unknown as IEventDispatcher;
-  const release = vi.fn();
+  const release = jest.fn();
   const toolExecutor = { release } as unknown as IAgentToolExecutorService;
   const bridge = new AgentTaskLifecycleBridge(
     dispatcher,
@@ -100,7 +101,7 @@ function setup() {
       notified.push(entry);
     },
     isSuppressed: (taskId) => suppressed.has(taskId),
-    consumeSuppressed: vi.fn((taskId: string) => suppressed.delete(taskId)),
+    consumeSuppressed: jest.fn((taskId: string) => suppressed.delete(taskId)),
   };
   bridge.bindNotifications(sink);
   const call: ToolCall = { type: 'function', id: 'call-1', name: 'Bash', arguments: '{}' };
@@ -122,7 +123,7 @@ describe('AgentTaskLifecycleBridge', () => {
     });
 
     bridge.trackDetachedTool(call, handler as AgentToolExecutionHandler);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(dispatched).toHaveLength(2);
     });
 
@@ -154,7 +155,7 @@ describe('AgentTaskLifecycleBridge', () => {
       wait: async () => ({ toolCallId: 'call-1', content: [], outcome: { type: 'success' } }),
     });
     bridge.trackDetachedTool(call, handler as AgentToolExecutionHandler);
-    await vi.waitFor(() => expect(notified).toHaveLength(1));
+    await waitForAssertion(() => expect(notified).toHaveLength(1));
     const text = notified[0]!.content.map((part) => ('text' in part ? part.text : '')).join('');
     expect(contains.every((snippet) => text.includes(snippet))).toBe(true);
     expect(absent.every((snippet) => !text.includes(snippet))).toBe(true);
@@ -169,7 +170,7 @@ describe('AgentTaskLifecycleBridge', () => {
     });
 
     bridge.trackDetachedTool(call, handler as AgentToolExecutionHandler);
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(dispatched).toHaveLength(2);
     });
 
@@ -189,7 +190,7 @@ describe('AgentTaskLifecycleBridge', () => {
       notify: false,
       terminalNotificationSuppressed: true,
     });
-    await vi.waitFor(() => {
+    await waitForAssertion(() => {
       expect(dispatched).toHaveLength(2);
     });
 

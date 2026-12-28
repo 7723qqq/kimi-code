@@ -131,6 +131,10 @@ function resolveTsxCli(): string {
   return join(dirname(packageJson), 'dist', 'cli.mjs');
 }
 
+function scriptArgs(file: string): string[] {
+  return process.versions.bun !== undefined ? [file] : [resolveTsxCli(), file];
+}
+
 export interface SpawnedExecutor {
   readonly bridge: ExecBridge;
   readonly child: ChildProcess;
@@ -139,7 +143,7 @@ export interface SpawnedExecutor {
 async function spawnExecutorBridge(env?: Record<string, string>): Promise<SpawnedExecutor> {
   const fixture = join(here, '..', 'fixtures', 'exec-server-child.ts');
   const { ExecBridge } = await import('#/remote/client/execBridge');
-  const child = spawn(process.execPath, [resolveTsxCli(), fixture], {
+  const child = spawn(process.execPath, scriptArgs(fixture), {
     env: { ...process.env, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });

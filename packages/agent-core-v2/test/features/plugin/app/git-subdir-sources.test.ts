@@ -1,10 +1,11 @@
+import { setEnv, restoreEnvs } from '#test/helpers/stubs';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { PluginManager } from '#/features/plugin/app/manager';
 import { resolveContainedPluginSubdir } from '#/features/plugin/app/subpath';
@@ -136,8 +137,8 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
-    vi.unstubAllEnvs();
+    jest.restoreAllMocks();
+    restoreEnvs();
     while (endpoints.length > 0) {
       const endpoint = endpoints.pop();
       if (endpoint !== undefined) await endpoint.close();
@@ -379,10 +380,10 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
       'utf8',
     );
 
-    vi.stubEnv('GIT_CONFIG_COUNT', '1');
-    vi.stubEnv('GIT_CONFIG_KEY_0', `url.${gatedHttp.origin}/.insteadOf`);
-    vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
-    vi.stubEnv(
+    setEnv('GIT_CONFIG_COUNT', '1');
+    setEnv('GIT_CONFIG_KEY_0', `url.${gatedHttp.origin}/.insteadOf`);
+    setEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
+    setEnv(
       'GIT_SSH_COMMAND',
       `${JSON.stringify(process.execPath)} ${JSON.stringify(fakeSshScript)} ${JSON.stringify(gitRoot)} ${JSON.stringify(sshLogPath)}`,
     );
@@ -405,7 +406,7 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     });
     expect(await readFile(sshLogPath, 'utf8')).toContain('git@git.example.com ::');
 
-    vi.stubEnv('FAKE_SSH_DENY', '1');
+    setEnv('FAKE_SSH_DENY', '1');
     await expect(
       manager.install('https://git.example.com/acme/team/plugins/-/tree/main/packages/acme-chart'),
     ).rejects.toThrow(/SSH fallback to git@git\.example\.com:acme\/team\/plugins\.git also failed/);
@@ -481,10 +482,10 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
       'utf8',
     );
 
-    vi.stubEnv('GIT_CONFIG_COUNT', '1');
-    vi.stubEnv('GIT_CONFIG_KEY_0', `url.${ssoHtmlServer.origin}/.insteadOf`);
-    vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
-    vi.stubEnv(
+    setEnv('GIT_CONFIG_COUNT', '1');
+    setEnv('GIT_CONFIG_KEY_0', `url.${ssoHtmlServer.origin}/.insteadOf`);
+    setEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
+    setEnv(
       'GIT_SSH_COMMAND',
       `${JSON.stringify(process.execPath)} ${JSON.stringify(fakeSshScript)} ${JSON.stringify(gitRoot)} ${JSON.stringify(sshLogPath)}`,
     );

@@ -5,13 +5,22 @@ import { join } from 'node:path';
 
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import {
+  EdgeConfigSchema,
+  edgeFromToml,
+  edgeToToml,
+} from '#/features/edgeCoProcessor/configSection';
+import {
   activateEdgeRuntimeForHost,
   attachRunningEdgeStackEnvForHost,
   clearNativeSparkCacheForHost,
   DEFAULT_EDGE_NATIVE_GPU_CONTEXT_SIZE,
   EDGE_SPARK_BASE_MODEL_ENV,
   getActiveNativeEdgeRuntime,
+  getEdgeRuntimeStatusForHost,
   hasExplicitNativeEdgeEnv,
+  isEdgeModuleEnabledForHost,
+  isFactCardDistillEnabledForHost,
+  shouldAutoStartNativeEdgeForHost,
   loadNativeSparkLoraForHost,
   loadNativeSparkPointerHeadForHost,
   nativeSparkDecideForHost,
@@ -84,6 +93,12 @@ function callPrompt(calls: readonly string[], index: number): string {
 function restoreGlobal(host: Record<string, unknown>, key: string, previous: unknown): void {
   if (previous === undefined) delete host[key];
   else host[key] = previous;
+}
+
+function expectWindowsStatusQuant(status: ReturnType<typeof getEdgeRuntimeStatusForHost>): void {
+  if (process.platform === 'win32' && status.modelPath !== undefined) {
+    expect(status.quant).toBe('q4k');
+  }
 }
 
 describe('resolveEdgeCoProcessorOptions', () => {
@@ -437,7 +452,17 @@ describe('edgeLifecycle', () => {
       ) as typeof fetch;
       const hostEnv: NodeJS.ProcessEnv = {
         LOCALAPPDATA: dir,
+        KIMI_CODE_EDGE_BENCH_DIR: dir,
       };
+      expect(shouldAutoStartNativeEdgeForHost({ KIMI_CODE_EDGE_BENCH_DIR: dir })).toBe(false);
+      expect(shouldAutoStartNativeEdgeForHost({ KIMI_CODE_EDGE_LLM_MODE: 'off' })).toBe(false);
+      expect(shouldAutoStartNativeEdgeForHost({ KIMI_CODE_EDGE_LLM_ENABLED: 'false' })).toBe(false);
+      expect(
+        shouldAutoStartNativeEdgeForHost({
+          KIMI_CODE_EDGE_LLM_MODE: 'llama-server',
+          KIMI_CODE_EDGE_LLM_URL: 'http://127.0.0.1:8787',
+        }),
+      ).toBe(false);
       const activation = await activateEdgeRuntimeForHost(hostEnv);
       if (process.platform === 'win32') {
         expect(activation).toEqual({ builtInNativeActive: false, attachedSidecar: false });
@@ -717,14 +742,78 @@ describe('edgeLifecycle', () => {
     const resolved = resolveDefaultNativeEdgePathsForHost({});
     if (process.platform === 'win32' && resolved.npuModelsDir !== undefined) {
       expect(resolved.gpuBackend).toBe('spark-cuda');
-      expect(resolved.gpuModelPath).toContain('Spark-X2.6-4B-Q4_K_M.gguf');
+      expect(resolved.gpuModelPath).toContain('Spark-X2.6-4B-HF');
       expect(resolved.sparkDefaultLoraPath).toContain('task_core_unified.gguf');
+      expect(resolved.sparkImpPath).toContain('nvfp4_imp_4b.bin');
       expect(resolved.addonPath).toContain('kimi_edge_native.node');
+      const q4k = resolveDefaultNativeEdgePathsForHost({ KIMI_CODE_EDGE_SPARK_QUANT: 'q4k' });
+      expect(q4k.gpuModelPath).toContain('Spark-X2.6-4B-Q4_K_M.gguf');
     }
     const empty = resolveDefaultNativeEdgePathsForHost({
       KIMI_CODE_EDGE_BENCH_DIR: join(tmpdir(), 'nonexistent-kimi-bench-dir-xyz'),
     });
     expect(empty.npuModelsDir).toBeUndefined();
     expect(empty.gpuModelPath).toBeUndefined();
+  });
+
+  it('round-trips [edge] config section and reads live TOML defaults', async () => {
+    const raw = {
+      enabled: true,
+      mode: 'native',
+      quant: 'q4k',
+      idle_unload_ms: 120000,
+      guard_mode: 'warn',
+      fact_card_distill: false,
+      interference_threshold: 0.05,
+      guardian: false,
+      goal_judge: true,
+      vision_digest: false,
+      tool_select: true,
+      knowledge_learner: false,
+      context_projector: true,
+      local_refiner: true,
+    };
+    const parsed = EdgeConfigSchema.parse(edgeFromToml(raw));
+    expect(parsed).toEqual({
+      enabled: true,
+      mode: 'native',
+      quant: 'q4k',
+      idleUnloadMs: 120000,
+      guardMode: 'warn',
+      factCardDistill: false,
+      interferenceThreshold: 0.05,
+      guardian: false,
+      goalJudge: true,
+      visionDigest: false,
+      toolSelect: true,
+      knowledgeLearner: false,
+      contextProjector: true,
+      localRefiner: true,
+    });
+    expect(edgeToToml(parsed, raw)).toEqual(raw);
+
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-edge-cfg-'));
+    try {
+      await writeFile(
+        join(dir, 'config.toml'),
+        '[edge]\nenabled = true\nmode = "native"\nquant = "q4k"\nguard_mode = "warn"\nfact_card_distill = false\nguardian = false\nvision_digest = false\nknowledge_learner = false\nlocal_refiner = true\n',
+        'utf8',
+      );
+      expect(isFactCardDistillEnabledForHost({ KIMI_CODE_HOME: dir })).toBe(false);
+      expect(isEdgeModuleEnabledForHost('guardian', { KIMI_CODE_HOME: dir })).toBe(false);
+      expect(isEdgeModuleEnabledForHost('goalJudge', { KIMI_CODE_HOME: dir })).toBe(true);
+      expect(isEdgeModuleEnabledForHost('visionDigest', { KIMI_CODE_HOME: dir })).toBe(false);
+      expect(isEdgeModuleEnabledForHost('toolSelect', { KIMI_CODE_HOME: dir })).toBe(true);
+      expect(isEdgeModuleEnabledForHost('knowledgeLearner', { KIMI_CODE_HOME: dir })).toBe(false);
+      expect(isEdgeModuleEnabledForHost('contextProjector', { KIMI_CODE_HOME: dir })).toBe(true);
+      expect(isEdgeModuleEnabledForHost('localRefiner', { KIMI_CODE_HOME: dir })).toBe(true);
+      const status = getEdgeRuntimeStatusForHost({ KIMI_CODE_HOME: dir });
+      expect(status.guardMode).toBe('warn');
+      expect(status.gpuLoaded).toBe(false);
+      expectWindowsStatusQuant(status);
+      expect(shouldAutoStartNativeEdgeForHost({ KIMI_CODE_HOME: dir, KIMI_CODE_EDGE_LLM_MODE: 'off' })).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

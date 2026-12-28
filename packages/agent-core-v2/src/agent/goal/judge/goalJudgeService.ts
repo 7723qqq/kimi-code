@@ -19,6 +19,7 @@ import { createUserMessage, extractText, type Message } from '@moonshot-ai/core/
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { isEdgeModuleEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IFlagService } from '#/app/flag/flag';
 import { IGitService } from '#/app/git/git';
@@ -468,6 +469,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
     goal: GoalSnapshot,
     history: readonly Message[],
   ): Promise<JudgeVerdict | undefined> {
+    if (!isEdgeModuleEnabledForHost('goalJudge')) return undefined;
     const boot = this.bootstrap?.current;
     const edgeOpts = boot === undefined ? undefined : resolveEdgeCoProcessorOptions(boot);
     if (edgeOpts === undefined) return undefined;
@@ -501,7 +503,7 @@ export class AgentGoalJudgeService extends Disposable implements IAgentGoalJudge
           'Evaluate strictly from verified evidence above. Return JSON only.',
         schema: GOAL_JUDGE_EDGE_SCHEMA,
         schemaName: 'goal_judge_verdict',
-        maxTokens: 160,
+        maxTokens: 256,
         temperature: 0,
       });
       const parsed = parseVerdict(JSON.stringify(res.value));

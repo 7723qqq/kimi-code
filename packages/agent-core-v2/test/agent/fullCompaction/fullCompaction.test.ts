@@ -5254,7 +5254,7 @@ describe('prompt deferral during full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch?.acceptedAs).toBe('queue');
 
     releaseCompaction.resolve();
     await completed;
@@ -5306,7 +5306,7 @@ describe('prompt deferral during full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch?.acceptedAs).toBe('queue');
 
     releaseCompaction.resolve();
     await cancelled;
@@ -5488,7 +5488,7 @@ describe('goal reminder re-injection after full compaction', () => {
     const launch = await ctx.rpc.prompt({
       input: [{ type: 'text', text: 'deferred prompt' }],
     });
-    expect(launch).toBeUndefined();
+    expect(launch?.acceptedAs).toBe('queue');
 
     releaseCompaction.resolve();
     await completed;
@@ -6084,7 +6084,9 @@ describe('FullCompaction prompt-cache prefix', () => {
       }
 
       const compactionCall = ctx.llmCalls[loopCalls]!;
-      expect(messageText(compactionCall.history.at(-1))).toBe(renderCompactionInstruction({}));
+      expect(messageText(compactionCall.history.at(-1))).toBe(
+        renderCompactionInstruction({ source: trigger }),
+      );
       expect(findGenerateCallPrefixBreak(lastLoopCall, compactionCall)).toBeUndefined();
     },
   );

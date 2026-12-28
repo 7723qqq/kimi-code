@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import { skillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { USER_PROMPT_SUBMIT_HOOK_SOURCE } from '#/agent/contextMemory/hookParts';

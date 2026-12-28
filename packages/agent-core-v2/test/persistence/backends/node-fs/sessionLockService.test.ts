@@ -328,6 +328,20 @@ describe('SessionLockService', () => {
     }
   });
 
+  it('ignores hold and lease requests after disposal without recreating the lock file', () => {
+    serviceA.hold(SID);
+    expect(existsSync(lockPath(homeDir, SID))).toBe(true);
+    serviceA.dispose();
+    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+
+    serviceA.hold(SID);
+    expect(serviceA.tryHold(SID)).toBe(false);
+    const lease = serviceA.lease(SID);
+    expect(serviceA.held(SID)).toBe(false);
+    lease.release();
+    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+  });
+
   it('inspects live lock holders and ignores stale or missing locks', () => {
     expect(serviceB.inspect(SID)).toBeUndefined();
     const cliService = new SessionLockService(bootstrapStub(homeDir, 'kimi_code_cli'), noopLogger);

@@ -152,6 +152,8 @@ describe('operation store query projections', () => {
       {} as never,
       workspace,
       session,
+      { environmentId: 'local', cwd: repo } as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

@@ -14,6 +14,7 @@ import {
   createHttpEmbeddingsClient,
   resolveEmbeddingsOptions,
 } from '#/features/associativeMemory/embeddings';
+import { isEdgeModuleEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import { getInProcessEdgeNativeRuntime } from '#/features/edgeCoProcessor/nativeRuntime';
 import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -278,7 +279,9 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     if (this.cachedRerank?.query === query && this.cachedRerank.candidateKey === candidateKey) {
       return;
     }
-    const runtime = getInProcessEdgeNativeRuntime();
+    const runtime = isEdgeModuleEnabledForHost('toolSelect')
+      ? getInProcessEdgeNativeRuntime()
+      : undefined;
     const boot = this.bootstrap?.current;
     const embOpts =
       runtime === undefined && boot !== undefined ? resolveEmbeddingsOptions(boot) : undefined;

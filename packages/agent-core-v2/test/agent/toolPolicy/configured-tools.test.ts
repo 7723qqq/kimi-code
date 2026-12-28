@@ -2,8 +2,8 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { edit, read, say, write } from '@moonshot-ai/testkit/model';
-import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, test as base } from 'bun:test';
 
 import { IConfigService } from '#/app/config/config';
 import { openTestAgent, permissionModeServices, realHostServices } from '../../harness/agent';

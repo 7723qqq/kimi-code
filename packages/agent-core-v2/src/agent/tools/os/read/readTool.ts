@@ -80,10 +80,8 @@ import {
   ToolSideEffects,
 } from '#/tool/toolContract';
 
-import { READ_SECTION, type ReadConfig } from './configSection';
+import { resolveReadLimits } from './configSection';
 import {
-  DEFAULT_MAX_CHARS,
-  DEFAULT_MAX_CHARS_LIMIT,
   IReadTool,
   READ_TOOL_NAME,
   ReadInputSchema,
@@ -358,12 +356,7 @@ export class ReadTool implements IReadTool {
   }
 
   private limits(): { defaultMaxChars: number; maxChars: number } {
-    const section = this.config.get<ReadConfig | undefined>(READ_SECTION);
-    const maxChars = section?.maxChars ?? DEFAULT_MAX_CHARS_LIMIT;
-    return {
-      defaultMaxChars: Math.min(section?.defaultMaxChars ?? DEFAULT_MAX_CHARS, maxChars),
-      maxChars,
-    };
+    return resolveReadLimits(this.config);
   }
 
   private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {

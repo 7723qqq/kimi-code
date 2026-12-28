@@ -35,11 +35,6 @@ function createHarness(options: {
       state: 'pending',
       message: { role: 'user', content: [], origin: { kind: 'user' } },
     }),
-    waitPrompt: async () => ({
-      id: 7,
-      ready: Promise.resolve(),
-      started: Promise.resolve(),
-    }),
     promptHandle: () => ({
       launched: Promise.resolve({
         id: 7,

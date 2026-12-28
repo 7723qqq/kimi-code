@@ -1,5 +1,3 @@
-import { relative } from 'node:path';
-
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'bun:test';
 
@@ -46,21 +44,21 @@ interface FoundAt {
 
 class ReplayFailure extends Error {}
 
-export function describeRandomSequences(providers: Providers, first: number, last: number): void {
+export function describeRandomSequences(providers: Providers, first: number, last: number, testFile: string): void {
   const suite = providers.join(' and ');
   describe(`random operation sequences on ${suite} keep the prompt cache`, () => {
-    describeMode(providers, suite, first, last);
+    describeMode(providers, suite, first, last, testFile);
   });
 }
 
-function describeMode(providers: Providers, suite: string, first: number, last: number): void {
+function describeMode(providers: Providers, suite: string, first: number, last: number, testFile: string): void {
   const replay = process.env[REPLAY_ENV] ?? '';
   const run = process.env[RUN_ENV] ?? '';
   if (replay !== '') describeReplay(replay);
   else if (run !== '') {
     const day = process.env[DAY_ENV];
     const ranges = day === undefined ? [] : requiredSeeds(day.trim() ? Number(day) : NaN, first, last);
-    describeNightly(providers, suite, nightlyFirstSeed(run, first), ranges);
+    describeNightly(providers, suite, nightlyFirstSeed(run, first), ranges, testFile);
   }
   else describeFixedSeeds(providers, first, last);
 }
@@ -104,15 +102,14 @@ function nightlyMinutes(): number {
   return minutes;
 }
 
-function describeNightly(providers: Providers, suite: string, firstSeed: number, ranges: SeedRange[]): void {
+function describeNightly(providers: Providers, suite: string, firstSeed: number, ranges: SeedRange[], testFile: string): void {
   const minutes = nightlyMinutes();
   const places = { resultsDir: process.env[RESULTS_ENV] || undefined, summaryFile: process.env[SUMMARY_ENV] || undefined };
   it(
     `explore sequences from seed ${String(firstSeed)} for ${String(minutes)} minutes`,
-    async (context?: unknown) => {
-      const task = (context as { task: { file: { filepath: string } } }).task;
+    async () => {
       const exploration: Exploration = {
-        firstSeed, minutes, testFile: relative(process.cwd(), task.file.filepath), notes: [],
+        firstSeed, minutes, testFile, notes: [],
         ...(providers.includes('kimi') ? { recovery: [] } : {}),
       };
       const coverage: SeedCoverage[] = [];

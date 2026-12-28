@@ -1,4 +1,4 @@
-You are about to run out of context. Produce a recovery block for the model that resumes after earlier history is cleared; make it self-sufficient.
+${compaction_reason} Produce a recovery block for the model that resumes after earlier history is cleared; make it self-sufficient.
 
 --- This message is a direct task, not part of the above conversation ---
 

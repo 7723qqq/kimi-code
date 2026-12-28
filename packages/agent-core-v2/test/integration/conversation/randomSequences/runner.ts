@@ -191,6 +191,7 @@ const TURN_MARKER = /\[turn (\d+)\]/;
 const TURN_MARKERS = new RegExp(TURN_MARKER.source, 'g');
 const TASK_NOTICE = /<notification [^>]*category="task"/;
 const COMPACTION_INSTRUCTION = renderCompactionInstruction({});
+const MANUAL_COMPACTION_INSTRUCTION = renderCompactionInstruction({ source: 'manual' });
 const DUPLICATE_MESSAGE = /^messages\[(\d+)\] \(user\) duplicates the previous user message$/;
 
 export type ApprovalAnswer = 'approve' | 'approve for the session' | 'reject' | 'reject with feedback' | 'stop';
@@ -354,7 +355,8 @@ export function turnText(turn: number, words: string): string {
 }
 
 export function compactionRoleOf(facts: Pick<RequestFacts, 'view'>): BuiltInLaneName | undefined {
-  return facts.view.messages.at(-1)?.text.endsWith(COMPACTION_INSTRUCTION) === true ? 'compaction' : undefined;
+  const text = facts.view.messages.at(-1)?.text ?? '';
+  return [COMPACTION_INSTRUCTION, MANUAL_COMPACTION_INSTRUCTION].some((instruction) => text.endsWith(instruction)) ? 'compaction' : undefined;
 }
 
 function isTurnRequest(facts: Pick<RequestFacts, 'metadata' | 'view'>): boolean {
@@ -676,6 +678,7 @@ export class Conversation {
     await agent.get(IEventDispatcher).flush();
     await mcp.manager.connectAll({ [MCP_SERVER]: { transport: 'http', url: mcp.server.url } });
     if (config.thinking) await agent.rpc.setThinking({ level: THINKING_LEVEL });
+    await agent.restorePersisted();
     const conversation = new Conversation(model, agent, mcp, clock, processes, ledger, config.hooks, options);
     conversation.observeAutomaticCompaction();
     conversation.steps.push(describeConfig(config));

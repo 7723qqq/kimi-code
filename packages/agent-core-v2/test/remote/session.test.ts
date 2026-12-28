@@ -3,39 +3,38 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
-async function viWaitFor(fn: () => void | Promise<void>, opts?: { timeout?: number }): Promise<void> {
-  const deadline = Date.now() + (opts?.timeout ?? 1000);
-  for (;;) {
-    try {
-      await fn();
-      return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  }
-}
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 
-
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-
+import { restoreEnvs, setEnv } from '../helpers/stubs';
+import { waitForAssertion } from '../helpers/waitFor';
 import { ConnectionClosedError } from '#/remote/protocol/errors';
 import { RemoteSession } from '#/remote/client/remoteSession';
+import { createSshAskpass, type SshAskpass } from '#/remote/client/sshAskpass';
 import { TEST_VERSION } from './helpers/loopback';
 
 const require = createRequire(import.meta.url);
 const here = import.meta.dirname;
 
+function tsxCli(): string {
+  return join(dirname(require.resolve('tsx/package.json')), 'dist', 'cli.mjs');
+}
+
+const bunRuntime = process.versions.bun !== undefined;
+
+function scriptArgs(file: string): string[] {
+  return bunRuntime ? [file] : [tsxCli(), file];
+}
 
 function loopbackLauncher() {
   return {
     type: 'command' as const,
     program: process.execPath,
-    args: [join(here, 'fixtures', 'exec-server-child.ts')],
+    args: scriptArgs(join(here, 'fixtures', 'exec-server-child.ts')),
     env: { EXEC_SERVER_VERSION: TEST_VERSION },
   };
 }
 
-describe.skipIf(process.platform === 'win32')('RemoteSession over a subprocess loopback', () => {
+describe('RemoteSession over a subprocess loopback', () => {
   let workDir: string;
 
   beforeAll(async () => {
@@ -44,6 +43,10 @@ describe.skipIf(process.platform === 'win32')('RemoteSession over a subprocess l
 
   afterAll(async () => {
     await rm(workDir, { recursive: true, force: true });
+  });
+
+  afterEach(() => {
+    restoreEnvs();
   });
 
   it('exposes the handshake host and runs the fs/process chain', async () => {
@@ -101,7 +104,7 @@ describe.skipIf(process.platform === 'win32')('RemoteSession over a subprocess l
         proc.stdout.once('data', () => { resolve(); });
       });
       await session.dispose();
-      await viWaitFor(() => { expect(alive()).toBe(false); }, { timeout: 5_000 });
+      await waitForAssertion(() => { expect(alive()).toBe(false); }, { timeout: 5_000 });
     } finally {
       await session.dispose();
       if (pid !== undefined && alive()) process.kill(pid, 'SIGKILL');
@@ -140,20 +143,25 @@ if [ "$provided" != "$EXPECTED_SSH_PASSWORD" ]; then
   printf 'Permission denied (publickey,password)\\n' >&2
   exit 255
 fi
-case "$*" in
-  *"uname -s"*) printf 'Linux\n'; exit 0 ;;
-esac
+for command in "$@"; do :; done
+if [ "$command" = 'uname -s' ]; then
+  printf 'Linux\\n'
+  exit 0
+fi
+if [ -n "$TEST_TSX" ]; then
+  exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
+fi
 exec "$TEST_NODE" "$TEST_SERVER"
 `);
     await chmod(fakeSsh, 0o700);
-    process.env['PATH'] = `${binDir}:${process.env['PATH'] ?? ''}`;
-    process.env['SSH_ASKPASS'] = '';
-    process.env['TEST_ARGS_FILE'] = argsPath;
-    process.env['EXPECTED_SSH_PASSWORD'] = password;
-    process.env['TEST_NODE'] = process.execPath;
-    process.env['TEST_TSX'] = '';
-    process.env['TEST_SERVER'] = join(here, 'fixtures', 'exec-server-child.ts');
-    process.env['EXEC_SERVER_VERSION'] = TEST_VERSION;
+    setEnv('PATH', `${binDir}:${process.env['PATH'] ?? ''}`);
+    setEnv('SSH_ASKPASS', '');
+    setEnv('TEST_ARGS_FILE', argsPath);
+    setEnv('EXPECTED_SSH_PASSWORD', password);
+    setEnv('TEST_NODE', process.execPath);
+    setEnv('TEST_TSX', bunRuntime ? '' : tsxCli());
+    setEnv('TEST_SERVER', join(here, 'fixtures', 'exec-server-child.ts'));
+    setEnv('EXEC_SERVER_VERSION', TEST_VERSION);
 
     let session: RemoteSession | undefined;
     try {
@@ -167,7 +175,7 @@ exec "$TEST_NODE" "$TEST_SERVER"
         launcher: { type: 'ssh', host: 'dev-box' },
         sshAuth: {
           password,
-          command: [process.execPath, join(here, 'fixtures', 'ssh-askpass-child.ts')],
+          command: [process.execPath, ...scriptArgs(join(here, 'fixtures', 'ssh-askpass-child.ts'))],
         },
       });
       expect(session.executorVersion).toBe(TEST_VERSION);
@@ -180,5 +188,130 @@ exec "$TEST_NODE" "$TEST_SERVER"
       await session?.dispose();
       await rm(binDir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe('SSH askpass helper', () => {
+  async function createAskpassOnWindows(command: readonly [string, ...string[]]): Promise<SshAskpass> {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      return await createSshAskpass({ password: 'example-password', command });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  }
+
+  it('points SSH_ASKPASS at the executable itself on Windows instead of writing a POSIX wrapper', async () => {
+    const askpass = await createAskpassOnWindows(['C:\\tools\\kimi.exe', 'ssh-askpass']);
+    try {
+      expect(askpass.env['SSH_ASKPASS']).toBe('C:\\tools\\kimi.exe');
+    } finally {
+      await askpass.close();
+    }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('SSH platform detection before executor launch', () => {
+  let binDir: string;
+  let callsPath: string;
+
+  beforeEach(async () => {
+    binDir = await mkdtemp(join(tmpdir(), 'kimi-ssh-probe-'));
+    callsPath = join(binDir, 'calls');
+    const fakeSsh = join(binDir, 'ssh');
+    await writeFile(fakeSsh, `#!${process.execPath}
+import { appendFileSync } from 'node:fs';
+const command = process.argv.at(-1);
+appendFileSync(process.env.TEST_SSH_CALLS, JSON.stringify(command) + '\\n');
+const mode = process.env.TEST_SSH_MODE;
+if (mode === 'authentication') {
+  process.stderr.write('Permission denied (publickey,password)');
+  process.exit(255);
+}
+if (mode === 'timeout') {
+  setInterval(() => {}, 1000);
+} else if (command === 'uname -s') {
+  if (mode === 'windows' || mode === 'unknown') process.exit(1);
+  process.stdout.write(mode === 'msys' ? 'MINGW64_NT-10.0\\n' : 'Linux\\n');
+} else if (command.startsWith('powershell ') && Buffer.from(command.split(' ').at(-1), 'base64').toString('utf16le').includes('KIMI_WINDOWS')) {
+  if (mode === 'unknown') { process.stderr.write('powershell unavailable'); process.exit(127); }
+  process.stdout.write('KIMI_WINDOWS\\r\\n');
+} else {
+  process.stderr.write('executor failed');
+  process.exit(23);
+}
+`);
+    await chmod(fakeSsh, 0o700);
+    setEnv('PATH', `${binDir}:${process.env['PATH'] ?? ''}`);
+    setEnv('TEST_SSH_CALLS', callsPath);
+  });
+
+  afterEach(async () => {
+    restoreEnvs();
+    await rm(binDir, { recursive: true, force: true });
+  });
+
+  async function calls(): Promise<string[]> {
+    return (await readFile(callsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as string);
+  }
+
+  async function callsIfAny(): Promise<string[]> {
+    try {
+      return await calls();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+
+  it.each(['posix', 'windows', 'msys'])('launches exactly once after probing %s and preserves its failure', async (mode) => {
+    setEnv('TEST_SSH_MODE', mode);
+    await expect(RemoteSession.connect({
+      environmentId: 'example', launcher: { type: 'ssh', host: 'example.test' },
+    })).rejects.toMatchObject({ kind: 'executor-exit', exitCode: 23, message: expect.stringContaining('executor failed') });
+    const commands = await calls();
+    expect(commands).toHaveLength(mode === 'windows' ? 3 : 2);
+    expect(commands[0]).toBe('uname -s');
+    if (mode === 'posix') {
+      expect(commands[1]).toBe(`"$HOME"'/.kimi-code/bin/kimi' 'exec-server' '--listen' 'stdio'`);
+    } else {
+      expect(commands.at(-1)).toMatch(/^powershell .* -EncodedCommand [A-Za-z0-9+/=]+$/);
+      expect(Buffer.from(commands.at(-1)!.split(' ').at(-1)!, 'base64').toString('utf16le')).toContain('/.kimi-code/bin/kimi.exe');
+    }
+  });
+
+  it('keeps a bare executor invocation free of probes', async () => {
+    await expect(RemoteSession.connect({
+      environmentId: 'example', launcher: { type: 'ssh', host: 'example.test', remoteBin: 'kimi.exe' },
+    })).rejects.toMatchObject({ kind: 'executor-exit', exitCode: 23 });
+    expect(await calls()).toEqual(['kimi.exe exec-server --listen stdio']);
+  });
+
+  it('stops on authentication failure before probing another shell', async () => {
+    setEnv('TEST_SSH_MODE', 'authentication');
+    await expect(RemoteSession.connect({
+      environmentId: 'example', launcher: { type: 'ssh', host: 'example.test' },
+    })).rejects.toMatchObject({ kind: 'authentication', exitCode: 255 });
+    expect(await calls()).toEqual(['uname -s']);
+  });
+
+  it('bounds a stalled probe and never starts the executor', async () => {
+    setEnv('TEST_SSH_MODE', 'timeout');
+    await expect(RemoteSession.connect({
+      environmentId: 'example', launcher: { type: 'ssh', host: 'example.test' }, initializeTimeoutMs: 300,
+    })).rejects.toMatchObject({ kind: 'timeout', message: expect.stringContaining('SSH platform probe timed out') });
+    expect([[], ['uname -s']]).toContainEqual(await callsIfAny());
+  });
+
+  it('reports unsupported shells without passing remoteBin to a probe', async () => {
+    setEnv('TEST_SSH_MODE', 'unknown');
+    await expect(RemoteSession.connect({
+      environmentId: 'example', launcher: { type: 'ssh', host: 'example.test', remoteBin: '/opt/$(printf INJECTED)/kimi' },
+    })).rejects.toMatchObject({ kind: 'executor-exit', message: expect.stringContaining('powershell unavailable') });
+    const commands = await calls();
+    expect(commands).toHaveLength(2);
+    expect(commands.join(' ')).not.toContain('INJECTED');
   });
 });

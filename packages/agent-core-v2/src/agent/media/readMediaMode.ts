@@ -31,7 +31,7 @@ export class AgentReadMediaModeService extends Service implements IAgentReadMedi
     const settled = this.loop.settledTools?.();
     if (settled === undefined) {
       return (
-        this.flagMerged() &&
+        this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID) &&
         this.toolPolicy.isToolActive(READ_TOOL_NAME) &&
         this.toolPolicy.isToolActive(READ_MEDIA_FILE_TOOL_NAME)
       );
@@ -41,11 +41,5 @@ export class AgentReadMediaModeService extends Service implements IAgentReadMedi
       settled.some((tool) => tool.name === READ_TOOL_NAME) &&
       !settled.some((tool) => tool.name === READ_MEDIA_FILE_TOOL_NAME)
     );
-  }
-
-  private flagMerged(): boolean {
-    const state = this.flags.explain?.(READ_MEDIA_MERGED_FLAG_ID);
-    if (state !== undefined && state.source === 'default') return true;
-    return this.flags.enabled(READ_MEDIA_MERGED_FLAG_ID);
   }
 }

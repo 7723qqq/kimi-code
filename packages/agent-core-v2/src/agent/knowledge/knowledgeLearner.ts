@@ -6,6 +6,7 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { createHttpEdgeCoProcessorClient } from '#/features/edgeCoProcessor/client';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
+import { isEdgeModuleEnabledForHost } from '#/features/edgeCoProcessor/edgeLifecycle';
 import type { EdgeCoProcessorOptions } from '#/features/edgeCoProcessor/types';
 
 import { IAgentKnowledgeService } from './knowledge';
@@ -69,7 +70,7 @@ export class KnowledgeLearner extends Disposable {
         for (const pattern of CORRECTION_PATTERNS) {
           if (pattern.test(text)) {
             const edgeOpts =
-              this.bootstrap === undefined
+              this.bootstrap === undefined || !isEdgeModuleEnabledForHost('knowledgeLearner')
                 ? undefined
                 : resolveEdgeCoProcessorOptions(this.bootstrap);
             if (edgeOpts !== undefined) {

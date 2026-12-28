@@ -88,7 +88,7 @@ export function mediaKindOfPart(part: ContentPart): MediaKind | undefined {
 
 const KIMI_FILE_SCHEME = 'kimi-file://';
 
-export type MediaDeliveryBudget = 'read';
+export type MediaDeliveryBudget = 'original';
 
 export interface DaemonFileRef {
   readonly fileId: string;
@@ -116,7 +116,7 @@ export function parseDaemonFileUrl(url: string): DaemonFileRef | undefined {
   if (fileId.length === 0) return undefined;
   if (queryAt === -1) return { fileId };
   const budget = new URLSearchParams(rest.slice(queryAt + 1)).get('budget');
-  return budget === 'read' ? { fileId, budget } : { fileId };
+  return budget === 'original' ? { fileId, budget } : { fileId };
 }
 
 export function daemonFileRefFromPart(

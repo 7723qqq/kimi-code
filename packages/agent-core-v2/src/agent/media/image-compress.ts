@@ -84,6 +84,7 @@ export interface CompressImageResult {
   readonly kind: ImageTransformKind;
   readonly originalByteLength: number;
   readonly finalByteLength: number;
+  readonly undecodable?: boolean;
 }
 
 export async function verifyImageDecodable(
@@ -140,7 +141,7 @@ export async function compressImageForModel(
   );
   const dims = sniffImageDimensions(bytes);
 
-  const passthrough = (): CompressImageResult => ({
+  const passthrough = (undecodable?: boolean): CompressImageResult => ({
     data: bytes,
     mimeType,
     width: dims?.width ?? 0,
@@ -151,6 +152,7 @@ export async function compressImageForModel(
     kind: 'untouched',
     originalByteLength: bytes.length,
     finalByteLength: bytes.length,
+    ...(undecodable === true ? { undecodable: true } : {}),
   });
   const finish = (
     outcome: CompressOutcome,
@@ -180,9 +182,9 @@ export async function compressImageForModel(
   }
 
   if (dims && dims.width * dims.height > MAX_DECODE_PIXELS) {
-    return finish('passthrough_guard', passthrough());
+    return finish('passthrough_guard', passthrough(true));
   }
-  if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough());
+  if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough(true));
 
   try {
     const metadata = await new Bun.Image(bytes).metadata();
@@ -233,7 +235,7 @@ export async function compressImageForModel(
     );
   } catch (error) {
     if (signal?.aborted) throw error;
-    return finish('passthrough_error', passthrough());
+    return finish('passthrough_error', passthrough(true));
   }
 }
 
@@ -466,8 +468,11 @@ export interface ImageCropRegion {
   readonly height: number;
 }
 
-export interface CropImageOptions extends CompressImageOptions {
-  readonly skipResize?: boolean;
+export interface CropImageOptions {
+  readonly signal?: AbortSignal;
+  readonly maxDecodeBytes?: number;
+  readonly telemetry?: ITelemetryService;
+  readonly telemetrySource?: string;
 }
 
 export interface CropImageSuccess {
@@ -497,17 +502,13 @@ export async function cropImageForModel(
   region: ImageCropRegion,
   options: CropImageOptions = {},
 ): Promise<CropImageOutcome> {
-  const { signal, startedAt, maxEdge, byteBudget, maxDecodeBytes, normalizedMime } = prepareCompressOptions(
-    mimeType,
-    options,
-  );
+  const { signal } = options;
+  const startedAt = Date.now();
+  const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
+  const normalizedMime = normalizeImageMime(mimeType);
 
   const fail = (errorKind: CropErrorKind, error: string): CropImageFailure => {
-    reportCropEvent(options.telemetry, options.telemetrySource, {
-      startedAt,
-      ok: false,
-      errorKind,
-    });
+    reportCropEvent(options.telemetry, options.telemetrySource, { startedAt, ok: false, errorKind });
     return { ok: false, error };
   };
   const succeed = (result: CropImageSuccess): CropImageSuccess => {
@@ -572,54 +573,21 @@ export async function cropImageForModel(
     const applied: ImageCropRegion = { x, y, width: w, height: h };
     image.crop({ x, y, w, h });
     const preferLossless = normalizedMime !== 'image/jpeg';
-
-    if (options.skipResize === true) {
-      const buffer = preferLossless
-        ? await image.getBuffer('image/png', { deflateLevel: 9 })
-        : await image.getBuffer('image/jpeg', { quality: 90 });
-      if (buffer.length > byteBudget) {
-        return fail(
-          'budget',
-          `The cropped region encodes to ${String(buffer.length)} bytes ` +
-            `(${formatByteSize(buffer.length)}), over the ${String(byteBudget)}-byte ` +
-            `(${formatByteSize(byteBudget)}) per-image limit. ` +
-            'Choose a smaller region, or allow downscaling.',
-        );
-      }
-      return succeed({
-        ok: true,
-        data: new Uint8Array(buffer),
-        mimeType: preferLossless ? 'image/png' : 'image/jpeg',
-        width: image.width,
-        height: image.height,
-        originalWidth,
-        originalHeight,
-        region: applied,
-        resized: false,
-        originalByteLength: bytes.length,
-        finalByteLength: buffer.length,
-      });
-    }
-
-    const encoder = jimpEncoder(image);
-    fitWithinEdge(encoder, maxEdge);
-    const encoded = await encodeWithinBudget(encoder, {
-      preferLossless,
-      byteBudget,
-      signal,
-    });
+    const buffer = preferLossless
+      ? await image.getBuffer('image/png', { deflateLevel: 9 })
+      : await image.getBuffer('image/jpeg', { quality: 90 });
     return succeed({
       ok: true,
-      data: new Uint8Array(encoded.data),
-      mimeType: encoded.mimeType,
-      width: encoded.width,
-      height: encoded.height,
+      data: new Uint8Array(buffer),
+      mimeType: preferLossless ? 'image/png' : 'image/jpeg',
+      width: image.width,
+      height: image.height,
       originalWidth,
       originalHeight,
       region: applied,
-      resized: encoded.width !== w || encoded.height !== h,
+      resized: false,
       originalByteLength: bytes.length,
-      finalByteLength: encoded.data.length,
+      finalByteLength: buffer.length,
     });
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -650,11 +618,7 @@ export function buildImageCompressionCaption(input: ImageCompressionCaptionInput
     'Fine detail may be lost.',
   ];
   if (typeof input.originalPath === 'string' && input.originalPath.length > 0) {
-    sentences.push(
-      `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
-        '(e.g. small text), call Read on that path with the region parameter ' +
-        '(original-pixel coordinates) to view a crop at full fidelity.',
-    );
+    sentences.push(`The uncompressed original is saved at "${input.originalPath}".`);
   } else {
     sentences.push('The uncompressed original was not preserved.');
   }

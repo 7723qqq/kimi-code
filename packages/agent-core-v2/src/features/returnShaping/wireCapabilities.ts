@@ -141,9 +141,9 @@ const CAPABILITIES_TABLE: Readonly<Record<ProviderWireCapabilities['providerFami
   deepseek_reasoning: {
     providerFamily: 'deepseek_reasoning',
     thinkingFoldStrategy: 'strip_reasoning_content',
-    refinerInjectionChannel: 'prefill_thinking',
-    allowPrefillThinking: true,
-    supportsThinkingShaping: true,
+    refinerInjectionChannel: 'tail_tool_result',
+    allowPrefillThinking: false,
+    supportsThinkingShaping: false,
     supportsRequiredToolChoice: false,
     explicitCacheBreakpoints: false,
     cacheWriteMultiplier: 1.0,
@@ -214,19 +214,8 @@ export function resolveProviderWireCapabilities(
   if (p.includes('longcat') || m.includes('longcat')) {
     return CAPABILITIES_TABLE.longcat;
   }
-  if (
-    p === 'minimax-cn-coding-plan' &&
-    m.includes('deepseek')
-  ) {
-    return CAPABILITIES_TABLE.deepseek_reasoning;
-  }
   if (m.includes('deepseek')) {
-    return {
-      ...CAPABILITIES_TABLE.deepseek_reasoning,
-      allowPrefillThinking: false,
-      supportsThinkingShaping: false,
-      refinerInjectionChannel: 'tail_tool_result',
-    };
+    return CAPABILITIES_TABLE.deepseek_reasoning;
   }
   if (p.includes('moonshot') || p.includes('kimi') || m.includes('kimi')) {
     return proto === 'anthropic'

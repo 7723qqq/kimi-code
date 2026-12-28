@@ -4,9 +4,10 @@ import { createControlledPromise } from '@antfu/utils';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import { createUserMessage } from '@moonshot-ai/core/llm/message';
-import type { Message, ToolCall, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolCall, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ToolResultBody } from '@moonshot-ai/core/tool/result-limit';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { HookHandler } from '#/hooks';
 import { IAgentLoopService, type BeforeStepContext, type PromptSubmitContext } from '#/agent/loop/loop';
@@ -28,6 +29,7 @@ import { IAgentTaskService } from '#/features/task/agent/task';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { TOOLS_SECTION } from '#/agent/toolPolicy/configSection';
 import type {
   TurnStepCompletedPayload,
@@ -47,7 +49,7 @@ import {
   wireRecordPersistenceServices,
   type TestAgentContext,
 } from '../../harness';
-import { submitPromptTurn } from './stubs';
+import { submitPromptTurn, waitForPrompt } from './stubs';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
 function expectPromptNotFound(fn: () => unknown): void {
@@ -1953,5 +1955,526 @@ describe('loop settled baseline tools', () => {
       inactive.mockRestore();
       await agent.dispose();
     }
+  });
+});
+
+describe('core LoopService upstream sync coverage', () => {
+  let ctx: TestAgentContext;
+
+  beforeEach(async () => {
+    ctx = createTestAgent();
+    await ctx.restorePersisted();
+  });
+
+  afterEach(async () => {
+    await ctx.dispose();
+  });
+
+  it('previews unresolved request content while the real request applies resolvers', async () => {
+    await ctx.dispose();
+    ctx = createTestAgent();
+    ctx.configure({ modelCapabilities: {
+      image_in: false,
+      video_in: false,
+      audio_in: false,
+      thinking: false,
+      tool_use: true,
+      maxContextSize: 128_000,
+      dynamically_loaded_tools: true,
+    } });
+    const deferredTool: ExecutableTool<Record<string, unknown>> = legacyTool({
+      name: 'DeferredPreview',
+      description: 'Deferred preview tool.',
+      parameters: { type: 'object', properties: {} },
+      resolveExecution: () => ({
+        approvalRule: 'DeferredPreview',
+        execute: async () => ({ output: 'ok' }),
+      }),
+    });
+    ctx.get(IAgentToolRegistryService)
+      .register(deferredTool, { source: 'mcp', disclosure: 'deferred' });
+    await ctx.restorePersisted();
+    const loop = ctx.get(IAgentLoopService);
+    const assistant = (content: ContentPart[], id: string, name: string): Message => ({
+      role: 'assistant',
+      content,
+      toolCalls: [{ type: 'function', id, name, arguments: '{}' }],
+      attributes: { usage: emptyUsage() },
+    });
+    loop.replaceHistory([
+      { role: 'user', content: [{ type: 'text', text: 'run it' }] },
+      assistant([{ type: 'text', text: 'Running.' }, { type: 'text', text: ' ' }], 'call_bash', 'Bash'),
+      { role: 'user', content: [{ type: 'text', text: 'sent while the tool ran' }] },
+      {
+        role: 'tool',
+        toolCallId: 'call_bash',
+        content: [{ type: 'text', text: 'ok' }],
+        attributes: { durationMs: 1500, note: 'Output truncated.' },
+      },
+      assistant([{ type: 'text', text: 'Reading.' }], 'call_read', 'Read'),
+      {
+        role: 'tool',
+        toolCallId: 'call_read',
+        content: [{ type: 'text', text: 'missing file' }],
+        attributes: { isError: true },
+      },
+      assistant([{ type: 'text', text: 'Looking.' }], 'call_media', 'ReadMediaFile'),
+      { role: 'tool', toolCallId: 'call_media', content: [{ type: 'text', text: '<image path="/tmp/shot.png"></image>' }] },
+      assistant([{ type: 'text', text: 'Trying again.' }], 'call_lost', 'Bash'),
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+    ], 'fork');
+    const preview = loop.previewRequestContent();
+
+    expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
+    expect(preview.tools).toBe(loop.baselineTools());
+    expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
+    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+    expect(preview.messages[0]).toMatchObject({
+      role: 'user',
+      content: [{ type: 'text', text: 'run it' }],
+    });
+    const previewBash = preview.messages[1];
+    expect(previewBash?.role === 'assistant' ? previewBash.toolCalls.map((call) => call.id) : []).toEqual([
+      'call_bash',
+    ]);
+    expect(preview.messages[3]).toMatchObject({
+      role: 'tool',
+      toolCallId: 'call_bash',
+      attributes: { durationMs: 1500, note: 'Output truncated.' },
+    });
+    expect(preview.messages[8]).toBe(loop.rawHistory()[8]);
+    const replacedOpen = loop.history()[8];
+    expect(replacedOpen?.role === 'assistant' ? replacedOpen.toolCalls.map((call: ToolCall) => call.id) : []).toEqual([
+      'call_lost',
+    ]);
+
+    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next' }] });
+    await ctx.untilTurnEnd();
+
+    const sent = ctx.llmCalls.at(-1)!;
+    const sentOpen = sent.history[8] as { role?: string; toolCalls?: readonly ToolCall[] } | undefined;
+    expect(sentOpen?.role === 'assistant' ? sentOpen.toolCalls ?? [] : []).toEqual([]);
+    const rawOpen = loop.rawHistory()[8];
+    expect(rawOpen?.role === 'assistant' ? rawOpen.toolCalls.map((call) => call.id) : []).toEqual([
+      'call_lost',
+    ]);
+    const sentToolNames = sent.tools.map((tool) => tool.name);
+    expect(sentToolNames).not.toContain('DeferredPreview');
+    expect(sentToolNames).not.toContain('ReadMediaFile');
+    const sentFirstMessage = sent.history[0] as { content?: readonly ContentPart[] } | undefined;
+    const sentFirstText = (sentFirstMessage?.content ?? [])
+      .map((part) => (part.type === 'text' ? part.text : ''))
+      .join('');
+    expect(sentFirstText).toContain('<tools_added>\nDeferredPreview\n</tools_added>');
+    expect([...sentFirstText.matchAll(/<tools_added>\n([\s\S]*?)\n<\/tools_added>/g)].map((match) => match[1])).toEqual(['DeferredPreview']);
+    expect([...sentFirstText.matchAll(/<tools_removed>\n([\s\S]*?)\n<\/tools_removed>/g)]).toEqual([]);
+    expect(sent.history.length).toBeGreaterThan(preview.messages.length);
+  });
+
+  it('retries a failed step through a step.stopping recovery verdict', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    const seen: unknown[] = [];
+    loop.addLoopHook({
+      id: 'test-recovery',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (hookCtx) => {
+        if (hookCtx.draft.type !== 'failed') return undefined;
+        seen.push(hookCtx.draft.error);
+        ctx.mockNextResponse({ type: 'text', text: 'Recovered.' });
+        return { type: 'continue', cause: { by: 'test-recovery', reason: 'retry' } };
+      },
+    });
+
+    await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 1 });
+    ctx.mockNextProviderResponse({ httpError: { statusCode: 500, message: 'step failed' } });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello' }] });
+    await ctx.untilTurnEnd();
+
+    expect(seen).toHaveLength(1);
+    expect(ctx.llmCalls.length).toBeGreaterThanOrEqual(1);
+    expect(ctx.allEvents).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+  });
+
+  it('closes a blocked notification turn with an empty prompt id list and keeps the notification pending', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    let blockNotify = true;
+    loop.addLoopHook({
+      id: 'test-notify-gate',
+      point: 'turn.starting',
+      hook: (event) => {
+        if (!blockNotify || !event.pending.some((item) => item.kind === 'notify')) return undefined;
+        blockNotify = false;
+        return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked', message: 'not now' } };
+      },
+    });
+    const ended: CoreLoopEvent[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      if (envelope.event.type === 'turn.ended') ended.push(envelope);
+    });
+    try {
+      loop.notify({ message: { role: 'user', id: 'seed-blocked', content: [{ type: 'text', text: 'wake up' }], toolCalls: [] } as never });
+      await waitForAssertion(() => {
+        expect(ended).toHaveLength(1);
+      });
+      await ctx.get(IEventDispatcher).flush();
+      expect(ended[0]!.committed).toMatchObject({ reason: 'blocked', error: { code: 'prompt.blocked', message: 'not now' }, promptIds: [] });
+      expect(loop.promptSnapshot('seed-blocked')?.state).not.toMatch(/^(blocked|failed|cancelled|completed)$/);
+    } finally {
+      subscription.dispose();
+    }
+    const blockedTurnId = (ended[0]!.event as Extract<LoopEmitted, { type: 'turn.ended' }>).turnId;
+    expect(ctx.allEvents).not.toContainEqual(
+      expect.objectContaining({ type: '[wire]', event: 'turn.prompt', args: expect.objectContaining({ turnId: blockedTurnId }) }),
+    );
+  });
+
+  it('honors step.stopping done verdict without starting another LLM step', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    loop.addLoopHook({
+      id: 'test-stop',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => ({ type: 'done', cause: { by: 'test-stop', reason: 'stop_turn' } }),
+    });
+    ctx.mockNextResponse({ type: 'text', text: 'First answer.' });
+
+    const { turn } = submitPromptTurn(loop, {
+      role: 'user',
+      content: [{ type: 'text', text: 'hello' }],
+    });
+    await expect(turn.result).resolves.toEqual({ type: 'completed', steps: 1, truncated: false });
+    expect(ctx.llmCalls).toHaveLength(1);
+  });
+
+  it('publishes the turn.ended of a gate-blocked or gate-failed turn exactly once, after its TurnEnded commit', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    loop.addLoopHook({
+      id: 'test-gate',
+      point: 'turn.starting',
+      hook: (event) => {
+        const normal = event.pending.find((item) => item.kind === 'normal');
+        const text = normal?.message.content[0];
+        const value = text?.type === 'text' ? text.text : '';
+        if (value === 'block') return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked', message: 'no secrets' } };
+        return { type: 'blocked' as const, cause: { by: 'prompt', reason: 'gate_failed', message: 'gate exploded' } };
+      },
+    });
+    const ended: CoreLoopEvent[] = [];
+    const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
+      if (envelope.event.type === 'turn.ended') ended.push(envelope);
+    });
+    try {
+      const blocked = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'block' }] },
+        meta: { tracked: true, promptId: 'blocked' },
+      }));
+      await expect(loop.promptHandle(blocked.id)!.completion).resolves.toMatchObject({ state: 'blocked' });
+      const failed = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'fail' }] },
+        meta: { tracked: true, promptId: 'failed' },
+      }));
+      await expect(loop.promptHandle(failed.id)!.completion).resolves.toMatchObject({ state: 'failed' });
+      await ctx.get(IEventDispatcher).flush();
+    } finally {
+      subscription.dispose();
+    }
+
+    expect(ended.map((envelope) => envelope.committed)).toEqual([
+      expect.objectContaining({ reason: 'blocked', error: expect.objectContaining({ code: 'prompt.blocked', message: 'no secrets' }), promptIds: ['blocked'] }),
+      expect.objectContaining({ reason: 'failed', error: expect.objectContaining({ message: 'gate exploded' }), promptIds: ['failed'] }),
+    ]);
+    expect(ctx.llmCalls).toHaveLength(0);
+  });
+});
+
+describe('AgentLoopService beforeStart barrier and single construction', () => {
+  let ctx: TestAgentContext;
+
+  afterEach(async () => {
+    await ctx.dispose();
+  });
+
+  const openUnstarted = async (): Promise<TestAgentContext> => {
+    const context = createTestAgent({ autoStart: false });
+    await context.open();
+    return context;
+  };
+
+  it('runs beforeStart tasks concurrently without ordering guarantees and releases the gate after all settle', async () => {
+    ctx = await openUnstarted();
+    const loop = ctx.get(IAgentLoopService);
+    const first = createControlledPromise<void>();
+    const second = createControlledPromise<void>();
+    const order: string[] = [];
+    loop.beforeStart('slow-first', async () => {
+      order.push('first:enter');
+      await first;
+      order.push('first:exit');
+    });
+    loop.beforeStart('fast-second', async () => {
+      order.push('second:enter');
+      await second;
+      order.push('second:exit');
+    });
+
+    ctx.mockNextResponse({ type: 'text', text: 'ok' });
+    loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      meta: { tracked: true, promptId: 'p1', origin: { kind: 'user' } },
+    }));
+    const launched = waitForPrompt(loop, 'p1', 'launched');
+    expect(loop.loop.state.gated).toBe(true);
+
+    const starting = loop.ready();
+    await waitForAssertion(() => {
+      expect(order).toEqual(['first:enter', 'second:enter']);
+    });
+    second.resolve();
+    await waitForAssertion(() => {
+      expect(order).toEqual(['first:enter', 'second:enter', 'second:exit']);
+    });
+    expect(loop.loop.state.gated).toBe(true);
+    expect(ctx.llmCalls).toHaveLength(0);
+
+    first.resolve();
+    await starting;
+    await expect(launched).resolves.toMatchObject({ id: 0 });
+    await loop.settled();
+    expect(order).toEqual(['first:enter', 'second:enter', 'second:exit', 'first:exit']);
+    expect(ctx.llmCalls.map(lastUserText)).toEqual(['hi']);
+    await ctx.expectResumeMatches();
+  });
+
+  it('admits a synchronous submit before ready as queue and dispatches it once ready resolves', async () => {
+    ctx = await openUnstarted();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      ctx.mockNextResponse({ type: 'text', text: 'ok' });
+
+      expect(loop.canDispatchImmediately()).toBe(false);
+      const submitted = loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'early' }] },
+        meta: { tracked: true, promptId: 'p_early', origin: { kind: 'user' } },
+      }));
+      expect(submitted.acceptedAs).toBe('queue');
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_early']);
+
+      const starting = loop.ready();
+      expect(loop.canDispatchImmediately()).toBe(false);
+      expect(ctx.llmCalls).toHaveLength(0);
+      gate.resolve();
+      await starting;
+      await loop.settled();
+      expect(ctx.llmCalls.map(lastUserText)).toEqual(['early']);
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  it('starts the first prompt as a turn without parking it in inbox.normal once ready resolves', async () => {
+    ctx = await openUnstarted();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      ctx.mockNextResponse({ type: 'text', text: 'first' });
+      ctx.mockNextResponse({ type: 'text', text: 'second' });
+
+      const starting = loop.ready();
+      expect(loop.canDispatchImmediately()).toBe(false);
+      gate.resolve();
+      await starting;
+      expect(loop.canDispatchImmediately()).toBe(true);
+
+      const entered = createControlledPromise<void>();
+      const release = createControlledPromise<void>();
+      const hold = loop.hooks.onWillBeginStep.register(
+        'hold-first-turn',
+        holdStepOn(0, () =>{  entered.resolve(); }, release),
+      );
+      try {
+        const first = loop.submit(loopUserEntry({
+          message: { role: 'user', content: [{ type: 'text', text: 'first' }] },
+          meta: { tracked: true, promptId: 'p_first', origin: { kind: 'user' } },
+        }));
+        expect(first.acceptedAs).toBe('turn');
+        await entered;
+        expect(loop.loop.state.inbox.normal).toHaveLength(0);
+        expect(loop.loop.state.status).toBe('running');
+
+        const second = loop.submit(loopUserEntry({
+          message: { role: 'user', content: [{ type: 'text', text: 'second' }] },
+          meta: { tracked: true, promptId: 'p_second', origin: { kind: 'user' } },
+        }));
+        expect(second.acceptedAs).toBe('queue');
+        expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_second']);
+        expect(loop.moveQueued('p_second', 'p_first')).toBe(false);
+
+        release.resolve();
+        await loop.settled();
+        expect(ctx.llmCalls.map(lastUserText)).toEqual(['first', 'second']);
+        await ctx.expectResumeMatches();
+      } finally {
+        release.resolve();
+        hold.dispose();
+      }
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  it('rejects duplicate ids and registrations after start enters the barrier', async () => {
+    ctx = await openUnstarted();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('dup', () => {});
+      expect(() => loop.beforeStart('dup', () => {})).toThrow('duplicate beforeStart registration "dup"');
+      loop.beforeStart('hold', () => gate);
+      const starting = loop.ready();
+      expect(() => loop.beforeStart('late', () => {})).toThrow('beforeStart("late") must be registered before loop start');
+      gate.resolve();
+      await starting;
+      expect(() => loop.beforeStart('after', () => {})).toThrow('beforeStart("after") must be registered before loop start');
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  it('disposes a registered beforeStart task before start', async () => {
+    ctx = await openUnstarted();
+    const loop = ctx.get(IAgentLoopService);
+    const task = mock(() => {});
+    loop.beforeStart('disposed', task).dispose();
+    await loop.ready();
+    expect(task).not.toHaveBeenCalled();
+    await ctx.expectResumeMatches();
+  });
+
+  it('fails start without releasing the startup gate when a beforeStart task rejects', async () => {
+    ctx = await openUnstarted();
+    const loop = ctx.get(IAgentLoopService);
+    loop.beforeStart('bad', async () => {
+      throw new Error('barrier boom');
+    });
+    loop.submit(loopUserEntry({
+      message: { role: 'user', content: [{ type: 'text', text: 'parked' }] },
+      meta: { tracked: true, promptId: 'p_parked', origin: { kind: 'user' } },
+    }));
+    await expect(loop.ready()).rejects.toThrow('barrier boom');
+    expect(loop.loop.state.gated).toBe(true);
+    expect(loop.settledTools()).toBeUndefined();
+    expect(ctx.llmCalls).toHaveLength(0);
+  });
+
+  it('waits for every barrier task to settle on failure and latches the failure across ready and admit', async () => {
+    ctx = await openUnstarted();
+    const slow = createControlledPromise<void>();
+    const order: string[] = [];
+    const slowTask = mock(async () => {
+      order.push('slow:enter');
+      await slow;
+      order.push('slow:exit');
+    });
+    const badTask = mock(async () => {
+      order.push('bad:enter');
+      throw new Error('barrier boom');
+    });
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('slow', slowTask);
+      loop.beforeStart('bad', badTask);
+      await ctx.dispatcher.restore();
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'parked' }] },
+        meta: { tracked: true, promptId: 'p_parked', origin: { kind: 'user' } },
+      }));
+
+      const first = loop.ready().catch((error: unknown) => {
+        order.push('ready:rejected');
+        throw error;
+      });
+      await waitForAssertion(() => {
+        expect(order).toEqual(['slow:enter', 'bad:enter']);
+      });
+      expect(loop.loop.state.gated).toBe(true);
+
+      slow.resolve();
+      await expect(first).rejects.toThrow('barrier boom');
+      expect(order).toEqual(['slow:enter', 'bad:enter', 'slow:exit', 'ready:rejected']);
+      expect(loop.loop.state.gated).toBe(true);
+      expect(loop.settledTools()).toBeUndefined();
+      expect(ctx.llmCalls).toHaveLength(0);
+
+      await expect(loop.ready()).rejects.toThrow('barrier boom');
+      expect(slowTask).toHaveBeenCalledTimes(1);
+      expect(badTask).toHaveBeenCalledTimes(1);
+
+      expect(() => loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'after failure' }] },
+        meta: { tracked: true, promptId: 'p_after_failure', origin: { kind: 'user' } },
+      }))).toThrow(/disposed/i);
+      expect(() => loop.tryAcquireHold('quiescence')).toThrow(/disposed/i);
+      await loop.close();
+      expect(slowTask).toHaveBeenCalledTimes(1);
+      expect(badTask).toHaveBeenCalledTimes(1);
+      expect(loop.loop.state.gated).toBe(true);
+      expect(ctx.llmCalls).toHaveLength(0);
+    } finally {
+      slow.resolve();
+    }
+  });
+
+  it('abandons gate release when the loop closes while the beforeStart barrier is pending', async () => {
+    ctx = await openUnstarted();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('pending', () => gate);
+      loop.submit(loopUserEntry({
+        message: { role: 'user', content: [{ type: 'text', text: 'parked' }] },
+        meta: { tracked: true, promptId: 'p_close', origin: { kind: 'user' } },
+      }));
+      const starting = loop.ready();
+      const closing = loop.close();
+      gate.resolve();
+      await starting;
+      await closing;
+      expect(ctx.llmCalls).toHaveLength(0);
+    } finally {
+      gate.resolve();
+    }
+  });
+
+  it('seeds pre-start prompt changes silently and records live prompt changes after release', async () => {
+    ctx = await openUnstarted();
+    const loop = ctx.get(IAgentLoopService);
+    const coreEvents: LoopEmitted[] = [];
+    loop.loop.subscribe((event) => coreEvents.push(event));
+    loop.update({ systemPrompt: 'updated before start' });
+    expect(loop.loop.state.profile.systemPrompt).toBe('updated before start');
+    expect(loop.rawHistory()).toEqual(loop.loop.state.messages);
+
+    await ctx.restorePersisted();
+    expect(loop.settledTools()).toBe(loop.loop.state.profile.tools);
+    ctx.mockNextResponse({ type: 'text', text: 'first' });
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+    await ctx.untilTurnEnd();
+    expect(ctx.llmCalls[0]!.systemPrompt).toBe('updated before start');
+    expect(coreEvents.some((event) => event.type === 'system_prompt.settled')).toBe(false);
+
+    loop.update({ systemPrompt: 'changed live' });
+    expect(coreEvents.filter((event) => event.type === 'system_prompt.settled')).toEqual([
+      expect.objectContaining({ type: 'system_prompt.settled', systemPrompt: 'changed live' }),
+    ]);
+    await ctx.expectResumeMatches();
   });
 });

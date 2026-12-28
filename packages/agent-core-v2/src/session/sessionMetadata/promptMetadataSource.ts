@@ -5,11 +5,11 @@ import {
 } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
+import { promptMetadataTextFromText } from '#/agent/prompt/promptMetadataText';
 import {
-  promptMetadataTextFromContentParts,
-  promptMetadataTextFromText,
-} from '#/agent/prompt/promptMetadataText';
-import { promptMetadataTextFromSkill, skillCommandLabel } from '#/features/skill/prompt';
+  promptMetadataTextFromBundledSkills,
+  promptMetadataTextFromSkill,
+} from '#/features/skill/prompt';
 
 export interface PromptMetadataSource {
   readonly content: unknown;
@@ -44,16 +44,15 @@ function userPromptText(content: unknown, origin: Record<string, unknown>): stri
   if (!Array.isArray(content)) return undefined;
   const activations = origin['skillActivations'];
   const bundled = Array.isArray(activations) ? (activations as BundledSkillActivation[]) : [];
-  const text = promptMetadataTextFromContentParts(
-    annotateBundledSkillParts(content as readonly ContentPart[], bundled).filter(
+  return promptMetadataTextFromBundledSkills({
+    input: annotateBundledSkillParts(content as readonly ContentPart[], bundled).filter(
       (part) => !isSkillActivationPart(part) && !isUserPromptSubmitHookPart(part),
     ),
-    origin['clientMetadata'],
-  );
-  if (text !== undefined || bundled.length === 0) return text;
-  return promptMetadataTextFromText(
-    bundled.map((skill) => skillCommandLabel(skill.skillName, skill.skillArgs)).join(' '),
-  );
+    clientMetadata: origin['clientMetadata'] as
+      | readonly Readonly<Record<string, unknown>>[]
+      | undefined,
+    skills: bundled.map((skill) => ({ name: skill.skillName, args: skill.skillArgs })),
+  });
 }
 
 function skillActivationText(origin: Record<string, unknown>): string | undefined {

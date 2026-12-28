@@ -1,3 +1,5 @@
+import { waitForAssertion } from '#test/helpers/waitFor';
+import { setEnv } from '#test/helpers/stubs';
 import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync } from 'node:fs';
@@ -7,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, jest, type Mock } from 'bun:test';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { Event } from '#/_base/event';
@@ -92,7 +94,7 @@ describe('McpManagementService', () => {
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-home-'));
-    vi.stubEnv('KIMI_CODE_HOME', home);
+    setEnv('KIMI_CODE_HOME', home);
     disposables = new DisposableStore();
     tempDirs = [home];
     httpServers = [];
@@ -104,11 +106,11 @@ describe('McpManagementService', () => {
     identitySnapshot = stubAgentIdentity({ slug: 'test-agent' }).current();
     identityReady = Promise.resolve(identitySnapshot);
     trusted = true;
-    acquire = vi.fn<IProjectInstanceManager['acquire']>(async () => ({
+    acquire = jest.fn<IProjectInstanceManager['acquire']>(async () => ({
       instance: { id: 'test-workspace' } as unknown as ProjectInstance,
       dispose: () => {},
     }));
-    findContaining = vi.fn<IProjectInstanceManager['findContaining']>(() => undefined);
+    findContaining = jest.fn<IProjectInstanceManager['findContaining']>(() => undefined);
     const hostProcess = new HostProcessService();
     const environment = Object.assign(
       new FakeEnvironment(
@@ -753,7 +755,7 @@ describe('McpManagementService', () => {
         },
         { signal: controller.signal },
       );
-      const pid = await vi.waitFor(async () => {
+      const pid = await waitForAssertion(async () => {
         const parsed = Number.parseInt(await readFile(marker, 'utf8'), 10);
         expect(parsed).toBeGreaterThan(0);
         return parsed;
@@ -761,7 +763,7 @@ describe('McpManagementService', () => {
       controller.abort();
 
       await expect(probe).rejects.toMatchObject({ name: 'AbortError' });
-      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+      await waitForAssertion(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
     }, 20000);
 
     it('rejects an inline probe whose name disagrees with the server config', async () => {
@@ -1280,11 +1282,11 @@ describe('McpManagementService', () => {
         }),
         'utf8',
       );
-      const cancel = vi.fn(async () => undefined);
-      const begin = vi.spyOn(oauth, 'beginAuthorization').mockResolvedValue({
+      const cancel = jest.fn(async () => undefined);
+      const begin = jest.spyOn(oauth, 'beginAuthorization').mockResolvedValue({
         waitId: 'project-auth-wait',
         authorizationUrl: new URL('https://project.example.test/authorize'),
-        complete: vi.fn(async () => undefined),
+        complete: jest.fn(async () => undefined),
         cancel,
       });
 
@@ -1316,7 +1318,7 @@ describe('McpManagementService', () => {
         }),
         'utf8',
       );
-      const invalidate = vi.spyOn(oauth, 'invalidate').mockResolvedValue(undefined);
+      const invalidate = jest.spyOn(oauth, 'invalidate').mockResolvedValue(undefined);
 
       await management.resetServerAuth(
         { source: 'global', name: 'oauthable' },
@@ -1515,21 +1517,21 @@ describe('McpManagementService', () => {
         url: 'https://oauthable.example.test/mcp',
         auth: 'oauth',
       });
-      const cancel = vi.fn(async () => undefined);
-      const beginSpy = vi.spyOn(oauth, 'beginAuthorization').mockResolvedValue({
+      const cancel = jest.fn(async () => undefined);
+      const beginSpy = jest.spyOn(oauth, 'beginAuthorization').mockResolvedValue({
         waitId: 'idle-auth-wait',
         authorizationUrl: new URL('https://oauthable.example.test/authorize'),
-        complete: vi.fn(async () => undefined),
+        complete: jest.fn(async () => undefined),
         cancel,
       });
-      vi.useFakeTimers();
+      jest.useFakeTimers();
       try {
         const begun = await management.beginServerAuth({ source: 'global', name: 'oauthable' });
         if (begun.status !== 'authorization-required') {
           throw new Error(`expected authorization-required, got ${begun.status}`);
         }
 
-        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        await jest.advanceTimersByTimeAsync(15 * 60_000);
 
         expect(cancel).toHaveBeenCalledTimes(1);
         await expect(
@@ -1539,7 +1541,7 @@ describe('McpManagementService', () => {
           message: `Unknown MCP OAuth flow: ${begun.flowId}`,
         });
       } finally {
-        vi.useRealTimers();
+        jest.useRealTimers();
         beginSpy.mockRestore();
       }
     });

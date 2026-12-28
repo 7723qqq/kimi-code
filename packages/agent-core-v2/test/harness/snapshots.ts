@@ -378,7 +378,10 @@ function formatText(text: string): string {
   if (isDateReminder(text)) {
     return '<date-reminder>';
   }
-  if (text.includes('You are about to run out of context.')) {
+  if (
+    text.includes('You are about to run out of context.') ||
+    text.includes('The user requested context compaction.')
+  ) {
     return '<compaction-instruction>';
   }
   return JSON.stringify(normalizeWallTime(text));

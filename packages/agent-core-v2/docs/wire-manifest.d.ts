@@ -1355,6 +1355,7 @@ interface TurnEndedPayload {
     requestId?: string;
   }[];
   continuation?: 'turn' | 'background' | 'none';
+  promptIds?: string[];
 }
 
 /**

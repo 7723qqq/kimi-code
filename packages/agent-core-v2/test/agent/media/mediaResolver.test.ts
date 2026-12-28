@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 
 import { Jimp } from 'jimp';
 import type { LlmFetch } from '@moonshot-ai/core/llm/request';
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, jest } from 'bun:test';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -1120,20 +1120,24 @@ describe('AgentMediaResolverService image strategy', () => {
       stubDispatcher,
       stubScopeContext,
       localEnvironment,
-      new AgentBlobServiceImpl(blobStore(), stubScopeContext), stubImageLimits(), stubSessionContext
+      new AgentBlobServiceImpl(blobStore(), stubScopeContext),
+      stubImageLimits({ readByteBudget: 16 * 1024 * 1024 }),
+      stubSessionContext,
     );
     const req = requester({});
+    const originalImage = (id: string): Message =>
+      imageMessage(buildDaemonFileUrl(id, { budget: 'original' }));
 
     for (const id of ids.slice(0, 8)) {
-      await resolveMedia(res, [imageMessage(buildDaemonFileUrl(id))], req);
+      await resolveMedia(res, [originalImage(id)], req);
     }
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_0'))], req);
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_8'))], req);
+    await resolveMedia(res, [originalImage('file_0')], req);
+    await resolveMedia(res, [originalImage('file_8')], req);
     expect(counting.gets).toBe(9);
 
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_0'))], req);
+    await resolveMedia(res, [originalImage('file_0')], req);
     expect(counting.gets).toBe(9);
-    await resolveMedia(res, [imageMessage(buildDaemonFileUrl('file_1'))], req);
+    await resolveMedia(res, [originalImage('file_1')], req);
     expect(counting.gets).toBe(10);
   });
 
@@ -1806,7 +1810,7 @@ describe('AgentMediaResolverService image upload', () => {
   });
 
   it('reports file_uploaded with basename hash and provider file id only on actual uploads', async () => {
-    const track2 = vi.fn();
+    const track2 = jest.fn();
     const mockTelemetry = { track2 } as unknown as ITelemetryService;
     const files = new Map([
       ['f_img', { name: 'shots\\login screen.png', bytes: PNG_BYTES }],
@@ -1828,8 +1832,8 @@ describe('AgentMediaResolverService image upload', () => {
       stubSessionContext,
     );
     const req = requester({
-      uploadImage: vi.fn(async (): Promise<ImageURLPart> => msImagePart('img-1')),
-      uploadVideo: vi.fn(async (): Promise<VideoURLPart> => msPart('vid-1')),
+      uploadImage: jest.fn(async (): Promise<ImageURLPart> => msImagePart('img-1')),
+      uploadVideo: jest.fn(async (): Promise<VideoURLPart> => msPart('vid-1')),
     });
     const messages = [
       imageMessage(buildDaemonFileUrl('f_img')),
@@ -1870,7 +1874,7 @@ describe('AgentMediaResolverService image upload', () => {
       res,
       [imageMessage(buildDaemonFileUrl('f_fail'))],
       requester({
-        uploadImage: vi.fn(async (): Promise<ImageURLPart> => {
+        uploadImage: jest.fn(async (): Promise<ImageURLPart> => {
           throw new Error('files endpoint unavailable');
         }),
       }),
@@ -2131,6 +2135,21 @@ describe('AgentMediaResolverService request media budget', () => {
   const SIX_MIB = 6 * 1024 * 1024;
   const ONE_MIB = 1024 * 1024;
 
+  function budgetResolver(
+    files: Map<string, { name: string; bytes: Buffer }>,
+    events: Event2[] = [],
+  ): IAgentMediaResolverService {
+    return resolver(
+      files,
+      sessionDir,
+      undefined,
+      events,
+      LOCAL_ENVIRONMENT_ID,
+      blobStore(),
+      stubImageLimits({ readByteBudget: 16 * 1024 * 1024 }),
+    );
+  }
+
   function bigPng(size: number): Buffer {
     return Buffer.concat([PNG_BYTES, Buffer.alloc(size - PNG_BYTES.length)]);
   }
@@ -2140,7 +2159,7 @@ describe('AgentMediaResolverService request media budget', () => {
   }
 
   function imageMessages(ids: readonly string[]): Message[] {
-    return ids.map((id) => imageMessage(buildDaemonFileUrl(id)));
+    return ids.map((id) => imageMessage(buildDaemonFileUrl(id, { budget: 'original' })));
   }
 
   function inlineImageMessages(ids: readonly string[]): Message[] {
@@ -2178,7 +2197,7 @@ describe('AgentMediaResolverService request media budget', () => {
     const p1 = await plantCanonical('f1', '.png', files.get('f1')!.bytes);
     const p2 = await plantCanonical('f2', '.png', files.get('f2')!.bytes);
     const events: Event2[] = [];
-    const res = resolver(files, sessionDir, undefined, events);
+    const res = budgetResolver(files, events);
 
     const out = await resolveMedia(res, imageMessages(['f1', 'f2', 'f3']), requester({}));
 
@@ -2199,7 +2218,7 @@ describe('AgentMediaResolverService request media budget', () => {
       ['small', SIX_MIB],
     ]);
     const events: Event2[] = [];
-    const res = resolver(files, sessionDir, undefined, events);
+    const res = budgetResolver(files, events);
 
     const out = await resolveMedia(res, imageMessages(['big', 'big', 'small']), requester({}));
 
@@ -2216,7 +2235,7 @@ describe('AgentMediaResolverService request media budget', () => {
     await plantCanonical('f1', '.png', files.get('f1')!.bytes);
     await plantCanonical('f2', '.png', files.get('f2')!.bytes);
     const events: Event2[] = [];
-    const res = resolver(files, sessionDir, undefined, events);
+    const res = budgetResolver(files, events);
     const first3 = imageMessages(['f1', 'f2', 'f3']);
 
     const first = await resolveMedia(res, first3, requester({}));
@@ -2243,7 +2262,7 @@ describe('AgentMediaResolverService request media budget', () => {
     await plantCanonical('f2', '.png', files.get('f2')!.bytes);
     await plantCanonical('big', '.png', files.get('big')!.bytes);
     const events: Event2[] = [];
-    const res = resolver(files, sessionDir, undefined, events);
+    const res = budgetResolver(files, events);
 
     const out = await resolveMedia(res, imageMessages(['f1', 'f2', 'big']), requester({}));
 
@@ -2267,7 +2286,7 @@ describe('AgentMediaResolverService request media budget', () => {
       ['f7', SIX_MIB],
     ]);
     const events: Event2[] = [];
-    const res = resolver(files, sessionDir, undefined, events);
+    const res = budgetResolver(files, events);
 
     await resolveMedia(res, imageMessages(['f1', 'f2', 'f3']), requester({}));
     const messages = imageMessages(['f1', 'f2', 'f3', 'f5', 'f6', 'f7']);
@@ -2290,7 +2309,7 @@ describe('AgentMediaResolverService request media budget', () => {
     ]);
     files.set('v1', { name: 'clip.mp4', bytes: VIDEO_BYTES });
     const events: Event2[] = [];
-    const res = resolver(files, sessionDir, undefined, events);
+    const res = budgetResolver(files, events);
     const req = requester({ uploadVideo: upload });
 
     const out = await resolveMedia(res, 
@@ -2327,7 +2346,7 @@ describe('AgentMediaResolverService request media budget', () => {
       host.stub(ITelemetryService, telemetry);
       host.stub(ISessionMediaStore, stubMediaStore(sessionDir));
       host.stub(IAgentEnvironmentBindingService, stubEnvironmentBinding());
-      host.stub(IImageLimitsService, stubImageLimits());
+      host.stub(IImageLimitsService, stubImageLimits({ readByteBudget: 16 * 1024 * 1024 }));
       host.stub(ISessionContext, stubSessionContext);
       host.set(IAgentStateService, new AgentStateService());
       registerTestAgentWire(host, hostScope, { log });
@@ -2907,8 +2926,22 @@ describe('AgentMediaResolverService media labels', () => {
     ]);
 
     const out = await resolveMedia(
-      resolver(files, sessionDir),
-      [{ role: 'user', content: [namedImage('f_old', 'old.png'), namedImage('f_new', 'new.png')] }],
+      resolver(
+        files,
+        sessionDir,
+        stubMediaStore(sessionDir),
+        [],
+        LOCAL_ENVIRONMENT_ID,
+        blobStore(),
+        stubImageLimits({ readByteBudget: 16 * 1024 * 1024 }),
+      ),
+      [{
+        role: 'user',
+        content: [
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_old', { budget: 'original' }), name: 'old.png' } },
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_new', { budget: 'original' }), name: 'new.png' } },
+        ],
+      }],
       requester({}),
     );
 
@@ -2930,8 +2963,22 @@ describe('AgentMediaResolverService media labels', () => {
     ]);
 
     const out = await resolveMedia(
-      resolver(files, sessionDir, stubMediaStore(sessionDir), [], 'ssh-host'),
-      [{ role: 'user', content: [namedImage('f_old', 'old.png'), namedImage('f_new', 'new.png')] }],
+      resolver(
+        files,
+        sessionDir,
+        stubMediaStore(sessionDir),
+        [],
+        'ssh-host',
+        blobStore(),
+        stubImageLimits({ readByteBudget: 16 * 1024 * 1024 }),
+      ),
+      [{
+        role: 'user',
+        content: [
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_old', { budget: 'original' }), name: 'old.png' } },
+          { type: 'image_url', imageUrl: { url: buildDaemonFileUrl('f_new', { budget: 'original' }), name: 'new.png' } },
+        ],
+      }],
       requester({}),
     );
 
@@ -3027,7 +3074,7 @@ describe('AgentMediaResolverService blobref hydration', () => {
     ];
     expect(first[0]!.content).toEqual(expected);
     expect(second[0]!.content).toEqual(expected);
-    expect(blobs.get).toHaveBeenCalledTimes(1);
+    expect(blobs.get.mock.calls.filter(([scope]) => scope === 'blobs')).toHaveLength(1);
   });
 
   it('uploads a hydrated blobref video with its session media path', async () => {
@@ -3504,10 +3551,15 @@ describe('AgentMediaResolverService read-budget fitting', () => {
   async function putReadImage(store: ISessionMediaStore, bytes: Buffer, filename = 'photo.png'): Promise<{
     readonly originalUrl: string;
     readonly readUrl: string;
+    readonly untouchedUrl: string;
   }> {
     const originalUrl = await store.put({ bytes, mimeType: 'image/png', filename });
     const fileId = parseDaemonFileUrl(originalUrl)!.fileId;
-    return { originalUrl, readUrl: buildDaemonFileUrl(fileId, { budget: 'read' }) };
+    return {
+      originalUrl,
+      readUrl: originalUrl,
+      untouchedUrl: buildDaemonFileUrl(fileId, { budget: 'original' }),
+    };
   }
 
   function toolImage(url: string): Message {
@@ -3542,12 +3594,12 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     expect(message!.content).toHaveLength(2);
   });
 
-  it('sends an image stored without the read-budget marker untouched', async () => {
+  it('sends an image marked with ?budget=original untouched', async () => {
     const png = await noisePng(300);
     const store = sessionStore();
-    const url = await store.put({ bytes: png, mimeType: 'image/png', filename: 'photo.png' });
+    const { untouchedUrl } = await putReadImage(store, png);
 
-    const [message] = await resolveMedia(fittingResolver(store), [toolImage(url)], requester({}));
+    const [message] = await resolveMedia(fittingResolver(store), [toolImage(untouchedUrl)], requester({}));
 
     expect(message!.content).toEqual([
       {
@@ -3768,9 +3820,9 @@ describe('AgentMediaResolverService read-budget fitting', () => {
     const webp = Buffer.from('UklGRiQAAABXRUJQVlA4TBgAAAAvP8ExAAdQs86Uuf8BAEX6/58i+p/6/2c=', 'base64');
     const store = sessionStore();
     const originalUrl = await store.put({ bytes: webp, mimeType: 'image/webp', filename: 'banner.webp' });
-    const readUrl = buildDaemonFileUrl(parseDaemonFileUrl(originalUrl)!.fileId, { budget: 'read' });
+    const readUrl = buildDaemonFileUrl(parseDaemonFileUrl(originalUrl)!.fileId);
     const uploadedFiles: Array<{ readonly filename?: string; readonly mimeType: string }> = [];
-    const track2 = vi.fn();
+    const track2 = jest.fn();
     const uploadImage = mock(
       async (input: { readonly filename?: string; readonly mimeType: string }): Promise<ImageURLPart> => {
         uploadedFiles.push({ filename: input.filename, mimeType: input.mimeType });

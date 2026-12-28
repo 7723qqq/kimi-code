@@ -267,7 +267,7 @@ export async function judgeAntiLazyStop(
       `${diff}\nAllowed sourceRefs: ${JSON.stringify(allowedSourceRefs)}`,
     );
     const gen = await nativeRuntime.gpuGenerate(prompt, {
-      maxTokens: 160,
+      maxTokens: 320,
       grammar: jsonSchemaToGbnf(constrainedSchema),
       grammarRoot: 'root',
     });
@@ -344,7 +344,7 @@ export async function judgeSpinBrake(
       `${trace}\nProvide a concise 1-sentence redirect.`,
     );
     const gen = await nativeRuntime.gpuGenerate(prompt, {
-      maxTokens: 100,
+      maxTokens: 192,
       grammar: jsonSchemaToGbnf(NATIVE_THOUGHT_EDIT_SCHEMA),
       grammarRoot: 'root',
     });

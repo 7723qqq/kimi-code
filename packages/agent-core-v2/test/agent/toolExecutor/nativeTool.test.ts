@@ -124,7 +124,7 @@ describe('AgentToolExecutorService native core tools', () => {
       display: { kind: 'generic', summary: 'probe alpha' },
       approvalRule: 'NativeProbe(alpha)',
     });
-    expect(first!.durationMs).toBeTypeOf('number');
+    expect(typeof first!.durationMs).toBe('number');
     expect(started[0]).toMatchObject({
       name: 'NativeProbe',
       description: 'Probing alpha',

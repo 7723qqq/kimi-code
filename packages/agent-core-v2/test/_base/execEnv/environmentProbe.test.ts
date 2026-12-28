@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  locateWindowsGitBash,
   probeHostEnvironment,
+  probeHostEnvironmentFromNode,
   ProbeShellNotFoundError,
   type HostEnvironmentProbeDeps,
 } from '#/_base/execEnv/environmentProbe';
@@ -32,7 +34,55 @@ function execFileKey(file: string, args: readonly string[]): string {
   return [file, ...args].join('\0');
 }
 
+function expectedScopedShellPath(defaultHost: { readonly shellPath: string } | undefined): string {
+  if (process.platform === 'win32') return process.execPath;
+  return defaultHost?.shellPath ?? '';
+}
+
+function swallowDefaultProbeError(error: unknown): undefined {
+  if (process.platform === 'win32' && error instanceof ProbeShellNotFoundError) return undefined;
+  throw error;
+}
+
 describe('probeHostEnvironment', () => {
+  it('continues to another Git installation when the host rejects the first shell', async () => {
+    const portableGit = 'D:\\PortableGit\\cmd\\git.exe';
+    const portableBash = 'D:\\PortableGit\\bin\\bash.exe';
+    const installedBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const host = stubDeps({
+      platform: 'win32',
+      env: { PATH: 'D:\\PortableGit\\cmd' },
+      existingPaths: [portableGit, portableBash, installedBash],
+      execFileResults: { [execFileKey(portableGit, ['--exec-path'])]: 'D:/PortableGit/mingw64/libexec/git-core' },
+    });
+    const probed: string[] = [];
+    const selected = await locateWindowsGitBash(host, shell => {
+      probed.push(shell);
+      return Promise.resolve(shell === installedBash);
+    });
+    expect(selected).toBe(installedBash);
+    expect(probed).toEqual([portableBash, installedBash]);
+    await expect(probeHostEnvironment(host)).resolves.toMatchObject({ shellPath: portableBash });
+  });
+
+  it('can select Bash for a single Windows host without changing user shell discovery', async () => {
+    const system = 'C:\\Program Files\\Git\\bin\\bash.exe';
+    const bundled = 'D:\\Desktop\\usr\\bin\\bash.exe';
+    const host = stubDeps({ platform: 'win32', env: { PATH: 'C:\\Windows\\System32' }, existingPaths: [system, bundled] });
+    await expect(probeHostEnvironment({ ...host, windowsShellPath: bundled })).resolves.toMatchObject({ shellPath: bundled });
+    await expect(probeHostEnvironment(host)).resolves.toMatchObject({ shellPath: system });
+    expect(host.env).toEqual({ PATH: 'C:\\Windows\\System32' });
+  });
+
+  it('does not reuse or replace the default Node probe for a scoped Windows shell', async () => {
+    const parent = probeHostEnvironmentFromNode();
+    const explicit = probeHostEnvironmentFromNode(process.execPath);
+    expect(explicit).not.toBe(parent);
+    const [defaultHost, scoped] = await Promise.all([parent.catch(swallowDefaultProbeError), explicit]);
+    expect(scoped.shellPath).toBe(expectedScopedShellPath(defaultHost));
+    expect(probeHostEnvironmentFromNode()).toBe(parent);
+  });
+
   it('resolves MSYS2 ucrt64 native git through git --exec-path', async () => {
     const gitExe = 'C:\\msys64\\ucrt64\\bin\\git.exe';
     const env = await probeHostEnvironment(

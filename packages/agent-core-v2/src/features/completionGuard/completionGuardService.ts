@@ -11,6 +11,10 @@ import { IAgentCheckpointService,
   type ItemSnapshot,
 } from '#/agent/checkpoint/checkpointService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import {
+  formatNativeSparkPrompt,
+  getInProcessEdgeNativeRuntime,
+} from '#/features/edgeCoProcessor/nativeRuntime';
 import { resolveEdgeCoProcessorOptions } from '#/features/edgeCoProcessor/config';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { runOperationRequest } from '#/agent/loop/operationRequest';
@@ -61,6 +65,7 @@ import { runGoalCheck } from './checks';
 import { detectRealBlocker } from './classifier';
 import { captureWorkspaceGitState } from './gitDiffCapture';
 import { evaluateOracleGate } from './oracleGate';
+import { EDGE_CONFIG_SECTION, type EdgeConfig } from '#/features/edgeCoProcessor/configSection';
 import {
   DEFAULT_NPU_FAST_HIGH,
   DEFAULT_NPU_FAST_LOW,
@@ -353,6 +358,26 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
     signal: AbortSignal,
     modelAlias?: string,
   ): Promise<string> {
+    const localRefinerEnabled =
+      this.config.get<EdgeConfig | undefined>(EDGE_CONFIG_SECTION)?.localRefiner === true;
+    if (localRefinerEnabled && (modelAlias === undefined || modelAlias.trim().length === 0)) {
+      const rt = getInProcessEdgeNativeRuntime();
+      if (rt !== undefined) {
+        try {
+          await rt.ensureGpuStarted();
+          const formatted = formatNativeSparkPrompt(
+            'You are an evidence-locked execution refiner. Reply with one JSON object only; never invent file paths and never claim tests passed.',
+            prompt,
+          );
+          const gen = await rt.gpuGenerate(formatted, { maxTokens: 512 });
+          if (gen.text.trim().length > 0) return gen.text;
+        } catch (error) {
+          this.logger.warn('completionGuard local 4B refiner failed, falling back to cloud model', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
     const target = this.resolveRefinerRequester(modelAlias);
     const requestInput = {
       messages: [createUserMessage(prompt)],
@@ -1017,7 +1042,11 @@ export class CompletionGuardService extends Disposable implements ICompletionGua
       readonly edgeSpinRedirect?: string;
     } = {};
     if (boot !== undefined) {
-      const edgeGuardMode = resolveEdgeGuardMode(boot);
+      const configuredGuardMode = this.config.get<EdgeConfig | undefined>(EDGE_CONFIG_SECTION)?.guardMode;
+      const edgeGuardMode =
+        boot.getEnv('KIMI_CODE_COMPLETION_GUARD_EDGE_MODE')?.trim().length
+          ? resolveEdgeGuardMode(boot)
+          : (configuredGuardMode ?? resolveEdgeGuardMode(boot));
       if (edgeGuardMode !== 'off') {
         const maskedVerify = detectMaskedVerifyCommand(state.lastVerifyCmd);
         const edgeOpts = resolveEdgeCoProcessorOptions(boot);

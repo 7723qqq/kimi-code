@@ -1,5 +1,5 @@
 import { type LiveRef, ref } from '#/_base/di/instantiation';
-import type { IDisposable } from '#/_base/di/lifecycle';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ICompletionGuardService } from '#/features/completionGuard/completionGuard';
 import { prependPinnedLedgerToSummary } from '#/features/returnShaping/factCard';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
@@ -11,8 +11,13 @@ import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { compactionProtectedTailStart, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
+import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { IAgentLoopService, type LoopErrorContext } from '#/agent/loop/loop';
+import {
+  IAgentLoopService,
+  type LoopErrorContext,
+  type LoopSuspensionBarrier,
+} from '#/agent/loop/loop';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
@@ -41,6 +46,7 @@ import {
   errorFromLlmMessage,
   isLlmErrorMessage,
 } from '#/llm-adapter/contract/errors';
+import { onAbort } from '@moonshot-ai/core/utils/abort';
 import { toLlmMessage, type Message } from '#/llm-adapter/contract/message';
 import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
@@ -59,6 +65,7 @@ import {
   CompactionBlocked,
   CompactionCancelled,
   CompactionCompleted,
+  CompactionScheduleChanged,
   fullCompactionKey,
   fullCompactionWireRangesKey,
   FullCompactionBegin,
@@ -84,6 +91,9 @@ import {
   IAgentFullCompactionService,
   type FullCompactionInput,
   type FullCompactionTask,
+  type PendingManualCompaction,
+  type SubmitManualCompactionAck,
+  type SubmitManualCompactionInput,
 } from './fullCompaction';
 import { RuntimeCompactionStrategy, type CompactionStrategy } from './strategy';
 import { type CompactionBeginData, type CompactionResult } from './types';
@@ -101,10 +111,20 @@ type CompactionTelemetryProperties = Pick<
 interface ActiveCompaction extends FullCompactionTask {
   readonly originTurnId?: number;
   readonly quiescence?: IDisposable;
+  readonly promptId?: string;
+  readonly holdsGate?: boolean;
   trace?: LLMRequestTrace;
   blockedByTurn: boolean;
   historyChanged: boolean;
   stateChanged: boolean;
+}
+
+interface ScheduledManualCompaction {
+  readonly promptId: string;
+  instruction?: string;
+  readonly requestedAt: number;
+  readonly gate: IDisposable;
+  cancelled: boolean;
 }
 
 export const fullCompactionCompactionCountInTurnKey = defineState<number>(
@@ -135,9 +155,23 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   };
   private readonly _onDidFinishCompaction = this._register(new Emitter<FullCompactionTask>());
   readonly onDidFinishCompaction: Event<FullCompactionTask> = this._onDidFinishCompaction.event;
+  private readonly _onDidChangePendingManual = this._register(
+    new Emitter<PendingManualCompaction | null>(),
+  );
+  readonly onDidChangePendingManual: Event<PendingManualCompaction | null> =
+    this._onDidChangePendingManual.event;
+  private readonly willCompactListeners = new Set<
+    (task: FullCompactionTask) => void | Promise<void>
+  >();
 
   private readonly strategy: CompactionStrategy;
   private _compacting: ActiveCompaction | null = null;
+  private _pendingManual: ScheduledManualCompaction | null = null;
+  private heldCompactionGates = 0;
+  private lastAutoCompactionCompletedAt = 0;
+  private readonly settledWaiters = new Set<() => void>();
+  private readonly applyBoundaryWaiters = new Set<() => void>();
+  private applyBoundaryDepth = 0;
   private inFlightTurnStart: number | undefined;
 
   constructor(
@@ -205,6 +239,22 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         handle: (context) => this.recoverFromContextOverflow(context),
       }),
     );
+    const barrier: LoopSuspensionBarrier = {
+      hasPendingWork: () => this.busy,
+      hasUserContinuation: () => this._pendingManual !== null,
+      ownsPrompt: (promptId) =>
+        this._pendingManual?.promptId === promptId || this._compacting?.promptId === promptId,
+      cancel: (promptId) => this.cancel(promptId),
+      settled: () => this.settled(),
+    };
+    this._register(this.loopService.registerSuspensionBarrier(barrier));
+  }
+
+  onWillCompact(listener: (task: FullCompactionTask) => void | Promise<void>): IDisposable {
+    this.willCompactListeners.add(listener);
+    return toDisposable(() => {
+      this.willCompactListeners.delete(listener);
+    });
   }
 
   private get compactionCountInTurn(): number {
@@ -247,15 +297,193 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     return this._compacting;
   }
 
-  cancel(): void {
+  get pendingManual(): PendingManualCompaction | null {
+    const pending = this._pendingManual;
+    if (pending === null) return null;
+    return {
+      promptId: pending.promptId,
+      ...(pending.instruction === undefined ? {} : { instruction: pending.instruction }),
+    };
+  }
+
+  get busy(): boolean {
+    return this._compacting !== null || this._pendingManual !== null || this.heldCompactionGates > 0;
+  }
+
+  cancel(promptId?: string): boolean {
+    const scheduled = this._pendingManual;
+    if (scheduled !== null && (promptId === undefined || scheduled.promptId === promptId)) {
+      this.clearScheduled(scheduled);
+      return true;
+    }
     const active = this._compacting;
-    if (active !== null) {
+    if (active === null) return false;
+    if (promptId !== undefined && active.promptId !== promptId) return false;
+    if (active.trigger === 'manual') {
       this.telemetry.track2('cancel', {
         from: 'compacting',
         trace_id: active.trace?.requestId,
       });
     }
-    active?.abortController.abort();
+    active.abortController.abort();
+    return true;
+  }
+
+  settled(): Promise<void> {
+    if (!this.busy) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.settledWaiters.add(resolve);
+    });
+  }
+
+  submitManual(input: SubmitManualCompactionInput = {}): SubmitManualCompactionAck {
+    if (this._compacting !== null) {
+      throw new Error2(
+        ErrorCodes.COMPACTION_UNABLE,
+        'A compaction is already running. Wait for it to finish, then retry.',
+      );
+    }
+    const pending = this._pendingManual;
+    if (pending !== null) {
+      if (input.instruction !== undefined && input.instruction !== pending.instruction) {
+        pending.instruction = input.instruction;
+        this.emitScheduleChanged();
+      }
+      return { promptId: pending.promptId, acceptedAs: 'queue' };
+    }
+    const loop = this.loopService.loop;
+    if (loop.state.status !== 'running' && this.loopService.rawHistory().length === 0) {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'No messages to compact in current history.');
+    }
+    const promptId = input.promptId ?? newMessageId();
+    const queuedIds = new Set([
+      ...loop.state.inbox.normal.map((entry) => entry.attributes?.promptId),
+      ...loop.state.inbox.notify.map((entry) => entry.attributes?.promptId),
+    ]);
+    if (queuedIds.has(promptId)) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `prompt ${promptId} is already queued`);
+    }
+    if (this.loopService.canDispatchImmediately()) {
+      this.start({ source: 'manual', instruction: input.instruction }, undefined, promptId);
+      return { promptId, acceptedAs: 'compact' };
+    }
+    const gate = this.loopService.acquireGate();
+    if (gate === undefined) {
+      throw new Error2(ErrorCodes.SESSION_BUSY, 'Agent loop is closing');
+    }
+    const scheduled: ScheduledManualCompaction = {
+      promptId,
+      instruction: input.instruction,
+      requestedAt: Date.now(),
+      gate,
+      cancelled: false,
+    };
+    this._pendingManual = scheduled;
+    this.emitScheduleChanged();
+    void this.runScheduled(scheduled);
+    return { promptId, acceptedAs: 'queue' };
+  }
+
+  private async runScheduled(scheduled: ScheduledManualCompaction): Promise<void> {
+    try {
+      const loop = this.loopService.loop;
+      while (!scheduled.cancelled) {
+        await loop.waitForIdle();
+        if (scheduled.cancelled || this._pendingManual !== scheduled) return;
+        const state = loop.state;
+        if (state.quiescing) {
+          this.clearScheduled(scheduled);
+          return;
+        }
+        if (
+          state.status === 'idle' &&
+          !state.resetting &&
+          state.hold === undefined &&
+          !state.completionPending
+        ) {
+          break;
+        }
+        await this.waitForScheduleWake();
+      }
+      if (scheduled.cancelled || this._pendingManual !== scheduled) return;
+      const activeAuto = this._compacting;
+      if (activeAuto !== null && activeAuto.trigger === 'auto') {
+        await activeAuto.promise.catch(() => null);
+      }
+      if (scheduled.cancelled || this._pendingManual !== scheduled) return;
+      if (
+        scheduled.instruction === undefined &&
+        this.lastAutoCompactionCompletedAt >= scheduled.requestedAt
+      ) {
+        this.clearScheduled(scheduled);
+        return;
+      }
+      if (this.loopService.rawHistory().length === 0) {
+        this.clearScheduled(scheduled);
+        return;
+      }
+      const task = this.start(
+        { source: 'manual', instruction: scheduled.instruction },
+        scheduled.gate,
+        scheduled.promptId,
+      );
+      this._pendingManual = null;
+      this.emitScheduleChanged();
+      if (task === undefined) return;
+      await task.promise.catch(() => null);
+    } catch (error) {
+      if (this._pendingManual === scheduled) this.clearScheduled(scheduled);
+      const payload = toKimiErrorPayload(error);
+      this.dispatch(new AgentErrorEvent({ ...payload, agentId: this.agent.agentId }));
+    } finally {
+      if (this._pendingManual === scheduled) this.clearScheduled(scheduled);
+      scheduled.gate.dispose();
+      this.notifySettled();
+    }
+  }
+
+  private waitForScheduleWake(): Promise<void> {
+    const loop = this.loopService.loop;
+    return new Promise<void>((resolve) => {
+      const disposeQueue = loop.onDidChangeQueue(() => {
+        disposeQueue();
+        disposeEvents();
+        resolve();
+      });
+      const disposeEvents = loop.subscribe(() => {
+        disposeQueue();
+        disposeEvents();
+        resolve();
+      });
+    });
+  }
+
+  private clearScheduled(scheduled: ScheduledManualCompaction): void {
+    if (this._pendingManual !== scheduled) return;
+    scheduled.cancelled = true;
+    this._pendingManual = null;
+    scheduled.gate.dispose();
+    this.emitScheduleChanged();
+    this.notifySettled();
+  }
+
+  private emitScheduleChanged(): void {
+    const pending = this.pendingManual;
+    this._onDidChangePendingManual.fire(pending);
+    this.dispatch(
+      new CompactionScheduleChanged({
+        agentId: this.agent.agentId,
+        ...(pending === null
+          ? {}
+          : { promptId: pending.promptId, instruction: pending.instruction }),
+      }),
+    );
+  }
+
+  private notifySettled(): void {
+    if (this.busy) return;
+    for (const resolve of this.settledWaiters) resolve();
+    this.settledWaiters.clear();
   }
 
   private getEffectiveMaxContextTokens(): number {
@@ -358,23 +586,29 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   begin(input: FullCompactionInput): boolean {
-    if (this._compacting) return false;
+    return this.start(input) !== undefined;
+  }
+
+  private start(
+    input: FullCompactionInput,
+    gate?: IDisposable,
+    promptId?: string,
+  ): FullCompactionTask | undefined {
+    if (this._compacting) return undefined;
     const data: CompactionBeginData = { source: input.source, instruction: input.instruction };
     if (data.source === 'manual') {
       this.runGate.begin();
     }
+    if (!this.reserveCompactionSlot(data.source)) return undefined;
     const tokenCount = this.validateCompactionStart(data.source);
     const quiescence =
-      data.source === 'manual' ? this.loopService.tryAcquireHold('quiescence') : undefined;
+      gate ??
+      (data.source === 'manual' ? this.loopService.tryAcquireHold('quiescence') : undefined);
     if (data.source === 'manual' && quiescence === undefined) {
       throw new Error2(
         ErrorCodes.COMPACTION_UNABLE,
         'Cannot compact while a turn is active or another context change is running. Wait for it to finish, then retry.',
       );
-    }
-    if (!this.reserveCompactionSlot(data.source)) {
-      quiescence?.dispose();
-      return false;
     }
     try {
       this.dispatch(new FullCompactionBegin({ ...data, agentId: this.agent.agentId }));
@@ -384,7 +618,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         tokenCount,
         data.source === 'auto' ? this.activeTurnId : undefined,
         quiescence,
+        promptId,
+        gate !== undefined,
       );
+      if (gate !== undefined) this.heldCompactionGates += 1;
       this._compacting = active.task;
       active.task.abortController.signal.addEventListener(
         'abort',
@@ -393,8 +630,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       );
       void this.compactionWorker(active.task, data).then(active.resolve, active.reject);
       void active.task.promise.catch(() => {});
-      return true;
+      return active.task;
     } catch (error) {
+      if (gate !== undefined) this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
       quiescence?.dispose();
       throw error;
     }
@@ -428,6 +666,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     tokenCount: number,
     originTurnId: number | undefined,
     quiescence: IDisposable | undefined,
+    promptId?: string,
+    holdsGate?: boolean,
   ): {
     readonly task: ActiveCompaction;
     readonly resolve: (result: CompactionResult) => void;
@@ -449,6 +689,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         startedAt: Date.now(),
         originTurnId,
         quiescence,
+        promptId,
+        holdsGate,
         get requestId() {
           return this.trace?.requestId;
         },
@@ -462,9 +704,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   override dispose(): void {
+    if (this._pendingManual !== null) this.clearScheduled(this._pendingManual);
     if (this._compacting !== null && !this._compacting.abortController.signal.aborted) {
       this._compacting.abortController.abort();
     }
+    this.heldCompactionGates = 0;
+    this.notifySettled();
     super.dispose();
   }
 
@@ -476,6 +721,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       active.abortController.abort();
     }
     this.dispatch(new CompactionCancelled({ agentId: this.agent.agentId }));
+    this.notifySettled();
     return true;
   }
 
@@ -489,7 +735,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     if (this._compacting !== active) return false;
     await this.dispatcher.dispatch(new FullCompactionComplete({ agentId: this.agent.agentId }));
     await this.wire.flush();
+    if (active.trigger === 'auto') this.lastAutoCompactionCompletedAt = Date.now();
     this._compacting = null;
+    this.notifySettled();
     return true;
   }
 
@@ -526,10 +774,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private async recoverFromContextOverflow(context: LoopErrorContext): Promise<boolean> {
     this.recordOverflowRecovery(context.error);
-    const didStartCompaction = this.beginAutoCompaction();
-    if (!didStartCompaction && !this._compacting) return false;
-
-    await this.block(context.signal, context.turnId);
+    const blocked = await this.atApplyBoundary(async () => {
+      const didStartCompaction = this.beginAutoCompaction();
+      if (!didStartCompaction && !this._compacting) return false;
+      await this.block(context.signal, context.turnId);
+      return true;
+    });
+    if (!blocked || context.signal.aborted) return false;
     return this.retryFailedDriver(context);
   }
 
@@ -554,8 +805,46 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
     this.activeTurnId = turnId;
     if (!this.profile.hasModel()) return;
-    this.checkAutoCompaction();
-    await this.block(signal, turnId);
+    await this.atApplyBoundary(async () => {
+      this.checkAutoCompaction();
+      await this.block(signal, turnId);
+    });
+  }
+
+  private async atApplyBoundary<T>(run: () => Promise<T>): Promise<T> {
+    this.applyBoundaryDepth += 1;
+    for (const wake of Array.from(this.applyBoundaryWaiters)) wake();
+    try {
+      return await run();
+    } finally {
+      this.applyBoundaryDepth -= 1;
+    }
+  }
+
+  private async acquireApplyBoundary(
+    active: ActiveCompaction,
+    source: CompactionBeginData['source'],
+    signal: AbortSignal,
+  ): Promise<IDisposable | undefined> {
+    const loop = this.loopService.loop;
+    while (true) {
+      signal.throwIfAborted();
+      if (this._compacting !== active) throw compactionCancelledReason(active);
+      if (this.applyBoundaryDepth > 0 || source === 'manual') return undefined;
+      const status = loop.state.status;
+      if (status === 'idle') return this.loopService.acquireGate();
+      if (status !== 'running') return undefined;
+      await new Promise<void>((resolve) => {
+        const abortListener = onAbort(signal, () => { wake(); });
+        const wake = (): void => {
+          this.applyBoundaryWaiters.delete(wake);
+          abortListener[Symbol.dispose]();
+          resolve();
+        };
+        this.applyBoundaryWaiters.add(wake);
+        void loop.waitForIdle().then(wake, wake);
+      });
+    }
   }
 
   private async afterStep(): Promise<void> {
@@ -684,6 +973,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this._onDidFinishCompaction.fire(active);
       } finally {
         active.quiescence?.dispose();
+        if (active.holdsGate === true) {
+          this.heldCompactionGates = Math.max(0, this.heldCompactionGates - 1);
+        }
+        this.notifySettled();
       }
     }
   }
@@ -727,6 +1020,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       signal.throwIfAborted();
 
       await this.hooks.onWillCompact.run(active);
+      for (const listener of Array.from(this.willCompactListeners)) {
+        await listener(active);
+      }
 
       const resolvedModel = this.profile.resolveModelContext();
       thinkingEffort = resolvedModel.thinkingLevel;
@@ -738,7 +1034,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const compactionMaxOutputSize = resolvedModel.maxOutputSize ?? defaultCompactionCap;
       const baselineTools = [...this.loopService.baselineTools()];
 
-      const instruction = renderCompactionInstruction({ customInstruction: data.instruction });
+      const instruction = renderCompactionInstruction({
+        customInstruction: data.instruction,
+        source: data.source,
+      });
       const tokenProfile = buildHistoryTokenProfile(
         originalHistory,
         this.requestTokens([]),
@@ -774,86 +1073,91 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const attempt = generation.attempt;
       droppedCount = generation.droppedCount;
 
-      const protectedTailStart = compactionProtectedTailStart(
-        this.context.get(),
-        originalHistory.length,
-      );
-      const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
-      const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
-      const attemptSummary = this.attachPinnedLedger(attempt.summary);
-      const apply = await applyCompactionRound(
-        applyDeps,
-        {
-          attemptSummary,
-          attemptSummaryOutputTokens: attempt.summaryOutputTokens,
-          attemptUsage: attempt.usage,
-          originalHistory,
-          compactedCount,
-          safeHistory: capturedHistory,
-          nonHistoryStateBefore,
-          tokensBefore,
-          droppedCount,
-          requestOverheadTokens: this.requestTokens([]),
-          inFlightTurn: this.inFlightTurnOf(this.context.get()),
-          maxSummaryTokens: resolveCompactionSummaryBudget(this.getEffectiveMaxContextTokens()),
-          postCompactionBudget,
-          protectedTailStart,
-          retentionStrategy: this.strategy.retentionStrategy,
-        },
-        signal,
-        () => {
-          if (!historySafeToCompact(this.context.get(), capturedHistory)) {
-            throw this.discardForChangedHistory(active);
-          }
-          active.stateChanged = true;
-          this.cancelActive(active);
-          throw compactionCancelledReason(active);
-        },
-      );
-      await this.dispatcher.flush();
-      const replaced = this.loopService.replaceHistory(
-        historyFromContextPreservingToolNotes(apply.messages),
-        'compaction',
-      );
-      if (!replaced) {
-        this.log.warn('compaction.loop.replaceHistoryRejected', { agentId: this.agent.agentId });
-        throw new Error2(
-          ErrorCodes.COMPACTION_UNABLE,
-          'Compaction could not update the active loop history.',
+      const applyGate = await this.acquireApplyBoundary(active, data.source, signal);
+      try {
+        const protectedTailStart = compactionProtectedTailStart(
+          this.context.get(),
+          originalHistory.length,
         );
-      }
-      this.inFlightTurnStart = this.context.get().length;
-      const tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
-      void this.dispatcher.dispatch(
-        new AgentStatusUpdated({
-          agentId: this.agent.agentId,
-          contextTokens: tokensAfter,
-        }),
-      );
-      const result = {
-        summary: apply.summary,
-        tokensBefore: apply.tokensBefore,
-        tokensAfter,
-        compactedCount: apply.compactedCount,
-        droppedCount: apply.droppedCount,
-      };
+        const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
+        const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
+        const attemptSummary = this.attachPinnedLedger(attempt.summary);
+        const apply = await applyCompactionRound(
+          applyDeps,
+          {
+            attemptSummary,
+            attemptSummaryOutputTokens: attempt.summaryOutputTokens,
+            attemptUsage: attempt.usage,
+            originalHistory,
+            compactedCount,
+            safeHistory: capturedHistory,
+            nonHistoryStateBefore,
+            tokensBefore,
+            droppedCount,
+            requestOverheadTokens: this.requestTokens([]),
+            inFlightTurn: this.inFlightTurnOf(this.context.get()),
+            maxSummaryTokens: resolveCompactionSummaryBudget(this.getEffectiveMaxContextTokens()),
+            postCompactionBudget,
+            protectedTailStart,
+            retentionStrategy: this.strategy.retentionStrategy,
+          },
+          signal,
+          () => {
+            if (!historySafeToCompact(this.context.get(), capturedHistory)) {
+              throw this.discardForChangedHistory(active);
+            }
+            active.stateChanged = true;
+            this.cancelActive(active);
+            throw compactionCancelledReason(active);
+          },
+        );
+        await this.dispatcher.flush();
+        const replaced = this.loopService.replaceHistory(
+          historyFromContextPreservingToolNotes(apply.messages),
+          'compaction',
+        );
+        if (!replaced) {
+          this.log.warn('compaction.loop.replaceHistoryRejected', { agentId: this.agent.agentId });
+          throw new Error2(
+            ErrorCodes.COMPACTION_UNABLE,
+            'Compaction could not update the active loop history.',
+          );
+        }
+        this.inFlightTurnStart = this.context.get().length;
+        const tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
+        void this.dispatcher.dispatch(
+          new AgentStatusUpdated({
+            agentId: this.agent.agentId,
+            contextTokens: tokensAfter,
+          }),
+        );
+        const result = {
+          summary: apply.summary,
+          tokensBefore: apply.tokensBefore,
+          tokensAfter,
+          compactedCount: apply.compactedCount,
+          droppedCount: apply.droppedCount,
+        };
 
-      const properties: CompactionFinishedEvent = {
-        turn_id: active.originTurnId,
-        source: data.source,
-        tokens_before: result.tokensBefore,
-        tokens_after: result.tokensAfter,
-        duration_ms: Date.now() - startedAt,
-        compacted_count: result.compactedCount,
-        dropped_count: result.droppedCount,
-        retry_count: generationState.retryCount,
-        round: 1,
-        thinking_effort: thinkingEffort,
-        trace_id: attempt.traceId,
-        ...usageTelemetry(attempt.usage),
-      };
-      this.telemetry.track2('compaction_finished', properties);
-      return result;
+        const properties: CompactionFinishedEvent = {
+          turn_id: active.originTurnId,
+          source: data.source,
+          tokens_before: result.tokensBefore,
+          tokens_after: result.tokensAfter,
+          duration_ms: Date.now() - startedAt,
+          compacted_count: result.compactedCount,
+          dropped_count: result.droppedCount,
+          retry_count: generationState.retryCount,
+          round: 1,
+          thinking_effort: thinkingEffort,
+          trace_id: attempt.traceId,
+          ...usageTelemetry(attempt.usage),
+        };
+        this.telemetry.track2('compaction_finished', properties);
+        return result;
+      } finally {
+        applyGate?.dispose();
+      }
     } catch (error) {
       if (isAbortError(error)) throw error;
       const properties: CompactionFailedEvent = {

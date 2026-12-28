@@ -180,8 +180,9 @@ export const DEFAULT_REPEAT_ACTION_THRESHOLD = 2;
    
 export const DEFAULT_PROVIDER_POLICIES: Readonly<Record<string, ProviderGuardPolicy>> = {
   'minimax-cn-coding-plan': {
-    thinkingMutable: true,
-    supportsPrefill: true,
+    thinkingMutable: false,
+    supportsPrefill: false,
+    mode: 'msg_only',
     rewriteLanguage: 'en',
     allowModels: ['DeepSeek-Flash'],
   },
@@ -342,7 +343,10 @@ export function resolveEffectivePolicy(
   const wireCaps = resolveProviderWireCapabilities(provider, model);
 
   let mode: CompletionGuardMode = denied ? 'off' : (mergedPolicy.mode ?? baseMode);
-  let thinkingMutable = !denied && !allowFiltered && (mergedPolicy.thinkingMutable ?? false);
+  const thinkingShapeAllowed =
+    wireCaps.providerFamily !== 'deepseek_reasoning' || wireCaps.supportsThinkingShaping;
+  let thinkingMutable =
+    !denied && !allowFiltered && thinkingShapeAllowed && (mergedPolicy.thinkingMutable ?? false);
    
   const explicitGenericPrefillOptIn =
     wireCaps.providerFamily === 'generic' && userPolicy?.supportsPrefill === true;

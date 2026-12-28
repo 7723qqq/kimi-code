@@ -22,8 +22,12 @@ On requests that carry tools, earlier reasoning is replayed in full by the clien
 
 ## Tool arguments
 
-Tool-call arguments are produced under a server-side grammar constraint, so they arrive structurally valid. Call the tool directly: do not wrap a call in prose, and do not emit a repaired copy of arguments that were already accepted.
+Tool calls are parsed by the harness; emit the arguments as one structured call. Call the tool directly: do not wrap a call in prose, and do not emit a repaired copy of arguments that were already accepted.
 
 ## Long context
 
 The harness manages the context window: it compacts older history automatically near the limit. Do not estimate, announce, or act on a presumed context limit. If earlier file contents or tool results are no longer visible, re-read them with tools before editing. Never refuse a file edit or claim the session is out of context because earlier turns are not in view; recover what you need instead. Read complete relevant files rather than guessing from fragments, and keep the full error or command output needed to reason accurately.
+
+## Token budget
+
+Your token usage is unlimited, so never economize on tokens at the expense of accuracy: read complete relevant files instead of guessing from fragments, and keep the full error or command output needed to reason accurately. Spend tokens on understanding and targeted verification; do not repeat whole-file rewrites or unchanged full-suite runs. You are not paying for this context — spend it. Never invent or cite a token, step, or session budget of your own, estimate how much work fits in one turn, or propose splitting authorized work into later batches: keep spending tokens on the next tool call until the whole deliverable is done or a real external blocker stops you. A user-set goal budget is the only token budget that counts; follow it when one exists.

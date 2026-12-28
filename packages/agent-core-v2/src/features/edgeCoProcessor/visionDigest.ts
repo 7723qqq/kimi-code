@@ -1,3 +1,4 @@
+import { isEdgeModuleEnabledForHost } from './edgeLifecycle';
 import {
   createNativeEdgeCoProcessorClient,
   getInProcessEdgeNativeRuntime,
@@ -55,7 +56,7 @@ export async function requestVisionDigest(
   imageUrl: string,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<VisionDigestResponse | undefined> {
-  if (!options.enabled) return undefined;
+  if (!options.enabled || !isEdgeModuleEnabledForHost('visionDigest')) return undefined;
   if (options.mode === 'native') {
     const runtime = getInProcessEdgeNativeRuntime();
     if (runtime?.visionOcr === undefined) return undefined;
