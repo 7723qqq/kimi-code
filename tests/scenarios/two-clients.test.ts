@@ -8,12 +8,12 @@ import { bash, fakeModelConfig, held, say } from '@moonshot-ai/testkit/model';
 import { modelFixtures, modelTest } from '@moonshot-ai/testkit/bun';
 import { expect } from 'bun:test';
 
-import { scenarioTest } from './support/scenario';
+import { scenarioTest, type ScenarioFixtures } from './support/scenario';
 
 const test = scenarioTest({}, 30_000);
 const processTest = modelTest(modelFixtures(), 120_000);
 
-const testBody1 = async ({ kap, model }) => {
+const testBody1 = async ({ kap, model }: ScenarioFixtures) => {
   model.script(bash("printf 'approved\\n' >> approval-runs.txt; cat approval-runs.txt"), say('Approved and finished.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -53,7 +53,7 @@ const testBody1 = async ({ kap, model }) => {
 };
 test('lets a second client approve a tool once and shows both clients the resolution', testBody1);
 
-const testBody2 = async ({ kap, model }) => {
+const testBody2 = async ({ kap, model }: ScenarioFixtures) => {
   model.script(say('Ready to compact.'));
   const session = await kap.createSession();
   await kap.prompt(session.id, 'Hello');
@@ -93,7 +93,7 @@ const testBody2 = async ({ kap, model }) => {
 };
 test('reports the compaction start time to live and newly subscribed clients until compaction finishes', testBody2);
 
-const testBody3 = async ({ kap, model }) => {
+const testBody3 = async ({ kap, model }: ScenarioFixtures) => {
   model.script(held('client-a-reply', say('Late answer.')), say('Client B continued.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -133,7 +133,7 @@ const testBody3 = async ({ kap, model }) => {
 };
 test('lets a second client stop a turn and continue with the interrupted prompt once', testBody3);
 
-const testBody4 = async ({ kap, model }) => {
+const testBody4 = async ({ kap, model }: ScenarioFixtures) => {
   model.script(held('simultaneous-first-reply', say('First answer.')), say('Second answer.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -167,7 +167,7 @@ const testBody4 = async ({ kap, model }) => {
 };
 test('keeps simultaneous prompts from two clients exactly once in a shared order', testBody4);
 
-const testBody5 = async ({ kap, model }) => {
+const testBody5 = async ({ kap, model }: ScenarioFixtures) => {
   model.script(held('deleted-reply', say('Late deleted answer.')), say('New session works.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();

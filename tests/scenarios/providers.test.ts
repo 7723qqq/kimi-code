@@ -2,7 +2,7 @@ import type { KapFrame } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, say, think, withUsage, type FakeProviderType, type ProtocolName } from '@moonshot-ai/testkit/model';
 import { describe, expect } from 'bun:test';
 
-import { scenarioTest } from './support/scenario';
+import { scenarioTest, type ScenarioFixtures } from './support/scenario';
 
 const test = scenarioTest({}, 30_000);
 
@@ -52,7 +52,7 @@ const PROVIDERS: ReadonlyArray<{ readonly type: FakeProviderType; readonly proto
 describe.each(PROVIDERS)('the engine talking to a $type provider', ({ type, protocol, path }) => {
   const test = scenarioTest({ provider: type }, 30_000);
 
-  const testBody1 = async ({ kap, model }) => {
+  const testBody1 = async ({ kap, model }: ScenarioFixtures) => {
     model.script(
       withUsage({ input: 40, output: 8, cacheRead: 10 }, think('plan the call', bash(`echo via-${type}`, { text: 'Checking.' }))),
       say('all done'),
@@ -84,7 +84,7 @@ describe.each(PROVIDERS)('the engine talking to a $type provider', ({ type, prot
 describe.each(PROVIDERS)('the engine reading a $type stream split at random byte boundaries', ({ type }) => {
   const test = scenarioTest({ provider: type, modelOptions: { chunking: { seed: 20_261_119, maxBytes: 5 } } }, 30_000);
 
-  const testBody2 = async ({ kap, model }) => {
+  const testBody2 = async ({ kap, model }: ScenarioFixtures) => {
     model.script(think('想一想🙂', bash('echo 你好，世界🙂', { text: '先检查一下。' })), say('完成了 ✅'));
     const session = await kap.createSession();
 
@@ -128,7 +128,7 @@ describe.each(PROVIDERS)('the engine keeping one prompt cache prefix with a $typ
 });
 
 describe('renaming a provider', () => {
-  const testBody3 = async ({ kap, model }) => {
+  const testBody3 = async ({ kap, model }: ScenarioFixtures) => {
     const config = fakeModelConfig(model, {
       type: 'openai',
       alias: 'alt/model-a',
