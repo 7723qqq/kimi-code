@@ -2,12 +2,12 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 
-import { expect, it } from 'vitest';
+import { expect, it } from 'bun:test';
 
 import { createTestHome, listProcesses } from '../../packages/testkit/src/fixtures';
 import { WindowsDesktop } from '../../tests/e2e/support/windows-desktop';
 
-it.runIf(process.platform === 'win32')('identifies the owner of an actual Windows lock on the first failed removal', async () => {
+it.skipIf(process.platform !== 'win32')('identifies the owner of an actual Windows lock on the first failed removal', async () => {
   const home = await createTestHome('file-owner');
   const path = join(home.workspace, "owner's file 测.txt");
   const script = [

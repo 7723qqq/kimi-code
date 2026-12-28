@@ -6,15 +6,16 @@
 
 ## 如何复核
 
-从仓库根目录运行。选择和报告反例只需仓库指定的 Node 版本，其他命令先运行 `pnpm install --frozen-lockfile`。
+从仓库根目录运行。其他命令先运行 `bun install --frozen-lockfile`。
 
 | 命令 | 覆盖范围 |
 |---|---|
-| `node --test scripts/test-infra/*.test.mjs` | 差异选择、缺报、重复、错提交、异常跳过、首跑和重跑 |
-| `node scripts/test-infra/check-catalog.mjs` | 通过 Playwright 列出用例，按常规夜跑矩阵统计适用组合，检查正反例。只做发现，不启动产品 |
-| `node scripts/test-infra/run-drivers.mjs` | 执行驱动证据、记录和动作登记检查，逐个核对项目和文件确实有通过记录 |
-| `pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts` | 用独立构造的 DOM、终端行和 ACP 帧验证五个动作。首次本地运行先执行 `pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell` |
-| `pnpm exec vitest run --config scripts/test-infra/fixtures.config.ts` | 双代理日志、假模型额外请求、两种 TUI 渲染模式启动后的进程监听器与图片粘贴预览（Windows 用 Alt+V，其余平台用 Ctrl+V） |
+| `bun test scripts/test-infra/*.test.mjs` | 差异选择、缺报、重复、错提交、异常跳过、首跑和重跑 |
+| `bun scripts/test-infra/check-catalog.mjs` | 通过 Playwright 列出用例，按常规夜跑矩阵统计适用组合，检查正反例。只做发现，不启动产品 |
+| `bun scripts/test-infra/run-drivers.mjs` | 执行驱动证据、记录和动作登记检查，逐个核对项目和文件确实有通过记录 |
+| `bunx --cwd tests/e2e playwright test --config=probes/playwright.config.ts` | 用独立构造的 DOM、终端行和 ACP 帧验证五个动作。首次本地运行先执行 `bunx --cwd tests/e2e playwright install chromium --only-shell` |
+| `bun test --isolate --timeout 30000 scripts/test-infra/fixtures.spec.ts scripts/test-infra/windows-cleanup.spec.ts` | 双代理日志、假模型额外请求 |
+| `cd apps/kimi-code && bun test --isolate --timeout 30000 --preload ../../scripts/test-infra/listeners.ts test/tui/kimi-tui-startup.test.ts test/tui/components/editor/image-preview.test.ts test/cli/login.test.ts test/cli/run-shell.test.ts` | 两种 TUI 渲染模式启动后的进程监听器与图片粘贴预览（Windows 用 Alt+V，其余平台用 Ctrl+V） |
 
 工作流按改动追加已有的模型回放、证据与回放格式检查、真实 PTY 和 Chromium 探测。纯测试变更仍由原 CI 负责运行对应包的测试。维护路径映射时同时更新 `select.test.mjs`。不要把整组产品场景再跑一次。
 
@@ -74,6 +75,15 @@ Web 驱动保留登录所需的真实值，仅在输出诊断时移除。错误�
 ## 普通 CI 的失败分类与环境诊断
 
 `ci.yml` 的 Vitest 分片只在失败或重跑时上传 `ci-evidence-运行号-尝试号-分片号`，保留 14 天。普通成功作业只在日志中输出采样数与判定数。选测后没有运行的分片不产生证据。原测试退出码、选测、超时和重跑方式不变。不得用本报告自动忽略失败。
+
+查某个 PR 的测试失败，先跑下面的命令，不要用 `gh run view --log-failed` 翻原始日志。它直接读 check-run 注解，按分片列出失败用例和断言首行，并对照最近几次失败的 main 运行标出哪些失败在 main 上也存在。全部通过返回 0，有失败返回 1。
+
+```sh
+node scripts/test-infra/pr-failures.mjs 6994
+node scripts/test-infra/pr-failures.mjs https://github.com/MoonshotAI/kimi-code/pull/6994 --main-runs 5
+```
+
+Vitest 分片以 `--no-color --silent=passed-only` 运行：日志不带颜色转义码，通过用例的控制台输出不写入日志，失败用例的控制台输出完整保留。需要看某次运行的完整分类和复跑对照时，再按下面的方式下载证据。
 
 在干净的本地目录下载要比较的 CI 运行的所有尝试。以下命令只读 GitHub，省略证据目录可以分析只有注解的历史运行。
 

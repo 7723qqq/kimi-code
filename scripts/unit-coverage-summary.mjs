@@ -71,6 +71,15 @@ export function neverExecutedList(never) {
 }
 
 export function testCounts(report) {
+  if (report?.schema === 2 && Array.isArray(report.files)) {
+    let passed = 0;
+    let failed = 0;
+    for (const file of report.files) {
+      passed += Number(file.passed ?? 0);
+      failed += Number(file.failed ?? 0);
+    }
+    return { ran: passed + failed, failed };
+  }
   if (typeof report?.numTotalTests !== 'number' || typeof report.numFailedTests !== 'number') return undefined;
   return { ran: report.numPassedTests + report.numFailedTests, failed: report.numFailedTests };
 }
@@ -100,10 +109,12 @@ function main() {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
   }
-  const failed = (raw?.testResults ?? []).flatMap(file => file.assertionResults.filter(test => test.status === 'failed').map(test => {
-    const label = [relative(values.root, file.name), test.fullName].join(' › ').replaceAll(/[`<>\r\n]/g, ' ');
-    return `- \`${label}\``;
-  }));
+  const failed = raw?.schema === 2 && Array.isArray(raw.failures)
+    ? raw.failures.map(failure => `- \`${String(failure.title).replaceAll(/[`<>\r\n]/g, ' ')}\``)
+    : (raw?.testResults ?? []).flatMap(file => file.assertionResults.filter(test => test.status === 'failed').map(test => {
+      const label = [relative(values.root, file.name), test.fullName].join(' › ').replaceAll(/[`<>\r\n]/g, ' ');
+      return `- \`${label}\``;
+    }));
   const markdown = coverageMarkdown(report, tests) + (failed.length ? ['','### 插桩运行首错','', ...failed, ''].join('\n') : '');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   console.log(markdown);

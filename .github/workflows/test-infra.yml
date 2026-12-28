@@ -26,52 +26,68 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        if: fromJSON(inputs.selection).drivers || fromJSON(inputs.selection).model || fromJSON(inputs.selection).fixtures
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - name: Check PR selection and report integrity
-        run: node --test scripts/test-infra/select.test.mjs scripts/test-infra/integrity.test.mjs scripts/test-infra/nightly-evidence.test.mjs
+        run: bun test scripts/test-infra/select.test.mjs scripts/test-infra/integrity.test.mjs scripts/test-infra/nightly-evidence.test.mjs
       - name: Install workspace dependencies for the selected probes
         if: fromJSON(inputs.selection).drivers || fromJSON(inputs.selection).model || fromJSON(inputs.selection).fixtures
-        run: pnpm install --frozen-lockfile
-      - name: Check CI failure classification with an actual Vitest failure and rerun
+        run: bun install --frozen-lockfile
+      - name: Check CI failure classification and rerun logic
         if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
-        run: node --test scripts/test-infra/ci-failures.test.mjs
+        run: bun test scripts/test-infra/ci-failures.test.mjs scripts/test-infra/pr-failures.test.mjs
       - name: Verify Playwright evidence through the nightly summary without posting
         if: fromJSON(inputs.selection).drivers
-        run: node --test scripts/test-infra/playwright-evidence.test.mjs
-      - name: Verify journal isolation, model strictness and TUI teardown
+        run: bun test scripts/test-infra/playwright-evidence.test.mjs
+      - name: Verify journal isolation and model strictness
         if: fromJSON(inputs.selection).fixtures
-        run: pnpm exec vitest run --config scripts/test-infra/fixtures.config.ts --testTimeout=30000
+        run: bun test --isolate --timeout 30000 scripts/test-infra/fixtures.spec.ts scripts/test-infra/windows-cleanup.spec.ts
+      - name: Verify TUI startup, preview and shell teardown
+        if: fromJSON(inputs.selection).fixtures
+        working-directory: apps/kimi-code
+        run: >-
+          bun test --isolate --timeout 30000
+          --preload ../../scripts/test-infra/listeners.ts
+          test/tui/kimi-tui-startup.test.ts
+          test/tui/components/editor/image-preview.test.ts
+          test/cli/login.test.ts
+          test/cli/run-shell.test.ts
       - name: Replay compaction regressions and known failures against the fake model
         if: runner.os == 'Linux' && fromJSON(inputs.selection).model
+        working-directory: packages/agent-core-v2
         run: >-
-          pnpm exec vitest run
-          packages/agent-core-v2/test/integration/conversation/randomSequences/compactedTools.test.ts
-          packages/agent-core-v2/test/integration/conversation/randomSequences/foundSequences.test.ts
-          packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.test.ts
-          packages/testkit/test/prompt-cache.test.ts
+          bun test --isolate --timeout 30000
+          test/integration/conversation/randomSequences/compactedTools.test.ts
+          test/integration/conversation/randomSequences/foundSequences.test.ts
+          test/integration/conversation/randomSequences/knownBugs.test.ts
+      - name: Replay the testkit prompt-cache suite
+        if: runner.os == 'Linux' && fromJSON(inputs.selection).model
+        working-directory: packages/testkit
+        run: bun test --isolate --timeout 30000 test/prompt-cache.test.ts
       - name: Check the discovered cases against the actual workflow matrix
         if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
         run: |
-          node --test scripts/test-infra/push-budget.test.mjs scripts/test-infra/pr-execution.test.mjs
-          node scripts/test-infra/check-catalog.mjs
+          bun test scripts/test-infra/push-budget.test.mjs scripts/test-infra/pr-execution.test.mjs
+          bun scripts/test-infra/check-catalog.mjs
       - name: Check driver evidence and recording without building the product
         if: fromJSON(inputs.selection).drivers
-        run: node scripts/test-infra/run-drivers.mjs
+        run: bun scripts/test-infra/run-drivers.mjs
       - name: Check real terminal descriptors on POSIX
         if: runner.os != 'Windows' && fromJSON(inputs.selection).drivers && fromJSON(inputs.selection).native
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui --reporter=list tui-pty.spec.ts
+        run: bunx --cwd tests/e2e playwright test --project=tui --reporter=list tui-pty.spec.ts
       - name: Check the Chromium arguments on Windows
         if: runner.os == 'Windows' && fromJSON(inputs.selection).drivers
         run: |
-          pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-          pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --reporter=list web-chromium.spec.ts
+          bunx --cwd tests/e2e playwright install chromium
+          bunx --cwd tests/e2e playwright test --project=web --reporter=list web-chromium.spec.ts
       - name: Install headless Chromium for Linux-only driver checks
         if: runner.os == 'Linux' && fromJSON(inputs.selection).probes && !fromJSON(inputs.selection).native
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+        run: bunx --cwd tests/e2e playwright install chromium --only-shell
       - name: Check driver decisions against independent DOM, terminal and protocol inputs
         if: fromJSON(inputs.selection).probes && (runner.os == 'Windows' || !fromJSON(inputs.selection).native)
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts
+        run: bunx --cwd tests/e2e playwright test --config=probes/playwright.config.ts

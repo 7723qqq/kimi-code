@@ -280,3 +280,14 @@ packages/kap-server/src/transport/jsonlRpcStream.ts  1
 packages/pi-tui/src/tui.ts  1
 packages/app-core/src/api/daemon/superagentWs.ts  2
 packages/kap-server/src/services/conversation/externalSessionWatcher.ts  1
+# Best-effort renderer and host cleanup: closing an already-closed pipe, optional WebGL setup, stale cache cleanup and rollback guards must not replace the error the caller is handling.
+apps/desktop/src/renderer/composables/terminalStartup.ts  2
+apps/kimi-code/src/native/cache-maintenance.ts  2
+packages/agent-core-v2/src/agent/tools/os/searchShared.ts  2
+packages/agent-core-v2/src/features/web/app/cache/webCache.ts  3
+packages/agent-core-v2/src/os/backends/node-local/hostProcessService.ts  2
+packages/agent-core-v2/src/os/backends/node-local/tools/runRg.ts  4
+# Optional pointer capture on a stale media thumbnail can already be released.
+packages/app-components/src/composer/ComposerMediaRail.vue  1
+# The optional first-failure probe must not mask the removal error being retried.
+packages/testkit/src/fixtures/home.ts  1

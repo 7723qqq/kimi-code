@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { spawn, spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { planTestLegs } from './test-plan.mjs';
 
 const desktopDir = resolve(import.meta.dirname, '..');
@@ -33,6 +34,8 @@ const bailValue = (() => {
 })();
 const bail = has('--bail');
 const timings = value('--timings');
+const reporterOut = value('--reporter-outfile');
+const reporterJson = reporterOut?.replace(/\.xml$/i, '.vitest.json');
 const ignorePatterns = args.filter((arg) => arg.startsWith('--path-ignore-patterns='));
 
 const uiFiles = [
@@ -74,6 +77,10 @@ for (const file of backendFiles) {
 const bunLegFiles = [...bunFiles, ...backendBunFiles];
 
 const bunArgs = ['test', '--preload', preload, `--parallel=${parallel}`, '--max-concurrency=1'];
+if (reporterOut !== undefined) {
+  mkdirSync(dirname(reporterOut), { recursive: true });
+  bunArgs.push('--reporter=junit', `--reporter-outfile=${reporterOut}`);
+}
 if (shard !== undefined) bunArgs.push(`--shard=${shard}`);
 bunArgs.push(`--timeout=${timeout}`);
 if (retry !== undefined) bunArgs.push(`--retry=${retry}`);
@@ -92,6 +99,10 @@ if (watch) bunArgs.push('--watch');
 bunArgs.push(...bunLegFiles);
 
 const vitestArgs = ['--bun', 'vitest', watch ? '--watch' : 'run', '--configLoader', 'native'];
+if (reporterJson !== undefined) {
+  mkdirSync(dirname(reporterJson), { recursive: true });
+  vitestArgs.push('--reporter=default', '--reporter=json', `--outputFile.json=${reporterJson}`);
+}
 if (shard !== undefined) vitestArgs.push(`--shard=${shard}`);
 vitestArgs.push('--testTimeout', timeout);
 vitestArgs.push('--maxWorkers', parallel);
@@ -100,12 +111,6 @@ if (bailValue !== undefined) vitestArgs.push('--bail', bailValue);
 else if (bail) vitestArgs.push('--bail', '1');
 if (namePattern !== undefined) vitestArgs.push('--testNamePattern', namePattern);
 if (randomize) vitestArgs.push('--sequence.shuffle');
-if (coverage) {
-  vitestArgs.push('--coverage');
-  if (reporter !== undefined) vitestArgs.push(`--coverage.reporter=${reporter}`);
-  const dir = coverageDir === undefined ? 'coverage/vitest' : `${coverageDir}/vitest`;
-  vitestArgs.push(`--coverage.reportsDirectory=${resolve(desktopDir, dir)}`);
-}
 if (shard !== undefined) vitestArgs.push('--passWithNoTests');
 vitestArgs.push(...vitestOnlyFiles, ...backendVitestFiles, 'tests/main', 'src');
 
@@ -115,7 +120,7 @@ if (timings !== undefined) {
   console.warn('desktop: --timings covers the Bun web/renderer group only');
 }
 if (coverage) {
-  console.warn('desktop: coverage is written per runner; merge the two lcov reports if needed');
+  console.warn('desktop: coverage is written by the Bun leg only; the Vitest leg runs without coverage');
 }
 
 if (!watch) {

@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -16,8 +16,24 @@ export const NON_VITEST_SUITES = new Map([
   ['packages/pi-tui/', 'pi-tui runs its tests with node:test, where vi.stubEnv does not exist'],
   ['scripts/', 'the repository scripts, these checks included, are tested with node:test'],
   ['tests/e2e/', 'the E2E scenarios run in Playwright and pass the environment to the product processes they start'],
+  ['apps/desktop/e2e/', 'desktop E2E helpers run in the Electron and Playwright processes and pass the environment to the product process they launch'],
   ['apps/vscode/test/extension-host/', 'these files run inside the VS Code extension host, started by apps/vscode/scripts/extension-host-smoke.mjs, not under Vitest'],
-  ['packages/kap-server/test/globalSetup.ts', 'Vitest globalSetup runs once in the main process and starts the shared server there; vi does not exist in that process'],
+  ['tests/scenarios/support/setup.ts', 'runs as the Bun test preload for the released-session scenario and clears KIMI_CODE_DEBUG before installing the network guard; this preload runs outside the testkit Bun fixtures, so it has no vi.stubEnv'],
+  ['packages/testkit/test/fixtures.test.ts', 'runs under bun:test after the Bun migration; its golden-refresh case saves and restores REFRESH_ENV and CI around the assertions, and Bun has no Vitest preset restoring direct env writes'],
+  ['apps/kimi-code/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['apps/kimi-code/test/setup.ts', 'Bun test preload for the kimi-code suite that seeds deterministic test environment values; it runs outside Vitest'],
+  ['apps/vscode/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/account/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/account/test/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/acp-server/test/_helpers/acpClient.ts', 'Bun ACP test client helper that passes the environment to the child process it spawns; it is not a test suite'],
+  ['packages/acp-server/test/_helpers/editor.ts', 'Bun ACP test editor helper that passes the environment to the child process it spawns; it is not a test suite'],
+  ['packages/agent-core-v2/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/agent-core-v2/test/setup.ts', 'Bun test preload for the agent-core-v2 suite that sets the default test environment; it runs outside Vitest'],
+  ['packages/kap-server/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/node-sdk/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/node-sdk/test/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/remote-control/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
+  ['packages/telemetry/test/helpers/stubs.ts', 'Bun test helper that saves and restores the named variables around each case; it is not a test suite and there is no Vitest preset in this suite'],
 ]);
 
 export const WRITES = [
@@ -30,8 +46,8 @@ export const WRITES = [
   },
 ];
 
-export function isCheckedFile(file) {
-  return SOURCE_FILE.test(file) && TEST_FILE.test(file) && !file.includes('node_modules/') && ![...NON_VITEST_SUITES.keys()].some((suite) => file.startsWith(suite));
+export function isCheckedFile(file, text) {
+  return SOURCE_FILE.test(file) && TEST_FILE.test(file) && !file.includes('node_modules/') && ![...NON_VITEST_SUITES.keys()].some((suite) => file.startsWith(suite)) && (text === undefined || !/from\s+\W?bun:test/.test(text));
 }
 
 export function envWrites(text) {
@@ -48,7 +64,7 @@ export function envWrites(text) {
 }
 
 export function findEnvWrites(files) {
-  return files.filter(({ file }) => isCheckedFile(file)).flatMap(({ file, text }) => envWrites(text).map((write) => ({ file, ...write })));
+  return files.filter(({ file, text }) => isCheckedFile(file, text)).flatMap(({ file, text }) => envWrites(text).map((write) => ({ file, ...write })));
 }
 
 export function formatReport(found) {

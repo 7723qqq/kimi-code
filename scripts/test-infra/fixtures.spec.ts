@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it } from 'bun:test';
 
 import { ScopedAppendLogStore } from '../../packages/agent-core-v2/test/session/scopedAppendLogStore';
 import { createFakeModel, say } from '../../packages/testkit/src/model';

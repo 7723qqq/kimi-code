@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
-import { basename, dirname, join, posix, relative, sep } from 'node:path';
+import { basename, join, posix, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -108,7 +108,7 @@ export function strykerConfig(target, reportBase, { vitestRunner, packageDir, in
     ? {
         plugins: [],
         testRunner: 'command',
-        commandRunner: { command: 'pnpm exec vitest run --pool=forks --maxWorkers=1' },
+        commandRunner: { command: 'bun --bun vitest run --pool=forks --maxWorkers=1' },
         concurrency: 1,
         coverageAnalysis: 'off',
         ignoreStatic: false,
@@ -310,17 +310,16 @@ function displayPath(path) {
   return relative(root, path).split(sep).join('/');
 }
 
-function pnpm(args, options) {
-  return spawnSync('pnpm', args, { ...options, shell: process.platform === 'win32' });
+function bun(args, options) {
+  return spawnSync('bun', args, { ...options, shell: process.platform === 'win32' });
 }
 
 function installDependencies(checkout) {
-  const store = pnpm(['store', 'path'], { cwd: root, encoding: 'utf8' });
-  if (store.status !== 0) throw new Error(`pnpm store path failed: ${store.stderr}`);
-  const active = store.stdout.trim();
-  const storeDir = /^v\d+$/.test(basename(active)) ? dirname(active) : active;
-  const run = pnpm(['install', '--frozen-lockfile', '--offline', '--ignore-scripts', '--store-dir', storeDir], { cwd: checkout, stdio: 'inherit' });
-  if (run.status !== 0) throw new Error('Could not install dependencies offline in the mutation checkout; run pnpm install first');
+  const cache = bun(['pm', 'cache'], { cwd: root, encoding: 'utf8' });
+  if (cache.status !== 0) throw new Error(`bun pm cache failed: ${cache.stderr}`);
+  const cacheDir = cache.stdout.trim();
+  const run = bun(['install', '--frozen-lockfile', '--offline', '--ignore-scripts', '--cache-dir', cacheDir], { cwd: checkout, stdio: 'inherit' });
+  if (run.status !== 0) throw new Error('Could not install dependencies offline in the mutation checkout; run bun install first');
 }
 
 function removeCheckout(holder, checkout) {

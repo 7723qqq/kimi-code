@@ -46,9 +46,9 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 import { limitSelfToCpus, resolveTestCpuLimit } from './lib/cpu-limit.mjs';
 import { killProcessTree } from './lib/kill-process-tree.mjs';
@@ -137,7 +137,9 @@ const needsPerFile =
 
 const NATIVE_BOOLEAN_FLAGS = new Set(['--bail', '--randomize', '--watch', '--coverage']);
 const LEGACY_BOOLEAN_FLAGS = new Set(['--bail', '--randomize', '--coverage']);
-const NATIVE_VALUED_FLAGS = ['--test-name-pattern=', '--coverage-reporter=', '--coverage-dir='];
+const NATIVE_VALUED_FLAGS = ['--test-name-pattern=', '--coverage-reporter=', '--coverage-dir=', '--reporter=', '--reporter-outfile='];
+const reporterOut = flag('reporter-outfile');
+if (reporterOut !== undefined) mkdirSync(dirname(reporterOut), { recursive: true });
 
 const files = [];
 function walk(dir) {
@@ -198,6 +200,13 @@ const ignoreOverride = includeHeavy
 
 const retry = flag('retry');
 
+function perFileReporterOut(base, rel) {
+  const dir = dirname(base);
+  mkdirSync(dir, { recursive: true });
+  const stem = basename(base).replace(/\.xml$/i, '');
+  return join(dir, `${stem}.${rel.replaceAll(/[^A-Za-z0-9._-]+/g, '_')}.xml`);
+}
+
 function spawnArgs(rel) {
   const list = [
     'test',
@@ -210,6 +219,16 @@ function spawnArgs(rel) {
   if (retry !== undefined) list.push('--retry', retry);
   if (ignoreOverride !== undefined) list.push('--path-ignore-patterns', ignoreOverride);
   for (const arg of args) {
+    if (arg.startsWith('--reporter-outfile=')) {
+      if (reporterOut !== undefined) {
+        list.push(`--reporter-outfile=${perFileReporterOut(reporterOut, rel)}`);
+      }
+      continue;
+    }
+    if (arg.startsWith('--reporter=')) {
+      if (reporterOut !== undefined) list.push(arg);
+      continue;
+    }
     if (
       LEGACY_BOOLEAN_FLAGS.has(arg) ||
       NATIVE_VALUED_FLAGS.some((prefix) => arg.startsWith(prefix))
@@ -356,6 +375,7 @@ if (!needsPerFile) {
   process.stderr.write(
     `native pool exited ${String(code)}; re-running ${String(candidates.length)} failing file(s) alone to separate contention from real failures\n`,
   );
+  if (reporterOut !== undefined) rmSync(reporterOut, { force: true });
 
   const failed = [];
   for (const file of candidates) {

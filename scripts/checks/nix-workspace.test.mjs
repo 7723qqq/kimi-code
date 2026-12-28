@@ -11,8 +11,8 @@ await test('the pre-install Nix check detects drift in either direction for unre
   mkdirSync(join(root, 'scripts'));
   const checker = join(root, 'scripts/check-nix-workspace.mjs');
   copyFileSync(new URL('../check-nix-workspace.mjs', import.meta.url), checker);
-  const workspace = join(root, 'pnpm-workspace.yaml');
-  writeFileSync(workspace, 'packages:\n  - apps/*\n  - packages/*\n');
+  const workspace = join(root, 'package.json');
+  writeFileSync(workspace, JSON.stringify({ private: true, workspaces: { packages: ['apps/*', 'packages/*'] } }));
   for (const [dir, name] of [['apps/cli', '@moonshot-ai/kimi-code'], ['packages/leaf', 'example-leaf']]) {
     mkdirSync(join(root, dir), { recursive: true });
     writeFileSync(join(root, dir, 'package.json'), JSON.stringify({ name }));
@@ -44,7 +44,10 @@ await test('the pre-install Nix check detects drift in either direction for unre
   assert.match(renamed.stderr, /stale example-leaf/);
   mkdirSync(join(root, 'packages/fixture'));
   writeFileSync(join(root, 'packages/fixture/package.json'), JSON.stringify({ name: 'ignored' }));
-  writeFileSync(workspace, "packages:\r\n  - 'apps/*'\r\n  - packages/*\r\n  - '!packages/fixture'");
+  writeFileSync(
+    workspace,
+    JSON.stringify({ private: true, workspaces: { packages: ['apps/*', 'packages/*', '!packages/fixture'] } }),
+  );
   const excluded = check('./packages/leaf', '"renamed-leaf"');
   assert.equal(excluded.status, 0, excluded.stderr);
 });

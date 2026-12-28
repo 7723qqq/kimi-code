@@ -1,6 +1,6 @@
 import { getEventListeners } from 'node:events';
 
-import { afterAll, beforeAll, expect } from 'vitest';
+import { afterAll, beforeAll, expect } from 'bun:test';
 
 const watches = [
   ...['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGCONT', 'uncaughtException', 'unhandledRejection'].map(event => ({ emitter: process, event, name: event })),

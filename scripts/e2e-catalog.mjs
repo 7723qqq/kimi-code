@@ -155,7 +155,7 @@ function readmeRows() {
 }
 
 function listCases() {
-  const result = spawnSync('pnpm', ['--filter', '@moonshot-ai/e2e', 'exec', 'playwright', 'test', '--list', '--reporter=json'], {
+  const result = spawnSync('bunx', ['--cwd', 'tests/e2e', 'playwright', 'test', '--list', '--reporter=json'], {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,

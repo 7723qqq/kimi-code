@@ -34,7 +34,7 @@ jobs:
       - uses: ./.github/actions/setup-windows-test-bash
         timeout-minutes: 5
       - run: bun --filter kimi-code-app run build:native:screenshot
-      - run: bun --filter kimi-code-app exec electron tests/main/fixtures/screenshot-windows-native.cjs
+      - run: bunx --cwd apps/desktop electron tests/main/fixtures/screenshot-windows-native.cjs
       # PR 上只跑截图相关用例；手动 dispatch 跑全量。Windows runner 更慢，
       # 默认 5s 的测试超时容易抖动，放宽到 30s。
       - if: github.event_name == 'pull_request'

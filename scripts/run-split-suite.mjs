@@ -18,7 +18,8 @@
  * reported once instead of repeated per remaining file.
  */
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 import { killProcessTree } from './lib/kill-process-tree.mjs';
 import { discoverSuiteFiles } from './lib/suite-files.mjs';
@@ -31,7 +32,31 @@ import {
 const packageDir = process.cwd();
 const preload = resolve(packageDir, '../../scripts/test/bun-vitest-compat.ts');
 const bun = process.execPath;
-const args = process.argv.slice(2).filter((arg) => arg !== '--');
+const rawArgs = process.argv.slice(2).filter((arg) => arg !== '--');
+const shardValue = rawArgs.find((arg) => arg.startsWith('--shard='))?.slice('--shard='.length);
+let shard;
+if (shardValue !== undefined) {
+  const parts = shardValue.split('/').map(Number);
+  const [index, count] = parts;
+  if (
+    parts.length !== 2 ||
+    !Number.isInteger(index) ||
+    !Number.isInteger(count) ||
+    count < 1 ||
+    index < 1 ||
+    index > count
+  ) {
+    process.stderr.write(`bad shard: ${shardValue} (expected --shard=N/M with 1 <= N <= M)\n`);
+    process.exit(2);
+  }
+  shard = { index, count };
+}
+const args = rawArgs.filter((arg) => !arg.startsWith('--shard='));
+const reporterOut = args
+  .find((arg) => arg.startsWith('--reporter-outfile='))
+  ?.slice('--reporter-outfile='.length);
+const reporterJson = reporterOut?.replace(/\.xml$/i, '.vitest.json');
+if (reporterJson !== undefined) mkdirSync(dirname(reporterJson), { recursive: true });
 
 // A package may name extra Vitest suites that no content rule can detect
 // (`kimi.vitestSuites` in its package.json), and the environment they need
@@ -42,8 +67,14 @@ const vitestEnvironment = manifest.kimi?.vitestEnvironment;
 
 // The package runner and this one share one definition of what a test file is
 // (`scripts/lib/suite-files.mjs`), so a `.spec.tsx` or a `src/human/test` suite
-// is discovered the same way by both.
-const files = discoverSuiteFiles(packageDir);
+// is discovered the same way by both. Sharding selects positions across the
+// shared sorted list, so a package whose Vitest leg has fewer files than shards
+// still assigns every file exactly once.
+const discovered = discoverSuiteFiles(packageDir);
+const files = [];
+for (const [position, file] of discovered.entries()) {
+  if (shard === undefined || position % shard.count === shard.index - 1) files.push(file);
+}
 const vitestFiles = [];
 const bunFiles = [];
 for (const file of files) {
@@ -109,6 +140,9 @@ if (bunFiles.length > 0) {
 
 if (vitestFiles.length > 0) {
   const vitestArgs = ['--bun', 'vitest', 'run', '--configLoader', 'native'];
+  if (reporterJson !== undefined) {
+    vitestArgs.push('--reporter=default', '--reporter=json', `--outputFile.json=${reporterJson}`);
+  }
   if (vitestEnvironment !== undefined) vitestArgs.push('--environment', vitestEnvironment);
   let timeoutPushed = false;
   for (const arg of args) {

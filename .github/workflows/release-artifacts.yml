@@ -54,17 +54,18 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: ${{ inputs.node }}
-          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
-          cache: pnpm
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       # The TUI and Web scenarios load the node-pty prebuild tests/e2e installs,
       # and nothing here runs apps/desktop from source, so its node-pty copy is
       # not compiled for Electron.
       - name: Install dependencies without compiling node-pty for Electron
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
       - uses: actions/download-artifact@v8
@@ -83,12 +84,12 @@ jobs:
       - name: Show the Node and npm versions and the released CLI versions
         shell: bash
         run: |
-          node --version
-          npm --version
-          npm view @moonshot-ai/kimi-code dist-tags --json
+          bun --version
+          bunx npm@11 --version
+          bunx npm@11 view @moonshot-ai/kimi-code dist-tags --json
       - name: Pack the CLI, install it outside the repository and globally over the latest release, and smoke test the installed copies
         shell: bash
-        run: node scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global --previous "@moonshot-ai/kimi-code@latest" --export-entry --results "$RUNNER_TEMP/e2e-results/cli.json"
+        run: bun scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global --previous "@moonshot-ai/kimi-code@latest" --export-entry --results "$RUNNER_TEMP/e2e-results/cli.json"
       - name: Observe the default npm 12 command in clean and legacy installations
         id: npm-command
         if: inputs.id == 'linux' && runner.os == 'Linux' && env.TESTKIT_CLI_ENTRY != ''
@@ -107,12 +108,12 @@ jobs:
           retention-days: 7
       - name: Install the browser the Web scenarios run in
         if: ${{ !cancelled() && env.TESTKIT_CLI_ENTRY != '' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+        run: bunx --cwd tests/e2e playwright install chromium
       - name: Run a set of scenarios on the installed CLI over the TUI, ACP and the Web interface
         id: scenarios
         if: ${{ !cancelled() && env.TESTKIT_CLI_ENTRY != '' }}
         run: >-
-          pnpm --filter @moonshot-ai/e2e exec playwright test
+          bunx --cwd tests/e2e playwright test
           scenarios/conversation/chinese-prompt-and-reply.spec.ts
           scenarios/conversation/tools-work-after-two-restarts.spec.ts
           scenarios/shell/run-command.spec.ts
@@ -124,10 +125,10 @@ jobs:
       - name: Rerun each failed scenario five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.scenarios.outcome == 'failure' }}
         timeout-minutes: 15
-        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results/e2e.json"
+        run: bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results/e2e.json"
       - name: Continue the recorded released sessions with the installed CLI through kimi -p and KAP
         if: ${{ !cancelled() && env.TESTKIT_CLI_ENTRY != '' }}
-        run: pnpm exec vitest run tests/scenarios/released-sessions.test.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
+        run: bun --bun vitest run tests/scenarios/released-sessions.test.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
         env:
           NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/released-sessions.json
       - name: Let the latest release write a session and continue it with the installed CLI in the same home
@@ -137,12 +138,12 @@ jobs:
           NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/upgrade.json
         run: |
           writer="$RUNNER_TEMP/kimi-latest"
-          npm install --prefix "$writer" --no-audit --no-fund "@moonshot-ai/kimi-code@latest"
+          bunx npm@11 install --prefix "$writer" --no-audit --no-fund "@moonshot-ai/kimi-code@latest"
           package="$writer/node_modules/@moonshot-ai/kimi-code"
-          version="$(node -p "require(process.argv[1]).version" "$package/package.json")"
+          version="$(bun -p "require(process.argv[1]).version" "$package/package.json")"
           export RELEASED_WRITER_ENTRY="$package/dist/main.mjs"
           export RELEASED_WRITER_SPEC="@moonshot-ai/kimi-code@$version"
-          pnpm exec vitest run --config tests/scenarios/vitest.nightly.config.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
+          bun --bun vitest run --config tests/scenarios/vitest.nightly.config.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
       - name: Install a virtual display and the libraries Electron and VS Code need
         if: ${{ !cancelled() && runner.os == 'Linux' && (inputs.vscode || inputs.desktop) }}
         run: bash scripts/test-infra/install-desktop-deps.sh
@@ -159,7 +160,7 @@ jobs:
           display=()
           versions=1.100.0
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); versions=1.100.0,stable; fi
-          "${display[@]}" node scripts/release-smoke/vscode.mjs --work "$RUNNER_TEMP/vscode" --versions "$versions" --results "$RUNNER_TEMP/e2e-results/vscode.json"
+          "${display[@]}" bun scripts/release-smoke/vscode.mjs --work "$RUNNER_TEMP/vscode" --versions "$versions" --results "$RUNNER_TEMP/e2e-results/vscode.json"
       - name: Install the newest Desktop canary and check that it starts and quits
         if: ${{ !cancelled() && inputs.desktop }}
         shell: bash
@@ -168,7 +169,7 @@ jobs:
         run: |
           display=()
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24"); fi
-          "${display[@]}" node scripts/release-smoke/desktop.mjs --canary --repo "$GITHUB_REPOSITORY" --work "$RUNNER_TEMP/desktop" --results "$RUNNER_TEMP/e2e-results/desktop.json"
+          "${display[@]}" bun scripts/release-smoke/desktop.mjs --canary --repo "$GITHUB_REPOSITORY" --work "$RUNNER_TEMP/desktop" --results "$RUNNER_TEMP/e2e-results/desktop.json"
       - name: Write the pass rates of the CLI, VSIX and Desktop checks for the nightly scorecard
         if: ${{ !cancelled() }}
         shell: bash
@@ -180,7 +181,7 @@ jobs:
           expected=cli
           if [[ "$VSCODE" == true ]]; then expected+=,vscode; fi
           if [[ "$DESKTOP" == true ]]; then expected+=,desktop; fi
-          node scripts/release-smoke/metrics.mjs --results "$RUNNER_TEMP/e2e-results" --expect "$expected" --source "$SOURCE" --out "$RUNNER_TEMP/nightly-metrics/$SOURCE.json"
+          bun scripts/release-smoke/metrics.mjs --results "$RUNNER_TEMP/e2e-results" --expect "$expected" --source "$SOURCE" --out "$RUNNER_TEMP/nightly-metrics/$SOURCE.json"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

@@ -164,8 +164,16 @@
       # the Nix build's src fileset. `scripts/check-nix-workspace.mjs`
       # validates this list against package.json.
       workspacePaths = [
+        ./packages/account
         ./packages/acp-server
         ./packages/agent-core-v2
+        ./packages/app-client
+        ./packages/app-components
+        ./packages/app-composer
+        ./packages/app-core
+        ./packages/app-i18n
+        ./packages/app-markdown
+        ./packages/app-ui
         ./packages/core
         ./packages/i18n
         ./packages/i18n-shared
@@ -173,7 +181,6 @@
         ./packages/klient
         ./packages/migration-legacy
         ./packages/node-sdk
-        ./packages/account
         ./packages/pi-tui
         ./packages/product
         ./packages/remote-control
@@ -183,12 +190,50 @@
         ./packages/testkit
         ./packages/transcript
         ./packages/tree-sitter-bash
+        ./packages/vite-preset
+        ./apps/desktop
         ./apps/kimi-code
         ./apps/vscode
         ./apps/vis
         ./apps/vis/server
         ./apps/vis/web
         ./docs
+      ];
+      workspaceNames = [
+        "@moonshot-ai/acp-server"
+        "@moonshot-ai/agent-core-v2"
+        "@moonshot-ai/app-client"
+        "@moonshot-ai/app-components"
+        "@moonshot-ai/app-composer"
+        "@moonshot-ai/app-core"
+        "@moonshot-ai/app-i18n"
+        "@moonshot-ai/app-markdown"
+        "@moonshot-ai/app-ui"
+        "@moonshot-ai/core"
+        "@moonshot-ai/i18n-shared"
+        "@moonshot-ai/kap-server"
+        "@moonshot-ai/kimi-code"
+        "@moonshot-ai/kimi-code-account"
+        "@moonshot-ai/kimi-code-product"
+        "@moonshot-ai/kimi-code-sdk"
+        "@moonshot-ai/kimi-i18n"
+        "@moonshot-ai/kimi-telemetry"
+        "@moonshot-ai/klient"
+        "@moonshot-ai/migration-legacy"
+        "@moonshot-ai/pi-tui"
+        "@moonshot-ai/remote-control"
+        "@moonshot-ai/runtime-shared"
+        "@moonshot-ai/session-import"
+        "@moonshot-ai/testkit"
+        "@moonshot-ai/transcript"
+        "@moonshot-ai/tree-sitter-bash"
+        "@moonshot-ai/vis"
+        "@moonshot-ai/vis-server"
+        "@moonshot-ai/vis-web"
+        "@moonshot-ai/vite-preset"
+        "kimi-code"
+        "kimi-code-app"
+        "kimi-code-docs"
       ];
     in
     {

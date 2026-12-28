@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
+import { shardFromArgs, writeNightlyResults } from './lib/bun-nightly-results.mjs';
 import { limitSelfToCpus, resolveTestCpuLimit } from './lib/cpu-limit.mjs';
 import { killProcessTree } from './lib/kill-process-tree.mjs';
 import { listTestProjects } from './lib/test-projects.mjs';
@@ -96,11 +98,39 @@ if (watch) {
 }
 
 const failures = [];
+const nightlyFile = process.env['NIGHTLY_RESULTS_FILE'] ?? '';
+const nightlySuite = process.env['NIGHTLY_RESULTS_SUITE'] ?? 'unit';
+const nightlyShard = shardFromArgs(forwarded);
+let nightlyDir;
+const nightlyEntries = [];
+if (nightlyFile !== '') {
+  mkdirSync(join(ROOT, '.tmp'), { recursive: true });
+  nightlyDir = mkdtempSync(join(ROOT, '.tmp', 'nightly-'));
+}
+let packageIndex = 0;
 for (const pkg of selected) {
   const label = pkg.path;
   process.stdout.write(`\n=== ${pkg.name} (${label}) ===\n`);
+  let packageForwarded = forwarded;
+  let entry;
+  if (nightlyDir !== undefined) {
+    const out = join(
+      nightlyDir,
+      `${String(packageIndex).padStart(2, '0')}-${pkg.path.replaceAll(/[^A-Za-z0-9._-]+/g, '_')}.xml`,
+    );
+    packageForwarded = [...forwarded, '--reporter=junit', `--reporter-outfile=${out}`];
+    entry = {
+      path: pkg.path,
+      label: pkg.name,
+      dir: pkg.dir,
+      out,
+      exitCode: 1,
+      timedOut: false,
+    };
+  }
+  packageIndex += 1;
   const child = Bun.spawn(
-    ['bun', 'run', pkg.script, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])],
+    ['bun', 'run', pkg.script, ...(packageForwarded.length > 0 ? ['--', ...packageForwarded] : [])],
     {
       cwd: pkg.dir,
       stdio: ['inherit', 'inherit', 'inherit'],
@@ -120,12 +150,22 @@ for (const pkg of selected) {
   const status = await child.exited;
   if (timer !== undefined) clearTimeout(timer);
   if (status === TEST_TIMEOUT_EXIT_CODE) {
+    if (entry !== undefined) {
+      entry.exitCode = status ?? TEST_TIMEOUT_EXIT_CODE;
+      nightlyEntries.push(entry);
+    }
     process.stdout.write(
       `TEST TIMEOUT ${pkg.name} — aborted on the first timed-out test; stopping the run\n`,
     );
-    process.exit(1);
+    failures.push({ name: pkg.name, status: TEST_TIMEOUT_EXIT_CODE });
+    break;
   }
   if (timedOut) {
+    if (entry !== undefined) {
+      entry.exitCode = status ?? 1;
+      entry.timedOut = true;
+      nightlyEntries.push(entry);
+    }
     process.stdout.write(
       `TIMEOUT ${pkg.name} — still running after ${String(packageTimeoutMs)}ms; process tree killed. ` +
         `Override with --package-timeout=<ms>, or 0 to disable.\n`,
@@ -133,7 +173,17 @@ for (const pkg of selected) {
     failures.push({ name: pkg.name, status: 124, timedOut: true });
     continue;
   }
+  if (entry !== undefined) {
+    entry.exitCode = status ?? 1;
+    nightlyEntries.push(entry);
+  }
   if (status !== 0) failures.push({ name: pkg.name, status: status ?? 1 });
+}
+
+if (nightlyDir !== undefined) {
+  mkdirSync(dirname(nightlyFile), { recursive: true });
+  writeNightlyResults(nightlyFile, nightlyEntries, { suite: nightlySuite, shard: nightlyShard });
+  rmSync(nightlyDir, { recursive: true, force: true });
 }
 
 process.stdout.write('\n');

@@ -47,16 +47,16 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
+          bun-version: 1.5.0
       - name: Print what this would send and rerun
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node scripts/main-status.mjs --dry-run --workflow E2E
-          node scripts/main-status.mjs --dry-run --workflow CI
+          bun scripts/main-status.mjs --dry-run --workflow E2E
+          bun scripts/main-status.mjs --dry-run --workflow CI
       - name: Rerun failed jobs once, or send a card
         if: github.event_name == 'workflow_run'
         env:
@@ -67,7 +67,7 @@ jobs:
           FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
           FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
           FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
-        run: node scripts/main-status.mjs --workflow "$WORKFLOW" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --state-out "$RUNNER_TEMP/main-status/state.json"
+        run: bun scripts/main-status.mjs --workflow "$WORKFLOW" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --state-out "$RUNNER_TEMP/main-status/state.json"
       - name: Remember what was announced
         if: github.event_name == 'workflow_run'
         uses: actions/upload-artifact@v7

@@ -164,7 +164,7 @@ await test('runs testkit with real process isolation so os.homedir sees the test
   const opts = { vitestRunner: '/runner.js', packageDir: 'packages/testkit' };
   const config = strykerConfig(target, '/reports/kit', opts);
   assert.equal(config.testRunner, 'command');
-  assert.equal(config.commandRunner.command, 'pnpm exec vitest run --pool=forks --maxWorkers=1');
+  assert.equal(config.commandRunner.command, 'bun --bun vitest run --pool=forks --maxWorkers=1');
   assert.equal(config.coverageAnalysis, 'off');
   assert.equal(config.concurrency, 1);
   assert.equal(config.ignoreStatic, false);

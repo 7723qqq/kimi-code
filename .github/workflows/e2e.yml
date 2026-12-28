@@ -58,7 +58,7 @@ name: E2E
 # card lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
 # The unit jobs run every night and on manual runs with the notify input. They
-# call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
+# call unit-tests.yml, which runs the whole unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
 # Node, which users run before .nvmrc moves to it. The macOS shards wait for
 # the macOS E2E jobs, so with the release artifact job below at most three
@@ -75,7 +75,7 @@ name: E2E
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
 # The unit-coverage job runs every night and on manual runs with the notify
-# input. It calls unit-coverage.yml, which runs the whole Vitest unit suite
+# input. It calls unit-coverage.yml, which runs the whole unit suite
 # once on Linux with coverage. The coverage only shows gaps and trends: no
 # target, nothing blocked. Its failed tests do not fail the job either; the
 # job fails only when it writes no coverage. The card lists it with the
@@ -227,7 +227,7 @@ jobs:
             exit 0
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
-          suite_files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' <<<"$files" || true)
+          suite_files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$)' <<<"$files" || true)
           if grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$suite_files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "### PR E2E · 已选中（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
@@ -261,7 +261,7 @@ jobs:
           SUITE_SELECTED: ${{ steps.decide.outputs.run }}
           CHECKOUT: ${{ steps.preview_checkout.outcome }}
         run: |
-          if [[ "$CHECKOUT" != success ]] || ! node scripts/e2e-targets.mjs; then
+          if [[ "$CHECKOUT" != success ]] || ! bun scripts/e2e-targets.mjs; then
             echo '### PR 定向 E2E 预览 · 证据不足，无法读取本次合并差异。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -273,25 +273,27 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - name: List every E2E case, where it runs and what it guards
         continue-on-error: true
         env:
           E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
           E2E_REPEAT_DAY: ${{ (github.event_name == 'schedule' || inputs.notify) && needs.gate.outputs.day || '' }}
-        run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
+        run: bun scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
         with:
           name: e2e-catalog
           path: ${{ runner.temp }}/e2e-catalog/
           if-no-files-found: ignore
           retention-days: 7
-      - run: pnpm run build
+      - run: bun run build
       - uses: actions/upload-artifact@v7
         with:
           name: e2e-cli
@@ -325,19 +327,21 @@ jobs:
           - { artifact: tui-dom, projects: '--project=tui-dom', variant: dom }
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
           path: apps/kimi-code
       - name: Run the TUI projects (${{ matrix.projects }})
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ matrix.projects }}
+        run: bunx --cwd tests/e2e playwright test ${{ matrix.projects }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '45'
@@ -360,7 +364,7 @@ jobs:
       - name: Rerun each failed case five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
-        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        run: bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
@@ -400,19 +404,21 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
           path: apps/kimi-code
       - name: Run the scenarios and driver self-tests over ACP
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=acp --project=acp-bare
+        run: bunx --cwd tests/e2e playwright test --project=acp --project=acp-bare
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '45'
@@ -436,7 +442,7 @@ jobs:
       - name: Rerun each failed case five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
-        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        run: bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
@@ -482,12 +488,14 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-desktop
@@ -496,17 +504,17 @@ jobs:
         with:
           name: e2e-cli
           path: apps/kimi-code
-      - run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - run: bunx --cwd tests/e2e playwright install chromium --only-shell
       - name: Install a virtual display and the libraries Electron needs
         run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
-        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+        run: bun --cwd apps/desktop -e "require('electron')"
       - name: Install the ffmpeg build Playwright records the Desktop videos with
         if: ${{ env.E2E_RECORD == 'on' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
+        run: bunx --cwd tests/e2e playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on Desktop
         id: suite
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bunx --cwd tests/e2e playwright test --project=desktop --shard=${{ matrix.shard }}/5
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '45'
@@ -528,7 +536,7 @@ jobs:
       - name: Rerun each failed case five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
@@ -571,21 +579,23 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
           path: apps/kimi-code
       - name: Install the browser the Web scenarios run in
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+        run: bunx --cwd tests/e2e playwright install chromium
       - name: Run the scenarios and driver self-tests on the Web interface, and the smoke set over an insecure origin
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --project=web-insecure --shard=${{ matrix.shard }}/4
+        run: bunx --cwd tests/e2e playwright test --project=web --project=web-insecure --shard=${{ matrix.shard }}/4
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '45'
@@ -607,7 +617,7 @@ jobs:
       - name: Rerun each failed case five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
-        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        run: bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
@@ -664,15 +674,17 @@ jobs:
           - { surface: web, shard: 4, shards: 4, extraProjects: '--project=web-insecure' }
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       # node-pty ships a prebuilt Windows module that Node loads, so only the
       # Desktop jobs spend one and a half to two minutes compiling it for Electron.
       - name: Install dependencies, compiling node-pty for Electron only for Desktop
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
         env:
           KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ matrix.surface != 'desktop' && '1' || '' }}
       - uses: actions/download-artifact@v8
@@ -686,7 +698,7 @@ jobs:
           path: apps/desktop
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.surface == 'desktop' }}
-        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+        run: bun --cwd apps/desktop -e "require('electron')"
       # With TEMP outside the user's own temp folder, as the step below sets
       # it, Desktop runs the Bash runtime it bundles instead of Git Bash, and
       # each case checks that it did. The Linux build job cannot stage that
@@ -701,13 +713,13 @@ jobs:
       - name: Prepare the Bash runtime that Desktop bundles on Windows
         if: ${{ matrix.surface == 'desktop' }}
         timeout-minutes: 5
-        run: pnpm --filter kimi-code-app run prepare:windows-bash
+        run: bun --filter kimi-code-app run prepare:windows-bash
       - name: Install Chromium for Web and the Desktop external server setup
         if: ${{ matrix.surface == 'web' || matrix.surface == 'desktop' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+        run: bunx --cwd tests/e2e playwright install chromium
       - name: Install the ffmpeg build Playwright records the Desktop videos with
         if: ${{ matrix.surface == 'desktop' && env.E2E_RECORD == 'on' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
+        run: bunx --cwd tests/e2e playwright install ffmpeg
       # TEMP sits on C:, a managed cloud disk whose writes stall for seconds
       # under the suite's load. Each case keeps its home, workspace and
       # Chromium profile under TEMP. On C: a fresh profile has taken up to
@@ -721,7 +733,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: bunx --cwd tests/e2e playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '55'
@@ -743,7 +755,7 @@ jobs:
       - name: Rerun each failed case five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
-        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        run: bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
@@ -791,34 +803,19 @@ jobs:
           - { surface: desktop, shard: 2, shards: 3 }
           - { surface: desktop, shard: 3, shards: 3 }
           - { surface: web, shard: 1, shards: 2, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure', savePnpmStore: true }
+          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure' }
           - { surface: tui, shard: 1, shards: 1 }
           - { surface: acp, shard: 1, shards: 1 }
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Locate the pnpm store shared with setup-node
-        id: pnpm-store
-        run: |
-          store=$(pnpm store path --silent)
-          arch=$(node -p 'process.arch')
-          printf 'path=%s\narch=%s\n' "$store" "$arch" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v5
-        id: pnpm-cache
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
         with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: node-cache-${{ runner.os }}-${{ steps.pnpm-store.outputs.arch }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm install --frozen-lockfile
-      - name: Save the store once before the scenarios start
-        if: matrix.savePnpmStore && steps.pnpm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -830,16 +827,16 @@ jobs:
           path: apps/desktop
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.surface == 'desktop' }}
-        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+        run: bun --cwd apps/desktop -e "require('electron')"
       - name: Install Chromium for Web and the Desktop external server setup
         if: ${{ matrix.surface == 'web' || matrix.surface == 'desktop' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+        run: bunx --cwd tests/e2e playwright install chromium
       - name: Install the ffmpeg build Playwright records the Desktop videos with
         if: ${{ matrix.surface == 'desktop' && env.E2E_RECORD == 'on' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
+        run: bunx --cwd tests/e2e playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on macOS
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: bunx --cwd tests/e2e playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '80'
@@ -861,7 +858,7 @@ jobs:
       - name: Rerun each failed case five times on this commit to see whether it fails every time
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
-        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        run: bun scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
@@ -906,9 +903,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
+          bun-version: 1.5.0
       - uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -924,7 +921,7 @@ jobs:
         env:
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
           UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: node scripts/test-infra/pr-execution.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/e2e-results"
+        run: bun scripts/test-infra/pr-execution.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/e2e-results"
 
   engine-random:
     name: Engine random sequences
@@ -934,19 +931,22 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - name: Run random operation sequences on each protocol for twenty minutes
+        working-directory: packages/agent-core-v2
         run: >-
-          pnpm exec vitest run --maxWorkers=4
-          packages/agent-core-v2/test/integration/conversation/randomSequences/kimi.test.ts
-          packages/agent-core-v2/test/integration/conversation/randomSequences/anthropic.test.ts
-          packages/agent-core-v2/test/integration/conversation/randomSequences/openai.test.ts
-          packages/agent-core-v2/test/integration/conversation/randomSequences/google.test.ts
+          bun test --parallel=4
+          test/integration/conversation/randomSequences/kimi.test.ts
+          test/integration/conversation/randomSequences/anthropic.test.ts
+          test/integration/conversation/randomSequences/openai.test.ts
+          test/integration/conversation/randomSequences/google.test.ts
         env:
           RANDOM_SEQUENCES_RUN: ${{ github.run_number }}
           RANDOM_SEQUENCES_DAY: ${{ needs.gate.outputs.day }}
@@ -967,12 +967,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
@@ -980,12 +982,12 @@ jobs:
       - name: Install the last release
         id: release
         run: |
-          version=$(npm view @moonshot-ai/kimi-code dist-tags.latest)
-          npm install --prefix "$RUNNER_TEMP/release" --ignore-scripts --no-audit --no-fund "@moonshot-ai/kimi-code@$version"
+          version=$(bunx npm@11 view @moonshot-ai/kimi-code dist-tags.latest)
+          bunx npm@11 install --prefix "$RUNNER_TEMP/release" --ignore-scripts --no-audit --no-fund "@moonshot-ai/kimi-code@$version"
           echo "entry=$RUNNER_TEMP/release/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" >> "$GITHUB_OUTPUT"
       - name: Compare startup with the release and measure a long session
         run: >-
-          pnpm exec vitest run --config tests/scenarios/perf/vitest.config.ts
+          bun --bun vitest run --config tests/scenarios/perf/vitest.config.ts
           --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
         env:
           TESTKIT_CLI_BUILD: dist
@@ -1070,24 +1072,26 @@ jobs:
           - { name: Web 4/4, id: web-4, projects: '--project=web --project=web-insecure', first: 13, last: 16, of: 16, browser: true }
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli
           path: apps/kimi-code
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.browser }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+        run: bunx --cwd tests/e2e playwright install chromium
       - name: Run the scenarios from source with V8 coverage a batch at a time, reducing each batch to the product lines it ran
         run: |
           batches=()
           for part in $(seq "$FIRST" "$LAST"); do batches+=("$PROJECTS --shard=$part/$OF"); done
-          sample=$(node scripts/e2e-nightly-sample.mjs coverage "$UTC_DAY")
+          sample=$(bun scripts/e2e-nightly-sample.mjs coverage "$UTC_DAY")
           for variant in $VARIANTS; do
             echo "Sampling $variant partitions $sample of 20 (UTC day $UTC_DAY)"
             for part in $sample; do batches+=("--project=$variant --shard=$part/20"); done
@@ -1096,12 +1100,12 @@ jobs:
           for index in "${!batches[@]}"; do
             read -ra args <<<"${batches[$index]}"
             results="$RUNNER_TEMP/e2e-code-coverage-results-$index.json"
-            if ! E2E_RESULTS_FILE="$results" GITHUB_STEP_SUMMARY=/dev/null pnpm --filter @moonshot-ai/e2e exec playwright test "${args[@]}"; then
+            if ! E2E_RESULTS_FILE="$results" GITHUB_STEP_SUMMARY=/dev/null bunx --cwd tests/e2e playwright test "${args[@]}"; then
               echo "Batch ${batches[$index]} did not pass; the report counts its failed cases"
             fi
-            node scripts/e2e-code-coverage.mjs reduce --raw "$E2E_CODE_COVERAGE_DIR" --into "$lines" --results "$results"
+            bun scripts/e2e-code-coverage.mjs reduce --raw "$E2E_CODE_COVERAGE_DIR" --into "$lines" --results "$results"
           done
-          node scripts/e2e-code-coverage.mjs verify --lines "$lines"
+          bun scripts/e2e-code-coverage.mjs verify --lines "$lines"
         env:
           E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/e2e-code-coverage
           PROJECTS: ${{ matrix.projects }}
@@ -1127,9 +1131,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           sparse-checkout: scripts
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
+          bun-version: 1.5.0
       - name: Download the lines each coverage job ran
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -1144,7 +1148,7 @@ jobs:
           path: ${{ runner.temp }}/unit-coverage
       - name: Sort each product file by whether E2E and the unit tests called a function in it
         run: >-
-          node scripts/e2e-code-coverage.mjs report
+          bun scripts/e2e-code-coverage.mjs report
           --e2e "$RUNNER_TEMP/e2e-code-coverage" --jobs tui-1,tui-2,acp,web-1,web-2,web-3,web-4
           --unit-summary "$RUNNER_TEMP/unit-coverage/coverage-summary.json"
           --metrics-out "$RUNNER_TEMP/nightly-metrics/metrics.json"
@@ -1183,12 +1187,14 @@ jobs:
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
     steps:
       - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.build }}
@@ -1203,21 +1209,21 @@ jobs:
         run: bash scripts/test-infra/install-desktop-deps.sh
       - name: Download the Electron binary before parallel cases start it
         if: ${{ matrix.name == 'desktop' }}
-        run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+        run: bun --cwd apps/desktop -e "require('electron')"
       - name: Install Chromium for Web and the Desktop external server setup
         if: ${{ matrix.name == 'web' || matrix.name == 'desktop' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+        run: bunx --cwd tests/e2e playwright install chromium
       - name: Install the ffmpeg build Playwright records the Desktop videos with
         if: ${{ matrix.name == 'desktop' && env.E2E_RECORD == 'on' }}
-        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
+        run: bunx --cwd tests/e2e playwright install ffmpeg
       - name: Run each case in tonight's seventh of the scenario files three times (${{ matrix.projects }})
         run: |
-          node scripts/e2e-nightly-sample.mjs repeat "$UTC_DAY" > "$RUNNER_TEMP/repeat-patterns"
+          bun scripts/e2e-nightly-sample.mjs repeat "$UTC_DAY" > "$RUNNER_TEMP/repeat-patterns"
           mapfile -t patterns < "$RUNNER_TEMP/repeat-patterns"
           read -ra projects <<<"$PROJECTS"
           display=()
           if [[ "$SURFACE" == desktop ]]; then display=(xvfb-run --auto-servernum "--server-args=-screen 0 1920x1080x24"); fi
-          "${display[@]}" pnpm --filter @moonshot-ai/e2e exec playwright test "${projects[@]}" --repeat-each=3 "${patterns[@]}"
+          "${display[@]}" bunx --cwd tests/e2e playwright test "${projects[@]}" --repeat-each=3 "${patterns[@]}"
         env:
           UTC_DAY: ${{ needs.gate.outputs.day }}
           SURFACE: ${{ matrix.name }}
@@ -1313,9 +1319,9 @@ jobs:
           sparse-checkout: |
             scripts
             tests/e2e/feature-map
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .nvmrc
+          bun-version: 1.5.0
       - name: Download the failed cases each job wrote
         id: results
         uses: actions/download-artifact@v8
@@ -1360,7 +1366,7 @@ jobs:
           if [[ "$METRICS_DOWNLOAD" != success ]]; then args+=(--metrics-download-failed); fi
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi
           if [[ "$NOTIFY_DRY_RUN" == true ]]; then args+=(--dry-run); fi
-          node scripts/e2e-nightly-notify.mjs "${args[@]}"
+          bun scripts/e2e-nightly-notify.mjs "${args[@]}"
       - name: Keep tonight's record for the next nights to compare against
         if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7
@@ -1384,7 +1390,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/push-budget.json"
+        run: bun scripts/test-infra/push-budget.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/push-budget.json"
       - name: Keep the first-attempt samples behind the duration summary
         if: ${{ !cancelled() && (github.event_name == 'schedule' || (inputs.notify && inputs.notify_dry_run && !inputs.notify_run_id)) }}
         continue-on-error: true
