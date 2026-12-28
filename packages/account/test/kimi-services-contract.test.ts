@@ -36,7 +36,7 @@ async function signIn(): Promise<{ accessToken: string; refreshToken: string }> 
 }
 
 describe('the testkit Kimi services answer the real managed clients', () => {
-  it('device sign-in and the account models', async () => {
+  const testBody1 = async () => {
     const flow = { name: 'kimi-code', oauthHost: services.origin, clientId: 'contract-client' };
 
     const device = await requestDeviceAuthorization(flow, {});
@@ -62,7 +62,8 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     expect(userInfo).toMatchObject({ kind: 'ok', userInfo: { userId: 'testkit-user', userLevel: 20, userLevelName: 'Member' } });
     expect(services.requests('device-authorization')[0]?.body).toBe('client_id=contract-client');
     services.verify();
-  });
+  };
+  it('device sign-in and the account models', testBody1);
 
   it('a sign-in the user declines in the browser', async () => {
     services.declineNextSignIn();
@@ -130,7 +131,7 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     services.verify();
   });
 
-  it('feedback with an uploaded attachment', async () => {
+  const testBody2 = async () => {
     const feedbackUrl = kimiCodeFeedbackUrl(services.baseUrl);
     const attachment = new Uint8Array([80, 75, 3, 4, 0, 255]);
 
@@ -157,7 +158,8 @@ describe('the testkit Kimi services answer the real managed clients', () => {
     expect(feedback?.updates).toEqual([{ feedback_id: 1, info: { phase: 'uploading' } }]);
     expect(feedback?.uploads[0]?.bytes).toEqual(attachment);
     services.verify();
-  });
+  };
+  it('feedback with an uploaded attachment', testBody2);
 
   it('feedback the caller no longer owns', async () => {
     const result = await fetchUpdateFeedback(kimiCodeFeedbackUrl(services.baseUrl), ACCESS_TOKEN, { feedback_id: 404, content: 'late edit' });

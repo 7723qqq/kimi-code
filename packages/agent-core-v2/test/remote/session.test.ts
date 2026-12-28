@@ -49,7 +49,7 @@ describe('RemoteSession over a subprocess loopback', () => {
     restoreEnvs();
   });
 
-  it('exposes the handshake host and runs the fs/process chain', async () => {
+  const testBody1 = async () => {
     const session = await RemoteSession.connect({
       environmentId: 'loopback',
       launcher: loopbackLauncher(),
@@ -87,9 +87,10 @@ describe('RemoteSession over a subprocess loopback', () => {
     } finally {
       await session.dispose();
     }
-  });
+  };
+  it('exposes the handshake host and runs the fs/process chain', testBody1);
 
-  it('lets the executor kill TERM-resistant children before disposing the launcher', async () => {
+  const testBody2 = async () => {
     const session = await RemoteSession.connect({ environmentId: 'loopback', launcher: loopbackLauncher() });
     let pid: number | undefined;
     const alive = (): boolean => {
@@ -109,9 +110,10 @@ describe('RemoteSession over a subprocess loopback', () => {
       await session.dispose();
       if (pid !== undefined && alive()) process.kill(pid, 'SIGKILL');
     }
-  });
+  };
+  it('lets the executor kill TERM-resistant children before disposing the launcher', testBody2);
 
-  it('reports the closed connection and rejects new calls after dispose', async () => {
+  const testBody3 = async () => {
     const session = await RemoteSession.connect({
       environmentId: 'loopback',
       launcher: loopbackLauncher(),
@@ -125,7 +127,8 @@ describe('RemoteSession over a subprocess loopback', () => {
     await session.dispose();
     expect(closed).toEqual(['client_closed']);
     await expect(session.process.spawn(process.execPath)).rejects.toThrow(ConnectionClosedError);
-  });
+  };
+  it('reports the closed connection and rejects new calls after dispose', testBody3);
 
   it.skipIf(process.platform === 'win32')('uses the real askpass helper for a password retry', { timeout: 60_000 }, async () => {
     const binDir = await mkdtemp(join(tmpdir(), 'remote-ssh-password-'));
@@ -266,7 +269,7 @@ if (mode === 'timeout') {
     }
   }
 
-  it.each(['posix', 'windows', 'msys'])('launches exactly once after probing %s and preserves its failure', async (mode) => {
+  const testBody4 = async (mode: 'posix' | 'windows' | 'msys') => {
     setEnv('TEST_SSH_MODE', mode);
     await expect(RemoteSession.connect({
       environmentId: 'example', launcher: { type: 'ssh', host: 'example.test' },
@@ -280,7 +283,8 @@ if (mode === 'timeout') {
       expect(commands.at(-1)).toMatch(/^powershell .* -EncodedCommand [A-Za-z0-9+/=]+$/);
       expect(Buffer.from(commands.at(-1)!.split(' ').at(-1)!, 'base64').toString('utf16le')).toContain('/.kimi-code/bin/kimi.exe');
     }
-  });
+  };
+  it.each(['posix', 'windows', 'msys'])('launches exactly once after probing %s and preserves its failure', testBody4);
 
   it('keeps a bare executor invocation free of probes', async () => {
     await expect(RemoteSession.connect({

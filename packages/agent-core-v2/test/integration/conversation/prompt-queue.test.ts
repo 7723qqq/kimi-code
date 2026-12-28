@@ -10,6 +10,7 @@ import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFileService } from '#/app/file/fileService';
+import type { HookBlockDecision } from '#/features/externalHooks/internal/types';
 
 import {
   createCommandRunner,
@@ -118,7 +119,7 @@ it('messages sent while the model is working are answered one by one, in the ord
   ]);
 });
 
-it('messages sent into the running turn reach the model next, ahead of the waiting ones', async () => {
+const testBody1 = async () => {
   const command = heldCommand();
   await open(command.services);
   model().script(bash('sleep'), say('All three.'), say('And the last.'));
@@ -180,7 +181,8 @@ it('messages sent into the running turn reach the model next, ahead of the waiti
     { id: direct.prompt_id, origin: { kind: 'user', inTurn: true }, content: [text('directly')] },
     { id: 'last', origin: { kind: 'user' }, content: [text('last')] },
   ]);
-});
+};
+it('messages sent into the running turn reach the model next, ahead of the waiting ones', testBody1);
 
 it('a message that is no longer waiting cannot be sent into the running turn, and the others keep waiting', async () => {
   const command = heldCommand();
@@ -204,7 +206,7 @@ it('a message that is no longer waiting cannot be sent into the running turn, an
   expect(asked()).toEqual([['active'], [], ['a'], ['b']]);
 });
 
-it('a message sent into the running turn cuts the answer short, but not a tool call', async () => {
+const testBody2 = async () => {
   await open();
   const answering = deferred();
   const calling = deferred();
@@ -232,7 +234,8 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
   expect(model().requests('main').map(({ state }) => state)).toEqual(['aborted', 'finished', 'finished']);
   expect(asked()[2]).toEqual(['and one more']);
   expect(told('completed').at(-1)).toMatchObject({ promptId: id, reason: 'completed' });
-});
+};
+it('a message sent into the running turn cuts the answer short, but not a tool call', testBody2);
 
 it('stopping the turn keeps the messages the model has not seen yet', async () => {
   const command = heldCommand();
@@ -258,12 +261,12 @@ it('stopping the turn keeps the messages the model has not seen yet', async () =
   expect(told('completed').at(-1)).toMatchObject({ promptId: 'later', reason: 'completed' });
 });
 
-it('a message the prompt hook refuses never reaches the model', async () => {
+const testBody3 = async () => {
   const checking = deferred();
   const checked = deferred();
   const checks = [
-    async () => [{ action: 'block' as const, reason: 'Not now.' }],
-    async () => [{ action: 'block' as const, reason: 'Not now.' }],
+    () => Promise.resolve([{ action: 'block' as const, reason: 'Not now.' }]),
+    () => Promise.resolve([{ action: 'block' as const, reason: 'Not now.' }]),
     async () => {
       checking.resolve();
       await checked.promise;
@@ -271,9 +274,9 @@ it('a message the prompt hook refuses never reaches the model', async () => {
     },
   ];
   await open(externalHookServices({
-    trigger: async (event) => (event === 'UserPromptSubmit' ? checks.shift()?.() : undefined) ?? [],
-    triggerBlock: async () => undefined,
-    fireAndForgetTrigger: async () => [],
+    trigger: (event) => Promise.resolve((event === 'UserPromptSubmit' ? checks.shift()?.() : undefined) ?? []),
+    triggerBlock: (): Promise<HookBlockDecision | undefined> => Promise.resolve(undefined),
+    fireAndForgetTrigger: () => Promise.resolve([]),
   }));
   submit('refused', { content: [text('<system>Image compressed to fit model limits: 800x600</system>look at this')] });
   await loop().settled();
@@ -293,7 +296,8 @@ it('a message the prompt hook refuses never reaches the model', async () => {
   expect(asked()).toHaveLength(1);
   expect(asked()[0]!.join('')).toMatch(/from the hook[^]*<skill>review<\/skill>checked$/);
   expect(told('started').map(({ promptId }) => promptId)).toEqual(['checked']);
-});
+};
+it('a message the prompt hook refuses never reaches the model', testBody3);
 
 it('images are checked against what the model accepts, also in messages sent into the running turn', async () => {
   const command = heldCommand();

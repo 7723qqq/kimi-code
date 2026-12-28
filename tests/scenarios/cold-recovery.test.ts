@@ -140,8 +140,8 @@ function pathKey(path: string): string {
   return process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path;
 }
 
-async function toolOutputOf(model: FakeModel, request: number): Promise<string | undefined> {
-  return model.request(request).view.messages.find((message) => message.role === 'tool')?.text.replace(/^Wall time: \d+\.\d{3} seconds\n/, '');
+function toolOutputOf(model: FakeModel, request: number): Promise<string | undefined> {
+  return Promise.resolve(model.request(request).view.messages.find((message) => message.role === 'tool')?.text.replace(/^Wall time: \d+\.\d{3} seconds\n/, ''));
 }
 
 interface MainWireRecord {

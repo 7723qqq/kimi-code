@@ -12,7 +12,7 @@ describe('Dialog', () => {
   it('forwards Escape to outer handlers when requested', async () => {
     const host = document.createElement('div');
     document.body.append(host);
-    const outerKeydown = vi.fn();
+    const outerKeydown = vi.fn<(...args: never[]) => unknown>();
     document.addEventListener('keydown', outerKeydown);
     const app = createApp({
       render: () => h(Dialog, { open: true, title: 'Settings', closeOnEsc: false, forwardEsc: true }),
@@ -175,12 +175,12 @@ describe('ConfirmDialogHost', () => {
     }
   });
 
-  it('only confirms the topmost dialog when Enter is pressed with stacked confirmations', async () => {
+  const testBody1 = async () => {
     const host = document.createElement('div');
     document.body.append(host);
     const topOpen = ref(true);
-    const onDeleteConfirm = vi.fn();
-    const onRestartConfirm = vi.fn();
+    const onDeleteConfirm = vi.fn<(...args: never[]) => unknown>();
+    const onRestartConfirm = vi.fn<(...args: never[]) => unknown>();
     const app = createApp({
       render: () => [
         h(ConfirmDialog, {
@@ -225,5 +225,6 @@ describe('ConfirmDialogHost', () => {
       host.remove();
       document.body.innerHTML = '';
     }
-  });
+  };
+  it('only confirms the topmost dialog when Enter is pressed with stacked confirmations', testBody1);
 });

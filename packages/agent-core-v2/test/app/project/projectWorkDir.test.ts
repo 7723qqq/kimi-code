@@ -213,7 +213,7 @@ describe('projectDirAt', () => {
     await expect(accepts('app-fix/gone', 'app/gone')).resolves.toBe(true);
   });
 
-  it('accepts no path that is not absolute on the host', async () => {
+  const testBody1 = async () => {
     repositories();
     const root = lab.dir('app');
     const ports = { fs, homeDirs };
@@ -223,7 +223,8 @@ describe('projectDirAt', () => {
     }
     const drivePath = process.platform === 'win32' ? String.raw`C:app` : String.raw`C:\app`;
     await expect(projectDirAt(process.cwd(), drivePath, ports)).resolves.toBeUndefined();
-  });
+  };
+  it('accepts no path that is not absolute on the host', testBody1);
 });
 
 describe('projectDirAt on a Windows host', () => {
@@ -232,23 +233,23 @@ describe('projectDirAt on a Windows host', () => {
     const directoryByKey = new Map(directories.map((dir) => [key(dir), dir]));
     const fileByKey = new Map(Object.entries(files).map(([path, text]) => [key(path), { path, text }]));
     const missing = (path: string): Error => Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
-    const stat = async (path: string) => {
+    const stat = (path: string) => {
       const file = fileByKey.get(key(path));
-      if (file === undefined && !directoryByKey.has(key(path))) throw missing(path);
-      return { isFile: file !== undefined, isDirectory: file === undefined, size: file?.text.length ?? 0 };
+      if (file === undefined && !directoryByKey.has(key(path))) return Promise.reject(missing(path));
+      return Promise.resolve({ isFile: file !== undefined, isDirectory: file === undefined, size: file?.text.length ?? 0 });
     };
     return {
-      realpath: async (path: string) => {
+      realpath: (path: string) => {
         const found = path === '.' ? cwd : directoryByKey.get(key(path)) ?? fileByKey.get(key(path))?.path;
-        if (found === undefined) throw missing(path);
-        return found;
+        if (found === undefined) return Promise.reject(missing(path));
+        return Promise.resolve(found);
       },
       lstat: stat,
       stat,
-      readText: async (path: string) => {
+      readText: (path: string) => {
         const file = fileByKey.get(key(path));
-        if (file === undefined) throw missing(path);
-        return file.text;
+        if (file === undefined) return Promise.reject(missing(path));
+        return Promise.resolve(file.text);
       },
     } as unknown as IHostFileSystem;
   }

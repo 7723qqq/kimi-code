@@ -630,7 +630,7 @@ export class HostRouter implements HostRoutingControls {
         if (event.type === 'hostsChanged') return;
         handlers.onEvent(this.rewriteEvent(hostId, event), { ...meta, hostId });
       },
-      onError: () => undefined,
+      onError: (error: unknown) => { void error; },
       onConnectionChange: (connected) => {
         if (!connected) stale = true;
         else if (stale) {

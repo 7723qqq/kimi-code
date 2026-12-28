@@ -224,7 +224,7 @@ describe('core LoopService integration', () => {
     }
   });
 
-  it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
+  const testBody1 = async () => {
     const loop = ctx.get(IAgentLoopService);
     const baseline = loop.baselineTools();
     loop.update({ activeToolNames: [] });
@@ -263,9 +263,10 @@ describe('core LoopService integration', () => {
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Hello again' }] });
     await ctx.untilTurnEnd();
     expect(ctx.llmCalls[1]!.tools).toEqual(firstTools);
-  });
+  };
+  it('runs text-only turns without rebinding initialized tools through the real RPC path', testBody1);
 
-  it('executes a tool batch and continues with a second core step', async () => {
+  const testBody2 = async () => {
     const now = spyOn(Date, 'now').mockReturnValue(0);
     const subscription = ctx.get(IAgentToolExecutorService).registerHook({
       beforeExecute: () => {
@@ -298,10 +299,10 @@ describe('core LoopService integration', () => {
                 },
               },
               approvalRule: 'Lookup',
-              execute: async (toolCtx) => {
+              execute: (toolCtx) => {
                 toolCtx.onUpdate?.({ kind: 'stdout', text: 'live-output\n' });
                 now.mockReturnValue(150);
-                return { output: 'lookup-result' };
+                return Promise.resolve({ output: 'lookup-result' });
               },
             },
       });
@@ -370,9 +371,10 @@ describe('core LoopService integration', () => {
       subscription.dispose();
       now.mockRestore();
     }
-  });
+  };
+  it('executes a tool batch and continues with a second core step', testBody2);
 
-  it('serializes queued prompts in FIFO order with one active turn', async () => {
+  const testBody3 = async () => {
     const loop = ctx.get(IAgentLoopService);
     const events: string[] = [];
     const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
@@ -403,7 +405,8 @@ describe('core LoopService integration', () => {
       'turn.ended:2',
     ]);
     expect(ctx.llmCalls).toHaveLength(3);
-  });
+  };
+  it('serializes queued prompts in FIFO order with one active turn', testBody3);
 
   it('retries a failed step through the registered loop error handler', async () => {
     const loop = ctx.get(IAgentLoopService);
@@ -411,11 +414,11 @@ describe('core LoopService integration', () => {
     loop.registerLoopErrorHandler({
       id: 'test-recovery',
       match: () => true,
-      handle: async (hookCtx) => {
+      handle: (hookCtx) => {
         seen.push(hookCtx.error);
         ctx.mockNextResponse({ type: 'text', text: 'Recovered.' });
         hookCtx.retry();
-        return true;
+        return Promise.resolve(true);
       },
     });
 
@@ -430,7 +433,7 @@ describe('core LoopService integration', () => {
     );
   });
 
-  it('maps the max-steps failure and bypasses the notified turn’s first step', async () => {
+  const testBody4 = async () => {
     const loop = ctx.get(IAgentLoopService);
     await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 1 });
     const lookupCall = (id: string): ToolCall => ({
@@ -450,7 +453,7 @@ describe('core LoopService integration', () => {
       },
       resolveExecution: () => ({
         approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
+        execute: () => Promise.resolve({ output: 'lookup-result' }),
       }),
     });
     ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
@@ -509,7 +512,8 @@ describe('core LoopService integration', () => {
         args: expect.objectContaining({ turnId: 2, reason: 'completed' }),
       }),
     );
-  });
+  };
+  it('maps the max-steps failure and bypasses the notified turn’s first step', testBody4);
 
   it('settles a notification-seeded turn and its prompt waiter', async () => {
     const loop = ctx.get(IAgentLoopService);
@@ -556,7 +560,7 @@ describe('core LoopService integration', () => {
     expect(ctx.llmCalls).toHaveLength(1);
   });
 
-  it('distinguishes prompt blocked and gate failure while applying hookParts on success', async () => {
+  const testBody5 = async () => {
     const loop = ctx.get(IAgentLoopService);
     loop.hooks.onBeforeSubmitPrompt.register('test-gate', async (hookCtx, next) => {
       const text = hookCtx.promptMessage.content[0];
@@ -587,9 +591,10 @@ describe('core LoopService integration', () => {
     expect(allowedCompletion).toMatchObject({ state: 'completed' });
     expect(ctx.llmCalls).toHaveLength(1);
     expect(JSON.stringify(ctx.lastLlmInput())).toContain('hook-prefix');
-  });
+  };
+  it('distinguishes prompt blocked and gate failure while applying hookParts on success', testBody5);
 
-  it('cancels a prompt while its turn is starting and runs the next queued prompt', async () => {
+  const testBody6 = async () => {
     const loop = ctx.get(IAgentLoopService);
     const entered = createControlledPromise<void>();
     const release = createControlledPromise<void>();
@@ -625,9 +630,10 @@ describe('core LoopService integration', () => {
       release.resolve();
       hook.dispose();
     }
-  });
+  };
+  it('cancels a prompt while its turn is starting and runs the next queued prompt', testBody6);
 
-  it('resets the same core loop after undo with continuous turn ids and history revision', async () => {
+  const testBody7 = async () => {
     ctx.mockNextResponse({ type: 'text', text: 'first' });
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first' }] });
     await ctx.untilTurnEnd();
@@ -653,7 +659,8 @@ describe('core LoopService integration', () => {
       .filter((event) => event.type === 'turn.started');
     expect(started.map((event) => event.turnId)).toEqual([0, 1, 2]);
     expect(ctx.context.history().some((message) => message.content.some((part) => part.type === 'text' && part.text === 'second'))).toBe(false);
-  });
+  };
+  it('resets the same core loop after undo with continuous turn ids and history revision', testBody7);
 
   it('keeps full compaction on the independent side-request path and uses the new history next step', async () => {
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -678,7 +685,7 @@ describe('core LoopService integration', () => {
     );
   });
 
-  it('steers a queued prompt into the next turn and settles both waiters', async () => {
+  const testBody8 = async () => {
     const loop = ctx.get(IAgentLoopService);
     let release!: () => void;
     const started = new Promise<void>((resolve) => {
@@ -714,9 +721,10 @@ describe('core LoopService integration', () => {
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'prompt.steered', args: expect.objectContaining({ promptIds: ['second'] }) }),
     );
-  });
+  };
+  it('steers a queued prompt into the next turn and settles both waiters', testBody8);
 
-  it('cancels the active turn and explicitly continues queued work', async () => {
+  const testBody9 = async () => {
     const loop = ctx.get(IAgentLoopService);
     const started = new Promise<void>((resolve) => {
       loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
@@ -744,7 +752,8 @@ describe('core LoopService integration', () => {
     await expect(first.result).resolves.toMatchObject({ type: 'cancelled' });
     await expect(second.result).resolves.toMatchObject({ type: 'completed' });
     expect(ctx.llmCalls).toHaveLength(1);
-  });
+  };
+  it('cancels the active turn and explicitly continues queued work', testBody9);
 
   it('holds admissions during quiescence and drains them on release', async () => {
     const loop = ctx.get(IAgentLoopService);
@@ -797,7 +806,7 @@ describe('core LoopService integration', () => {
     expect(ctx.llmCalls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('restores an interrupted public Wire turn without resuming Core-only unfinished state', async () => {
+  const testBody10 = async () => {
     const original = createTestAgent();
     await original.restorePersisted();
     const workTool: ExecutableTool = legacyTool({
@@ -846,9 +855,10 @@ describe('core LoopService integration', () => {
       }),
     );
     await original.dispose();
-  });
+  };
+  it('restores an interrupted public Wire turn without resuming Core-only unfinished state', testBody10);
 
-  it('closes after the final LLM outcome and persists the FIFO tail', async () => {
+  const testBody11 = async () => {
     const subject = createTestAgent();
     await subject.restorePersisted();
     try {
@@ -895,7 +905,8 @@ describe('core LoopService integration', () => {
     } finally {
       await subject.dispose();
     }
-  });
+  };
+  it('closes after the final LLM outcome and persists the FIFO tail', testBody11);
 
   it('reuses the same close promise and rejects new work', async () => {
     const subject = createTestAgent();
@@ -1143,7 +1154,7 @@ describe('core LoopService integration', () => {
     },
   );
 
-  it('waits for loop close before disposing an adopted agent scope', async () => {
+  const testBody12 = async () => {
     const subject = createTestAgent();
     await subject.restorePersisted();
     const loop = subject.get(IAgentLoopService);
@@ -1165,7 +1176,8 @@ describe('core LoopService integration', () => {
 
     expect(() => handle.accessor.get(IAgentScopeContext)).toThrow();
     (subject as unknown as { root: { dispose(): void } }).root.dispose();
-  });
+  };
+  it('waits for loop close before disposing an adopted agent scope', testBody12);
   it('settles queued prompt cancellation from core prompt.canceled and enforces PROMPT_NOT_FOUND', async () => {
     const loop = ctx.get(IAgentLoopService);
     const aborted: string[] = [];
@@ -1446,9 +1458,7 @@ describe('loop lifecycle failure paths', () => {
     ctx = createTestAgent();
     await ctx.restorePersisted(false);
     const loop = ctx.get(IAgentLoopService);
-    const reconcile = spyOn(ctx.get(IAgentTaskService), 'reconcile').mockImplementation(async () => {
-      throw new Error('task history unavailable');
-    });
+    const reconcile = spyOn(ctx.get(IAgentTaskService), 'reconcile').mockImplementation(() => Promise.reject(new Error('task history unavailable')));
 
     const { id } = loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
     const handle = loop.promptHandle(id);
@@ -1463,9 +1473,7 @@ describe('loop lifecycle failure paths', () => {
     ctx = createTestAgent();
     await ctx.restorePersisted();
     const loop = ctx.get(IAgentLoopService);
-    const reconcile = spyOn(ctx.get(IAgentTaskService), 'reconcile').mockImplementation(async () => {
-      throw new Error('task history unavailable');
-    });
+    const reconcile = spyOn(ctx.get(IAgentTaskService), 'reconcile').mockImplementation(() => Promise.reject(new Error('task history unavailable')));
 
     await loop.resetLoop();
     await expect(loop.settled()).resolves.toBeUndefined();
@@ -1875,7 +1883,7 @@ describe('loop settled baseline tools', () => {
     }
   });
 
-  it('unifies step.started stepId across projection and a single durable step pair across retries', async () => {
+  const testBody13 = async () => {
     const agent = createTestAgent();
     await agent.restorePersisted();
     const bus = agent.get(IEventBus);
@@ -1932,7 +1940,8 @@ describe('loop settled baseline tools', () => {
     } finally {
       await agent.dispose();
     }
-  });
+  };
+  it('unifies step.started stepId across projection and a single durable step pair across retries', testBody13);
 
   it('does not publish CoreLoopEvent after the agent context is deactivated while still journaling', async () => {
     const agent = createTestAgent();
@@ -1970,7 +1979,7 @@ describe('core LoopService upstream sync coverage', () => {
     await ctx.dispose();
   });
 
-  it('previews unresolved request content while the real request applies resolvers', async () => {
+  const testBody14 = async () => {
     await ctx.dispose();
     ctx = createTestAgent();
     ctx.configure({ modelCapabilities: {
@@ -1988,7 +1997,7 @@ describe('core LoopService upstream sync coverage', () => {
       parameters: { type: 'object', properties: {} },
       resolveExecution: () => ({
         approvalRule: 'DeferredPreview',
-        execute: async () => ({ output: 'ok' }),
+        execute: () => Promise.resolve({ output: 'ok' }),
       }),
     });
     ctx.get(IAgentToolRegistryService)
@@ -2070,9 +2079,10 @@ describe('core LoopService upstream sync coverage', () => {
     expect([...sentFirstText.matchAll(/<tools_added>\n([\s\S]*?)\n<\/tools_added>/g)].map((match) => match[1])).toEqual(['DeferredPreview']);
     expect([...sentFirstText.matchAll(/<tools_removed>\n([\s\S]*?)\n<\/tools_removed>/g)]).toEqual([]);
     expect(sent.history.length).toBeGreaterThan(preview.messages.length);
-  });
+  };
+  it('previews unresolved request content while the real request applies resolvers', testBody14);
 
-  it('retries a failed step through a step.stopping recovery verdict', async () => {
+  const testBody15 = async () => {
     const loop = ctx.get(IAgentLoopService);
     const seen: unknown[] = [];
     loop.addLoopHook({
@@ -2097,9 +2107,10 @@ describe('core LoopService upstream sync coverage', () => {
     expect(ctx.allEvents).toContainEqual(
       expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
     );
-  });
+  };
+  it('retries a failed step through a step.stopping recovery verdict', testBody15);
 
-  it('closes a blocked notification turn with an empty prompt id list and keeps the notification pending', async () => {
+  const testBody16 = async () => {
     const loop = ctx.get(IAgentLoopService);
     let blockNotify = true;
     loop.addLoopHook({
@@ -2130,7 +2141,8 @@ describe('core LoopService upstream sync coverage', () => {
     expect(ctx.allEvents).not.toContainEqual(
       expect.objectContaining({ type: '[wire]', event: 'turn.prompt', args: expect.objectContaining({ turnId: blockedTurnId }) }),
     );
-  });
+  };
+  it('closes a blocked notification turn with an empty prompt id list and keeps the notification pending', testBody16);
 
   it('honors step.stopping done verdict without starting another LLM step', async () => {
     const loop = ctx.get(IAgentLoopService);
@@ -2150,7 +2162,7 @@ describe('core LoopService upstream sync coverage', () => {
     expect(ctx.llmCalls).toHaveLength(1);
   });
 
-  it('publishes the turn.ended of a gate-blocked or gate-failed turn exactly once, after its TurnEnded commit', async () => {
+  const testBody17 = async () => {
     const loop = ctx.get(IAgentLoopService);
     loop.addLoopHook({
       id: 'test-gate',
@@ -2188,7 +2200,8 @@ describe('core LoopService upstream sync coverage', () => {
       expect.objectContaining({ reason: 'failed', error: expect.objectContaining({ message: 'gate exploded' }), promptIds: ['failed'] }),
     ]);
     expect(ctx.llmCalls).toHaveLength(0);
-  });
+  };
+  it('publishes the turn.ended of a gate-blocked or gate-failed turn exactly once, after its TurnEnded commit', testBody17);
 });
 
 describe('AgentLoopService beforeStart barrier and single construction', () => {
@@ -2362,9 +2375,7 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
   it('fails start without releasing the startup gate when a beforeStart task rejects', async () => {
     ctx = await openUnstarted();
     const loop = ctx.get(IAgentLoopService);
-    loop.beforeStart('bad', async () => {
-      throw new Error('barrier boom');
-    });
+    loop.beforeStart('bad', () => Promise.reject(new Error('barrier boom')));
     loop.submit(loopUserEntry({
       message: { role: 'user', content: [{ type: 'text', text: 'parked' }] },
       meta: { tracked: true, promptId: 'p_parked', origin: { kind: 'user' } },
@@ -2384,9 +2395,9 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
       await slow;
       order.push('slow:exit');
     });
-    const badTask = mock(async () => {
+    const badTask = mock(() => {
       order.push('bad:enter');
-      throw new Error('barrier boom');
+      return Promise.reject(new Error('barrier boom'));
     });
     try {
       const loop = ctx.get(IAgentLoopService);

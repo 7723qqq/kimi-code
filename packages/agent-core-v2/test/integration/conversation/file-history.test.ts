@@ -10,6 +10,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentFileHistoryService, type FileHistoryChange } from '#/features/fileHistory/fileHistory';
 import { HostFsError } from '#/os/interface/hostFsErrors';
+import type { HookBlockDecision } from '#/features/externalHooks/internal/types';
 
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import { waitForAssertion } from '../../helpers/waitFor';
@@ -95,12 +96,12 @@ async function turnThenOutside(change: () => Promise<unknown>, ...steps: Scripte
   await ended;
 }
 
-it('each turn reports what it changed in the files, compared with how it found them', async () => {
+const testBody1 = async () => {
   let block = false;
   await open(externalHookServices({
-    trigger: async (event) => block && event === 'UserPromptSubmit' ? [{ action: 'block', reason: 'Not now.' }] : [],
-    triggerBlock: async () => undefined,
-    fireAndForgetTrigger: async () => [],
+    trigger: (event) => Promise.resolve(block && event === 'UserPromptSubmit' ? [{ action: 'block', reason: 'Not now.' }] : []),
+    triggerBlock: (): Promise<HookBlockDecision | undefined> => Promise.resolve(undefined),
+    fireAndForgetTrigger: () => Promise.resolve([]),
   }));
   await put('notes.txt', 'alpha\nbeta\n');
   await put('same.txt', 'stable\n');
@@ -157,7 +158,8 @@ it('each turn reports what it changed in the files, compared with how it found t
   expect(await history().changes(4)).toEqual([modified('notes.txt', 1, 1)]);
   expect(await recorded(0, 3, 4)).toEqual([true, true, true]);
   expect(await backups()).not.toContain(leftover);
-});
+};
+it('each turn reports what it changed in the files, compared with how it found them', testBody1);
 
 it('the last five turns that changed files stay available, and older copies leave the disk', async () => {
   await open();
@@ -257,20 +259,21 @@ it('a working directory keeps the saved copies of its latest 30 sessions', async
   expect(await recorded(0, 1)).toEqual([true, true]);
 });
 
-it('changes made on another machine are reported too', async () => {
+const testBody2 = async () => {
   const files = new Map([['/remote/gone.txt', 'one\ntwo\n'], ['/remote/locked.txt', 'one\n']]);
   let locked = false;
-  const stat = async (path: string) => {
-    if (locked && path === '/remote/locked.txt') throw new HostFsError('os.fs.permission_denied', 'stat failed: permission denied');
+  const stat = (path: string) => {
+    if (locked && path === '/remote/locked.txt') return Promise.reject(new HostFsError('os.fs.permission_denied', 'stat failed: permission denied'));
     const content = files.get(path);
-    if (content !== undefined) return { isFile: true, isDirectory: false, size: Buffer.byteLength(content) };
-    throw new HostFsError('os.fs.not_found', 'stat failed: path does not exist', { details: { path, op: 'stat', domainCode: 'os.fs.not_found' } });
+    if (content !== undefined) return Promise.resolve({ isFile: true, isDirectory: false, size: Buffer.byteLength(content) });
+    return Promise.reject(new HostFsError('os.fs.not_found', 'stat failed: path does not exist', { details: { path, op: 'stat', domainCode: 'os.fs.not_found' } }));
   };
   await open(agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(files, { stat }), tempDir: '/remote/tmp' })));
   await turnThenOutside(
-    async () => {
+    () => {
       files.delete('/remote/gone.txt');
       locked = true;
+      return Promise.resolve();
     },
     batch(
       write({ path: '/remote/new.txt', content: 'one\n' }),
@@ -284,9 +287,10 @@ it('changes made on another machine are reported too', async () => {
     { path: '/remote/locked.txt', status: 'modified', additions: 0, deletions: 0, unreadable: true },
     { path: '/remote/new.txt', status: 'added', additions: 1, deletions: 0 },
   ]);
-});
+};
+it('changes made on another machine are reported too', testBody2);
 
-it('reopening after compaction keeps the instruction accepted after an interrupted tool', async () => {
+const testBody3 = async () => {
   const agent = await openTestAgent();
   try {
     const instruction = 'Keep the report local. Do not upload it.';
@@ -331,4 +335,5 @@ it('reopening after compaction keeps the instruction accepted after an interrupt
   } finally {
     await agent.close();
   }
-});
+};
+it('reopening after compaction keeps the instruction accepted after an interrupted tool', testBody3);

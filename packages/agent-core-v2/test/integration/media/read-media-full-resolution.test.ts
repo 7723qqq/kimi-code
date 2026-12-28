@@ -30,12 +30,16 @@ const visionCapabilities = {
   maxContextSize: 1_000_000,
 };
 
+function toUint32(value: number): number {
+  return value < 0 ? value + 4_294_967_296 : value;
+}
+
 async function noisePng(edge: number): Promise<Buffer> {
   const image = new Jimp({ width: edge, height: edge, color: 0x000000ff });
   let state = 0x2545f491;
   for (let offset = 0; offset < image.bitmap.data.length; offset += 4) {
     for (let channel = 0; channel < 3; channel += 1) {
-      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      state = toUint32(Math.imul(state, 1664525) + 1013904223);
       image.bitmap.data[offset + channel] = state >>> 24;
     }
   }
@@ -49,7 +53,7 @@ async function screenshotPng(width: number, height: number): Promise<Buffer> {
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
       const wave = Math.sin(x * 0.013) * Math.cos(y * 0.017);
-      const grain = (((x * 73_856_093) ^ (y * 19_349_663)) >>> 0) % 7;
+      const grain = toUint32((x * 73_856_093) ^ (y * 19_349_663)) % 7;
       const textBand = y % 22 > 5 && y % 22 < 17 && x % 180 < 130 && x > 290;
       data[i] = (textBand ? 40 + wave * 30 : 228 + wave * 24) + grain;
       data[i + 1] = (textBand ? 50 + wave * 20 : 232 + wave * 22) + grain;

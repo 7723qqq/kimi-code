@@ -1114,7 +1114,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           if (this.pendingFits.get(cacheKey) === created) this.pendingFits.delete(cacheKey);
         }),
       };
-      created.promise.catch(() => undefined);
+      created.promise.catch((error: unknown) => { void error; });
       this.pendingFits.set(cacheKey, created);
       entry = created;
     }
@@ -1188,8 +1188,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         JSON.stringify({ mimeType: fitted.mimeType, ...(caption === undefined ? {} : { caption }) }),
       );
       await Promise.all([
-        this.blobs.put(this.fitCacheScope, cacheKey, fitted.bytes).catch(() => undefined),
-        this.blobs.put(this.fitCacheScope, `${cacheKey}.meta`, metaPayload).catch(() => undefined),
+        this.blobs.put(this.fitCacheScope, cacheKey, fitted.bytes).catch((error: unknown) => { void error; }),
+        this.blobs.put(this.fitCacheScope, `${cacheKey}.meta`, metaPayload).catch((error: unknown) => { void error; }),
       ]);
     }
     return fitted;

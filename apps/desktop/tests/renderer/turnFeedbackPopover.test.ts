@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, ref, shallowRef, type App, type EffectScope } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import type * as AppClientClientModule from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
 
 import TurnFeedbackActions from '../../src/renderer/components/feedback/TurnFeedbackActions.vue';
@@ -13,18 +14,18 @@ import { i18n } from '../../src/renderer/i18n';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
-    createFeedback: vi.fn(),
-    updateFeedback: vi.fn(),
-    uploadFeedbackSession: vi.fn(),
-    uploadFeedbackAttachment: vi.fn(),
+    createFeedback: vi.fn<(...args: unknown[]) => unknown>(),
+    updateFeedback: vi.fn<(...args: unknown[]) => unknown>(),
+    uploadFeedbackSession: vi.fn<(...args: unknown[]) => unknown>(),
+    uploadFeedbackAttachment: vi.fn<(...args: unknown[]) => unknown>(),
   },
-  getClientConfig: vi.fn(),
-  track: vi.fn(),
+  getClientConfig: vi.fn<(...args: unknown[]) => unknown>(),
+  track: vi.fn<(...args: unknown[]) => unknown>(),
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  const actual = await importOriginal<typeof AppClientClientModule>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({
@@ -62,16 +63,16 @@ beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
   i18n.global.locale.value = 'en';
-  api.createFeedback.mockImplementation(async () => ({ feedback_id: 42 }));
-  api.updateFeedback.mockImplementation(async () => ({ feedback_id: 42 }));
+  api.createFeedback.mockImplementation(() => Promise.resolve({ feedback_id: 42 }));
+  api.updateFeedback.mockImplementation(() => Promise.resolve({ feedback_id: 42 }));
   api.uploadFeedbackSession.mockResolvedValue({ upload_id: 1 });
   getClientConfig.mockResolvedValue(multiRowForm);
   vi.stubGlobal('ResizeObserver', NoopResizeObserver);
-  vi.stubGlobal('matchMedia', vi.fn(() => ({
+  vi.stubGlobal('matchMedia', vi.fn<(...args: unknown[]) => unknown>(() => ({
     matches: false,
     media: '(prefers-color-scheme: dark)',
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: vi.fn<(...args: unknown[]) => unknown>(),
+    removeEventListener: vi.fn<(...args: unknown[]) => unknown>(),
   })));
   container = document.createElement('div');
   document.body.append(container);
@@ -88,20 +89,20 @@ afterEach(() => {
 function createFeedbackStub(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     accountEpoch: ref(0),
-    clearHostAccount: vi.fn(),
-    state: vi.fn(() => undefined),
-    isPopoverOpen: vi.fn(() => false),
-    closePopover: vi.fn(),
-    consumePopoverClose: vi.fn(() => ({ reason: 'unmounted' as const })),
-    hostKind: vi.fn(() => 'local' as const),
-    savedContact: vi.fn(() => ''),
-    peekForm: vi.fn(() => undefined),
-    prefetchForm: vi.fn(),
-    loadForm: vi.fn(async () => multiRowForm),
-    requireLogin: vi.fn(() => true),
-    submitGlobal: vi.fn(),
-    chooseRating: vi.fn(),
-    submitDetails: vi.fn(),
+    clearHostAccount: vi.fn<(...args: unknown[]) => unknown>(),
+    state: vi.fn<(...args: unknown[]) => unknown>(() => undefined),
+    isPopoverOpen: vi.fn<(...args: unknown[]) => unknown>(() => false),
+    closePopover: vi.fn<(...args: unknown[]) => unknown>(),
+    consumePopoverClose: vi.fn<(...args: unknown[]) => unknown>(() => ({ reason: 'unmounted' as const })),
+    hostKind: vi.fn<(...args: unknown[]) => unknown>(() => 'local' as const),
+    savedContact: vi.fn<(...args: unknown[]) => unknown>(() => ''),
+    peekForm: vi.fn<(...args: unknown[]) => unknown>(() => undefined),
+    prefetchForm: vi.fn<(...args: unknown[]) => unknown>(),
+    loadForm: vi.fn<(...args: unknown[]) => unknown>(() => Promise.resolve(multiRowForm)),
+    requireLogin: vi.fn<(...args: unknown[]) => unknown>(() => true),
+    submitGlobal: vi.fn<(...args: unknown[]) => unknown>(),
+    chooseRating: vi.fn<(...args: unknown[]) => unknown>(),
+    submitDetails: vi.fn<(...args: unknown[]) => unknown>(),
     ...overrides,
   };
 }
@@ -177,7 +178,7 @@ describe('TurnFeedbackActions and TurnFeedbackPopover', () => {
     }
   });
 
-  it('renders cached reasons immediately without loading state and keeps an open popover stable while revalidating', async () => {
+  const testBody1 = async () => {
     let resolveRefresh!: (value: FeedbackForm | null) => void;
     const replacementForm: FeedbackForm = {
       version: 1,
@@ -187,8 +188,8 @@ describe('TurnFeedbackActions and TurnFeedbackPopover', () => {
       },
     };
     const feedback = createFeedbackStub({
-      peekForm: vi.fn(() => multiRowForm),
-      loadForm: vi.fn(() => new Promise<FeedbackForm | null>(resolve => { resolveRefresh = resolve; })),
+      peekForm: vi.fn<(...args: unknown[]) => unknown>(() => multiRowForm),
+      loadForm: vi.fn<(...args: unknown[]) => unknown>(() => new Promise<FeedbackForm | null>(resolve => { resolveRefresh = resolve; })),
     });
     const anchor = document.createElement('button');
     container.append(anchor);
@@ -230,13 +231,14 @@ describe('TurnFeedbackActions and TurnFeedbackPopover', () => {
       content: '',
       includeSession: false,
     });
-  });
+  };
+  it('renders cached reasons immediately without loading state and keeps an open popover stable while revalidating', testBody1);
 
-  it('lets reasons wrap naturally without a locked scrolling class after a slow load', async () => {
+  const testBody2 = async () => {
     let resolveForm!: (value: FeedbackForm | null) => void;
     const feedback = createFeedbackStub({
-      peekForm: vi.fn(() => undefined),
-      loadForm: vi.fn(() => new Promise<FeedbackForm | null>(resolve => { resolveForm = resolve; })),
+      peekForm: vi.fn<(...args: unknown[]) => unknown>(() => undefined),
+      loadForm: vi.fn<(...args: unknown[]) => unknown>(() => new Promise<FeedbackForm | null>(resolve => { resolveForm = resolve; })),
     });
     const anchor = document.createElement('button');
     container.append(anchor);
@@ -264,12 +266,13 @@ describe('TurnFeedbackActions and TurnFeedbackPopover', () => {
     expect(Array.from(group?.querySelectorAll('button') ?? []).map(el => el.textContent)).toEqual(
       multiRowForm.reply_reasons.negative.map(reason => reason.label.zh),
     );
-  });
+  };
+  it('lets reasons wrap naturally without a locked scrolling class after a slow load', testBody2);
 
   it('focuses the textarea when clicking the editor container or counter area', async () => {
     const feedback = createFeedbackStub({
-      peekForm: vi.fn(() => multiRowForm),
-      loadForm: vi.fn(async () => multiRowForm),
+      peekForm: vi.fn<(...args: unknown[]) => unknown>(() => multiRowForm),
+      loadForm: vi.fn<(...args: unknown[]) => unknown>(() => Promise.resolve(multiRowForm)),
     });
     const anchor = document.createElement('button');
     container.append(anchor);
@@ -335,15 +338,15 @@ describe('reply feedback form and close telemetry', () => {
     const signedIn = shallowRef(true);
     const accountId = shallowRef<string | undefined>('user-1');
     const hosts = shallowRef<Record<string, { status: 'signedIn' | 'signedOut' }>>({});
-    const openLogin = vi.fn();
+    const openLogin = vi.fn<(...args: unknown[]) => unknown>();
     const feedback = feedbackScope.run(() => useDesktopFeedback({
       signedIn: () => signedIn.value,
       accountId: () => accountId.value,
       openLogin,
       sessionHost: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
       hostAccounts: () => hosts.value,
-      hostUserId: async () => 'user-1',
-      openHostLogin: vi.fn(),
+      hostUserId: () => Promise.resolve('user-1'),
+      openHostLogin: vi.fn<(...args: unknown[]) => unknown>(),
     }))!;
     const showActions = shallowRef(true);
     const currentTarget = shallowRef({ ...target });
@@ -476,7 +479,7 @@ describe('reply feedback form and close telemetry', () => {
     expect(api.createFeedback).toHaveBeenCalledOnce();
   });
 
-  it.each(['Good response', 'Poor response'])('shows access denial for %s and restores unrated buttons without opening login', async (label) => {
+  const testBody3 = async (label: string) => {
     api.createFeedback.mockRejectedValueOnce(new DaemonApiError({ code: 40112, msg: 'Access denied', requestId: 'req' }));
     const { openLogin } = mountRealFeedback();
     container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
@@ -494,7 +497,8 @@ describe('reply feedback form and close telemetry', () => {
       rating: label === 'Good response' ? 'up' : 'down', client: 'web',
     });
     expect(api.updateFeedback).not.toHaveBeenCalled();
-  });
+  };
+  it.each(['Good response', 'Poor response'])('shows access denial for %s and restores unrated buttons without opening login', testBody3);
 
   it('links to the feedback guide and leaves conversation upload unchecked by default', async () => {
     mountRealFeedback();
@@ -658,14 +662,14 @@ describe('reply feedback form and close telemetry', () => {
     expect(JSON.stringify(track.mock.calls)).not.toContain('sk-secret');
   });
 
-  it('records one close per popover lifecycle across session switch, overlay open, leaving chat, account switch, and unmount', async () => {
+  const testBody4 = async () => {
     const { feedback, accountId, showActions, nextTurn } = mountRealFeedback();
     const transitions: Array<[string, () => Promise<void>]> = [
-      ['switched_session', async () => { feedback.closePopover(undefined, 'switched_session'); }],
-      ['opened_dialog', async () => { feedback.closePopover(undefined, 'opened_dialog'); }],
-      ['left_chat', async () => { feedback.closePopover(undefined, 'left_chat'); }],
-      ['account_switched', async () => { accountId.value = 'user-2'; }],
-      ['unmounted', async () => { showActions.value = false; }],
+      ['switched_session', () => { feedback.closePopover(undefined, 'switched_session'); return Promise.resolve(); }],
+      ['opened_dialog', () => { feedback.closePopover(undefined, 'opened_dialog'); return Promise.resolve(); }],
+      ['left_chat', () => { feedback.closePopover(undefined, 'left_chat'); return Promise.resolve(); }],
+      ['account_switched', () => { accountId.value = 'user-2'; return Promise.resolve(); }],
+      ['unmounted', () => { showActions.value = false; return Promise.resolve(); }],
     ];
 
     for (const [index, [expected, close]] of transitions.entries()) {
@@ -677,7 +681,8 @@ describe('reply feedback form and close telemetry', () => {
       expect(trackedClosed()).toHaveLength(index + 1);
       expect(trackedClosed()[index]).toMatchObject({ close_reason: expected, outcome: 'abandoned', feedback_id: 42 });
     }
-  });
+  };
+  it('records one close per popover lifecycle across session switch, overlay open, leaving chat, account switch, and unmount', testBody4);
 
   it('validates optional email contact in the dislike popover and forwards it on submit without leaking to telemetry', async () => {
     mountRealFeedback();
@@ -806,7 +811,7 @@ describe('reply feedback form and close telemetry', () => {
     expect(document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!.value).toBe('');
   });
 
-  it('prefills the SSH host account contact in the dislike popover instead of the local app account', async () => {
+  const testBody5 = async () => {
     const store = new Map<string, string>([
       ['kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-1': 'local@example.com', 'user-ssh': 'remote@example.com' })],
     ]);
@@ -818,16 +823,16 @@ describe('reply feedback form and close telemetry', () => {
     });
     try {
       let resolveHost!: (id: string) => void;
-      const hostUserId = vi.fn(() => new Promise<string>(resolve => { resolveHost = resolve; }));
+      const hostUserId = vi.fn<(hostId: string) => Promise<string | undefined>>(() => new Promise<string>(resolve => { resolveHost = resolve; }));
       feedbackScope = effectScope();
       const feedback = feedbackScope.run(() => useDesktopFeedback({
         signedIn: () => true,
         accountId: () => 'user-1',
-        openLogin: vi.fn(),
+        openLogin: vi.fn<(...args: unknown[]) => unknown>(),
         sessionHost: () => 'ssh-host',
         hostAccounts: () => ({}),
         hostUserId,
-        openHostLogin: vi.fn(),
+        openHostLogin: vi.fn<(...args: unknown[]) => unknown>(),
       }))!;
       app = createApp(defineComponent({
         setup() {
@@ -852,5 +857,6 @@ describe('reply feedback form and close telemetry', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
+  };
+  it('prefills the SSH host account contact in the dislike popover instead of the local app account', testBody5);
 });

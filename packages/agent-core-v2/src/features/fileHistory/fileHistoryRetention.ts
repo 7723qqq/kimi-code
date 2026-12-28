@@ -59,7 +59,7 @@ function listKeyOf({ workspaceId, projectRoot, placement }: FileHistorySession):
 function enqueue(listKey: string, work: () => Promise<void>): Promise<void> {
   const previous = touchQueues.get(listKey) ?? Promise.resolve();
   const run = previous.then(work);
-  const tracked = run.catch(() => undefined);
+  const tracked = run.catch((error: unknown) => { void error; });
   touchQueues.set(listKey, tracked);
   const clear = (): void => {
     if (touchQueues.get(listKey) === tracked) touchQueues.delete(listKey);

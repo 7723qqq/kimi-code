@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import type * as AppClientClientModule from '@moonshot-ai/app-client/client';
 
 import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalFeedbackDialog.vue';
 import appSource from '../../src/renderer/App.vue?raw';
@@ -11,19 +12,19 @@ import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
-    createFeedback: vi.fn(),
-    updateFeedback: vi.fn(),
-    uploadFeedbackSession: vi.fn(),
-    uploadFeedbackAttachment: vi.fn(),
-    getUserInfo: vi.fn(),
+    createFeedback: vi.fn<(...args: unknown[]) => unknown>(),
+    updateFeedback: vi.fn<(...args: unknown[]) => unknown>(),
+    uploadFeedbackSession: vi.fn<(...args: unknown[]) => unknown>(),
+    uploadFeedbackAttachment: vi.fn<(...args: unknown[]) => unknown>(),
+    getUserInfo: vi.fn<(...args: unknown[]) => unknown>(),
   },
-  getClientConfig: vi.fn(),
-  track: vi.fn(),
+  getClientConfig: vi.fn<(...args: unknown[]) => unknown>(),
+  track: vi.fn<(...args: unknown[]) => unknown>(),
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  const actual = await importOriginal<typeof AppClientClientModule>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({
@@ -40,14 +41,14 @@ const originalBridge = (window as { kimiDesktop?: unknown }).kimiDesktop;
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
-  api.createFeedback.mockImplementation(async () => ({ feedback_id: 7 }));
+  api.createFeedback.mockImplementation(() => Promise.resolve({ feedback_id: 7 }));
   api.uploadFeedbackSession.mockResolvedValue({ upload_id: 1 });
   getClientConfig.mockResolvedValue(null);
-  (window as { kimiDesktop?: unknown }).kimiDesktop = { collectFeedbackDiagnostics: vi.fn() };
+  (window as { kimiDesktop?: unknown }).kimiDesktop = { collectFeedbackDiagnostics: vi.fn<(...args: unknown[]) => unknown>() };
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, media: '', addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-  URL.createObjectURL = vi.fn(() => 'blob:mock');
-  URL.revokeObjectURL = vi.fn();
+  vi.stubGlobal('matchMedia', vi.fn<(...args: unknown[]) => unknown>(() => ({ matches: false, media: '', addEventListener: vi.fn<(...args: unknown[]) => unknown>(), removeEventListener: vi.fn<(...args: unknown[]) => unknown>() })));
+  URL.createObjectURL = vi.fn<(obj: Blob | MediaSource) => string>(() => 'blob:mock');
+  URL.revokeObjectURL = vi.fn<(...args: unknown[]) => unknown>();
   container = document.createElement('div');
   document.body.append(container);
 });
@@ -78,15 +79,15 @@ function mountDialog(initialSignedIn = true) {
   feedbackScope = effectScope();
   const signedIn = shallowRef(initialSignedIn);
   const accountId = shallowRef(initialSignedIn ? 'user-1' : undefined);
-  const openLogin = vi.fn();
+  const openLogin = vi.fn<(...args: unknown[]) => unknown>();
   const feedback = feedbackScope.run(() => useDesktopFeedback({
     signedIn: () => signedIn.value,
     accountId: () => accountId.value,
     openLogin,
     sessionHost: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
     hostAccounts: () => ({}),
-    hostUserId: async () => 'user-1',
-    openHostLogin: vi.fn(),
+    hostUserId: () => Promise.resolve('user-1'),
+    openHostLogin: vi.fn<(...args: unknown[]) => unknown>(),
   }))!;
   const target = shallowRef<GlobalFeedbackTarget | null>(null);
   watch(feedback.accountEpoch, () => { target.value = null; }, { flush: 'sync' });
@@ -211,10 +212,7 @@ describe('global feedback form', () => {
     expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(7, 'session-b', expect.any(AbortSignal), { hostId: undefined });
   });
 
-  it.each([
-    { destination: 'an empty conversation', sessionId: undefined },
-    { destination: 'another conversation', sessionId: 'session-c' },
-  ])('clears upload consent after visiting $destination while keeping the text and draft conversation', async ({ sessionId }) => {
+  const testBody1 = async ({ sessionId }: { sessionId: string | undefined }) => {
     const { target } = mountDialog();
     target.value = { source: 'user_menu', sessionId: 'session-a' };
     await nextTick();
@@ -241,7 +239,11 @@ describe('global feedback form', () => {
       session_id: 'session-a', client: 'web', upload_session: false, upload_logs: false,
     });
     expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
-  });
+  };
+  it.each([
+    { destination: 'an empty conversation', sessionId: undefined },
+    { destination: 'another conversation', sessionId: 'session-c' },
+  ])('clears upload consent after visiting $destination while keeping the text and draft conversation', testBody1);
 
   it.each([
     [50001, 'Couldn’t submit feedback, please try again'],

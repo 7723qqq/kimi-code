@@ -63,7 +63,8 @@ interface MutableHarnessState extends ProgramResumeState {
 const TEST_TOKEN = 'secret-osc7577-token';
 const TEST_PID = 42424;
 
-function makeHarness(options: ProgramResumeControllerOptions = { token: TEST_TOKEN }) {
+function makeHarness(options?: ProgramResumeControllerOptions) {
+  const resolved: ProgramResumeControllerOptions = options ?? { token: TEST_TOKEN };
   let now = 1_795_543_200;
   const state: MutableHarnessState = {
     appState: {
@@ -82,7 +83,7 @@ function makeHarness(options: ProgramResumeControllerOptions = { token: TEST_TOK
   const controller = new ProgramResumeController(state, terminal, {
     pid: TEST_PID,
     nowSeconds: () => now,
-    ...options,
+    ...resolved,
   });
   return {
     controller,
@@ -96,7 +97,7 @@ function makeHarness(options: ProgramResumeControllerOptions = { token: TEST_TOK
       now = value;
       return now;
     },
-    decoded(token = options.token ?? TEST_TOKEN): DecodedProgramResume[] {
+    decoded(token = resolved.token ?? TEST_TOKEN): DecodedProgramResume[] {
       return writes.map((item) => decodeOsc7577(item, token));
     },
   };
@@ -375,11 +376,11 @@ describe('ProgramResumeController', () => {
 
     const clearTime = harness.advanceTime(8);
     await expect(
-      harness.controller.runHeld(async () => {
+      harness.controller.runHeld(() => {
         harness.state.transcriptEntries = [];
         harness.controller.refresh();
         expect(harness.writes).toHaveLength(1);
-        throw new Error('boom');
+        return Promise.reject(new Error('boom'));
       }),
     ).rejects.toThrow('boom');
 

@@ -13,7 +13,7 @@ import { scenarioTest } from './support/scenario';
 const test = scenarioTest({}, 30_000);
 const processTest = modelTest(modelFixtures(), 120_000);
 
-test('lets a second client approve a tool once and shows both clients the resolution', async ({ kap, model }) => {
+const testBody1 = async ({ kap, model }) => {
   model.script(bash("printf 'approved\\n' >> approval-runs.txt; cat approval-runs.txt"), say('Approved and finished.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -50,9 +50,10 @@ test('lets a second client approve a tool once and shows both clients the resolu
   expect(await kap.turns(session.id)).toEqual(turns);
   expect(clientA.turns(session.id)).toEqual(turns);
   expect(clientB.turns(session.id)).toEqual(turns);
-});
+};
+test('lets a second client approve a tool once and shows both clients the resolution', testBody1);
 
-test('reports the compaction start time to live and newly subscribed clients until compaction finishes', async ({ kap, model }) => {
+const testBody2 = async ({ kap, model }) => {
   model.script(say('Ready to compact.'));
   const session = await kap.createSession();
   await kap.prompt(session.id, 'Hello');
@@ -89,9 +90,10 @@ test('reports the compaction start time to live and newly subscribed clients unt
     { after: beforeRelease },
   );
   expect(idleFrame['compacting_started_at']).toBeUndefined();
-});
+};
+test('reports the compaction start time to live and newly subscribed clients until compaction finishes', testBody2);
 
-test('lets a second client stop a turn and continue with the interrupted prompt once', async ({ kap, model }) => {
+const testBody3 = async ({ kap, model }) => {
   model.script(held('client-a-reply', say('Late answer.')), say('Client B continued.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -128,9 +130,10 @@ test('lets a second client stop a turn and continue with the interrupted prompt 
   ]);
   expect(clientA.turns(session.id)).toEqual(turns);
   expect(clientB.turns(session.id)).toEqual(turns);
-});
+};
+test('lets a second client stop a turn and continue with the interrupted prompt once', testBody3);
 
-test('keeps simultaneous prompts from two clients exactly once in a shared order', async ({ kap, model }) => {
+const testBody4 = async ({ kap, model }) => {
   model.script(held('simultaneous-first-reply', say('First answer.')), say('Second answer.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -161,9 +164,10 @@ test('keeps simultaneous prompts from two clients exactly once in a shared order
     await client.waitFor(frame => frame.type === 'turn.ended' && frame['session_id'] === session.id && (frame['turn'] as { turn_id?: string } | undefined)?.turn_id === turns.at(-1)?.turn_id);
     expect(client.turns(session.id)).toEqual(turns);
   }
-});
+};
+test('keeps simultaneous prompts from two clients exactly once in a shared order', testBody4);
 
-test('lets a second client delete an active session without the aborted turn recreating it', async ({ kap, model }) => {
+const testBody5 = async ({ kap, model }) => {
   model.script(held('deleted-reply', say('Late deleted answer.')), say('New session works.'));
   const session = await kap.createSession();
   const clientA = await kap.connect();
@@ -191,7 +195,8 @@ test('lets a second client delete an active session without the aborted turn rec
     { type: 'user_message', prompt_ids: [promptByB.prompt_id] }, { type: 'assistant_message', text: 'New session works.' },
   ] }]);
   expect(existsSync(sessionDirectory)).toBe(false);
-});
+};
+test('lets a second client delete an active session without the aborted turn recreating it', testBody5);
 
 processTest('lets two processes read an occupied session and take turns writing without duplicating history', async ({ model }) => {
   const testHome = await createTestHome('two-clients-process');

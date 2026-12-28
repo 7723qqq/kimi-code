@@ -136,7 +136,7 @@ describe('fake Kimi services: session titles', () => {
     expect(() =>{  services.verify(); }).not.toThrow();
   });
 
-  it('holds every request to an endpoint until the test releases them, tells which ones the client gave up, and passes verify while held', async () => {
+  const testBody1 = async () => {
     const services = track(createKimiServices());
     services.title('First', 'Second');
     const hold = services.holdAll('title');
@@ -157,7 +157,8 @@ describe('fake Kimi services: session titles', () => {
     expect((await kept).status).toBe(200);
     expect(outcomes()).toEqual({ 'user: one': 'abandoned', 'user: two': 'released' });
     expect(() =>{  services.verify(); }).not.toThrow();
-  });
+  };
+  it('holds every request to an endpoint until the test releases them, tells which ones the client gave up, and passes verify while held', testBody1);
 
   it('refuses a hold that would decide the same request as a hold already waiting on that endpoint', () => {
     const services = track(createKimiServices());
@@ -792,7 +793,7 @@ describe('fake Remote Control relay', () => {
     ]);
   });
 
-  it('answers device calls only with a session cookie from an exchange', async () => {
+  const testBody2 = async () => {
     const relay = relayTrack(await startRemoteControlRelay());
     const anonymous = await fetch(`${relay.origin}/v1/remote/devices`);
     const exchange = await fetch(`${relay.origin}/auth/exchange`, { method: 'POST', body: JSON.stringify({ access_token: 'a', refresh_token: 'r' }) });
@@ -803,7 +804,8 @@ describe('fake Remote Control relay', () => {
     expect(cookie).toBe('rc_session=session-1');
     expect(await listed.json()).toEqual({ devices: [] });
     expect(() =>{  relay.verify(); }).not.toThrow();
-  });
+  };
+  it('answers device calls only with a session cookie from an exchange', testBody2);
 });
 
 describe('fake Kimi services: plugin marketplace', () => {

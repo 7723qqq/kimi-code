@@ -348,7 +348,7 @@ function noteText(result: ExecutableToolResult): string {
 }
 
 describe('Read tool media reads', () => {
-  it('exposes media parameters on the Read schema and scopes read access', async () => {
+  const testBody1 = async () => {
     const tool = makeTool({ '/workspace/sample.png': { data: pngBuffer() } });
 
     expect(tool.name).toBe('Read');
@@ -387,7 +387,8 @@ describe('Read tool media reads', () => {
     }
     expect(execution.accesses).toEqual(ToolAccesses.readFile('/workspace/sample.png'));
     expect(execution.approvalRule).toBe('Read(/workspace/sample.png)');
-  });
+  };
+  it('exposes media parameters on the Read schema and scopes read access', testBody1);
 
   it('rejects line paging together with media files', async () => {
     const result = await execute(makeTool({ '/workspace/sample.png': { data: pngBuffer() } }), {
@@ -949,7 +950,7 @@ describe('Read tool media reads', () => {
     expect(withFullResolution.output).toMatch(/image files/i);
   });
 
-  it('stores a video as a kimi-file part without uploading during execution', async () => {
+  const testBody2 = async () => {
     const store = testMediaStore();
     const videoUploader = mock<VideoUploader>();
     const result = await execute(
@@ -972,9 +973,10 @@ describe('Read tool media reads', () => {
     expect(stored?.mimeType).toBe('video/mp4');
     expect(stored?.filename).toBe('clip.mp4');
     expect(Buffer.from(stored?.bytes ?? []).equals(mp4Buffer())).toBe(true);
-  });
+  };
+  it('stores a video as a kimi-file part without uploading during execution', testBody2);
 
-  it('passes the execution abort signal to media storage', async () => {
+  const testBody3 = async () => {
     const controller = new AbortController();
     let seenSignal: AbortSignal | undefined;
     const baseStore = testMediaStore();
@@ -1006,9 +1008,10 @@ describe('Read tool media reads', () => {
       expect(seenSignal).toBe(controller.signal);
     });
     await pending;
-  });
+  };
+  it('passes the execution abort signal to media storage', testBody3);
 
-  it('reads stored video bytes and metadata for deferred resolution', async () => {
+  const testBody4 = async () => {
     const store = testMediaStore();
     const result = await execute(
       makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, undefined, undefined, undefined, undefined, undefined, store),
@@ -1019,7 +1022,8 @@ describe('Read tool media reads', () => {
     expect(stored?.mimeType).toBe('video/mp4');
     expect(stored?.filename).toBe('clip.mp4');
     expect(Buffer.from(stored?.bytes ?? []).equals(mp4Buffer())).toBe(true);
-  });
+  };
+  it('reads stored video bytes and metadata for deferred resolution', testBody4);
 
   it('does not perform an auth-bearing upload during execution', async () => {
     const result = await execute(makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }), {

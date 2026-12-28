@@ -94,7 +94,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
 
   lease(sessionId: string): SessionLockLease {
     if (this.lockDisposed) {
-      return { sessionId, release: () => undefined };
+      return { sessionId, release: () => { return; } };
     }
     const state = this.stateFor(sessionId);
     state.leases += 1;

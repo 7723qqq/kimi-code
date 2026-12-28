@@ -3957,7 +3957,6 @@
     "apps/desktop/tests/renderer/swarmToolScroll.test.ts": 1,
     "apps/desktop/tests/renderer/turn-files-summary.test.ts": 1,
     "apps/desktop/tests/renderer/useDesktopAnnouncement.test.ts": 1,
-    "apps/desktop/tests/renderer/useDesktopFeedback.test.ts": 1,
     "apps/desktop/tests/renderer/useShortcuts.test.ts": 1,
     "apps/kimi-code/src/cli/sub/provider.ts": 2,
     "apps/kimi-code/src/cli/sub/shells.ts": 1,

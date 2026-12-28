@@ -2690,7 +2690,7 @@ export class KimiTUI {
       const scheduled = this.state.scheduledCompaction;
       if (scheduled === undefined) return undefined;
       this.state.scheduledCompaction = undefined;
-      void this.session?.cancelCompaction().catch(() => undefined);
+      void this.session?.cancelCompaction().catch((error: unknown) => { void error; });
       return {
         text: '/compact' + (scheduled.instruction !== undefined ? ` ${scheduled.instruction}` : ''),
         agentId: this.harness.interactiveAgentId,

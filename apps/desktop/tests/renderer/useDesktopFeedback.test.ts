@@ -1,6 +1,7 @@
 import { effectScope, shallowRef } from 'vue';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dismissToastByKey, onToast, type ToastEvent } from '@moonshot-ai/app-client/client';
+import type * as AppClientClientModule from '@moonshot-ai/app-client/client';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { FEEDBACK_FORM_STALE_MS, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { i18n } from '../../src/renderer/i18n';
@@ -8,15 +9,19 @@ import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
-    createFeedback: vi.fn(), updateFeedback: vi.fn(), uploadFeedbackSession: vi.fn(), uploadFeedbackAttachment: vi.fn(), getUserInfo: vi.fn(),
+    createFeedback: vi.fn<(...args: unknown[]) => unknown>(),
+    updateFeedback: vi.fn<(...args: unknown[]) => unknown>(),
+    uploadFeedbackSession: vi.fn<(feedbackId: number, sessionId: string, signal?: AbortSignal, globalFeedback?: { hostId?: string }) => unknown>(),
+    uploadFeedbackAttachment: vi.fn<(feedbackId: number, input: { file?: File; kind?: string; fileName?: string }, signal?: AbortSignal) => unknown>(),
+    getUserInfo: vi.fn<(...args: unknown[]) => unknown>(),
   },
-  getClientConfig: vi.fn(),
-  track: vi.fn(),
+  getClientConfig: vi.fn<(hostId?: string, name?: string) => unknown>(),
+  track: vi.fn<(...args: unknown[]) => unknown>(),
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  const actual = await importOriginal<typeof AppClientClientModule>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({
@@ -36,9 +41,9 @@ beforeEach(() => {
   events.length = 0;
   unsubscribe = onToast(event => events.push(event));
   let nextId = 0;
-  api.createFeedback.mockImplementation(async () => ({ feedback_id: ++nextId }));
-  api.uploadFeedbackSession.mockImplementation((_id: number, _session: string, signal: AbortSignal) =>
-    new Promise((_resolve, reject) =>{  signal.addEventListener('abort', () => reject(new DOMException('Upload cancelled', 'AbortError')), { once: true }); }));
+  api.createFeedback.mockImplementation(() => Promise.resolve({ feedback_id: ++nextId }));
+  api.uploadFeedbackSession.mockImplementation((_id: number, _session: string, signal?: AbortSignal) =>
+    new Promise((_resolve, reject) =>{  signal?.addEventListener('abort', () => reject(new DOMException('Upload cancelled', 'AbortError')), { once: true }); }));
 });
 afterEach(() => {
   scope.stop();
@@ -50,11 +55,11 @@ function setup(localId: string | null = 'user', initialSignedIn = true) {
   const hosts = shallowRef<Record<string, { status: 'signedIn' | 'signedOut' }>>({});
   const accountId = shallowRef(localId);
   const userIds: Record<string, string> = { first: 'user', second: 'user' };
-  const hostUserId = vi.fn(async (hostId: string) => userIds[hostId]);
+  const hostUserId = vi.fn<(hostId: string) => Promise<string | undefined>>((hostId: string) => Promise.resolve(userIds[hostId]));
   const feedback = scope.run(() => useDesktopFeedback({
-    signedIn: () => signedIn.value, accountId: () => accountId.value ?? undefined, openLogin: vi.fn(),
+    signedIn: () => signedIn.value, accountId: () => accountId.value ?? undefined, openLogin: vi.fn<(...args: unknown[]) => unknown>(),
     sessionHost: sessionId => sessionId === 'local' ? undefined : sessionId,
-    hostAccounts: () => hosts.value, hostUserId, openHostLogin: vi.fn(),
+    hostAccounts: () => hosts.value, hostUserId, openHostLogin: vi.fn<(...args: unknown[]) => unknown>(),
   }))!;
   return { signedIn, hosts, userIds, hostUserId, feedback, accountId };
 }
@@ -144,7 +149,7 @@ describe('feedback account ownership', () => {
       attempt: 'initial', feedback_id: 1, session_id: 'first', host_kind: 'ssh', error_class: 'ownership_unverified',
     }));
     userIds['first'] = 'user';
-    void shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    void shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     await vi.waitFor(() =>{  expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'first', expect.any(AbortSignal), { hostId: 'first' }); });
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledOnce();
     feedback.clearHostAccount('first');
@@ -170,7 +175,7 @@ describe('feedback account ownership', () => {
       variant: 'danger', title: 'Couldn’t submit example.png and conversation history', actions: [{ label: 'Retry submission' }],
     });
     api.getUserInfo.mockResolvedValue({ kind: 'ok', userInfo: { userId: 'user' } });
-    void shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    void shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     await vi.waitFor(() =>{  expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'first', expect.any(AbortSignal), { hostId: 'first' }); });
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(2);
     expect(api.createFeedback).toHaveBeenCalledOnce();
@@ -188,8 +193,8 @@ describe('feedback account ownership', () => {
     const [receipt, failure] = shown();
     const retry = failure?.options?.actions?.[0];
     expect(retry?.label).toBe('Retry submission');
-    const pending = retry?.onClick({ dismiss: vi.fn() });
-    await retry?.onClick({ dismiss: vi.fn() });
+    const pending = retry?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
+    await retry?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(2);
     const progress = shown()[2];
     expect(progress?.options).toMatchObject({ layout: 'bar', title: 'Submitting…', running: true, duration: 0 });
@@ -215,9 +220,9 @@ describe('feedback account ownership', () => {
     ]);
     await vi.waitFor(() =>{  expect(shown()).toHaveLength(2); });
     expect(shown()[1]?.options?.title).toBe('Couldn’t submit first.png and second.png');
-    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     expect(shown()[3]?.options?.title).toBe('Couldn’t submit second.png');
-    await shown()[3]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    await shown()[3]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     expect(shown()[5]?.options).toMatchObject({ variant: 'success', title: 'Submitted second.png' });
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(5);
     expect(api.uploadFeedbackAttachment).toHaveBeenLastCalledWith(1, { kind: 'media', file: second, fileName: second.name }, expect.any(AbortSignal));
@@ -225,7 +230,7 @@ describe('feedback account ownership', () => {
   });
 
   it('retries failed diagnostics without resubmitting feedback or successful media and keeps the original receipt', async () => {
-    const collect = vi.fn(async () => ({ fileName: 'diagnostics.zip', bytes: new Uint8Array([80, 75, 3, 4]).buffer }));
+    const collect = vi.fn<(...args: unknown[]) => unknown>(() => Promise.resolve({ fileName: 'diagnostics.zip', bytes: new Uint8Array([80, 75, 3, 4]).buffer }));
     vi.stubGlobal('window', { kimiDesktop: { collectFeedbackDiagnostics: collect } });
     try {
       const { feedback } = setup();
@@ -252,7 +257,7 @@ describe('feedback account ownership', () => {
       expect(new Uint8Array(await archive.arrayBuffer())).toEqual(new Uint8Array([80, 75, 3, 4]));
       const retry = failure?.options?.actions?.[0];
       expect(retry?.label).toBe('Retry submission');
-      const pending = retry!.onClick({ dismiss: vi.fn() });
+      const pending = retry!.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
       await vi.waitFor(() =>{  expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(3); });
       expect(events).toContainEqual({ type: 'dismiss', key: failure?.key });
       const progress = shown()[2];
@@ -333,7 +338,7 @@ describe('feedback submission and upload telemetry', () => {
       { kind: 'session', sessionId: 'local' },
     ]);
     await vi.waitFor(() =>{  expect(shown()).toHaveLength(2); });
-    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     await vi.waitFor(() =>{  expect(trackedEvents('feedback_attachment_upload')).toHaveLength(2); });
     expect(trackedEvents('feedback_attachment_upload')).toEqual([
       expect.objectContaining({
@@ -412,7 +417,7 @@ describe('feedback submission and upload telemetry', () => {
     await vi.waitFor(() =>{  expect(shown()).toHaveLength(2); });
     expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(1, 'first', expect.any(AbortSignal), undefined);
     userIds['first'] = 'other-user';
-    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    await shown()[1]?.options?.actions?.[0]?.onClick({ dismiss: vi.fn<(...args: unknown[]) => unknown>() });
     await vi.waitFor(() =>{  expect(trackedEvents('feedback_attachment_upload')).toHaveLength(2); });
     expect(api.uploadFeedbackSession).toHaveBeenCalledOnce();
     expect(feedback.state(reply)).toBeUndefined();
@@ -526,7 +531,7 @@ describe('feedback form caching by host', () => {
     vi.useRealTimers();
   });
 
-  it('deduplicates in-flight prefetch and caches parsed forms per host within the stale window', async () => {
+  const testBody1 = async () => {
     vi.useFakeTimers();
     const { feedback } = setup();
     let resolveFirst!: (value: unknown) => void;
@@ -562,7 +567,8 @@ describe('feedback form caching by host', () => {
     expect(feedback.peekForm('first')).toEqual(firstForm);
     expect(feedback.peekForm('second')).toEqual(secondForm);
     expect(getClientConfig).toHaveBeenCalledTimes(3);
-  });
+  };
+  it('deduplicates in-flight prefetch and caches parsed forms per host within the stale window', testBody1);
 
   it('does not cache failed or invalid form responses and retries on the next load', async () => {
     const { feedback } = setup();
@@ -713,7 +719,7 @@ describe('feedback form caching by host', () => {
     expect(secondPayload).not.toHaveProperty('contact');
   });
 
-  it('remembers contact per account after successful submission, clears on blank submit, and isolates across accounts', async () => {
+  const testBody2 = async () => {
     const store = new Map<string, string>();
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => store.get(key) ?? null,
@@ -774,9 +780,10 @@ describe('feedback form caching by host', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
+  };
+  it('remembers contact per account after successful submission, clears on blank submit, and isolates across accounts', testBody2);
 
-  it('keys turn feedback contact by the SSH host account instead of the local app account', async () => {
+  const testBody3 = async () => {
     const store = new Map<string, string>([
       ['kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-a': 'alice@example.com', 'user-b': 'bob@example.com' })],
     ]);
@@ -814,5 +821,6 @@ describe('feedback form caching by host', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
+  };
+  it('keys turn feedback contact by the SSH host account instead of the local app account', testBody3);
 });

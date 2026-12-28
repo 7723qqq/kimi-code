@@ -47,7 +47,7 @@ function prBatch(
   return { results, statuses, errors };
 }
 
-function mockBatches(getGitStatusBatch: unknown, getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}))) {
+function mockBatches(getGitStatusBatch: unknown, getPullRequestBatch = vi.fn<(...args: never[]) => unknown>().mockResolvedValue(prBatch({}))) {
   initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch } as never));
 }
 
@@ -93,8 +93,10 @@ describe('sessionInfoStore', () => {
   });
 
   it('loads independent git state for every folder in two batch requests', async () => {
-    const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('branch-a'), '/b': gitStatus('branch-b') }));
-    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({ '/a': null, '/b': null }));
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockResolvedValue(statusBatch({ '/a': gitStatus('branch-a'), '/b': gitStatus('branch-b') }));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValue(prBatch({ '/a': null, '/b': null }));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
     await useSessionInfo().observe('s1', folders('/a', '/b'));
@@ -110,8 +112,10 @@ describe('sessionInfoStore', () => {
   it('flags the status as loading only while the status request is in flight', async () => {
     const status = deferred<GitStatusBatchResult>();
     const pullRequests = deferred<PullRequestBatchResult>();
-    const getGitStatusBatch = vi.fn().mockReturnValue(status.promise);
-    const getPullRequestBatch = vi.fn().mockReturnValue(pullRequests.promise);
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockReturnValue(status.promise);
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockReturnValue(pullRequests.promise);
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
     const observed = useSessionInfo().observe('s1', folders('/a'));
@@ -129,7 +133,7 @@ describe('sessionInfoStore', () => {
   });
 
   it('isolates non-git and failed folders in the batch response', async () => {
-    mockBatches(vi.fn().mockResolvedValue(statusBatch(
+    mockBatches(vi.fn<(...args: never[]) => unknown>().mockResolvedValue(statusBatch(
       { '/c': gitStatus('main') },
       {
         '/a': { code: 40908, msg: 'not a repo' },
@@ -147,7 +151,7 @@ describe('sessionInfoStore', () => {
     const second = deferred<GitStatusBatchResult>();
     const third = deferred<GitStatusBatchResult>();
     const fourth = deferred<GitStatusBatchResult>();
-    mockBatches(vi.fn()
+    mockBatches(vi.fn<(...args: never[]) => unknown>()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise)
       .mockReturnValueOnce(third.promise)
@@ -174,8 +178,10 @@ describe('sessionInfoStore', () => {
 
   it('deduplicates identical observes into one batch per data type', async () => {
     const pending = deferred<GitStatusBatchResult>();
-    const getGitStatusBatch = vi.fn().mockReturnValue(pending.promise);
-    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockReturnValue(pending.promise);
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValue(prBatch({}));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
     const list = folders('/a', '/b', '/c', '/d');
 
@@ -191,7 +197,8 @@ describe('sessionInfoStore', () => {
   });
 
   it('does not refresh after unobserving', async () => {
-    const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
     mockBatches(getGitStatusBatch);
     await useSessionInfo().observe('s1', folders('/a'));
     getGitStatusBatch.mockClear();
@@ -204,7 +211,8 @@ describe('sessionInfoStore', () => {
   });
 
   it('keeps ready data on reobserve while refreshing in the background', async () => {
-    const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
     mockBatches(getGitStatusBatch);
     await useSessionInfo().observe('s1', folders('/a'));
     useSessionInfo().unobserve('s1');
@@ -220,8 +228,10 @@ describe('sessionInfoStore', () => {
 
   it('publishes branch and diff before the independent PR batch settles', async () => {
     const pr = deferred<PullRequestBatchResult>();
-    const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
-    const getPullRequestBatch = vi.fn().mockReturnValue(pr.promise);
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockReturnValue(pr.promise);
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
     const pending = useSessionInfo().observe('s1', folders('/a'));
@@ -241,11 +251,10 @@ describe('sessionInfoStore', () => {
 
   it('keeps the last pull request when a folder fails in a later batch', async () => {
     const pullRequest = { number: 7, state: 'open', url: 'https://example.com/pull/7' };
-    const getGitStatusBatch = vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
-    const getPullRequestBatch = vi.fn()
-      .mockResolvedValueOnce(prBatch({ '/a': pullRequest }))
-      .mockResolvedValueOnce(prBatch({}, { '/a': { code: 50001, msg: 'offline' } }))
-      .mockRejectedValueOnce(new Error('offline'));
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch.mockResolvedValue(statusBatch({ '/a': gitStatus('main') }));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValueOnce(prBatch({ '/a': pullRequest })).mockResolvedValueOnce(prBatch({}, { '/a': { code: 50001, msg: 'offline' } })).mockRejectedValueOnce(new Error('offline'));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
     await useSessionInfo().observe('s1', folders('/a'));
@@ -263,12 +272,14 @@ describe('sessionInfoStore', () => {
   });
 
   it('keeps ready folder state through transient refresh failures', async () => {
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('main') }))
       .mockResolvedValueOnce(statusBatch({}, { '/a': { code: 50001, msg: 'offline' } }))
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(statusBatch({}, { '/a': { code: 40908, msg: 'not a repo' } }));
-    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({ '/a': null }));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValue(prBatch({ '/a': null }));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
 
     await useSessionInfo().observe('s1', folders('/a'));
@@ -282,10 +293,12 @@ describe('sessionInfoStore', () => {
 
   it('runs a requested refresh after the in-flight load finishes', async () => {
     const firstPr = deferred<PullRequestBatchResult>();
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('main') }))
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('feature') }));
-    const getPullRequestBatch = vi.fn()
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch
       .mockReturnValueOnce(firstPr.promise)
       .mockResolvedValueOnce(prBatch({ '/a': null }));
     mockBatches(getGitStatusBatch, getPullRequestBatch);
@@ -306,10 +319,11 @@ describe('sessionInfoStore', () => {
 
   it('keeps data and raises the refreshing flag while a refresh runs', async () => {
     const next = deferred<GitStatusBatchResult>();
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('main') }))
       .mockReturnValueOnce(next.promise);
-    mockBatches(getGitStatusBatch, vi.fn().mockResolvedValue(prBatch({ '/a': null })));
+    mockBatches(getGitStatusBatch, vi.fn<(...args: never[]) => unknown>().mockResolvedValue(prBatch({ '/a': null })));
     await useSessionInfo().observe('s1', folders('/a'));
     expect(useSessionInfo().refreshing('s1')).toBe(false);
 
@@ -324,11 +338,12 @@ describe('sessionInfoStore', () => {
   });
 
   it('keeps existing data when a refresh fails and recovers on the next refresh', async () => {
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('main') }))
       .mockRejectedValueOnce(new Error('request timed out'))
       .mockResolvedValueOnce(statusBatch({ '/a': gitStatus('feature') }));
-    mockBatches(getGitStatusBatch, vi.fn().mockResolvedValue(prBatch({ '/a': null })));
+    mockBatches(getGitStatusBatch, vi.fn<(...args: never[]) => unknown>().mockResolvedValue(prBatch({ '/a': null })));
     await useSessionInfo().observe('s1', folders('/a'));
 
     await useSessionInfo().refresh('s1');
@@ -339,7 +354,7 @@ describe('sessionInfoStore', () => {
   });
 
   it('shows a load failure with its output when there is no earlier data', async () => {
-    mockBatches(vi.fn().mockRejectedValue(new Error('offline')));
+    mockBatches(vi.fn<(...args: never[]) => unknown>().mockRejectedValue(new Error('offline')));
     await useSessionInfo().observe('s1', folders('/a'));
 
     expect(sessionInfoStore().rows('s1')[0]?.state).toEqual({ status: 'error', output: 'offline' });
@@ -348,13 +363,14 @@ describe('sessionInfoStore', () => {
   it('marks a missing directory apart from a non-git one and flags the worktree session invalid', async () => {
     sessionsStore().setSessions([{ id: 's1', workspaceId: 'ws1', cwd: '/wt/a', worktree: readyWorktree() } as AppSession]);
     workspacesStore().workspaces = [seedWorkspace('ws1', '/repo', ['/plain'])];
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockResolvedValueOnce(statusBatch({}, {
         '/wt/a': { code: 40427, msg: 'directory not found' },
         '/plain': { code: 40908, msg: 'not a repo' },
       }))
       .mockResolvedValueOnce(statusBatch({ '/wt/a': gitStatus('kimi/a') }, { '/plain': { code: 40908, msg: 'not a repo' } }));
-    mockBatches(getGitStatusBatch, vi.fn().mockResolvedValue(prBatch({ '/wt/a': null })));
+    mockBatches(getGitStatusBatch, vi.fn<(...args: never[]) => unknown>().mockResolvedValue(prBatch({ '/wt/a': null })));
 
     await useSessionInfo().observe('s1', useSessionInfo().foldersForSession('s1'));
     expect(sessionInfoStore().rows('s1').map(row => [row.path, row.state.status])).toEqual([
@@ -371,8 +387,8 @@ describe('sessionInfoStore', () => {
   it('tracks the pull request as loading until its batch settles, then keeps its status', async () => {
     const pr = deferred<PullRequestBatchResult>();
     mockBatches(
-      vi.fn().mockResolvedValue(statusBatch({ '/a': gitStatus('main'), '/b': gitStatus('main') })),
-      vi.fn().mockReturnValue(pr.promise),
+      vi.fn<(...args: never[]) => unknown>().mockResolvedValue(statusBatch({ '/a': gitStatus('main'), '/b': gitStatus('main') })),
+      vi.fn<(...args: never[]) => unknown>().mockReturnValue(pr.promise),
     );
     const pending = useSessionInfo().observe('s1', folders('/a', '/b'));
     await vi.waitFor(() =>{  expect(sessionInfoStore().rows('s1')[0]?.state.status).toBe('ready'); });
@@ -402,7 +418,8 @@ describe('sessionInfoStore', () => {
     };
     const summary2 = { ...summary1, tokens: { used: 2400, max: 10000 } };
     const nextSummary = deferred<typeof summary1>();
-    const getSessionContextSummary = vi.fn()
+    const getSessionContextSummary = vi.fn<(...args: never[]) => unknown>();
+    getSessionContextSummary
       .mockResolvedValueOnce(summary1)
       .mockReturnValueOnce(nextSummary.promise);
     initClientApi(createFakeKimiWebApi({ getSessionContextSummary } as never));
@@ -430,7 +447,8 @@ describe('sessionInfoStore', () => {
       tokens: { used: 1200, max: 10000 },
       groups: [{ role: 'user', count: 1, tokens: 1200 }],
     };
-    const getSessionContextSummary = vi.fn()
+    const getSessionContextSummary = vi.fn<(...args: never[]) => unknown>();
+    getSessionContextSummary
       .mockResolvedValueOnce(summary)
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(summary);
@@ -448,10 +466,12 @@ describe('sessionInfoStore', () => {
 describe('sessionInfoStore $resetSession', () => {
   it('clears folder and context state, drops in-flight writes and leaves other sessions intact', async () => {
     const pendingGit = deferred<GitStatusBatchResult>();
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockReturnValueOnce(pendingGit.promise)
       .mockResolvedValueOnce(statusBatch({ '/b': gitStatus('main') }));
-    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValue(prBatch({}));
     const summary = {
       session_id: 's1',
       agent_id: 'main',
@@ -459,7 +479,8 @@ describe('sessionInfoStore $resetSession', () => {
       tokens: { used: 1200, max: 10000 },
       groups: [{ role: 'user', count: 1, tokens: 1200 }],
     };
-    const getSessionContextSummary = vi.fn().mockResolvedValue(summary);
+    const getSessionContextSummary = vi.fn<(...args: never[]) => unknown>();
+    getSessionContextSummary.mockResolvedValue(summary);
     initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never));
 
     const { observe, unobserve, observeContext } = useSessionInfo();
@@ -484,10 +505,12 @@ describe('sessionInfoStore $resetSession', () => {
   it('rejects pre-reset responses after the same session is re-observed', async () => {
     const firstGit = deferred<GitStatusBatchResult>();
     const secondGit = deferred<GitStatusBatchResult>();
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockReturnValueOnce(firstGit.promise)
       .mockReturnValueOnce(secondGit.promise);
-    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValue(prBatch({}));
     const summary1 = {
       session_id: 's1',
       agent_id: 'main',
@@ -498,7 +521,8 @@ describe('sessionInfoStore $resetSession', () => {
     const summary2 = { ...summary1, tokens: { used: 200, max: 10000 } };
     const firstContext = deferred<typeof summary1>();
     const secondContext = deferred<typeof summary1>();
-    const getSessionContextSummary = vi.fn()
+    const getSessionContextSummary = vi.fn<(...args: never[]) => unknown>();
+    getSessionContextSummary
       .mockReturnValueOnce(firstContext.promise)
       .mockReturnValueOnce(secondContext.promise);
     initClientApi(createFakeKimiWebApi({ getGitStatusBatch, getPullRequestBatch, getSessionContextSummary } as never));
@@ -527,11 +551,13 @@ describe('sessionInfoStore $resetSession', () => {
     const firstGit = deferred<GitStatusBatchResult>();
     const secondGit = deferred<GitStatusBatchResult>();
     const thirdGit = deferred<GitStatusBatchResult>();
-    const getGitStatusBatch = vi.fn()
+    const getGitStatusBatch = vi.fn<(...args: never[]) => unknown>();
+    getGitStatusBatch
       .mockReturnValueOnce(firstGit.promise)
       .mockReturnValueOnce(secondGit.promise)
       .mockReturnValueOnce(thirdGit.promise);
-    const getPullRequestBatch = vi.fn().mockResolvedValue(prBatch({}));
+    const getPullRequestBatch = vi.fn<(...args: never[]) => unknown>();
+    getPullRequestBatch.mockResolvedValue(prBatch({}));
     const summary = {
       session_id: 's1',
       agent_id: 'main',
@@ -542,7 +568,8 @@ describe('sessionInfoStore $resetSession', () => {
     const firstContext = deferred<typeof summary>();
     const secondContext = deferred<typeof summary>();
     const thirdContext = deferred<typeof summary>();
-    const getSessionContextSummary = vi.fn()
+    const getSessionContextSummary = vi.fn<(...args: never[]) => unknown>();
+    getSessionContextSummary
       .mockReturnValueOnce(firstContext.promise)
       .mockReturnValueOnce(secondContext.promise)
       .mockReturnValueOnce(thirdContext.promise);

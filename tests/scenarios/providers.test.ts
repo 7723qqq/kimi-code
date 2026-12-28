@@ -52,7 +52,7 @@ const PROVIDERS: ReadonlyArray<{ readonly type: FakeProviderType; readonly proto
 describe.each(PROVIDERS)('the engine talking to a $type provider', ({ type, protocol, path }) => {
   const test = scenarioTest({ provider: type }, 30_000);
 
-  test('decodes thinking, a tool call, its result and the final answer', async ({ kap, model }) => {
+  const testBody1 = async ({ kap, model }) => {
     model.script(
       withUsage({ input: 40, output: 8, cacheRead: 10 }, think('plan the call', bash(`echo via-${type}`, { text: 'Checking.' }))),
       say('all done'),
@@ -77,13 +77,14 @@ describe.each(PROVIDERS)('the engine talking to a $type provider', ({ type, prot
     expect(turn?.['steps']).toEqual(
       expect.arrayContaining([expect.objectContaining({ index: 1, usage: expect.objectContaining({ input_cache_read: 10, output: 8 }) })]),
     );
-  });
+  };
+  test('decodes thinking, a tool call, its result and the final answer', testBody1);
 });
 
 describe.each(PROVIDERS)('the engine reading a $type stream split at random byte boundaries', ({ type }) => {
   const test = scenarioTest({ provider: type, modelOptions: { chunking: { seed: 20_261_119, maxBytes: 5 } } }, 30_000);
 
-  test('rebuilds multi-byte text, reasoning and tool arguments exactly', async ({ kap, model }) => {
+  const testBody2 = async ({ kap, model }) => {
     model.script(think('想一想🙂', bash('echo 你好，世界🙂', { text: '先检查一下。' })), say('完成了 ✅'));
     const session = await kap.createSession();
 
@@ -97,7 +98,8 @@ describe.each(PROVIDERS)('the engine reading a $type stream split at random byte
     expect(items.find((item) => item.type === 'tool_call')).toMatchObject({ name: 'Bash', outcome: 'completed' });
     expect(model.requests('main')[1]?.view.messages.find((message) => message.role === 'tool')?.text).toContain('你好，世界🙂');
     expect(items.filter((item) => item.type === 'assistant_message').map((item) => item['text'])).toEqual(['先检查一下。', '完成了 ✅']);
-  });
+  };
+  test('rebuilds multi-byte text, reasoning and tool arguments exactly', testBody2);
 });
 
 describe.each(PROVIDERS)('the engine keeping one prompt cache prefix with a $type provider', ({ type }) => {
@@ -126,7 +128,7 @@ describe.each(PROVIDERS)('the engine keeping one prompt cache prefix with a $typ
 });
 
 describe('renaming a provider', () => {
-  test('keeps an open session on its model and answering when the provider is renamed by its display name', async ({ kap, model }) => {
+  const testBody3 = async ({ kap, model }) => {
     const config = fakeModelConfig(model, {
       type: 'openai',
       alias: 'alt/model-a',
@@ -164,5 +166,6 @@ describe('renaming a provider', () => {
     expect((await kap.turns(session.id)).map((turn) => turn['outcome'])).toEqual(['completed', 'completed']);
     expect(model.requests('main').at(-1)).toMatchObject({ authorization: 'Bearer alt-key', view: { model: 'model-a' } });
     await socket.close();
-  });
+  };
+  test('keeps an open session on its model and answering when the provider is renamed by its display name', testBody3);
 });

@@ -135,7 +135,7 @@ describe('KapRest', () => {
     await expect(garbled.rest.get('/api/v1/sessions')).rejects.toThrow(/HTTP 502: "<html>bad gateway<\/html>"/);
   });
 
-  it('records each response with its JSON body, including raw responses the caller reads itself', async () => {
+  const testBody1 = async () => {
     const exchanges: Promise<KapExchange>[] = [];
     const answers = [
       new Response(JSON.stringify({ code: 0, data: { id: 's1' } }), { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } }),
@@ -149,7 +149,8 @@ describe('KapRest', () => {
       { method: 'POST', path: '/api/v1/sessions', status: 200, json: true, body: '{"code":0,"data":{"id":"s1"}}' },
       { method: 'GET', path: '/api/v1/kap.md', status: 200, json: false, body: undefined },
     ]);
-  });
+  };
+  it('records each response with its JSON body, including raw responses the caller reads itself', testBody1);
 });
 
 describe('KapSocket', () => {
@@ -206,7 +207,7 @@ describe('KapSocket', () => {
     await expect.poll(() => pongs).toEqual([{ type: 'pong' }]);
   });
 
-  it('matches command responses by request id and raises failed commands', async () => {
+  const testBody2 = async () => {
     const url = await serve((peer) => {
       onJson(peer, (frame) => {
         if (frame['type'] !== 'subscribe') return;
@@ -223,9 +224,10 @@ describe('KapSocket', () => {
     await socket.subscribe('s1', { agentIds: ['main', 'sub'] });
     expect(socket.frames.filter((frame) => frame.type === 'turns').map((frame) => frame['agent_id'])).toEqual(['main', 'sub']);
     await expect(socket.subscribe('missing')).rejects.toBeInstanceOf(KapCommandError);
-  });
+  };
+  it('matches command responses by request id and raises failed commands', testBody2);
 
-  it('waits for each newly subscribed agent and reloads its snapshot after unsubscribe', async () => {
+  const testBody3 = async () => {
     const subscribed = new Set<string>();
     const url = await serve((peer) =>{  onJson(peer, (command) => {
       peer.send(JSON.stringify({ type: 'response', request_id: command['request_id'], code: 0 }));
@@ -246,9 +248,10 @@ describe('KapSocket', () => {
     await socket.command({ type: 'unsubscribe', session_id: 's1', agent_ids: ['sub'] });
     await socket.subscribe('s1', { agentIds: ['main', 'sub'] });
     expect(socket.frames.filter((frame) => frame.type === 'turns').map((frame) => frame['agent_id'])).toEqual(['main', 'sub', 'sub']);
-  });
+  };
+  it('waits for each newly subscribed agent and reloads its snapshot after unsubscribe', testBody3);
 
-  it('reports a failed snapshot with its agent, code and reason and allows another subscription', async () => {
+  const testBody4 = async () => {
     let attempts = 0;
     const url = await serve((peer) =>{  onJson(peer, (command) => {
       attempts += 1;
@@ -264,13 +267,10 @@ describe('KapSocket', () => {
     });
     await socket.subscribe('s1', options);
     expect(socket.frames.at(-1)).toMatchObject({ type: 'turns', agent_id: 'child' });
-  });
+  };
+  it('reports a failed snapshot with its agent, code and reason and allows another subscription', testBody4);
 
-  it.each([
-    ['the session is archived', { type: 'session', change: 'archived', session: { id: 's1' } }],
-    ['the session is deleted', { type: 'session', change: 'deleted', session: { id: 's1' } }],
-    ['the agent ends', { type: 'agent', status: 'ended', session_id: 's1', agent_id: 'child' }],
-  ] as const)('waits for a fresh snapshot after %s', async (_label, ended) => {
+  const testBody5 = async (_label: string, ended: { readonly type: string; readonly [key: string]: unknown }) => {
     let first = true;
     let peerSocket: ServerSocket | undefined;
     const url = await serve((peer) => {
@@ -292,7 +292,12 @@ describe('KapSocket', () => {
     await socket.command({ type: 'barrier' });
     peerSocket?.send(JSON.stringify({ type: 'turns.failed', session_id: 's1', agent_id: 'child', code: 40402, msg: 'agent removed' }));
     await expect(snapshot).rejects.toMatchObject({ response: { msg: 'agent removed' } });
-  });
+  };
+  it.each([
+    ['the session is archived', { type: 'session', change: 'archived', session: { id: 's1' } }],
+    ['the session is deleted', { type: 'session', change: 'deleted', session: { id: 's1' } }],
+    ['the agent ends', { type: 'agent', status: 'ended', session_id: 's1', agent_id: 'child' }],
+  ] as const)('waits for a fresh snapshot after %s', testBody5);
 
   it('explains a timed-out wait and fails fast once the server closes', async () => {
     let peerSocket: ServerSocket | undefined;
@@ -702,7 +707,7 @@ describe('verifyKapRestart', () => {
           const raw = Buffer.concat(chunks).toString('utf8');
           const path = decodeURIComponent(new URL(request.url ?? '/', 'http://kap.test').pathname);
           const data = await route(request.method ?? 'GET', path, raw === '' ? {} : (JSON.parse(raw) as Readonly<Record<string, unknown>>));
-          saved = [...state.sessions.values()].map((session) => ({ ...session, history: [...session.history] }));
+          saved = [...state.sessions.values()].map((session) => Object.assign({}, session, { history: [...session.history] }));
           response.writeHead(data === undefined ? 404 : 200, { 'content-type': 'application/json' });
           response.end(JSON.stringify(data === undefined ? { code: 40401, msg: 'not found' } : { code: 0, data }));
         })();
