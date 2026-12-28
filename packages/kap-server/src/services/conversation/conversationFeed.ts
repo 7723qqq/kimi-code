@@ -35,6 +35,7 @@ import {
   TurnSteer,
   LlmToolsSnapshot,
 } from '@moonshot-ai/agent-core-v2';
+import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { StreamedMessagePart } from '@moonshot-ai/core/llm/message';
@@ -117,6 +118,7 @@ type LiveToolFields = Pick<ToolCallItem, 'output' | 'progress' | 'fields'>;
 interface LiveTool {
   readonly turnId: string;
   readonly fields: LiveToolFields;
+  readonly outputOffset?: number;
 }
 
 const RECORD_EVENTS = [
@@ -166,6 +168,7 @@ export class ConversationFeed implements IDisposable {
   private disposed = false;
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
+  private readonly updatedOutputEcho = new Map<string, string[]>();
   private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
   private readonly listeners = new Set<FeedSubscriber>();
   private readonly disposables: IDisposable[] = [];
@@ -297,6 +300,7 @@ export class ConversationFeed implements IDisposable {
     this.listeners.clear();
     this.live.clear();
     this.tools.clear();
+    this.updatedOutputEcho.clear();
   }
 
   private async start(): Promise<void> {
@@ -307,6 +311,9 @@ export class ConversationFeed implements IDisposable {
       }),
       bus.subscribe(ToolProgress, (event) => {
         this.onToolProgress(event.toolCallId, event.update);
+      }),
+      bus.subscribe(ToolUpdated, (event) => {
+        this.onToolUpdated(event);
       }),
       bus.subscribe(TaskTerminatedNotice, (event) => {
         this.onTask(event.info);
@@ -638,6 +645,49 @@ export class ConversationFeed implements IDisposable {
     this.emit({ type: 'item.started', turn_id: target.turn.turn_id, item });
   }
 
+  private onToolUpdated(event: ToolUpdated): void {
+    if (this.beforeReplay !== undefined) return;
+    this.flushPending();
+    const target = this.runningTool(event.toolCallId);
+    if (target === undefined) return;
+    const current = this.tools.get(event.toolCallId);
+    const outputOffset = current?.outputOffset ?? 0;
+    const before = this.withLiveFields(target.item);
+    const fields: LiveToolFields = { output: current?.fields.output, fields: event.fields };
+    this.tools.set(event.toolCallId, { turnId: target.turn.turn_id, fields, outputOffset });
+    emitItemChange(
+      (feedEvent) => {
+        this.emit(feedEvent);
+      },
+      target.turn.turn_id,
+      before,
+      this.withLiveFields(target.item),
+    );
+    if (
+      event.output === undefined ||
+      event.output.offset !== outputOffset ||
+      event.output.text.length === 0
+    ) {
+      return;
+    }
+    const text = event.output.text;
+    this.tools.set(event.toolCallId, {
+      turnId: target.turn.turn_id,
+      fields: { ...fields, output: (fields.output ?? '') + text },
+      outputOffset: outputOffset + Buffer.byteLength(text),
+    });
+    const echo = this.updatedOutputEcho.get(event.toolCallId) ?? [];
+    echo.push(text);
+    this.updatedOutputEcho.set(event.toolCallId, echo);
+    this.emit({
+      type: 'item.delta',
+      turn_id: target.turn.turn_id,
+      item_id: event.toolCallId,
+      field: 'output',
+      delta: text,
+    });
+  }
+
   private onToolProgress(toolCallId: string, update: ToolUpdate): void {
     if (this.beforeReplay !== undefined) return;
     this.flushPending();
@@ -647,9 +697,16 @@ export class ConversationFeed implements IDisposable {
     if ((update.kind === 'stdout' || update.kind === 'stderr') && update.replace !== true) {
       const text = update.text ?? '';
       if (text.length === 0) return;
+      const echo = this.updatedOutputEcho.get(toolCallId);
+      if (echo?.[0] === text) {
+        echo.shift();
+        if (echo.length === 0) this.updatedOutputEcho.delete(toolCallId);
+        return;
+      }
       this.tools.set(toolCallId, {
         turnId: target.turn.turn_id,
         fields: { ...fields, output: (fields.output ?? '') + text },
+        outputOffset: this.tools.get(toolCallId)?.outputOffset ?? 0,
       });
       this.emit({
         type: 'item.delta',
@@ -681,7 +738,11 @@ export class ConversationFeed implements IDisposable {
             fields: { ...fields.fields, ...update.fields, ...updateFields },
           };
     const before = this.withLiveFields(target.item);
-    this.tools.set(toolCallId, { turnId: target.turn.turn_id, fields: next });
+    this.tools.set(toolCallId, {
+      turnId: target.turn.turn_id,
+      fields: next,
+      outputOffset: this.tools.get(toolCallId)?.outputOffset ?? 0,
+    });
     emitItemChange(
       (event) => {
         this.emit(event);

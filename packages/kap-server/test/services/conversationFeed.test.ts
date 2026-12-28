@@ -25,6 +25,7 @@ import {
   type ContextMessage,
 } from '@moonshot-ai/agent-core-v2';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
+import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { Event2 } from '@moonshot-ai/agent-core-v2/app/event/event2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
@@ -136,6 +137,10 @@ async function harness() {
   };
 }
 
+function outputDeltas(events: readonly ConversationEvent[]) {
+  return events.filter((event) => event.type === 'item.delta' && event.field === 'output');
+}
+
 function toolCallOf(feed: ConversationFeed, id: string) {
   const item = feed
     .turns()
@@ -161,6 +166,43 @@ function processTask(taskId: string, parentToolCallId: string): AgentTaskInfo {
 }
 
 describe('recorded conversation feed', () => {
+  it('counts ToolUpdated output once when ToolProgress echoes it', async () => {
+    const t = await harness();
+    try {
+      await t.prompt();
+      await t.step();
+      await t.call('c1', 'Bash');
+      await t.dispatch(
+        new ToolUpdated({
+          agentId: 'main',
+          origin: 'loop',
+          turnId: 1,
+          toolCallId: 'c1',
+          taskId: 'task-1',
+          status: 'running',
+          detached: false,
+          fields: {},
+          output: { offset: 0, text: 'chunk' },
+        }),
+      );
+      await t.dispatch(
+        new ToolProgress({
+          agentId: 'main',
+          turnId: 1,
+          toolCallId: 'c1',
+          update: { kind: 'stdout', text: 'chunk' },
+        }),
+      );
+      const page = await t.feed.page(undefined, 10);
+      expect(page.turns[0]?.items.find((item) => item.item_id === 'c1')).toMatchObject({
+        output: 'chunk',
+      });
+      expect(outputDeltas(t.events)).toHaveLength(1);
+    } finally {
+      t.feed.dispose();
+    }
+  });
+
   it('streams text, reasoning and tool input before durable completion without duplicate items', async () => {
     const t = await harness();
     try {
@@ -727,7 +769,7 @@ describe('recorded conversation feed', () => {
     }
   });
 
-  it('drops reply attribution when the turn is undone', async () => {
+  it('keeps opener reply attribution when a steer is undone and drops it when the turn is undone', async () => {
     const first = { step: 1, role: 'step' as const, provider: 'example', model: 'earlier', isKfc: false, requestId: 'first-request' };
     const child = { ...first, role: 'subagent' as const, model: 'helper', requestId: 'child-request' };
     const last = { ...first, step: 2, model: 'later', requestId: 'last-request' };
@@ -762,6 +804,13 @@ describe('recorded conversation feed', () => {
 
       await t.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
 
+      expect(t.feed.feedbackTurn(turn.turn_id, firstReply!.item_id)).toMatchObject({
+        requestId: first.requestId,
+      });
+      expect(
+        t.feed.turns()[0]?.items.find((item) => item.item_id === lastReply!.item_id),
+      ).toBeUndefined();
+      await t.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
       expect(t.feed.feedbackTurn(turn.turn_id, firstReply!.item_id)).toBeUndefined();
       await t.dispatcher.restore();
       expect(t.feed.feedbackTurn(turn.turn_id, firstReply!.item_id)).toBeUndefined();

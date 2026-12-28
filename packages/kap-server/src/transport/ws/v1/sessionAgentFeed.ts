@@ -41,8 +41,10 @@ const STATE_EVENT_TYPES = [
   'agent.status.updated',
   'goal.updated',
   'compaction.started',
+  'compaction.blocked',
   'compaction.completed',
   'compaction.cancelled',
+  'compaction.schedule_changed',
 ] as const;
 
 export type AgentFeedSend = (agentId: string, message: AgentFeedMessage) => void;
@@ -239,7 +241,7 @@ class AgentWatch implements IDisposable {
 
   close(): void {
     if (this.disposed) return;
-    const state = this.lastState;
+    const { pending_compaction: _pendingCompaction, ...state } = this.lastState;
     this.dispose();
     this.send(this.agentId, {
       type: 'agent',

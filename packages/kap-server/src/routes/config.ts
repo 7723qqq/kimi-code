@@ -1,11 +1,14 @@
 import {
   ErrorCodes,
+  getEdgeRuntimeStatusForHost,
   IConfigRegistry,
   IConfigService,
   IKosongConfigService,
   ITelemetryService,
   PROVIDER_REGISTRIES_SECTION,
   isError2,
+  reconcileBuiltInEdgeRuntimeForHost,
+  resolveProviderWireCapabilities,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import { applySectionToToml } from '@moonshot-ai/agent-core-v2/app/config/toml';
@@ -19,6 +22,38 @@ import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { configResponseSchema, patchConfigRequestSchema } from '../protocol/rest-config';
 import type { ConfigResponse } from '../protocol/rest-config';
+import { z } from 'zod';
+
+const wireCapabilityRowSchema = z.object({
+  label: z.string(),
+  provider_family: z.string(),
+  allow_prefill_thinking: z.boolean(),
+  supports_thinking_shaping: z.boolean(),
+  refiner_injection_channel: z.string(),
+  thinking_fold_strategy: z.string(),
+  cache_read_multiplier: z.number(),
+  cache_write_multiplier: z.number(),
+});
+
+const edgeStatusResponseSchema = z.object({
+  active: z.boolean(),
+  gpu_loaded: z.boolean(),
+  quant: z.enum(['nvfp4', 'q4k']),
+  backend: z.string().optional(),
+  guard_mode: z.enum(['off', 'shadow', 'warn', 'block']),
+  model_path: z.string().optional(),
+  lora_path: z.string().optional(),
+  wire_matrix: z.array(wireCapabilityRowSchema),
+});
+
+const WIRE_MATRIX_PROBES = [
+  { label: 'anthropic', provider: 'anthropic', model: 'claude-sonnet-4', protocol: 'anthropic' },
+  { label: 'minimax DeepSeek-Flash', provider: 'minimax-cn-coding-plan', model: 'DeepSeek-Flash', protocol: 'anthropic' },
+  { label: 'gemini', provider: 'google', model: 'gemini-2.5-pro', protocol: 'google-genai' },
+  { label: 'openai_reasoning', provider: 'openai', model: 'o3-mini', protocol: 'openai' },
+  { label: 'kimi_reasoning', provider: 'moonshot', model: 'kimi-k2', protocol: 'openai' },
+  { label: 'longcat', provider: 'LongCat', model: 'LongCat-2.6-Flash-Preview', protocol: 'anthropic' },
+] as const;
 
 type ProviderResponse = ConfigResponse['providers'][string];
 
@@ -122,6 +157,15 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
             }
           } else {
             await config.set(domain, patch);
+            if (domain === 'edge' && typeof patch === 'object' && patch !== null) {
+              const edgePatch = patch as {
+                enabled?: boolean;
+                mode?: 'auto' | 'native' | 'off';
+                quant?: 'nvfp4' | 'q4k';
+                guardMode?: 'off' | 'shadow' | 'warn' | 'block';
+              };
+              await reconcileBuiltInEdgeRuntimeForHost(process.env, edgePatch);
+            }
           }
           applied.push(domain);
         }
@@ -151,6 +195,52 @@ export function registerConfigRoutes(app: ConfigRouteHost, core: Scope): void {
     setRoute.path,
     setRoute.options,
     setRoute.handler as Parameters<ConfigRouteHost['post']>[2],
+  );
+
+  const edgeStatusRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/edge/status',
+      success: { data: edgeStatusResponseSchema },
+      description: 'Get live local 4B edge runtime status',
+      tags: ['config'],
+    },
+    (req, reply) => {
+      const s = getEdgeRuntimeStatusForHost(process.env);
+      const wire_matrix = WIRE_MATRIX_PROBES.map((probe) => {
+        const caps = resolveProviderWireCapabilities(probe.provider, probe.model, probe.protocol);
+        return {
+          label: probe.label,
+          provider_family: caps.providerFamily,
+          allow_prefill_thinking: caps.allowPrefillThinking,
+          supports_thinking_shaping: caps.supportsThinkingShaping,
+          refiner_injection_channel: caps.refinerInjectionChannel,
+          thinking_fold_strategy: caps.thinkingFoldStrategy,
+          cache_read_multiplier: caps.cacheReadMultiplier,
+          cache_write_multiplier: caps.cacheWriteMultiplier,
+        };
+      });
+      reply.send(
+        okEnvelope(
+          {
+            active: s.active,
+            gpu_loaded: s.gpuLoaded,
+            quant: s.quant,
+            backend: s.backend,
+            guard_mode: s.guardMode,
+            model_path: s.modelPath,
+            lora_path: s.loraPath,
+            wire_matrix,
+          },
+          req.id,
+        ),
+      );
+    },
+  );
+  app.get(
+    edgeStatusRoute.path,
+    edgeStatusRoute.options,
+    edgeStatusRoute.handler as Parameters<ConfigRouteHost['get']>[2],
   );
 }
 

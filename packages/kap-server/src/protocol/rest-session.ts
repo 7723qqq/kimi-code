@@ -587,6 +587,12 @@ export type EditSessionGoalResponse = z.infer<typeof editSessionGoalResponseSche
 export const compactSessionBodySchema = z
   .object({
     instruction: z.string().optional(),
+    prompt_id: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional(),
   })
   .strict();
 
@@ -595,12 +601,21 @@ export const compactSessionRequestSchema = z.preprocess(
   z
     .object({
       instruction: z.string().optional(),
+      prompt_id: z
+        .string()
+        .min(1)
+        .max(128)
+        .regex(/^[A-Za-z0-9_-]+$/)
+        .optional(),
     })
     .strict(),
 );
 export type CompactSessionRequest = z.infer<typeof compactSessionRequestSchema>;
 
-export const compactSessionResponseSchema = z.object({});
+export const compactSessionResponseSchema = z.object({
+  accepted_as: z.enum(['compact', 'queue']),
+  prompt_id: z.string().min(1),
+});
 export type CompactSessionResponse = z.infer<typeof compactSessionResponseSchema>;
 
 export const undoSessionRequestSchema = z

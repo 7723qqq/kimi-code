@@ -24,6 +24,25 @@ export const configWarningItemSchema = z.object({
 });
 export type ConfigWarningItemResponse = z.infer<typeof configWarningItemSchema>;
 
+export const edgeConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    mode: z.enum(['auto', 'native', 'off']).optional(),
+    quant: z.enum(['nvfp4', 'q4k']).optional(),
+    idle_unload_ms: z.number().int().min(0).max(86_400_000).optional(),
+    guard_mode: z.enum(['off', 'shadow', 'warn', 'block']).optional(),
+    fact_card_distill: z.boolean().optional(),
+    interference_threshold: z.number().min(0).max(1).optional(),
+    guardian: z.boolean().optional(),
+    goal_judge: z.boolean().optional(),
+    vision_digest: z.boolean().optional(),
+    tool_select: z.boolean().optional(),
+    knowledge_learner: z.boolean().optional(),
+    context_projector: z.boolean().optional(),
+    local_refiner: z.boolean().optional(),
+  })
+  .loose();
+
 export const configResponseSchema = z
   .object({
     providers: z.record(z.string(), providerConfigResponseSchema).default({}),
@@ -82,6 +101,7 @@ export const configResponseSchema = z
             'prefill_thinking',
           ])
           .optional(),
+        activation_tier: z.enum(['off', 'auto_light', 'queue_driven']).optional(),
         max_stops_without_progress: z.number().int().min(1).max(20).optional(),
         max_attempts_per_item: z.number().int().min(1).max(10).optional(),
         strip_premature_text: z.boolean().optional(),
@@ -92,13 +112,17 @@ export const configResponseSchema = z
         repeat_action_threshold: z.number().int().min(2).max(10).optional(),
         rehydrate_after_compaction: z.boolean().optional(),
         inject_host_verify_result: z.boolean().optional(),
+        refiner_enabled: z.boolean().optional(),
+        refiner_model: z.string().optional(),
         audit_log: z.string().optional(),
         state_file: z.string().optional(),
         checks: z.record(z.string(), z.unknown()).optional(),
         providers: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
       })
-      .passthrough()
+      .loose()
       .optional(),
+    edge: edgeConfigSchema.optional(),
+    draft_review: z.unknown().optional(),
     sandbox: z.unknown().optional(),
     attachment: z.unknown().optional(),
     spill: z.unknown().optional(),
@@ -111,7 +135,7 @@ export const configResponseSchema = z
     raw: z.record(z.string(), z.unknown()).optional(),
     warnings: z.array(configWarningItemSchema).optional(),
   })
-  .passthrough();
+  .loose();
 export type ConfigResponse = z.infer<typeof configResponseSchema>;
 
 export const patchConfigRequestSchema = z
@@ -194,6 +218,7 @@ export const patchConfigRequestSchema = z
             'prefill_thinking',
           ])
           .optional(),
+        activation_tier: z.enum(['off', 'auto_light', 'queue_driven']).optional(),
         max_stops_without_progress: z.number().int().min(1).max(20).optional(),
         max_attempts_per_item: z.number().int().min(1).max(10).optional(),
         strip_premature_text: z.boolean().optional(),
@@ -204,13 +229,16 @@ export const patchConfigRequestSchema = z
         repeat_action_threshold: z.number().int().min(2).max(10).optional(),
         rehydrate_after_compaction: z.boolean().optional(),
         inject_host_verify_result: z.boolean().optional(),
+        refiner_enabled: z.boolean().optional(),
+        refiner_model: z.string().optional(),
         audit_log: z.string().optional(),
         state_file: z.string().optional(),
         checks: z.record(z.string(), z.unknown()).optional(),
         providers: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
       })
-      .passthrough()
+      .loose()
       .optional(),
+    edge: edgeConfigSchema.optional(),
     sandbox: z.unknown().optional(),
     attachment: z.unknown().optional(),
     spill: z.unknown().optional(),

@@ -200,6 +200,7 @@ GET /api/v1/config response 200.data.auto_review: any optional
 GET /api/v1/config response 200.data.auto_session_title: boolean optional
 GET /api/v1/config response 200.data.background: any optional
 GET /api/v1/config response 200.data.cloud_instructions: boolean optional
+GET /api/v1/config response 200.data.completion_guard.activation_tier: enum "auto_light"|"off"|"queue_driven" optional
 GET /api/v1/config response 200.data.completion_guard.audit_log: string optional
 GET /api/v1/config response 200.data.completion_guard.checks: object optional
 GET /api/v1/config response 200.data.completion_guard.checks{*}: any optional
@@ -215,6 +216,8 @@ GET /api/v1/config response 200.data.completion_guard.proactive_line_threshold: 
 GET /api/v1/config response 200.data.completion_guard.providers: object optional
 GET /api/v1/config response 200.data.completion_guard.providers{*}: object optional
 GET /api/v1/config response 200.data.completion_guard.providers{*}{*}: any optional
+GET /api/v1/config response 200.data.completion_guard.refiner_enabled: boolean optional
+GET /api/v1/config response 200.data.completion_guard.refiner_model: string optional
 GET /api/v1/config response 200.data.completion_guard.rehydrate_after_compaction: boolean optional
 GET /api/v1/config response 200.data.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
 GET /api/v1/config response 200.data.completion_guard.state_file: string optional
@@ -227,6 +230,8 @@ GET /api/v1/config response 200.data.default_plan_mode: boolean optional
 GET /api/v1/config response 200.data.default_provider: string optional
 GET /api/v1/config response 200.data.default_workspace: any optional
 GET /api/v1/config response 200.data.disable_feedback_survey: boolean optional
+GET /api/v1/config response 200.data.draft_review: any optional
+GET /api/v1/config response 200.data.edge: shape 3186541a optional
 GET /api/v1/config response 200.data.experimental.cli: object optional
 GET /api/v1/config response 200.data.experimental.cli{*}: boolean optional
 GET /api/v1/config response 200.data.experimental.desktop: object optional
@@ -282,6 +287,30 @@ GET /api/v1/config response 200.msg: string
 GET /api/v1/config response 200.request_id: string
 GET /api/v1/config response 200: object closed
 GET /api/v1/config: operation
+GET /api/v1/edge/status response 200.code: enum 0
+GET /api/v1/edge/status response 200.data.active: boolean
+GET /api/v1/edge/status response 200.data.backend: string optional
+GET /api/v1/edge/status response 200.data.gpu_loaded: boolean
+GET /api/v1/edge/status response 200.data.guard_mode: enum "block"|"off"|"shadow"|"warn"
+GET /api/v1/edge/status response 200.data.lora_path: string optional
+GET /api/v1/edge/status response 200.data.model_path: string optional
+GET /api/v1/edge/status response 200.data.quant: enum "nvfp4"|"q4k"
+GET /api/v1/edge/status response 200.data.wire_matrix: array
+GET /api/v1/edge/status response 200.data.wire_matrix[].allow_prefill_thinking: boolean
+GET /api/v1/edge/status response 200.data.wire_matrix[].cache_read_multiplier: number
+GET /api/v1/edge/status response 200.data.wire_matrix[].cache_write_multiplier: number
+GET /api/v1/edge/status response 200.data.wire_matrix[].label: string
+GET /api/v1/edge/status response 200.data.wire_matrix[].provider_family: string
+GET /api/v1/edge/status response 200.data.wire_matrix[].refiner_injection_channel: string
+GET /api/v1/edge/status response 200.data.wire_matrix[].supports_thinking_shaping: boolean
+GET /api/v1/edge/status response 200.data.wire_matrix[].thinking_fold_strategy: string
+GET /api/v1/edge/status response 200.data.wire_matrix[]: object closed
+GET /api/v1/edge/status response 200.data: object closed
+GET /api/v1/edge/status response 200.details: any optional
+GET /api/v1/edge/status response 200.msg: string
+GET /api/v1/edge/status response 200.request_id: string
+GET /api/v1/edge/status response 200: object closed
+GET /api/v1/edge/status: operation
 GET /api/v1/files/{file_id} param path:file_id: string minLength=1
 GET /api/v1/files/{file_id} response 200: string format binary
 GET /api/v1/files/{file_id} response 404: shape 4c937256
@@ -1215,6 +1244,7 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#1>.args: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#1>.kind: enum "skill"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#1>.name: string
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#1>.path: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#1>: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#2>.args: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#2>.command: string
@@ -1244,6 +1274,7 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills: array
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills[].args: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills[].name: string
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills[].path: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.skills[]: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.status: enum "ended"|"running"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.step_index: integer maximum=9007199254740991 exclusiveMinimum=true optional
@@ -3025,6 +3056,7 @@ POST /api/v1/config request.auto_session_title: boolean optional
 POST /api/v1/config request.background: any optional
 POST /api/v1/config request.builtin_product_skills: any optional
 POST /api/v1/config request.cloud_instructions: boolean optional
+POST /api/v1/config request.completion_guard.activation_tier: enum "auto_light"|"off"|"queue_driven" optional
 POST /api/v1/config request.completion_guard.audit_log: string optional
 POST /api/v1/config request.completion_guard.checks: object optional
 POST /api/v1/config request.completion_guard.checks{*}: any optional
@@ -3040,6 +3072,8 @@ POST /api/v1/config request.completion_guard.proactive_line_threshold: integer m
 POST /api/v1/config request.completion_guard.providers: object optional
 POST /api/v1/config request.completion_guard.providers{*}: object optional
 POST /api/v1/config request.completion_guard.providers{*}{*}: any optional
+POST /api/v1/config request.completion_guard.refiner_enabled: boolean optional
+POST /api/v1/config request.completion_guard.refiner_model: string optional
 POST /api/v1/config request.completion_guard.rehydrate_after_compaction: boolean optional
 POST /api/v1/config request.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
 POST /api/v1/config request.completion_guard.state_file: string optional
@@ -3055,6 +3089,7 @@ POST /api/v1/config request.default_provider: string optional
 POST /api/v1/config request.default_workspace: any optional
 POST /api/v1/config request.disable_feedback_survey: boolean optional
 POST /api/v1/config request.draft_review: any optional
+POST /api/v1/config request.edge: shape 3186541a optional
 POST /api/v1/config request.experimental.cli: object optional
 POST /api/v1/config request.experimental.cli{*}: boolean optional
 POST /api/v1/config request.experimental.desktop: object optional
@@ -3131,6 +3166,7 @@ POST /api/v1/config response 200<code=0>.data.auto_review: any optional
 POST /api/v1/config response 200<code=0>.data.auto_session_title: boolean optional
 POST /api/v1/config response 200<code=0>.data.background: any optional
 POST /api/v1/config response 200<code=0>.data.cloud_instructions: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.activation_tier: enum "auto_light"|"off"|"queue_driven" optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.audit_log: string optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.checks: object optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.checks{*}: any optional
@@ -3146,6 +3182,8 @@ POST /api/v1/config response 200<code=0>.data.completion_guard.proactive_line_th
 POST /api/v1/config response 200<code=0>.data.completion_guard.providers: object optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.providers{*}: object optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.providers{*}{*}: any optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.refiner_enabled: boolean optional
+POST /api/v1/config response 200<code=0>.data.completion_guard.refiner_model: string optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.rehydrate_after_compaction: boolean optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
 POST /api/v1/config response 200<code=0>.data.completion_guard.state_file: string optional
@@ -3158,6 +3196,8 @@ POST /api/v1/config response 200<code=0>.data.default_plan_mode: boolean optiona
 POST /api/v1/config response 200<code=0>.data.default_provider: string optional
 POST /api/v1/config response 200<code=0>.data.default_workspace: any optional
 POST /api/v1/config response 200<code=0>.data.disable_feedback_survey: boolean optional
+POST /api/v1/config response 200<code=0>.data.draft_review: any optional
+POST /api/v1/config response 200<code=0>.data.edge: shape 3186541a optional
 POST /api/v1/config response 200<code=0>.data.experimental.cli: object optional
 POST /api/v1/config response 200<code=0>.data.experimental.cli{*}: boolean optional
 POST /api/v1/config response 200<code=0>.data.experimental.desktop: object optional
@@ -4640,6 +4680,9 @@ POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.goal_
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.hello_world_mode: boolean optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.missing_model: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.model: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.pending_compaction.instruction: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.pending_compaction.prompt_id: string minLength=1
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.pending_compaction: object closed optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode_available: boolean
@@ -5381,9 +5424,12 @@ POST /api/v1/sessions/{session_id}:clear-plan response 200<code=50006>: shape 60
 POST /api/v1/sessions/{session_id}:clear-plan: operation
 POST /api/v1/sessions/{session_id}:compact param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:compact request.instruction: string optional
+POST /api/v1/sessions/{session_id}:compact request.prompt_id: string minLength=1 maxLength=128 pattern="^[A-Za-z0-9_-]+$" optional
 POST /api/v1/sessions/{session_id}:compact request: object closed optional
 POST /api/v1/sessions/{session_id}:compact response 200: oneOf
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}:compact response 200<code=0>.data.accepted_as: enum "compact"|"queue"
+POST /api/v1/sessions/{session_id}:compact response 200<code=0>.data.prompt_id: string minLength=1
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.msg: string
@@ -6571,6 +6617,9 @@ ws server message agent.goal_mode_available: boolean
 ws server message agent.hello_world_mode: boolean optional
 ws server message agent.missing_model: string optional
 ws server message agent.model: string optional
+ws server message agent.pending_compaction.instruction: string optional
+ws server message agent.pending_compaction.prompt_id: string minLength=1
+ws server message agent.pending_compaction: object optional
 ws server message agent.permission_mode: enum "auto"|"manual"|"unrestricted"|"yolo" optional
 ws server message agent.plan_mode: boolean
 ws server message agent.plan_mode_available: boolean
@@ -6817,6 +6866,7 @@ ws server message session_event.payload<event.config.changed>.config.auto_review
 ws server message session_event.payload<event.config.changed>.config.auto_session_title: boolean optional
 ws server message session_event.payload<event.config.changed>.config.background: any optional
 ws server message session_event.payload<event.config.changed>.config.cloud_instructions: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.activation_tier: enum "auto_light"|"off"|"queue_driven" optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.audit_log: string optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.checks: object optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.checks{*}: any optional
@@ -6832,6 +6882,8 @@ ws server message session_event.payload<event.config.changed>.config.completion_
 ws server message session_event.payload<event.config.changed>.config.completion_guard.providers: object optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.providers{*}: object optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.providers{*}{*}: any optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.refiner_enabled: boolean optional
+ws server message session_event.payload<event.config.changed>.config.completion_guard.refiner_model: string optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.rehydrate_after_compaction: boolean optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.repeat_action_threshold: integer minimum=2 maximum=10 optional
 ws server message session_event.payload<event.config.changed>.config.completion_guard.state_file: string optional
@@ -6844,6 +6896,8 @@ ws server message session_event.payload<event.config.changed>.config.default_pla
 ws server message session_event.payload<event.config.changed>.config.default_provider: string optional
 ws server message session_event.payload<event.config.changed>.config.default_workspace: any optional
 ws server message session_event.payload<event.config.changed>.config.disable_feedback_survey: boolean optional
+ws server message session_event.payload<event.config.changed>.config.draft_review: any optional
+ws server message session_event.payload<event.config.changed>.config.edge: shape 3186541a optional
 ws server message session_event.payload<event.config.changed>.config.experimental.cli: object optional
 ws server message session_event.payload<event.config.changed>.config.experimental.cli{*}: boolean optional
 ws server message session_event.payload<event.config.changed>.config.experimental.desktop: object optional
@@ -7420,6 +7474,21 @@ shape 2bda561c.data: enum null nullable
 shape 2bda561c.details: any optional
 shape 2bda561c.msg: string
 shape 2bda561c.request_id: string
+shape 3186541a.context_projector: boolean optional
+shape 3186541a.enabled: boolean optional
+shape 3186541a.fact_card_distill: boolean optional
+shape 3186541a.goal_judge: boolean optional
+shape 3186541a.guard_mode: enum "block"|"off"|"shadow"|"warn" optional
+shape 3186541a.guardian: boolean optional
+shape 3186541a.idle_unload_ms: integer minimum=0 maximum=86400000 optional
+shape 3186541a.interference_threshold: number minimum=0 maximum=1 optional
+shape 3186541a.knowledge_learner: boolean optional
+shape 3186541a.local_refiner: boolean optional
+shape 3186541a.mode: enum "auto"|"native"|"off" optional
+shape 3186541a.quant: enum "nvfp4"|"q4k" optional
+shape 3186541a.tool_select: boolean optional
+shape 3186541a.vision_digest: boolean optional
+shape 3186541a{*}: any optional
 shape 350d689d.args: array optional
 shape 350d689d.args[]: string
 shape 350d689d.command: string minLength=1

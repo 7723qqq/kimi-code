@@ -4,6 +4,7 @@ import {
   clientUpgradePolicySchema,
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
 import { z } from 'zod';
+import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema } from '../protocol/feedback-reasons';
 
 const CLIENT_CONFIGS_PATH = '/client_configs';
 const FETCH_TIMEOUT_MS = 5000;
@@ -13,8 +14,10 @@ export const MODEL_SWITCH_CONFIRM_CONFIG_NAME = 'model_switch_confirm';
 interface ModelSwitchRule {
   from: string | string[];
   to: string | string[];
+  session_type: 'old' | 'new' | 'all';
   model_id?: string | string[];
   hint?: { en?: string; zh?: string };
+  warning?: { en?: string; zh?: string };
 }
 
 interface ModelSwitchConfirmConfig {
@@ -24,16 +27,21 @@ interface ModelSwitchConfirmConfig {
 
 const modelIdListSchema = z.union([z.string(), z.array(z.string()).min(1)]);
 
-const modelSwitchRuleSchema = z.object({
+const switchRuleEndpointsSchema = z.object({
   from: modelIdListSchema,
   to: modelIdListSchema,
+});
+
+const effortSwitchDescriptionSchema = z.object({
+  en: z.string().optional(),
+  zh: z.string().optional(),
+});
+
+const modelSwitchRuleSchema = switchRuleEndpointsSchema.extend({
+  session_type: z.enum(['old', 'new', 'all']),
   model_id: modelIdListSchema.optional(),
-  hint: z
-    .object({
-      en: z.string().optional(),
-      zh: z.string().optional(),
-    })
-    .optional(),
+  hint: effortSwitchDescriptionSchema.optional(),
+  warning: effortSwitchDescriptionSchema.optional(),
 });
 
 const modelSwitchConfirmConfigSchema = z.unknown().transform((raw): ModelSwitchConfirmConfig => {
@@ -50,8 +58,47 @@ const modelSwitchConfirmConfigSchema = z.unknown().transform((raw): ModelSwitchC
   return { enable: enable.success ? enable.data : false, rules };
 });
 
+export const EFFORT_SWITCH_CONFIG_NAME = 'effort_switch_confirm';
+
+interface EffortSwitchConfig {
+  descriptions: {
+    enable: boolean;
+    items: Record<string, { en?: string; zh?: string }>;
+  };
+  confirm: ModelSwitchConfirmConfig;
+}
+
+function parseEffortDescriptions(raw: unknown): EffortSwitchConfig['descriptions'] {
+  if (typeof raw !== 'object' || raw === null) return { enable: false, items: {} };
+  const record = raw as Record<string, unknown>;
+  const enable = z.boolean().safeParse(record['enable']);
+  const items: EffortSwitchConfig['descriptions']['items'] = {};
+  const rawItems = record['items'];
+  if (typeof rawItems === 'object' && rawItems !== null && !Array.isArray(rawItems)) {
+    for (const [effort, value] of Object.entries(rawItems)) {
+      const parsed = effortSwitchDescriptionSchema.safeParse(value);
+      if (parsed.success) items[effort] = parsed.data;
+    }
+  }
+  return { enable: enable.success ? enable.data : false, items };
+}
+
+const effortSwitchConfigSchema = z.unknown().transform((raw): EffortSwitchConfig => {
+  if (typeof raw !== 'object' || raw === null) {
+    return { descriptions: { enable: false, items: {} }, confirm: { enable: false, rules: [] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const confirm = modelSwitchConfirmConfigSchema.safeParse(record['confirm']);
+  return {
+    descriptions: parseEffortDescriptions(record['descriptions']),
+    confirm: confirm.success ? confirm.data : { enable: false, rules: [] },
+  };
+});
+
 const registry = new Map<string, z.ZodTypeAny>([
+  [FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema],
   [MODEL_SWITCH_CONFIRM_CONFIG_NAME, modelSwitchConfirmConfigSchema],
+  [EFFORT_SWITCH_CONFIG_NAME, effortSwitchConfigSchema],
   [CLIENT_UPGRADE_POLICY_CONFIG_NAME, clientUpgradePolicySchema],
 ]);
 

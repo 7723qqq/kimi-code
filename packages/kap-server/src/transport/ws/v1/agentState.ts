@@ -80,13 +80,25 @@ export function readAgentState(
       isMain && optionalService(handle, IAgentTowerService)?.toolsAvailable === true,
     goal_mode_available: isMain && toolPolicy?.isToolActive('UpdateGoal') === true,
   };
-  const compacting = optionalService(handle, IAgentFullCompactionService)?.compacting ?? null;
+  const compaction = optionalService(handle, IAgentFullCompactionService);
+  const compacting = compaction?.compacting ?? null;
+  const pendingManual = compaction?.pendingManual ?? null;
   return {
     status: running ? 'running' : 'idle',
     compacting: compacting !== null,
     ...(compacting === null
       ? {}
       : { compacting_started_at: new Date(compacting.startedAt).toISOString() }),
+    ...(pendingManual === null
+      ? {}
+      : {
+          pending_compaction: {
+            prompt_id: pendingManual.promptId,
+            ...(pendingManual.instruction === undefined
+              ? {}
+              : { instruction: pendingManual.instruction }),
+          },
+        }),
     ...settings,
     profile_revision: profileRevision(handle, JSON.stringify(settings)),
     plan_mode_available: isMain && toolPolicy?.isToolActive('ExitPlanMode') === true,

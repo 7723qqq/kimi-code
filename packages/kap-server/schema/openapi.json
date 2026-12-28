@@ -3213,6 +3213,14 @@
               "completion_guard": {
                 "additionalProperties": {},
                 "properties": {
+                  "activation_tier": {
+                    "enum": [
+                      "off",
+                      "auto_light",
+                      "queue_driven"
+                    ],
+                    "type": "string"
+                  },
                   "audit_log": {
                     "type": "string"
                   },
@@ -3262,6 +3270,12 @@
                     },
                     "type": "object"
                   },
+                  "refiner_enabled": {
+                    "type": "boolean"
+                  },
+                  "refiner_model": {
+                    "type": "string"
+                  },
                   "rehydrate_after_compaction": {
                     "type": "boolean"
                   },
@@ -3294,6 +3308,10 @@
               "default_workspace": {},
               "disable_feedback_survey": {
                 "type": "boolean"
+              },
+              "draft_review": {},
+              "edge": {
+                "$ref": "#/components/schemas/PostConfigRequestEdge"
               },
               "experimental": {
                 "additionalProperties": false,
@@ -7711,6 +7729,73 @@
         ],
         "type": "string"
       },
+      "PostConfigRequestEdge": {
+        "additionalProperties": {},
+        "properties": {
+          "context_projector": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "fact_card_distill": {
+            "type": "boolean"
+          },
+          "goal_judge": {
+            "type": "boolean"
+          },
+          "guard_mode": {
+            "enum": [
+              "off",
+              "shadow",
+              "warn",
+              "block"
+            ],
+            "type": "string"
+          },
+          "guardian": {
+            "type": "boolean"
+          },
+          "idle_unload_ms": {
+            "maximum": 86400000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interference_threshold": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "knowledge_learner": {
+            "type": "boolean"
+          },
+          "local_refiner": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "native",
+              "off"
+            ],
+            "type": "string"
+          },
+          "quant": {
+            "enum": [
+              "nvfp4",
+              "q4k"
+            ],
+            "type": "string"
+          },
+          "tool_select": {
+            "type": "boolean"
+          },
+          "vision_digest": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "PostConfigRequestPromptOptimizerEffort": {
         "anyOf": [
           {
@@ -11228,6 +11313,14 @@
                   "completion_guard": {
                     "additionalProperties": {},
                     "properties": {
+                      "activation_tier": {
+                        "enum": [
+                          "off",
+                          "auto_light",
+                          "queue_driven"
+                        ],
+                        "type": "string"
+                      },
                       "audit_log": {
                         "type": "string"
                       },
@@ -11286,6 +11379,12 @@
                         },
                         "type": "object"
                       },
+                      "refiner_enabled": {
+                        "type": "boolean"
+                      },
+                      "refiner_model": {
+                        "type": "string"
+                      },
                       "rehydrate_after_compaction": {
                         "type": "boolean"
                       },
@@ -11322,6 +11421,9 @@
                     "type": "boolean"
                   },
                   "draft_review": {},
+                  "edge": {
+                    "$ref": "#/components/schemas/PostConfigRequestEdge"
+                  },
                   "experimental": {
                     "additionalProperties": false,
                     "properties": {
@@ -11492,6 +11594,135 @@
                       "$ref": "#/components/schemas/ErrorPersistenceFailure"
                     }
                   ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/edge/status": {
+      "get": {
+        "description": "Get live local 4B edge runtime status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "backend": {
+                          "type": "string"
+                        },
+                        "gpu_loaded": {
+                          "type": "boolean"
+                        },
+                        "guard_mode": {
+                          "enum": [
+                            "off",
+                            "shadow",
+                            "warn",
+                            "block"
+                          ],
+                          "type": "string"
+                        },
+                        "lora_path": {
+                          "type": "string"
+                        },
+                        "model_path": {
+                          "type": "string"
+                        },
+                        "quant": {
+                          "enum": [
+                            "nvfp4",
+                            "q4k"
+                          ],
+                          "type": "string"
+                        },
+                        "wire_matrix": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "allow_prefill_thinking": {
+                                "type": "boolean"
+                              },
+                              "cache_read_multiplier": {
+                                "type": "number"
+                              },
+                              "cache_write_multiplier": {
+                                "type": "number"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "provider_family": {
+                                "type": "string"
+                              },
+                              "refiner_injection_channel": {
+                                "type": "string"
+                              },
+                              "supports_thinking_shaping": {
+                                "type": "boolean"
+                              },
+                              "thinking_fold_strategy": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "provider_family",
+                              "allow_prefill_thinking",
+                              "supports_thinking_shaping",
+                              "refiner_injection_channel",
+                              "thinking_fold_strategy",
+                              "cache_read_multiplier",
+                              "cache_write_multiplier"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "active",
+                        "gpu_loaded",
+                        "quant",
+                        "guard_mode",
+                        "wire_matrix"
+                      ],
+                      "type": "object"
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -21062,6 +21293,9 @@
                                                     },
                                                     "name": {
                                                       "type": "string"
+                                                    },
+                                                    "path": {
+                                                      "type": "string"
                                                     }
                                                   },
                                                   "required": [
@@ -21229,6 +21463,9 @@
                                                     "type": "string"
                                                   },
                                                   "name": {
+                                                    "type": "string"
+                                                  },
+                                                  "path": {
                                                     "type": "string"
                                                   }
                                                 },
@@ -25567,6 +25804,22 @@
                                 },
                                 "model": {
                                   "type": "string"
+                                },
+                                "pending_compaction": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "instruction": {
+                                      "type": "string"
+                                    },
+                                    "prompt_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "prompt_id"
+                                  ],
+                                  "type": "object"
                                 },
                                 "permission_mode": {
                                   "enum": [
@@ -30175,6 +30428,12 @@
                 "properties": {
                   "instruction": {
                     "type": "string"
+                  },
+                  "prompt_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -30200,7 +30459,23 @@
                         },
                         "data": {
                           "additionalProperties": false,
-                          "properties": {},
+                          "properties": {
+                            "accepted_as": {
+                              "enum": [
+                                "compact",
+                                "queue"
+                              ],
+                              "type": "string"
+                            },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "accepted_as",
+                            "prompt_id"
+                          ],
                           "type": "object"
                         },
                         "details": {},

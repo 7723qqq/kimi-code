@@ -67,7 +67,7 @@ import {
   type SessionSummary,
   wrapSystemReminder,
 } from '@moonshot-ai/agent-core-v2';
-import { ISessionLockService, sameDir } from '@moonshot-ai/agent-core-v2';
+import { ISessionLockService, sameDir, sessionWorkDir } from '@moonshot-ai/agent-core-v2';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
@@ -230,6 +230,12 @@ const sessionActionRequestSchema = z.preprocess(
       metadata: z.record(z.string(), z.unknown()).optional(),
       turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
       instruction: z.string().optional(),
+      prompt_id: z
+        .string()
+        .min(1)
+        .max(128)
+        .regex(/^[A-Za-z0-9_-]+$/)
+        .optional(),
       turn_id: z.string().min(1).optional(),
       agent_id: z.string().min(1).optional(),
       include_background: z.boolean().optional(),
@@ -530,8 +536,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      const cwd =
-        summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
+      const cwd = await sessionCwd(core, summary);
       if (cwd === undefined) {
         reply.send(
           errEnvelope(
@@ -1368,20 +1373,20 @@ async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  await reloadOnStale(core.accessor, id, async () => {
+  const ack = await reloadOnStale(core.accessor, id, async () => {
     const agent = await resolveMainAgent(core, id);
-    const started = agent.accessor
+    return agent.accessor
       .get(IAgentFullCompactionService)
-      .begin({ source: 'manual', instruction: normalizeOptional(body.instruction) });
-    if (!started) {
-      throw new Error2(
-        ErrorCodes.COMPACTION_UNABLE,
-        'A compaction is already running. Wait for it to finish, then retry.',
-      );
-    }
+      .submitManual({
+        ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
+        instruction: normalizeOptional(body.instruction),
+      });
   });
-  requestLog(req)?.info({ session_id: id, action: 'compact' }, 'session action completed');
-  reply.send(okEnvelope({}, req.id));
+  requestLog(req)?.info(
+    { session_id: id, action: 'compact', accepted_as: ack.acceptedAs },
+    'session action completed',
+  );
+  reply.send(okEnvelope({ accepted_as: ack.acceptedAs, prompt_id: ack.promptId }, req.id));
 }
 
 async function undoSessionAction(
@@ -1717,7 +1722,8 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();
-      const compacting = agent.accessor.get(IAgentFullCompactionService).compacting !== null;
+      const compaction = agent.accessor.get(IAgentFullCompactionService);
+      const compacting = compaction.compacting !== null || compaction.pendingManual !== null;
       if (snap.state === 'running' || snap.paused || snap.hasPendingRequests || compacting) {
         throw new Error2(ErrorCodes.SESSION_BUSY, `session ${id} is currently busy`);
       }
@@ -2069,10 +2075,11 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
           { details: { sessionId: id } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while compaction is running`,
+          `Session "${id}" cannot be reloaded while compaction is scheduled or running`,
           { details: { sessionId: id } },
         );
       }
@@ -2136,6 +2143,11 @@ async function refreshWorkspaceCatalogs(
   );
 }
 
+async function sessionCwd(core: Scope, summary: SessionSummary): Promise<string | undefined> {
+  const workspace = await core.accessor.get(IProjectService).get(summary.projectId);
+  return sessionWorkDir(summary, workspace?.root);
+}
+
 export interface SessionWireFields extends Omit<SessionSummary, 'cwd'> {
   readonly workspaceRoot?: string;
 }
@@ -2187,8 +2199,7 @@ export async function readWireSession(
 ): Promise<Session | undefined> {
   const summary = await loadSessionSummary(core, sessionId);
   if (summary === undefined) return undefined;
-  const cwd =
-    summary.cwd ?? (await core.accessor.get(IProjectService).get(summary.projectId))?.root;
+  const cwd = await sessionCwd(core, summary);
   if (cwd === undefined) return undefined;
   await worktrees.refreshFacts([summary]);
   const workspaceRoot = await workspaceRootOf(core, summary.projectId);
@@ -2200,12 +2211,13 @@ export async function readWireSession(
 }
 
 async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Promise<Session> {
-  const meta = await session.accessor.get(ISessionMetadata).read();
+  const metadata = session.accessor.get(ISessionMetadata);
+  const meta = await metadata.read();
   const ctx = session.accessor.get(ISessionContext);
   const workspaceRoot = await workspaceRootOf(core, ctx.workspaceId);
   return toWireSession(
     { ...meta, projectId: ctx.workspaceId, workspaceRoot },
-    ctx.cwd,
+    metadata.effectiveCwd,
     resolveSessionFacts(core, meta.id),
   );
 }

@@ -98,6 +98,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/edge/status",
+    ],
+    [
+      "GET",
       "/api/v1/files/{file_id}",
     ],
     [

@@ -2,8 +2,8 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/kimi-code-account';
-import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base } from 'vitest';
+import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/bun';
+import { expect, test as base } from 'bun:test';
 
 import { startServer, type RunningServer } from '../src/start';
 import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';

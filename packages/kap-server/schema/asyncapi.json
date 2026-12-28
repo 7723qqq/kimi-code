@@ -101,6 +101,21 @@
             "model": {
               "type": "string"
             },
+            "pending_compaction": {
+              "properties": {
+                "instruction": {
+                  "type": "string"
+                },
+                "prompt_id": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "prompt_id"
+              ],
+              "type": "object"
+            },
             "permission_mode": {
               "enum": [
                 "manual",
@@ -2735,6 +2750,14 @@
                         "completion_guard": {
                           "additionalProperties": {},
                           "properties": {
+                            "activation_tier": {
+                              "enum": [
+                                "off",
+                                "auto_light",
+                                "queue_driven"
+                              ],
+                              "type": "string"
+                            },
                             "audit_log": {
                               "type": "string"
                             },
@@ -2801,6 +2824,12 @@
                               },
                               "type": "object"
                             },
+                            "refiner_enabled": {
+                              "type": "boolean"
+                            },
+                            "refiner_model": {
+                              "type": "string"
+                            },
                             "rehydrate_after_compaction": {
                               "type": "boolean"
                             },
@@ -2833,6 +2862,74 @@
                         "default_workspace": {},
                         "disable_feedback_survey": {
                           "type": "boolean"
+                        },
+                        "draft_review": {},
+                        "edge": {
+                          "additionalProperties": {},
+                          "properties": {
+                            "context_projector": {
+                              "type": "boolean"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "fact_card_distill": {
+                              "type": "boolean"
+                            },
+                            "goal_judge": {
+                              "type": "boolean"
+                            },
+                            "guard_mode": {
+                              "enum": [
+                                "off",
+                                "shadow",
+                                "warn",
+                                "block"
+                              ],
+                              "type": "string"
+                            },
+                            "guardian": {
+                              "type": "boolean"
+                            },
+                            "idle_unload_ms": {
+                              "maximum": 86400000,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "interference_threshold": {
+                              "maximum": 1,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "knowledge_learner": {
+                              "type": "boolean"
+                            },
+                            "local_refiner": {
+                              "type": "boolean"
+                            },
+                            "mode": {
+                              "enum": [
+                                "auto",
+                                "native",
+                                "off"
+                              ],
+                              "type": "string"
+                            },
+                            "quant": {
+                              "enum": [
+                                "nvfp4",
+                                "q4k"
+                              ],
+                              "type": "string"
+                            },
+                            "tool_select": {
+                              "type": "boolean"
+                            },
+                            "vision_digest": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
                         },
                         "experimental": {
                           "additionalProperties": false,

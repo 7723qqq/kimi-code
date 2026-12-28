@@ -736,6 +736,24 @@ describe('server-v2 /api/v1/sessions', () => {
     return session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
   }
 
+  async function createLiveMainAgent(id: string) {
+    const session = getLiveSessionById((server as RunningServer).core.accessor, id)!;
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    return session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+  }
+
+  function overrideGetter(target: object, key: PropertyKey, value: unknown): () => void {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key);
+    Object.defineProperty(target, key, { configurable: true, get: () => value });
+    return () => {
+      if (descriptor === undefined) {
+        delete (target as Record<PropertyKey, unknown>)[key];
+      } else {
+        Object.defineProperty(target, key, descriptor);
+      }
+    };
+  }
+
   it('binds the main agent to the default model when the session is created', async () => {
     await restartWithModels();
 
@@ -2489,19 +2507,93 @@ describe('server-v2 /api/v1/sessions', () => {
     if (session === undefined) throw new Error('expected live session');
     await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    const begin = spyOn(agent.accessor.get(IAgentFullCompactionService), 'begin').mockReturnValue(
-      false,
-    );
+    const submitManual = spyOn(
+      agent.accessor.get(IAgentFullCompactionService),
+      'submitManual',
+    ).mockImplementation(() => {
+      throw new Error2(
+        ErrorCodes.COMPACTION_UNABLE,
+        'A compaction is already running. Wait for it to finish, then retry.',
+      );
+    });
 
     try {
       const response = await postJson<null>(`/api/v1/sessions/${id}:compact`, {
         instruction: 'keep the plan',
       });
       expect(response.body.code).toBe(40910);
-      expect(begin).toHaveBeenCalledWith({ source: 'manual', instruction: 'keep the plan' });
+      expect(submitManual).toHaveBeenCalledWith({ instruction: 'keep the plan' });
     } finally {
-      begin.mockRestore();
+      submitManual.mockRestore();
     }
+  });
+
+  it('returns the manual compaction submission ack and forwards prompt_id', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const agent = await createLiveMainAgent(id);
+    const submitManual = spyOn(
+      agent.accessor.get(IAgentFullCompactionService),
+      'submitManual',
+    ).mockReturnValue({ promptId: 'p_compact', acceptedAs: 'queue' });
+
+    try {
+      const response = await postJson<{ accepted_as: string; prompt_id: string }>(
+        `/api/v1/sessions/${id}:compact`,
+        { prompt_id: 'p_compact', instruction: 'keep the plan' },
+      );
+      expect(response.body.code).toBe(0);
+      expect(response.body.data).toEqual({ accepted_as: 'queue', prompt_id: 'p_compact' });
+      expect(submitManual).toHaveBeenCalledWith({
+        promptId: 'p_compact',
+        instruction: 'keep the plan',
+      });
+    } finally {
+      submitManual.mockRestore();
+    }
+  });
+
+  it('returns 40901 when :reload is requested while a compaction is scheduled', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const agent = await createLiveMainAgent(id);
+    const compactionService = agent.accessor.get(IAgentFullCompactionService);
+    const restore = overrideGetter(compactionService, 'pendingManual', {
+      promptId: 'p_scheduled',
+    });
+
+    try {
+      const response = await postJson<null>(`/api/v1/sessions/${id}:reload`);
+      expect(response.body.code).toBe(40901);
+    } finally {
+      restore();
+    }
+  });
+
+  it('projects pending_compaction into the websocket agent state', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const agent = await createLiveMainAgent(id);
+    const compactionService = agent.accessor.get(IAgentFullCompactionService);
+    const restore = overrideGetter(compactionService, 'pendingManual', {
+      promptId: 'p_scheduled',
+      instruction: 'keep the plan',
+    });
+
+    try {
+      expect(readAgentState(agent, false)).toMatchObject({
+        pending_compaction: { prompt_id: 'p_scheduled', instruction: 'keep the plan' },
+      });
+    } finally {
+      restore();
+    }
+    expect(readAgentState(agent, false).pending_compaction).toBeUndefined();
   });
 
   it('creates a child session tagged with parent_session_id and child_session_kind', async () => {

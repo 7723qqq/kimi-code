@@ -109,7 +109,7 @@ export function userMessageItem(
         const fileId = UPLOADED_FILE_PATH.exec(path!)?.[1];
         attachments.push({
           kind: 'file',
-          file_id: fileId,
+          ...(fileId === undefined ? {} : { file_id: fileId }),
           name,
           media_type: mediaType,
           size: Number(size),
@@ -146,10 +146,14 @@ export function userMessageItem(
     attachments,
     skills:
       origin?.kind === 'user'
-        ? (origin.skillActivations ?? []).map(({ skillName, skillArgs }) => ({
-            name: skillName,
-            args: skillArgs,
-          }))
+        ? (origin.skillActivations ?? []).map(({ skillName, skillPath, skillArgs }) => {
+            const skill: { name: string; path?: string; args?: string } = {
+              name: skillName,
+              args: skillArgs,
+            };
+            if (skillPath !== undefined) skill.path = skillPath;
+            return skill;
+          })
         : [],
     metadata:
       origin?.kind === 'user' || origin?.kind === 'skill_activation'
@@ -448,7 +452,12 @@ function originOf(origin: PromptOrigin | undefined): UserMessageOrigin {
     case 'user':
       return { kind: 'user' };
     case 'skill_activation':
-      return { kind: 'skill', name: origin.skillName, args: origin.skillArgs };
+      return {
+        kind: 'skill',
+        name: origin.skillName,
+        ...(origin.skillPath === undefined ? {} : { path: origin.skillPath }),
+        args: origin.skillArgs,
+      };
     case 'plugin_command':
       return {
         kind: 'plugin_command',

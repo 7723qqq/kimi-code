@@ -839,6 +839,47 @@ describe('SessionEventBroadcaster', () => {
     expect(agentFrames[1]).toMatchObject({ goal_mode_available: false });
   });
 
+  it('pushes pending_compaction updates on compaction schedule changes', async () => {
+    const lc = new FakeLifecycle();
+    const main = lc.addAgent('main');
+    withAgentState(main);
+    let pendingManual: { promptId: string; instruction?: string } | null = null;
+    main.set(IAgentFullCompactionService, {
+      compacting: null,
+      get pendingManual() {
+        return pendingManual;
+      },
+    });
+    sessions.set('s1', lc);
+    bc = new SessionEventBroadcaster({
+      core: makeCore(sessions, eventBus),
+      conversations: new ConversationService(makeCore(sessions, eventBus)),
+    });
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, undefined, { main: 'turn' });
+    const initial = stateFramesOf(view).find((frame) => frame.type === 'agent');
+    expect(initial?.['pending_compaction']).toBeUndefined();
+
+    pendingManual = { promptId: 'c1', instruction: 'focus' };
+    main.bus.emit(
+      agentEvent('compaction.schedule_changed', { promptId: 'c1', instruction: 'focus' }),
+    );
+    await waitForAssertion(() => {
+      expect(stateFramesOf(view).findLast((frame) => frame.type === 'agent')).toMatchObject({
+        pending_compaction: { prompt_id: 'c1', instruction: 'focus' },
+      });
+    });
+
+    pendingManual = null;
+    main.bus.emit(agentEvent('compaction.schedule_changed', {}));
+    await waitForAssertion(() => {
+      expect(
+        stateFramesOf(view).findLast((frame) => frame.type === 'agent')?.['pending_compaction'],
+      ).toBeUndefined();
+    });
+  });
+
   it('pushes updated agent state when a config domain behind it changes', async () => {
     const lc = new FakeLifecycle();
     const main = lc.addAgent('main');

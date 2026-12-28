@@ -428,6 +428,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await remoteControlManager.close();
     await worktrees.close();
     await app.close();
+    conversations.dispose();
     if (superAgentService !== undefined) {
       try {
         await superAgentStart;

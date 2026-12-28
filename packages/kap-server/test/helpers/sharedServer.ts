@@ -3,12 +3,6 @@ export interface SharedServerContext {
   readonly token: string;
 }
 
-declare module 'vitest' {
-  interface ProvidedContext {
-    readonly sharedServer: SharedServerContext;
-  }
-}
-
 let current: SharedServerContext | undefined;
 
 export function setSharedServer(context: SharedServerContext): void {

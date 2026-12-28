@@ -9,10 +9,12 @@ import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-account';
 
 import {
   clientConfigsBaseUrl,
+  EFFORT_SWITCH_CONFIG_NAME,
   fetchClientConfig,
   isRegisteredClientConfig,
   MODEL_SWITCH_CONFIRM_CONFIG_NAME,
 } from '../src/services/clientConfigs';
+import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema } from '../src/protocol/feedback-reasons';
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -53,7 +55,7 @@ describe('fetchClientConfig', () => {
         name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
         config: {
           enable: true,
-          rules: [{ from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
+          rules: [{ session_type: 'new', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
         },
       }),
     );
@@ -64,7 +66,7 @@ describe('fetchClientConfig', () => {
     );
     expect(config).toEqual({
       enable: true,
-      rules: [{ from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
+      rules: [{ session_type: 'new', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -120,7 +122,12 @@ describe('fetchClientConfig', () => {
         name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
         config: {
           enable: 'yes',
-          rules: [{ from: 'a' }, { from: 'a', to: 'b' }, 'junk'],
+          rules: [
+            { from: 'a' },
+            { session_type: 'old', from: 'a' },
+            { session_type: 'old', from: 'a', to: 'b' },
+            'junk',
+          ],
         },
       }),
     );
@@ -130,7 +137,7 @@ describe('fetchClientConfig', () => {
         'https://example.com',
         fetchImpl as unknown as typeof fetch,
       ),
-    ).toEqual({ enable: false, rules: [{ from: 'a', to: 'b' }] });
+    ).toEqual({ enable: false, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
 
     const nonObject = jest.fn(async () =>
       jsonResponse({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: 42 }),
@@ -151,11 +158,11 @@ describe('fetchClientConfig', () => {
         config: {
           enable: true,
           rules: [
-            { from: ['a', 'b'], to: 'c' },
-            { from: 'd', to: ['e', 'f'] },
-            { from: [], to: 'g' },
-            { from: ['a', 1], to: 'c' },
-            { from: 'h', to: [1] },
+            { session_type: 'old', from: ['a', 'b'], to: 'c' },
+            { session_type: 'new', from: 'd', to: ['e', 'f'] },
+            { session_type: 'all', from: [], to: 'g' },
+            { session_type: 'old', from: ['a', 1], to: 'c' },
+            { session_type: 'old', from: 'h', to: [1] },
           ],
         },
       }),
@@ -169,10 +176,124 @@ describe('fetchClientConfig', () => {
     ).toEqual({
       enable: true,
       rules: [
-        { from: ['a', 'b'], to: 'c' },
-        { from: 'd', to: ['e', 'f'] },
+        { session_type: 'old', from: ['a', 'b'], to: 'c' },
+        { session_type: 'new', from: 'd', to: ['e', 'f'] },
       ],
     });
+  });
+
+  it('preserves warning text on model-switch rules', async () => {
+    const fetchImpl = jest.fn(() =>
+      Promise.resolve(jsonResponse({
+        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        config: {
+          enable: true,
+          rules: [
+            {
+              session_type: 'old',
+              from: 'a',
+              to: 'b',
+              warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
+            },
+          ],
+        },
+      })),
+    );
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).toEqual({
+      enable: true,
+      rules: [
+        {
+          session_type: 'old',
+          from: 'a',
+          to: 'b',
+          warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
+        },
+      ],
+    });
+  });
+
+  it('registers and parses effort_switch_confirm descriptions and confirm rules', async () => {
+    const payload = {
+      descriptions: {
+        enable: true,
+        items: { low: { en: 'Light reasoning.', zh: '轻量思考。' } },
+      },
+      confirm: {
+        enable: true,
+        rules: [
+          {
+            from: 'low',
+            to: 'high',
+            session_type: 'old',
+            model_id: 'k2',
+            hint: { en: 'Switch effort?', zh: '切换思考强度？' },
+            warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
+          },
+        ],
+      },
+    };
+    const fetchImpl = jest.fn(() =>
+      Promise.resolve(jsonResponse({ name: EFFORT_SWITCH_CONFIG_NAME, config: payload })),
+    );
+    expect(isRegisteredClientConfig(EFFORT_SWITCH_CONFIG_NAME)).toBe(true);
+    await expect(
+      fetchClientConfig(
+        EFFORT_SWITCH_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).resolves.toEqual(payload);
+  });
+
+  it('registers feedback_form and validates reply reasons and HTTPS guide URLs', async () => {
+    const reason = { id: 'other', label: { en: 'Other', zh: '其他' } };
+    const form = {
+      version: 1,
+      reply_reasons: { negative: [reason], positive: [] },
+      learn_more_url: { en: 'https://example.com/en/feedback', zh: '/relative' },
+    };
+    const fetchImpl = jest.fn(() =>
+      Promise.resolve(jsonResponse({ name: FEEDBACK_FORM_CONFIG_NAME, config: form })),
+    );
+    expect(isRegisteredClientConfig(FEEDBACK_FORM_CONFIG_NAME)).toBe(true);
+    await expect(
+      fetchClientConfig(
+        FEEDBACK_FORM_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).resolves.toEqual({
+      version: 1,
+      reply_reasons: { negative: [reason], positive: [] },
+      learn_more_url: { en: 'https://example.com/en/feedback', zh: undefined },
+    });
+    expect(feedbackFormSchema.safeParse(form).success).toBe(true);
+  });
+
+  it('rejects invalid feedback_form payloads', async () => {
+    const missingZh = {
+      version: 1,
+      reply_reasons: {
+        negative: [{ id: 'broken', label: { en: 'Broken' } }],
+        positive: [],
+      },
+    };
+    const fetchImpl = jest.fn(() =>
+      Promise.resolve(jsonResponse({ name: FEEDBACK_FORM_CONFIG_NAME, config: missingZh })),
+    );
+    await expect(
+      fetchClientConfig(
+        FEEDBACK_FORM_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).resolves.toBeUndefined();
   });
 
   it('returns undefined when the fetch throws', async () => {
@@ -266,7 +387,16 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
         name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
         config: {
           enable: true,
-          rules: [{ from: 'a', to: 'b', model_id: 'k2', hint: { en: 'hi' } }],
+          rules: [
+            {
+              session_type: 'new',
+              from: 'a',
+              to: 'b',
+              model_id: 'k2',
+              hint: { en: 'hi' },
+              warning: { en: 'warning', zh: '警告' },
+            },
+          ],
         },
       },
     };
@@ -277,7 +407,19 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     expect(typeof body.request_id).toBe('string');
     expect(body.data).toEqual({
       name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-      config: { enable: true, rules: [{ from: 'a', to: 'b', model_id: 'k2', hint: { en: 'hi' } }] },
+      config: {
+        enable: true,
+        rules: [
+          {
+            session_type: 'new',
+            from: 'a',
+            to: 'b',
+            model_id: 'k2',
+            hint: { en: 'hi' },
+            warning: { en: 'warning', zh: '警告' },
+          },
+        ],
+      },
     });
   });
 
@@ -286,22 +428,22 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
       status: 200,
       body: {
         name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: { enable: true, rules: [{ from: 'a', to: 'b' }] },
+        config: { enable: true, rules: [{ session_type: 'old', from: 'a', to: 'b' }] },
       },
     };
     await boot();
     const first = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
-    expect(first.data.config).toEqual({ enable: true, rules: [{ from: 'a', to: 'b' }] });
+    expect(first.data.config).toEqual({ enable: true, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
 
     cloudBehavior = {
       status: 200,
       body: {
         name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: { enable: true, rules: [{ from: ['a', 'c'], to: 'b' }] },
+        config: { enable: true, rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }] },
       },
     };
     const second = await getClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
-    expect(second.data.config).toEqual({ enable: true, rules: [{ from: ['a', 'c'], to: 'b' }] });
+    expect(second.data.config).toEqual({ enable: true, rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }] });
   });
 
   it('returns null config for an unregistered name', async () => {
