@@ -367,7 +367,8 @@ const MODEL_UNAVAILABLE_DIALOG = 'Session model unavailable';
 const CHANGE_MODEL = 'Change model';
 const WIZARD_CONTINUE = 'Continue';
 const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
-const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
+const SIGN_IN_CANCELLED = 'Sign-in cancelled';
+const SIGN_IN_FAILURES = [SIGN_IN_CANCELLED, 'Device code expired', 'Sign-in failed', 'Lost connection'];
 const SIGN_IN_RETRY = 'Retry';
 const SIGN_IN_CLOSE = 'Close';
 const SIGN_IN_ITEM = 'Sign in';
@@ -727,7 +728,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     });
     if (ending === 'declined') {
       const state = signIn.account.signIns()[issued]?.state;
-      if (outcome !== 'Sign-in cancelled' || state !== 'denied') {
+      if (outcome !== SIGN_IN_CANCELLED || state !== 'denied') {
         throw new Error(`signIn() expected the sign-in to be declined, but the product showed ${outcome === 'finished' ? 'a completed sign-in' : JSON.stringify(outcome)} and the account recorded ${String(state)}.\n${await this.describe()}`);
       }
       await this.wait(`the sign-in flow to offer ${SIGN_IN_RETRY}`, async () => ((await this.signInRetry(flow).isVisible()) ? true : undefined));

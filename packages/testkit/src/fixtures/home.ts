@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { TestkitError } from '#/errors';
@@ -117,24 +117,63 @@ export function osHomeEnv(home: string) {
 
 export async function removeDirectory(path: string, onFirstFailure?: (error: NodeJS.ErrnoException) => void): Promise<void> {
   const deadline = Date.now() + REMOVE_RETRY_BUDGET_MS;
+  let firstFailure: NodeJS.ErrnoException | undefined;
   for (let attempt = 1; ; attempt += 1) {
     try {
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
+      const raw = error as NodeJS.ErrnoException;
+      let failure = raw;
+      if (
+        HELD_FILE_CODES.has(raw.code ?? '') &&
+        (raw.path === undefined || resolve(raw.path) === resolve(path))
+      ) {
+        const locked = await findLockedEntry(path);
+        if (locked !== undefined) failure = locked;
+      }
+      firstFailure ??= failure;
       if (attempt === 1 && onFirstFailure) {
         try {
-          onFirstFailure(error as NodeJS.ErrnoException);
+          onFirstFailure(failure);
         } catch {}
       }
-      if (!HELD_FILE_CODES.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      if (!HELD_FILE_CODES.has(raw.code ?? '')) throw error;
       if (attempt === REMOVE_ATTEMPTS || Date.now() >= deadline) {
+        const message = (error as Error).message;
+        const firstPath = firstFailure.path;
+        const detail = firstPath !== undefined && !message.includes(firstPath)
+          ? `${message} (first failure at ${firstPath})`
+          : message;
         throw new TestkitError(
-          `Could not remove ${path} within ${REMOVE_RETRY_BUDGET_MS / 1000} s, because something still holds or protects a file in it: ${(error as Error).message}`,
+          `Could not remove ${path} within ${REMOVE_RETRY_BUDGET_MS / 1000} s, because something still holds or protects a file in it: ${detail}`,
           { cause: error },
         );
       }
       await sleep(REMOVE_RETRY_DELAY_MS);
     }
   }
+}
+
+async function findLockedEntry(root: string): Promise<NodeJS.ErrnoException | undefined> {
+  let entries;
+  try {
+    entries = await readdir(root, { recursive: true, withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const candidate = join(entry.parentPath, entry.name);
+    try {
+      const handle = await open(candidate, 'r');
+      await handle.close();
+    } catch (error) {
+      const failure = error as NodeJS.ErrnoException;
+      if (!HELD_FILE_CODES.has(failure.code ?? '')) continue;
+      failure.path ??= candidate;
+      return failure;
+    }
+  }
+  return undefined;
 }

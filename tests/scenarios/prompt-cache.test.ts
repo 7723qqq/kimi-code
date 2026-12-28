@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, fakeMcpServer } from '@moonshot-ai/testkit/fixtures';
 import { agent, bash, call, held, httpError, say, think, withUsage, type FakeModel, type ModelRequest, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
@@ -14,6 +14,7 @@ interface Profile {
   readonly options: ScenarioOptions;
   readonly roleMetadata: boolean;
   readonly mcp?: 'listed' | 'deferred';
+  readonly prepare?: (kap: Kap) => Promise<void>;
   readonly takesEffect: (first: ModelRequest) => void;
 }
 
@@ -49,6 +50,9 @@ const PROFILES: readonly Profile[] = [
       },
     },
     roleMetadata: true,
+    prepare: async (kap) => {
+      await createGitRepository(kap.home.workspace);
+    },
     takesEffect: (first) => expect(first.tools).toEqual(expect.arrayContaining(['NotifyUser', 'TaskOutput'])),
   },
   {
@@ -135,10 +139,11 @@ async function compact(kap: Kap, model: FakeModel, sessionId: string, summary: s
   await kap.waitIdle(sessionId);
 }
 
-describe.each(PROFILES)('one session with $name', ({ options, roleMetadata, mcp, takesEffect }) => {
+describe.each(PROFILES)('one session with $name', ({ options, roleMetadata, mcp, prepare, takesEffect }) => {
   const test = base.extend<ScenarioFixtures>(scenarioFixtures({ ...withAutoCompaction(options), modelOptions: { reportCachedTokens: true } }));
 
   test('keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent', async ({ kap, model }) => {
+    await prepare?.(kap);
     const session = await kap.createSession();
 
     model.script(think('planning the first command', bash('echo one')), answer('first answer'));
@@ -284,6 +289,7 @@ describe('a goal started between two turns', () => {
 
   test('keeps the goal turn on the same prompt cache prefix', async ({ kap, model }) => {
     model.script(answer('first answer'), call('UpdateGoal', { status: 'complete' }), answer('the goal is complete'));
+    model.lane('subagent').script(say('{"ok": true, "reason": "Verified."}'));
     const session = await kap.createSession();
     await turn(kap, session.id, 'First question.');
     await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, { agent_config: { goal_objective: 'Write one haiku about caches.' } });

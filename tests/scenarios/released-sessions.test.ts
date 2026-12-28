@@ -2,11 +2,18 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   createTestHome,
+  installCorpus,
   kimiCliCommand,
   kimiCliEnv,
   kimiServiceStubs,
+  recipeOf,
+  releasedCorpora,
+  RICH_CONTINUE_ANSWER,
+  RICH_CONTINUE_PROMPT,
+  RICH_FINAL_ANSWER,
   TestProcess,
   writeKimiConfig,
+  type ReleasedCorpus,
   type TestHome,
 } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
@@ -17,15 +24,8 @@ import { expect } from 'bun:test';
 import {
   contextOf,
   expectedOf,
-  installCorpus,
-  recipeOf,
-  releasedCorpora,
-  RICH_CONTINUE_ANSWER,
-  RICH_CONTINUE_PROMPT,
-  RICH_FINAL_ANSWER,
   untilTurnEndedOnDisk,
   type ContextMessage,
-  type ReleasedCorpus,
 } from './support/released-corpus';
 
 const test = modelTest(modelFixtures());

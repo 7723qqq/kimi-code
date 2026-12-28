@@ -2,6 +2,8 @@ import { held, say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
+const SECOND_QUESTION = 'Ask the second question.';
+
 selfTest('undo', {
   positive: {
     'withdraws the latest prompt with its reply and leaves the earlier turn': {
@@ -9,18 +11,18 @@ selfTest('undo', {
         model.script(say('The first answer.'), say('The second answer.'), say('The second answer, once more.'));
         await product.send('Ask the first question.');
         await product.waitIdle();
-        await product.send('Ask the second question.');
+        await product.send(SECOND_QUESTION);
         await product.waitIdle();
         await product.undo();
-        await product.expectComposer('Ask the second question.');
+        await product.expectComposer(SECOND_QUESTION);
         await product.expectReply('The first answer.');
-        await expect(product.expectTranscript('Ask the second question.')).rejects.toThrow('did not find');
+        await expect(product.expectTranscript(SECOND_QUESTION)).rejects.toThrow('did not find');
         await expect(product.expectTranscript('The second answer.')).rejects.toThrow('did not find');
-        await product.submit('Ask the second question.');
+        await product.submit(SECOND_QUESTION);
         await product.waitIdle();
         await product.expectReply('The second answer, once more.');
         const resent = model.requests('main')[2];
-        expect(resent?.texts('user').filter((text) => text === 'Ask the second question.')).toHaveLength(1);
+        expect(resent?.texts('user').filter((text) => text === SECOND_QUESTION)).toHaveLength(1);
         expect(resent?.texts('assistant')).not.toContain('The second answer.');
       },
     },

@@ -86,7 +86,7 @@ entries:
       - kind: explicit
         test: tests/e2e/scenarios/cache/compaction-retry-keeps-the-prefix.spec.ts
       - kind: engine
-        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/compactionBoundary.test.ts
         case: shrinks and compacts a single-turn history after the provider rejects the first summary attempt
       - kind: engine
         test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
@@ -105,10 +105,10 @@ entries:
         test: tests/e2e/scenarios/config/permission-rules-from-the-config-file-apply.spec.ts
       - kind: engine
         test: packages/agent-core-v2/test/wire/resume.test.ts
-        case: carries every kind of tool result exactly as the live session sent it
+        case: carries every combination of output, note, error and wall time exactly as the live session sent it
       - kind: engine
         test: packages/agent-core-v2/test/wire/resume.test.ts
-        case: keeps a parallel batch in the order the model sent it when one of its calls is denied
+        case: carries the result of a denied call exactly as the live session sent it when two stops end the turn during an approval
 
   - id: A9
     operation: Restart the product or reload the session after tool calls of many kinds returned their results, then send the next message
@@ -121,7 +121,7 @@ entries:
         case: is sent the same after the session is restored as it was live
       - kind: engine
         test: packages/agent-core-v2/test/wire/resume.test.ts
-        case: carries every kind of tool result exactly as the live session sent it
+        case: carries every combination of output, note, error and wall time exactly as the live session sent it
       - kind: engine
         test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
         case: RestartCommand
@@ -258,7 +258,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder
+        case: keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description
     gap: Only the main agent is covered. A subagent resumed after the switch keeps the model it was bound to, so its own requests should keep their prefix; the engine tests can show that once each subagent writes its own wire log in the test harness, because there a subagent's requests still carry the main agent's history.
 
   - id: B11
@@ -267,7 +267,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder
+        case: keeps the Read tool description when the Read limits change between turns, without a description reminder
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the tool list when a tool is disabled and enabled again in the configuration
@@ -280,9 +280,8 @@ entries:
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
       - kind: engine
-        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: 'issue 125: a model catalog refresh that gives the session model'
-    gap: Known bug (issue 125). When a refresh gives the session model image or video input, or on-demand tool loading, ReadMediaFile or select_tools joins the tool list one request later and breaks the prefix without telling the model. The two issue 125 tests declare the break until the product announces the tool in a reminder instead.
+        test: packages/agent-core-v2/test/agent/cacheCatalog/catalogB12.test.ts
+        case: 'B12 issue 125: giving the model image_in keeps hidden Read media results hidden and keeps the prefix'
 
   - id: C1
     operation: An MCP server adds a tool in the middle of a session
@@ -468,10 +467,12 @@ entries:
     operation: Write or change AGENTS.md in the middle of a session
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/agents-md-written-mid-session-keeps-the-prefix.spec.ts
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: writing AGENTS.md into the workspace
-    gap: The product notices the new file only once its file watch fires, which can come after the next request or be lost across a restart, so no scenario can show yet that the product took the file in before comparing prefixes. Add the E2E scenario once the product checks for changed instruction files before each request.
+    gap: With file watching enabled, the product notices the new file only once its watch fires, which can come after the next request or be lost across a restart; the explicit scenario covers the reload path with watching disabled and the resume announcement.
 
   - id: E2
     operation: Change and add workspace files outside the product between two turns
@@ -545,6 +546,14 @@ entries:
         test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
         case: restores persisted snapshots across restart and freezes legacy sessions without one to null
 
+  - id: E10
+    operation: Continue turns on k3.1-pro or k3.1-pro-highspeed, or switch between these models and another model and continue the session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: keeps each model request prefix identical across turns and when switching between models and back
+
   - id: F1
     operation: Two clients follow the same session
     promise: keeps
@@ -594,6 +603,11 @@ sources:
     entries: [A8, A9, D5, D10]
 
   - kind: resolver
+    name: subagent-restriction
+    affects: request
+    entries: [E10]
+
+  - kind: resolver
     name: tool-select
     affects: request
     entries: [C3]
@@ -627,7 +641,7 @@ sources:
 
   - kind: rebuild
     name: replaceHistory compaction
-    file: packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts
+    file: packages/agent-core-v2/src/features/compaction/fullCompactionService.ts
     affects: request
     entries: [A3, A4, A7, A14, A15]
 
@@ -1074,11 +1088,6 @@ sources:
     entries: [E6]
 
   - kind: command
-    name: lab
-    affects: request
-    entries: [B9]
-
-  - kind: command
     name: login
     affects: nothing
     reason: Signs in; credentials travel in request headers, not in the body the provider caches.
@@ -1402,3 +1411,315 @@ sources:
     name: workspace
     affects: request
     entries: [E4]
+
+# Fork-specific wire records, config sections and slash commands added after the original catalog; classified conservatively with gaps until dedicated prompt-cache scenarios cover them.
+
+  - kind: record
+    name: auto_review.ancestry_recorded
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: auto_review.decision
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: context.replace
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: hello_world_mode.enter
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: hello_world_mode.exit
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: hello_world_run.updated
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: media.budget_dropped
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: media.hidden_read_calls
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: micro_compaction.apply
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: micro_compaction.clamp
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: profile.skill_listing_frozen
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec.revision
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_mode.cancel
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_mode.enter
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_mode.exit
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.blocked
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.cancelled
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.completed
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.preflight
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.recovered
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.resumed
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.started
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.submitted
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.turn_started
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.verification_errored
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: spec_run.verified
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: superagent_mode.enter
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: superagent_mode.exit
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: record
+    name: task.waitDelivered
+    affects: request
+    gap: Fork wire record listed in the wire manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: advisor
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: autoReview
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: completionGuard
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: draft_review
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: edge
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: github
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: github_proxy
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: llmRequester
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: lsp
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: modelOverrides
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: operationLog
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: promptOptimizer
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: sandbox
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: spec.run
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: subagentBackend
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: config
+    name: superagent
+    affects: request
+    gap: Fork config section listed in the config manifest; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: advisor
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: clipboard
+    affects: nothing
+    reason: Copies the last reply to the clipboard.
+
+  - kind: command
+    name: cron
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: edge
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: experiments
+    affects: request
+    entries: [B9]
+
+  - kind: command
+    name: hello-world
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: op
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: operation
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: optimize
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: skills
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: spec
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: stop
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: superagent
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: command
+    name: unrestricted
+    affects: request
+    entries: [B1]
+
+  - kind: command
+    name: workflow
+    affects: request
+    gap: Fork slash command; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: recovery
+    name: transportRecovery
+    affects: request
+    gap: Fork transport retry recovery listed in loopService; no prompt-cache scenario covers its effect on the request yet.
+
+  - kind: resolver
+    name: agent-request-budget
+    affects: request
+    gap: Request byte budget resolver can omit older media when a request exceeds the configured budget; no prompt-cache scenario covers its effect on the request yet.
