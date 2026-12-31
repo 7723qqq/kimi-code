@@ -82,7 +82,6 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
           experimentalBeta: DESKTOP_BETA,
           experimentalFeatures: [
             serverFeature('notify_user', { effectTiming: 'next-session' }),
-            serverFeature('prompt_prediction', { stage: 'beta' }),
             serverFeature('context_inspector', { stage: 'beta' }),
             serverFeature('wait_for', { stage: 'ga', enabled: true, active: true }),
             serverFeature('session_mentions'),
@@ -124,7 +123,6 @@ async function mountLab(setConfig: ReturnType<typeof vi.fn>): Promise<void> {
   store.experimentalBeta = DESKTOP_BETA;
   store.experimentalFeatures = [
     serverFeature('notify_user', { effectTiming: 'next-session' }),
-    serverFeature('prompt_prediction', { stage: 'beta' }),
     serverFeature('context_inspector', { stage: 'beta' }),
     serverFeature('wait_for', { stage: 'ga', enabled: true, active: true }),
     serverFeature('session_mentions'),
@@ -162,11 +160,14 @@ describe('SettingsDialog Lab tab', () => {
     );
     await mountLab(setConfig);
 
-    const text = document.body.textContent;
+    const labPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
+      (el) => el.style.display !== 'none',
+    )!;
+    const text = labPanel.textContent;
     expect(text).toContain('Beta');
     expect(text).toContain('Experimental');
     expect(text).toContain('Context usage');
-    expect(text).toContain('Prompt prediction');
+    expect(text).not.toContain('Prompt prediction');
     expect(text).toContain('Progress updates');
     expect(text).toContain('Wait for background tasks');
     expect(text).toContain('Session mentions');
@@ -213,19 +214,21 @@ describe('SettingsDialog Lab tab', () => {
     });
   }, 60_000);
 
-  it('writes prediction to the desktop profile and respects environment overrides', async () => {
+  it('toggles prompt prediction in Edge & Guard Copilot Tools via promptPrediction config', async () => {
     const setConfig = vi.fn<KimiWebApi['setConfig']>(() => Promise.resolve({ providers: {} }));
     await mountLab(setConfig);
-    switchByLabel('Prompt prediction').click();
+    document.querySelector<HTMLButtonElement>('[data-pf-go="edgeGuard"]')!.click();
+    await flush();
+    document.querySelector<HTMLButtonElement>('.eg-dir [data-settings-subpage-origin="copilot"]')!.click();
+    await flush();
+    const page = document.querySelector('.eg-root .settings-subpage')!;
+    const predSwitch = page.querySelector<HTMLElement>('[role="switch"][aria-label="Prompt prediction"]')!;
+    predSwitch.click();
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
-        experimental: { desktop: { prompt_prediction: true } },
+        promptPrediction: { enabled: false },
       });
     });
-    const { configStore } = await import('@moonshot-ai/app-client/stores');
-    configStore().experimentalFeatures = [serverFeature('prompt_prediction', { source: 'env' })] as never;
-    await flush();
-    expect(switchByLabel('Prompt prediction').hasAttribute('disabled')).toBe(true);
   }, 60_000);
 
   it('validates seconds, keeps unsaved input across store changes and clears the timeout explicitly', async () => {

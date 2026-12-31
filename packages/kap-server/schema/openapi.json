@@ -3560,6 +3560,15 @@
                 },
                 "type": "object"
               },
+              "prompt_prediction": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
               "provider_registries": {},
               "providers": {
                 "additionalProperties": {
@@ -11736,6 +11745,14 @@
                             "type": "null"
                           }
                         ]
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "prompt_prediction": {
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
                       }
                     },
                     "type": "object"

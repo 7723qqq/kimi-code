@@ -185,15 +185,6 @@ const contextInspectorLocked = computed(
     (contextInspectorFeature.value?.stage !== 'ga' && betaMasterLockedByEnv.value),
 );
 
-const predictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
-const predictionEnabled = computed(
-  () => predictionFeature.value?.enabled ?? configStore().experimentalFlags['prompt_prediction'] === true,
-);
-const predictionLocked = computed(
-  () => labProfilePending.value || betaMasterLockedByEnv.value ||
-    predictionFeature.value?.source === 'env' || predictionFeature.value?.source === 'master-env',
-);
-
 const notifyUserFeature = computed(() => findExperimentalFeature('notify_user'));
 const notifyUserEnabled = computed(
   () => notifyUserFeature.value?.enabled ?? configStore().experimentalFlags['notify_user'] === true,
@@ -217,7 +208,6 @@ const sidebarTabsLocked = computed(() => sidebarTabsLockedByEnv.value || labProf
 
 const LAB_ROW_FLAG_IDS: ReadonlySet<string> = new Set([
   'context_inspector',
-  'prompt_prediction',
   'prompt_optimizer',
   'associative_memory',
   'notify_user',
@@ -1006,6 +996,11 @@ function setCompletionGuardMaxAttempts(value: number | string | null | undefined
   }
 }
 
+function togglePromptPrediction(): void {
+  const enabled = effectiveConfig.value?.promptPrediction?.enabled !== false;
+  emit('updateConfig', { promptPrediction: { enabled: !enabled } });
+}
+
 function toggleConfigBoolean(key: 'defaultPlanMode'): void {
   const current = props.config?.[key];
   emit('updateConfig', { [key]: !configBool(current) } as Partial<AppConfig>);
@@ -1208,7 +1203,8 @@ function available(entry: SettingsSearchEntry): boolean {
     case 'appIcon': return showDockIconRow;
     case 'betaMaster': return betaMasterState.value !== null;
     case 'telemetry':
-    case 'ratingPrompt': return Boolean(props.config);
+    case 'ratingPrompt':
+    case 'prediction': return Boolean(props.config);
     default: return true;
   }
 }
@@ -2423,6 +2419,18 @@ defineExpose({ confirmDiscard });
                       @update:model-value="setCacheHintEnabled"
                     />
                   </div>
+                  <div v-if="effectiveConfig" class="row">
+                    <span class="rlabel">
+                      {{ t('settings.promptPrediction') }}
+                      <span class="hint">{{ t('settings.promptPredictionHint') }}</span>
+                    </span>
+                    <Switch
+                      data-pf="prediction"
+                      :model-value="effectiveConfig?.promptPrediction?.enabled !== false"
+                      :label="t('settings.promptPrediction')"
+                      @update:model-value="togglePromptPrediction"
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -2735,22 +2743,6 @@ defineExpose({ confirmDiscard });
                     :disabled="contextInspectorLocked"
                     :label="t('settings.lab.contextInspector')"
                     @update:model-value="onContextInspectorChange"
-                  />
-                </div>
-                <div class="row">
-                  <span class="rlabel">
-                    {{ t('settings.lab.promptPrediction') }}
-                    <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
-                    <span v-if="predictionFeature?.source === 'env'" class="hint">
-                      {{ t('settings.lab.lockedByEnv', { env: predictionFeature.env }) }}
-                    </span>
-                  </span>
-                  <Switch
-                    data-pf="prediction"
-                    :model-value="predictionEnabled"
-                    :label="t('settings.lab.promptPrediction')"
-                    :disabled="predictionLocked"
-                    @update:model-value="configStore().setPromptPredictionEnabled($event)"
                   />
                 </div>
               </div>

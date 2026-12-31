@@ -113,6 +113,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`prompt_optimizer`](#prompt-optimizer) | `table` | — | The Ctrl+P rewrite: thinking effort and time budget |
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` | Next-prompt suggestions shown as an input-box placeholder |
 | [`token_counting`](#token-counting) | `table` | — | Which context token count is reported externally |
 | [`task`](#task) | `table` | — | Background task runtime parameters (legacy name: `[background]`) |
 | [`subagent`](#subagent) | `table` | — | `Agent` subagent runtime parameters |
@@ -434,6 +435,19 @@ Every spawn checks the current configuration, so edits made mid-session take eff
 `max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, and `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`; both take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
 
 Retries only apply to transient failures: connection errors, timeouts, HTTP 429 rate limits, and 5xx server errors. A 429 caused by an exhausted quota or insufficient account balance is not retried and fails immediately, since it cannot succeed until the account is recharged.
+
+## `prompt_prediction`
+
+`prompt_prediction` controls next-prompt suggestions after a main agent turn completes normally (shown as a placeholder in an empty input box). It is enabled by default. In the TUI press `Tab` or `→` to insert a suggestion; in the desktop app and web UI you can also toggle it under **Settings > Agent & Sessions > Composer** (same setting, applied immediately). Non-interactive mode (`kimi -p`) and cancelled, failed, or blocked turns do not produce suggestions.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | Whether to predict the next prompt once a turn finishes and the session is idle; set to `false` to turn it off |
+
+```toml
+[prompt_prediction]
+enabled = false
+```
 
 ## `token_counting`
 

@@ -161,6 +161,7 @@ interface MessageDriver {
   state: TUIState;
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
+  isPromptPredictionEnabled: KimiTUI['isPromptPredictionEnabled'];
   streamingUI: StreamingUIController;
   messageDispatch: KimiTUI['messageDispatch'];
   sessionReplay: SessionReplayRenderer;
@@ -256,6 +257,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     model: 'k2',
     summary: { title: null },
     prompt: mock(async (_input: unknown) => {}),
+    predictNextPrompt: mock(async () => null as string | null),
     compact: mock(async () => {}),
     steer: mock(async () => {}),
     init: mock(async () => {}),
@@ -361,6 +363,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       models: {
         k2: { model: 'moonshot-v1', maxContextSize: 100 },
       },
+      promptPrediction: { enabled: false },
     })),
     setConfig: mock(async () => ({ providers: {} })),
     resolveSessionEnvironment: mock((options: { environmentId?: string; environmentCwd?: string }) =>
@@ -17549,19 +17552,19 @@ describe('activity bar turn time', () => {
 
   it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
     let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
-    let promptPredictionEnabled = false;
+    let notifyUserEnabled = false;
     const getExperimentalFeatures = mock(() => [
       {
-        id: 'prompt_prediction',
-        title: 'Prompt prediction',
-        description: 'Predict the next prompt.',
+        id: 'notify_user',
+        title: 'Notify user',
+        description: 'Notify the user.',
         stage: 'experimental' as const,
-        effectTiming: 'immediate' as const,
-        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-        enabled: promptPredictionEnabled,
-        active: promptPredictionEnabled,
+        effectTiming: 'next-session' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+        enabled: notifyUserEnabled,
+        active: notifyUserEnabled,
         // oxlint-disable-next-line jest/no-conditional-in-test -- ported upstream suite; the fork's frozen test rules differ.
-        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+        source: notifyUserEnabled ? ('config' as const) : ('default' as const),
       },
     ]);
     try {
@@ -17574,22 +17577,45 @@ describe('activity bar turn time', () => {
           },
         ),
       });
-      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+      expect(isExperimentalFlagEnabled('notify_user')).toBe(false);
 
-      promptPredictionEnabled = true;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
+      notifyUserEnabled = true;
+      listener?.({ domain: 'experimental', value: { notify_user: true } });
       await waitForAssertion(() => {
-      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true);
-    });
+        expect(isExperimentalFlagEnabled('notify_user')).toBe(true);
+      });
 
-      promptPredictionEnabled = false;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
+      notifyUserEnabled = false;
+      listener?.({ domain: 'experimental', value: { notify_user: false } });
       await waitForAssertion(() => {
-      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
-    });
+        expect(isExperimentalFlagEnabled('notify_user')).toBe(false);
+      });
     } finally {
       setExperimentalFeatures([]);
     }
+  });
+
+  it('tracks promptPrediction config enabled state and section change events', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: mock(async () => ({ providers: {}, promptPrediction: { enabled: false } })),
+      onConfigSectionChanged: mock(
+        (fn: (change: { domain: string; value: unknown }) => void) => {
+          listener = fn;
+          return mock();
+        },
+      ),
+    });
+    await waitForAssertion(() => expect(driver.isPromptPredictionEnabled()).toBe(false));
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: true } });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: false } });
+    expect(driver.isPromptPredictionEnabled()).toBe(false);
+
+    listener?.({ domain: 'promptPrediction', value: {} });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
   });
 });
 

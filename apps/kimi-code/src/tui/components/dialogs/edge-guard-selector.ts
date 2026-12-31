@@ -56,7 +56,6 @@ export class EdgeGuardDirectoryComponent extends ChoicePickerComponent {
 }
 
 export const MIGRATED_EDGE_GUARD_FLAG_IDS: ReadonlySet<string> = new Set([
-  'prompt_prediction',
   'prompt_optimizer',
   'associative_memory',
   'auto_review',

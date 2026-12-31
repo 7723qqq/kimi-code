@@ -50,6 +50,7 @@ export const KIMI_CONFIG_DOMAINS = [
   'agent',
   'secondaryModel',
   'autoReview',
+  'promptPrediction',
   'promptOptimizer',
   'advisor',
   'completionGuard',

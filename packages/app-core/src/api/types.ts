@@ -1390,6 +1390,9 @@ export interface AppConfig {
     reviewer?: 'llm' | 'edge_necessary';
     timeoutMs?: number;
   };
+  promptPrediction?: {
+    enabled?: boolean;
+  };
   tools?: AppToolsConfig;
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };

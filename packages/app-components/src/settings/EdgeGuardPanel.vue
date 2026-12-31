@@ -79,7 +79,7 @@ onMounted(() => {
 });
 
 const promptPredictionEnabled = computed(
-  () => findFlag('prompt_prediction')?.enabled ?? store.experimentalFlags['prompt_prediction'] === true,
+  () => store.config?.promptPrediction?.enabled !== false,
 );
 const promptOptimizerEnabled = computed(
   () => findFlag('prompt_optimizer')?.enabled ?? store.experimentalFlags['prompt_optimizer'] === true,
@@ -589,9 +589,8 @@ async function toggleFlag(id: string, on: boolean): Promise<void> {
           </span>
           <Switch
             :model-value="promptPredictionEnabled"
-            :disabled="isFlagLocked('prompt_prediction')"
             :label="t('settings.edgeGuard.copilot.promptPrediction')"
-            @update:model-value="(v: boolean) => toggleFlag('prompt_prediction', v)"
+            @update:model-value="(v: boolean) => store.updateConfig({ promptPrediction: { enabled: v } })"
           />
         </div>
         <div class="row">

@@ -2686,6 +2686,11 @@ async function showCopilotToolsSubmenu(host: SlashCommandHost): Promise<void> {
   };
   const cfg = (await host.harness.getConfig({ reload: true })) as Record<string, unknown>;
   const autoTitle = cfg['autoSessionTitle'] !== false;
+  const predictionRaw = cfg['promptPrediction'];
+  const predictionOn =
+    typeof predictionRaw === 'object' && predictionRaw !== null && 'enabled' in predictionRaw
+      ? (predictionRaw as { readonly enabled?: unknown }).enabled !== false
+      : true;
   const autoReview =
     typeof cfg['autoReview'] === 'object' && cfg['autoReview'] !== null
       ? { ...(cfg['autoReview'] as Record<string, unknown>) }
@@ -2712,8 +2717,8 @@ async function showCopilotToolsSubmenu(host: SlashCommandHost): Promise<void> {
           label: t('tui.dialogs.edgeGuard.promptOptimizerEdit'),
         },
         {
-          value: 'flag:prompt_prediction',
-          label: `prompt_prediction: ${isOn('prompt_prediction') ? 'ON' : 'OFF'}`,
+          value: 'togglePrediction',
+          label: `prompt_prediction: ${predictionOn ? 'ON' : 'OFF'}`,
         },
         {
           value: 'flag:auto_review',
@@ -2740,6 +2745,12 @@ async function showCopilotToolsSubmenu(host: SlashCommandHost): Promise<void> {
       onSelect: (value) => {
         if (value === 'editOptimizer') {
           void showPromptOptimizerSettingsPanel(host);
+        } else if (value === 'togglePrediction') {
+          void (async () => {
+            await host.harness.setConfig({ promptPrediction: { enabled: !predictionOn } });
+            host.showStatus(t('tui.dialogs.edgeGuard.saved'), 'success');
+            await showCopilotToolsSubmenu(host);
+          })();
         } else if (value === 'toggleTitle') {
           void (async () => {
             await host.harness.setConfig({ autoSessionTitle: !autoTitle });

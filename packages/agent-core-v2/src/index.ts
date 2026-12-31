@@ -441,6 +441,7 @@ export * from '#/features/advisor/advisorTranscript';
 export { AdvisorFeature } from '#/features/advisor/advisorFeature';
 import '#/features/promptPrediction/promptPredictionFeature';
 export * from '#/features/promptPrediction/promptPrediction';
+export * from '#/features/promptPrediction/configSection';
 export * from '#/features/mcp/session/ephemeralMcpServers';
 export * from '#/features/draftReview/draftReview';
 export * from '#/features/spec/spec';

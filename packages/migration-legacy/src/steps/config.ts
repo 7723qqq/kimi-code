@@ -36,6 +36,7 @@ import '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/configSecti
 import '@moonshot-ai/agent-core-v2/project/projectTrust/configSection';
 import '@moonshot-ai/agent-core-v2/remote/declaration/configSection';
 import '@moonshot-ai/agent-core-v2/features/subagent/session/configSection';
+import '@moonshot-ai/agent-core-v2/features/promptPrediction/configSection';
 import '@moonshot-ai/agent-core-v2/agent/llmRequester/configSection';
 import '@moonshot-ai/agent-core-v2/agent/tools/github/configSection';
 import '@moonshot-ai/agent-core-v2/features/advisor/configSection';

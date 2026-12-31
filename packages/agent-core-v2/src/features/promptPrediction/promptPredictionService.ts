@@ -12,6 +12,7 @@ import { turnKey } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
@@ -39,7 +40,10 @@ import {
 } from '#/session/sessionActivity/sessionActivity';
 
 import {
-  PROMPT_PREDICTION_FLAG_ID,
+  PROMPT_PREDICTION_SECTION,
+  type PromptPredictionConfig,
+} from './configSection';
+import {
   PROMPT_PREDICTION_INSTRUCTION,
   PROMPT_PREDICTION_MAX_CHARS,
   PROMPT_PREDICTION_MAX_OUTPUT_TOKENS,
@@ -103,6 +107,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     @IAgentLifecycleService private readonly agents: IAgentLifecycleService,
     @ISessionActivityView private readonly activity: ISessionActivityView,
     @IFlagService private readonly flags: IFlagService,
+    @IConfigService private readonly config: IConfigService,
     @ILogService private readonly log: ILogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
@@ -110,8 +115,10 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     this._register(this.activity.onDidChange((event) => {
       if (event.state.pendingInteraction !== 'none') this.abortActive('activity_interaction');
     }));
-    this._register(this.flags.onDidChangeFlags(() => {
-      if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID)) this.invalidate('unspecified');
+    this._register(this.config.onDidChangeConfiguration((event) => {
+      if (event.domain === PROMPT_PREDICTION_SECTION && !this.isEnabled()) {
+        this.invalidate('unspecified');
+      }
     }));
     this._register(this.agents.onWillClose((agent) => {
       if (agent.agentId === MAIN_AGENT_ID) this.invalidate('agent_will_close');
@@ -144,9 +151,13 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     }
   }
 
+  private isEnabled(): boolean {
+    return this.config.get<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION)?.enabled === true;
+  }
+
   predict(input: PromptPredictionInput): Promise<string | null> {
     const current = this.slot;
-    if (current === undefined || !this.flags.enabled(PROMPT_PREDICTION_FLAG_ID)) return Promise.resolve(null);
+    if (current === undefined || !this.isEnabled()) return Promise.resolve(null);
     if (input.expectedTurnId !== undefined && input.expectedTurnId !== current.turnId) return Promise.resolve(null);
     if (this.agents.handleOf(MAIN_AGENT_ID) !== current.handle) return Promise.resolve(null);
     if (Date.now() - current.endedAt > PROMPT_PREDICTION_MAX_TURN_AGE_MS) {
@@ -204,7 +215,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
   private onTurnEnded(envelope: CoreLoopEvent): void {
     const committed = envelope.committed;
     if (committed === undefined) return;
-    if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID)) return;
+    if (!this.isEnabled()) return;
     if (this.bootstrap.args.nonInteractive === true) return;
     if (committed.reason !== 'completed' || committed.promptIds !== undefined) return;
     if (committed.continuation === 'turn') return;
@@ -486,7 +497,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     return (
       this.slot === current &&
       !current.deadline.signal.aborted &&
-      this.flags.enabled(PROMPT_PREDICTION_FLAG_ID) &&
+      this.isEnabled() &&
       this.agents.handleOf(MAIN_AGENT_ID) === current.handle &&
       scope.loop.rawHistory() === contextSnapshot &&
       scope.states.get(turnKey).lastEnded?.turnId === current.turnId &&

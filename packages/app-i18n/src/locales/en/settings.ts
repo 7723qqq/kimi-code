@@ -138,9 +138,6 @@ export default {
     contextInspector: 'Context usage',
     contextInspectorHint:
       'Show context usage and composition in the composer ring and session info.',
-    promptPrediction: 'Prompt prediction',
-    promptPredictionHint:
-      'After a turn completes, predict what you might type next and show it as the composer placeholder. Press Tab or Right Arrow to insert it.',
     autoReview: 'Tool approval review',
     autoReviewHint: 'In Ask When Needed and Never Ask modes, use a model to review agent tool calls. May use your Kimi Code subscription quota.',
     autoReviewFallbackNoticeTitle: 'Using main model for tool approval review',
@@ -883,6 +880,9 @@ export default {
   autoSessionTitle: 'Auto-generate title',
   autoSessionTitleHint:
     'Use AI to title new sessions after the first turn. This uses your Kimi subscription quota',
+  promptPrediction: 'Prompt prediction',
+  promptPredictionHint:
+    'Suggest the next prompt while idle after a turn completes. This uses your Kimi subscription quota',
   serverVersion: 'Server version',
   serverAddress: 'Server address',
   serverAddressHint: 'The address of the connected server',

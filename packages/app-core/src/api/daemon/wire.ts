@@ -846,6 +846,7 @@ export interface WireConfig {
   default_model?: string;
   secondary_model?: unknown;
   auto_review?: unknown;
+  prompt_prediction?: { enabled?: boolean };
   tools?: { enabled?: string[]; disabled?: string[] };
   models?: Record<string, unknown>;
   thinking?: unknown;

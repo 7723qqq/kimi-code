@@ -508,10 +508,6 @@ export const useConfigStore = defineStore('kimi.config', () => {
     return setExperimentalFlag('notify_user', on);
   }
 
-  function setPromptPredictionEnabled(on: boolean): Promise<boolean> {
-    return setExperimentalFlag('prompt_prediction', on);
-  }
-
   function setPromptOptimizerConfig(patch: {
     timeoutMs?: number;
     effort?: string;
@@ -570,7 +566,6 @@ export const useConfigStore = defineStore('kimi.config', () => {
     setExperimentalFlag,
     setBetaFeaturesEnabled,
     setNotifyUserEnabled,
-    setPromptPredictionEnabled,
     setPromptOptimizerConfig,
     setAdvisorConfig,
     refreshServerMeta,

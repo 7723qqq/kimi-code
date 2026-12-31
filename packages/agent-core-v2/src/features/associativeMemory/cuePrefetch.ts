@@ -3,10 +3,7 @@ import {
   getInProcessEdgeNativeRuntime,
   type InProcessEdgeNativeRuntime,
 } from '#/features/edgeCoProcessor/nativeRuntime';
-import {
-  PROMPT_PREDICTION_FLAG_ID,
-  PROMPT_PREDICTION_MAX_CHARS,
-} from '#/features/promptPrediction/promptPrediction';
+import { PROMPT_PREDICTION_MAX_CHARS } from '#/features/promptPrediction/promptPrediction';
 
 import { applyWriteRules, codeAllowsEmbeddings } from './code';
 import { ASSOCIATIVE_MEMORY_FLAG_ID, ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID } from './flag';
@@ -33,13 +30,14 @@ export class CuePrefetch {
     private readonly flags: IFlagService,
     private readonly now: () => number,
     private readonly loadCode: () => Promise<MemoryCode>,
+    private readonly isPromptPredictionEnabled: () => boolean = () => true,
   ) {}
 
   private enabled(): boolean {
     return (
       !this.disposed &&
       this.flags.enabled(ASSOCIATIVE_MEMORY_FLAG_ID) &&
-      this.flags.enabled(PROMPT_PREDICTION_FLAG_ID) &&
+      this.isPromptPredictionEnabled() &&
       this.flags.enabled(ASSOCIATIVE_MEMORY_PREFETCH_FLAG_ID)
     );
   }

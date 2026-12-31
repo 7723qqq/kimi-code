@@ -7,6 +7,7 @@ import {
   ExperimentalBucketSchema as CoreExperimentalBucketSchema,
   ExperimentalConfigSchema as CoreExperimentalConfigSchema,
 } from '@moonshot-ai/agent-core-v2/app/flag/experimentalConfig';
+import { PromptPredictionConfigSchema as CorePromptPredictionConfigSchema } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPredictionConfig';
 import { EnvironmentsSectionSchema } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import {
   SecondaryModelConfigPatchSchema,
@@ -166,6 +167,9 @@ export const AutoReviewConfigSchema = z.object({
 });
 
 export type AutoReviewConfig = z.infer<typeof AutoReviewConfigSchema>;
+
+export const PromptPredictionConfigSchema = CorePromptPredictionConfigSchema;
+export type PromptPredictionConfig = z.infer<typeof PromptPredictionConfigSchema>;
 
 export const ThinkingConfigSchema = z.object({
   enabled: z.boolean().optional(),
@@ -469,6 +473,7 @@ export const KimiConfigSchema = z.object({
   subagent: SubagentConfigSchema.optional(),
   secondaryModel: SecondaryModelConfigSchema.optional(),
   autoReview: AutoReviewConfigSchema.optional(),
+  promptPrediction: PromptPredictionConfigSchema.optional(),
   promptOptimizer: PromptOptimizerConfigSchema.optional(),
   advisor: AdvisorConfigSchema.optional(),
   completionGuard: CompletionGuardConfigSchema.optional(),
@@ -489,6 +494,7 @@ const ProviderConfigPatchSchema = ProviderConfigSchema.partial();
 const ModelAliasPatchSchema = ModelAliasSchema.partial();
 const ThinkingConfigPatchSchema = ThinkingConfigSchema.partial();
 const AutoReviewConfigPatchSchema = AutoReviewConfigSchema.partial();
+const PromptPredictionConfigPatchSchema = PromptPredictionConfigSchema.partial();
 const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
 const BackgroundConfigPatchSchema = BackgroundConfigSchema.partial();
@@ -532,6 +538,7 @@ export const KimiConfigPatchSchema = z
     subagent: SubagentConfigPatchSchema.optional(),
     secondaryModel: SecondaryModelConfigPatchSchema.nullable().optional(),
     autoReview: AutoReviewConfigPatchSchema.optional(),
+    promptPrediction: PromptPredictionConfigPatchSchema.optional(),
     promptOptimizer: PromptOptimizerConfigPatchSchema.optional(),
     advisor: AdvisorConfigPatchSchema.optional(),
     completionGuard: CompletionGuardConfigPatchSchema.optional(),

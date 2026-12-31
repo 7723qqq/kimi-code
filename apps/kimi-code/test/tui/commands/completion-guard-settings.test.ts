@@ -138,7 +138,6 @@ describe('completionGuard settings panel', () => {
       'associative_memory',
       'auto_review',
       'prompt_optimizer',
-      'prompt_prediction',
     ]);
     const picked: string[] = [];
     const dir = new EdgeGuardDirectoryComponent({

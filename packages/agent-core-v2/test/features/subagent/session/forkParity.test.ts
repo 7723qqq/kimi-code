@@ -27,7 +27,6 @@ import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearc
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionBtwService } from '#/features/btw/btw';
 import { GIT_MEMORY_FLAG_ID } from '#/features/gitMemory/flag';
-import { PROMPT_PREDICTION_FLAG_ID } from '#/features/promptPrediction/promptPrediction';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
@@ -170,7 +169,7 @@ const MAIN_AGENT_ONLY_TOOLS: ReadonlySet<string> = new Set([
 const CHILD_FINAL_TEXT = 'The inherited task is done.';
 
 function testFlags(enabled: (id: string) => boolean = () => true): IFlagService {
-  return stubFlag((id) => id !== GIT_MEMORY_FLAG_ID && id !== PROMPT_PREDICTION_FLAG_ID && enabled(id));
+  return stubFlag((id) => id !== GIT_MEMORY_FLAG_ID && enabled(id));
 }
 
 function taskReminders(history: readonly Pick<ContextMessage, 'content'>[]): string[] {

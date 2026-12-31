@@ -161,7 +161,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
 
   { key: 'betaMaster', tab: 'lab', labelKey: 'settings.lab.enableAll', groupKey: 'settings.lab.betaGroup' },
   { key: 'context', tab: 'lab', labelKey: 'settings.lab.contextInspector', groupKey: 'settings.lab.betaGroup' },
-  { key: 'prediction', tab: 'lab', labelKey: 'settings.lab.promptPrediction', groupKey: 'settings.lab.betaGroup' },
+  { key: 'prediction', tab: 'agent', labelKey: 'settings.promptPrediction', groupKey: 'settings.composerSection' },
   { key: 'optimizerEffort', tab: 'lab', labelKey: 'settings.lab.promptOptimizerEffort', groupKey: 'settings.lab.promptOptimizerTitle' },
   { key: 'optimizerTimeout', tab: 'lab', labelKey: 'settings.lab.promptOptimizerTimeout', groupKey: 'settings.lab.promptOptimizerTitle' },
   {

@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (52 sections · 3 overlay(s))
+# Index (53 sections · 3 overlay(s))
 #   advisor                  (unresolved)
 #   autoReview               src/features/autoReview/configSection.ts
 #   background               src/features/task/agent/configSection.ts
@@ -42,6 +42,7 @@
 #   operationLog             src/features/operationLog/configSection.ts
 #   permission               src/agent/permissionRules/configSection.ts
 #   promptOptimizer          src/features/promptOptimizer/configSection.ts
+#   promptPrediction         src/features/promptPrediction/configSection.ts
 #   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
@@ -578,6 +579,15 @@ merge_all_available_skills = true
 [prompt_optimizer]
 timeout_ms = 180000
 # effort: string
+
+# ##########################################################################
+# promptPrediction (config.toml: prompt_prediction)
+#   owner: src/features/promptPrediction/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[prompt_prediction]
+enabled = true
 
 # ##########################################################################
 # providerRegistries (config.toml: provider_registries)

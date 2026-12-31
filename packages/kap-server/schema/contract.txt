@@ -251,6 +251,8 @@ GET /api/v1/config response 200.data.plan_mode: boolean optional
 GET /api/v1/config response 200.data.prompt_optimizer.effort: string optional
 GET /api/v1/config response 200.data.prompt_optimizer.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=true optional
 GET /api/v1/config response 200.data.prompt_optimizer: object closed optional
+GET /api/v1/config response 200.data.prompt_prediction.enabled: boolean optional
+GET /api/v1/config response 200.data.prompt_prediction: object closed optional
 GET /api/v1/config response 200.data.provider_registries: any optional
 GET /api/v1/config response 200.data.providers: object default={}
 GET /api/v1/config response 200.data.providers{*}.api_key_env: string optional
@@ -3138,6 +3140,8 @@ POST /api/v1/config request.prompt_optimizer.timeout_ms: anyOf optional
 POST /api/v1/config request.prompt_optimizer.timeout_ms<#0>: integer maximum=9007199254740991 exclusiveMinimum=0
 POST /api/v1/config request.prompt_optimizer.timeout_ms<#1>: null
 POST /api/v1/config request.prompt_optimizer: object optional
+POST /api/v1/config request.prompt_prediction.enabled: boolean optional
+POST /api/v1/config request.prompt_prediction: object optional
 POST /api/v1/config request.provider_registries: any optional
 POST /api/v1/config request.providers: object optional
 POST /api/v1/config request.providers{*}: any optional
@@ -3231,6 +3235,8 @@ POST /api/v1/config response 200<code=0>.data.plan_mode: boolean optional
 POST /api/v1/config response 200<code=0>.data.prompt_optimizer.effort: string optional
 POST /api/v1/config response 200<code=0>.data.prompt_optimizer.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=true optional
 POST /api/v1/config response 200<code=0>.data.prompt_optimizer: object closed optional
+POST /api/v1/config response 200<code=0>.data.prompt_prediction.enabled: boolean optional
+POST /api/v1/config response 200<code=0>.data.prompt_prediction: object closed optional
 POST /api/v1/config response 200<code=0>.data.provider_registries: any optional
 POST /api/v1/config response 200<code=0>.data.providers: object default={}
 POST /api/v1/config response 200<code=0>.data.providers{*}.api_key_env: string optional
@@ -7023,6 +7029,8 @@ ws server message session_event.payload<event.config.changed>.config.plan_mode: 
 ws server message session_event.payload<event.config.changed>.config.prompt_optimizer.effort: string optional
 ws server message session_event.payload<event.config.changed>.config.prompt_optimizer.timeout_ms: integer maximum=9007199254740991 exclusiveMinimum=0 optional
 ws server message session_event.payload<event.config.changed>.config.prompt_optimizer: object optional
+ws server message session_event.payload<event.config.changed>.config.prompt_prediction.enabled: boolean optional
+ws server message session_event.payload<event.config.changed>.config.prompt_prediction: object optional
 ws server message session_event.payload<event.config.changed>.config.provider_registries: any optional
 ws server message session_event.payload<event.config.changed>.config.providers: object default={} optional
 ws server message session_event.payload<event.config.changed>.config.providers{*}.api_key_env: string optional

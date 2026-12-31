@@ -1,9 +1,8 @@
-import { onTestFinished, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 import type { TUI } from '@moonshot-ai/pi-tui';
 import type { Session, TurnEndedEvent } from '@moonshot-ai/kimi-code-sdk';
 
 import { CustomEditor } from '#/tui/components/editor/custom-editor';
-import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { PromptPredictionController } from '#/tui/controllers/prompt-prediction';
 import type { TUIState } from '#/tui/tui-state';
 import { waitForAssertion } from '../../helpers/waitFor';
@@ -14,8 +13,6 @@ function turnEnded(turnId: number): TurnEndedEvent {
 
 describe('PromptPredictionController', () => {
   it('accepts and submits ghost text while never cancelling requests', async () => {
-    setExperimentalFeatures([{ id: 'prompt_prediction', enabled: true }]);
-    onTestFinished(() => setExperimentalFeatures([]));
     const editor = new CustomEditor({ requestRender: mock(), terminal: { rows: 40, cols: 80 } } as unknown as TUI);
     const state = {
       editor,
@@ -181,8 +178,6 @@ describe('PromptPredictionController', () => {
   });
 
   it('starts the prediction when the loop turns idle after a waiting turn end', async () => {
-    setExperimentalFeatures([{ id: 'prompt_prediction', enabled: true }]);
-    onTestFinished(() => setExperimentalFeatures([]));
     const editor = new CustomEditor({ requestRender: mock(), terminal: { rows: 40, cols: 80 } } as unknown as TUI);
     const state = {
       editor,

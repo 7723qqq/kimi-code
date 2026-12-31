@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'pathe';
 import { ulid } from 'ulid';
 
-import { createDecorator } from '#/_base/di/instantiation';
+import { createDecorator, type LiveRef, ref } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
@@ -11,7 +11,12 @@ import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory'
 import { latestUserPromptText } from '#/agent/contextMemory/conversationTime';
 import { alreadyRendered, markRendered } from '#/agent/injection/renderedLines';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
+import {
+  PROMPT_PREDICTION_SECTION,
+  type PromptPredictionConfig,
+} from '#/features/promptPrediction/configSection';
 import { legacyProjectIdFromCwd, projectIdFromCwd } from '#/app/memory/memoryPaths';
 import { IMemoryStore } from '#/app/memory/memoryStore';
 import { LifecycleScope } from '#/app/scopes';
@@ -289,9 +294,19 @@ export class AssociativeMemoryService extends Disposable implements IAssociative
     @IAgentContextMemoryService private readonly contextMemory: IAgentContextMemoryService,
     @ISessionContext private readonly session: ISessionContext,
     @IMemoryStore private readonly memoryStore: IMemoryStore,
+    @ref(IConfigService) private readonly config?: LiveRef<IConfigService>,
   ) {
     super();
-    this.cuePrefetch = this._register(new CuePrefetch(flags, () => this.now(), () => this.ensureCode()));
+    this.cuePrefetch = this._register(
+      new CuePrefetch(
+        flags,
+        () => this.now(),
+        () => this.ensureCode(),
+        () =>
+          this.config?.current?.get<PromptPredictionConfig>(PROMPT_PREDICTION_SECTION)?.enabled !==
+          false,
+      ),
+    );
     this.reminders.register('associative_memory_signal', ({ isNewTurn }) => {
       if (!isNewTurn) return;
       try {

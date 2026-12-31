@@ -357,7 +357,7 @@ const activeAttachmentEntries = computed(() => {
 
 const promptPredictionIdle = computed(
   () =>
-    client.experimentalFlags.value['prompt_prediction'] === true &&
+    configStore().config?.promptPrediction?.enabled !== false &&
     client.promptPredictionHasTurn?.value === true &&
     props.placeholderText === undefined &&
     !starting.value &&

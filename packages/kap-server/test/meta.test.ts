@@ -122,12 +122,8 @@ describe('/api/v1/meta experimental_flags', () => {
       config_value: true,
     });
     const feature = body.data.experimental_features?.find((f) => f.id === 'prompt_prediction');
-    expect(feature).toMatchObject({
-      stage: 'beta',
-      effect_timing: 'immediate',
-      enabled: true,
-      source: 'beta-config',
-    });
+    expect(feature).toBeUndefined();
+    expect(body.data.experimental_flags?.['prompt_prediction']).toBeUndefined();
   });
 
   it('omits a flag that declares no stage for this surface', async () => {
@@ -163,7 +159,6 @@ describe('/api/v1/meta experimental_flags', () => {
       'session_mentions',
       'sidebar_multi_tab',
       'notify_user',
-      'prompt_prediction',
       'tower',
     ]) {
       expect(registry.get(id)).toBeDefined();

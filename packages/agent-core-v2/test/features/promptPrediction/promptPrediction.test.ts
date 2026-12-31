@@ -11,6 +11,8 @@ import type { TurnEndedPayload, TurnModelState } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService, type ConfigChangedEvent } from '#/app/config/config';
+import { getConfigSectionContributions } from '#/app/config/configSectionContributions';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import type { IFlagService } from '#/app/flag/flag';
@@ -18,6 +20,10 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAssociativeMemoryService } from '#/features/associativeMemory/service';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentPlanService } from '#/features/plan/plan';
+import {
+  PROMPT_PREDICTION_SECTION,
+  PromptPredictionConfigSchema,
+} from '#/features/promptPrediction/configSection';
 import { SessionPromptPredictionService } from '#/features/promptPrediction/promptPredictionService';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import {
@@ -163,6 +169,7 @@ function createHarness(options: HarnessOptions = {}) {
   };
 
   const activityEmitter = new Emitter<SessionActivityChangedEvent>();
+  const configEmitter = new Emitter<ConfigChangedEvent>();
   const flagEmitter = new Emitter<void>();
   const willClose = new Emitter<{ agentId: string }>();
   const didCreateScope = new Emitter<{ handle: unknown }>();
@@ -178,15 +185,19 @@ function createHarness(options: HarnessOptions = {}) {
     onDidChange: activityEmitter.event,
   } as unknown as ISessionActivityView;
   const flags = {
-    enabled: () => enabled,
+    enabled: () => true,
     onDidChangeFlags: flagEmitter.event,
   } as unknown as IFlagService;
+  const config = {
+    get: (domain: string) => (domain === PROMPT_PREDICTION_SECTION ? { enabled } : undefined),
+    onDidChangeConfiguration: configEmitter.event,
+  } as unknown as IConfigService;
   const log = { info: mock(() => undefined), debug: mock(() => undefined) } as unknown as ILogService;
   const bootstrap = {
     args: { nonInteractive: options.nonInteractive === true },
     getEnv: () => undefined,
   } as unknown as IBootstrapService;
-  const service = new SessionPromptPredictionService(lifecycle, activity, flags, log, bootstrap);
+  const service = new SessionPromptPredictionService(lifecycle, activity, flags, config, log, bootstrap);
 
   const generatedRequests = () => requests.filter((entry) => entry.input !== undefined);
 
@@ -236,8 +247,14 @@ function createHarness(options: HarnessOptions = {}) {
       activityEmitter.fire({ state: activityState, cause });
     },
     setEnabled: (value: boolean) => {
+      const previousValue = { enabled };
       enabled = value;
-      flagEmitter.fire();
+      configEmitter.fire({
+        domain: PROMPT_PREDICTION_SECTION,
+        source: 'set',
+        value: { enabled },
+        previousValue,
+      });
     },
     setNextResult: (fn: () => Promise<PredictionDone>) => {
       nextResult = fn;
@@ -252,6 +269,17 @@ function createHarness(options: HarnessOptions = {}) {
 }
 
 describe('SessionPromptPredictionService', () => {
+  it('registers the promptPrediction config section with enabled defaulting to true', () => {
+    expect(PROMPT_PREDICTION_SECTION).toBe('promptPrediction');
+    expect(PromptPredictionConfigSchema.parse({})).toEqual({});
+    expect(PromptPredictionConfigSchema.parse({ enabled: false })).toEqual({ enabled: false });
+    expect(PromptPredictionConfigSchema.safeParse({ enabled: 'no' }).success).toBe(false);
+    const contribution = getConfigSectionContributions().find(
+      (entry) => entry.domain === PROMPT_PREDICTION_SECTION,
+    );
+    expect(contribution?.options.defaultValue).toEqual({ enabled: true });
+  });
+
   it('starts on committed turn end and shares one promise and result across callers', async () => {
     const h = createHarness();
     const originalContext = h.getContext();
@@ -362,7 +390,7 @@ describe('SessionPromptPredictionService', () => {
     }
   });
 
-  it('invalidates a settled prediction on turn start, undo, clear, flag off, and TTL', async () => {
+  it('invalidates a settled prediction on turn start, undo, clear, config off, and TTL', async () => {
     const h = createHarness();
     try {
       h.endTurn(0);
@@ -383,7 +411,7 @@ describe('SessionPromptPredictionService', () => {
       h.endTurn(3);
       await expect(h.service.predict({ predictionId: 't3' })).resolves.toBe('inspect the failing test');
       h.setEnabled(false);
-      await expect(h.service.predict({ predictionId: 't3-after-flag-off' })).resolves.toBeNull();
+      await expect(h.service.predict({ predictionId: 't3-after-config-off' })).resolves.toBeNull();
 
       h.setEnabled(true);
       h.endTurn(4, { endedAt: Date.now() - 16 * 60 * 1000 });

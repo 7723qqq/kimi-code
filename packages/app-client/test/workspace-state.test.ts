@@ -6215,31 +6215,6 @@ describe('setExperimentalFlag', () => {
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 
-  it('writes prompt_prediction into the active profile bucket', async () => {
-    apiMock.setConfig.mockResolvedValue({ providers: {}, defaultModel: 'model-new' });
-    apiMock.getMeta.mockResolvedValue(
-      serverMeta({
-        experimentalFlags: { prompt_prediction: true },
-        experimentalBeta: desktopBeta,
-        experimentalFeatures: [
-          serverExperimentalFeature('prompt_prediction', {
-            stage: 'beta',
-            enabled: true,
-            active: true,
-            source: 'config',
-            configValue: true,
-          }),
-        ],
-      }),
-    );
-
-    expect(await configStore().setPromptPredictionEnabled(true)).toBe(true);
-    expect(apiMock.setConfig).toHaveBeenCalledWith({
-      experimental: { desktop: { prompt_prediction: true } },
-    });
-    expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
-  });
-
   it('writes the beta master switch into the active profile bucket', async () => {
     apiMock.setConfig.mockResolvedValue({ providers: {} });
     apiMock.getMeta.mockResolvedValue(

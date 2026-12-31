@@ -2994,6 +2994,14 @@
                           },
                           "type": "object"
                         },
+                        "prompt_prediction": {
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "provider_registries": {},
                         "providers": {
                           "additionalProperties": {

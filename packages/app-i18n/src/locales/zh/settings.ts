@@ -135,9 +135,6 @@ export default {
     contextInspector: '上下文用量',
     contextInspectorHint:
       '在输入框圆环和会话信息中显示上下文的用量和组成',
-    promptPrediction: '提示词预测',
-    promptPredictionHint:
-      '回合完成后预测你接下来可能输入的内容，显示在输入框占位提示中，按 Tab 或右方向键填入',
     autoReview: '工具审批复核',
     autoReviewHint: '在「必要时询问」和「完全自动」模式下，使用模型审核 agent 的工具调用，可能会消耗你的 Kimi Code 订阅额度',
     autoReviewFallbackNoticeTitle: '将使用主模型复核',
@@ -830,6 +827,8 @@ export default {
   sessionTitleSection: '会话标题',
   autoSessionTitle: '自动生成标题',
   autoSessionTitleHint: '首个回合结束后，用 AI 为新会话生成标题，会消耗 Kimi 账号的订阅额度',
+  promptPrediction: '提示词预测',
+  promptPredictionHint: '回合结束且会话空闲时预测下一条提示词，会消耗 Kimi 账号的订阅额度',
   serverVersion: '服务端版本',
   serverAddress: '服务器地址',
   serverAddressHint: '当前连接的服务器地址',
