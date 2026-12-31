@@ -1,4 +1,4 @@
-import type { Message, ToolCall } from '#/llm/message';
+import type { AssistantMessage, ContentPart, Message, ToolCall } from '#/llm/message';
 import type { PolicyRegistry } from '#/llm/policy/registry';
 import type { LlmOutcome } from '#/llm/response';
 import type { LoopEmitted } from '../contract/emitted';
@@ -8,7 +8,7 @@ import type { Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from '../contra
 import type { LoopProfile } from '../contract/profile';
 import type { HookFailure, HookFailureReport } from '#/hook/loop/failure';
 import type { StepEndingRun } from '#/hook/loop/run';
-import type { FullLoopLlmRequester, LoopLlmRunObserver } from '../request';
+import type { LoopRequester, LoopLlmRunObserver } from '../request';
 
 export type TurnMessage = QueuedItem & {
   readonly blocked?: Cause;
@@ -89,8 +89,14 @@ export interface TurnToolBatchResult {
   readonly failure?: unknown;
 }
 
+export interface TurnStepResolution {
+  readonly outcome: StepOutcome;
+  readonly bypassMaxSteps?: boolean;
+  readonly bypassStep?: number;
+}
+
 export interface TurnRuntime {
-  requester(): FullLoopLlmRequester | undefined;
+  requester(): LoopRequester | undefined;
   readonly llmObserver?: LoopLlmRunObserver;
   readonly policy: PolicyRegistry;
   executeBatch(batch: TurnToolBatch): TurnToolBatchResult | Promise<TurnToolBatchResult>;
@@ -100,6 +106,18 @@ export interface TurnRuntime {
     options?: { readonly force?: boolean },
   ): TurnToolBatchResult | undefined;
   read(): { readonly messages: readonly Message[]; readonly profile: LoopProfile };
+  requestMessages?(): readonly Message[];
+  readRevision?(): number;
+  onStepRewritten?(
+    messages: readonly Message[],
+    reason: string,
+    rewrittenFrom: readonly unknown[] | undefined,
+    snapshotMessages: readonly Message[],
+    snapshotRevision: number,
+  ): void;
+  shouldContinueSteer?(turnId: number): boolean;
+  resolveStepEnding?(turn: TurnState, step: TurnStep, draft: StepOutcome): TurnStepResolution;
+  retractIfUnannounced?(turnId: number, outcome: TurnOutcome): boolean;
   emit(event: TurnEmitted): void;
   transition<T>(run: () => T): T;
   report(
@@ -124,6 +142,7 @@ export interface TurnState {
   readonly initialPending: readonly QueuedItem[];
   readonly promptOnly: boolean;
   readonly bypassMaxSteps: boolean;
+  readonly bypassStep?: number;
   readonly phase: 'created' | TurnPhase;
   readonly step: number;
   readonly outcome?: TurnOutcome;
@@ -148,6 +167,8 @@ export interface TurnStep {
   steerRequested: boolean;
   toolCallStreaming: boolean;
   llm?: LlmOutcome;
+  partialMessage?: AssistantMessage | null;
+  partialContent?: ContentPart[];
   ending?: Promise<StepEndingRun>;
   outcome?: StepOutcome;
   stopTurn?: boolean;

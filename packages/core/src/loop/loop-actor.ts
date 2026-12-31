@@ -1,72 +1,66 @@
-import { v4 as randomUUID } from 'uuid';
-import { mergeInPlace } from '@moonshot-ai/core/llm/message';
-import type { AssistantMessage, ContentPart, Message, PromptOrigin, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
-import { createPolicyRegistry, type PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
-import type { ToolExecutionResponse, ToolResult } from '@moonshot-ai/core/tool/types';
-import { createAbortScope, onAbort, withAbort, type AbortScope } from '@moonshot-ai/core/utils/abort';
-import { log } from '@moonshot-ai/core/utils/log';
-import { waitEvent, type WaitOpts } from '@moonshot-ai/core/utils/wait';
+import { createActor, type Actor, type ActorControl } from '#/actor/index';
+import type {
+  Message,
+  PromptOrigin,
+  ToolCall,
+  ToolDescription,
+  UserMessage,
+} from '#/llm/message';
+import { createPolicyRegistry, type PolicyRegistry } from '#/llm/policy/registry';
+import { isToolDetachAck } from '#/tool/tool-executor';
+import type { ToolExecutionResponse, ToolResult } from '#/tool/types';
+import { onAbort } from '#/utils/abort';
+import { log } from '#/utils/log';
+import type { WaitOpts } from '#/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolContext, LoopToolExecutor } from './create-loop';
 import type { LoopCommand, LoopInput, UnfinishedTurn } from './contract/command';
-import { llmMessageTiming, type ContextCheckpoint, type LoopAck, type LoopEmitted, type TurnContinuation } from './contract/emitted';
+import type {
+  ContextCheckpoint,
+  LoopAck,
+  LoopEmitted,
+  TurnContinuation,
+} from './contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { HookPoint, LoopHooks } from './contract/hook';
 import type { Inbox, QueuedItem, RemindMessage } from './contract/inbox';
-import { CLOSED, CRASHED, STEERED, convergeTurnOutcome, type AsyncToolOutcome, type Cause, type StepOutcome, type TurnOutcome } from './contract/outcome';
+import {
+  CLOSED,
+  CRASHED,
+  STEERED,
+  type AsyncToolOutcome,
+  type StepOutcome,
+  type ToolCallOutcome,
+  type TurnOutcome,
+} from './contract/outcome';
 import type { LoopProfile } from './contract/profile';
 import { isMessage, isObject } from './guards';
-import { isPromiseLike } from '@moonshot-ai/core/hook/result';
 import {
   hookFailedEvent,
-  hookFailureMessage,
   hookFailureReports,
   runtimeFailure,
   type HookFailureReport,
-  type HookFailure,
-} from '@moonshot-ai/core/hook/loop/failure';
-import {
-  runMessageAppending,
-  runStepEnding as runStepEndingHooks,
-  runStepStarting,
-  runToolBatchStarting,
-  runTurnStarting,
-  type StepEndingInput,
-  type StepEndingRun,
-  type StepStartingRun,
-  type MessageAppendingRun,
-  type ToolBatchStartingRun,
-  type TurnStartingRun,
-} from '@moonshot-ai/core/hook/loop/run';
+} from '#/hook/loop/failure';
+import { runTurnStarting, type TurnStartingRun } from '#/hook/loop/run';
 import {
   isFullLoopRequester,
   pairedRequestMessages,
-  runLoopRequest,
   type FullLoopLlmRequester,
   type LoopLlmRequester,
+  type LoopLlmRunObserver,
   type LoopRequester,
-  type LoopRequestProgress,
   type LoopRequestRuntime,
 } from './request';
 import { createLoopRequester } from './requester';
 import { loopProjection, type LoopRecord, type LoopRecordState } from './record';
 import {
-  allSettled,
   canContinue,
-  createTurn,
-  draftOutcome,
   isResumable,
   normalizeUserMessage,
-  settle,
   trailingCalls,
-  type TurnPendingItem,
-  type LiveTool,
-  type LiveTurn,
   type LoopState,
-  type StepState,
-  type TurnCompletion,
+  type LoopTurn,
 } from './state';
+import type { LiveTool } from './live';
 import {
   abortedToolOutcome,
   blockedToolOutcome,
@@ -76,6 +70,21 @@ import {
   type ToolCompletionFactory,
 } from './tool/outcome';
 import { createWaitForTasks, type WaitForTasks } from './tool/tasks';
+import {
+  createTurn,
+  createTurnHookRegistry,
+  type Turn,
+  type TurnEnding,
+  type TurnHookContext,
+  type TurnInput,
+  type TurnMessage,
+  type TurnRuntime,
+  type TurnState,
+  type TurnStep,
+  type TurnStepResolution,
+  type TurnToolBatch,
+  type TurnToolBatchResult,
+} from './turn';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -84,8 +93,8 @@ interface Deferred<T> {
 }
 
 function deferred<T>(): Deferred<T> {
-  let resolve: (value: T) => void = () => {};
-  let reject: (error: unknown) => void = () => {};
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
   const promise = new Promise<T>((yes, no) => {
     resolve = yes;
     reject = no;
@@ -93,27 +102,17 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-function turnCompletion(): TurnCompletion {
-  const completion = deferred<TurnOutcome>();
-  return {
-    promise: completion.promise,
-    resolve: (outcome) => {
-      completion.resolve(outcome);
-    },
-  };
-}
-
-function toolOutcomeOf(slot: LiveTool) {
+function toolOutcomeOf(slot: LiveTool): ToolCallOutcome {
   const result = slot.result!;
   const outcome = result.outcome;
   const message = toolOutcomeMessage(slot.toolCall, result);
   switch (outcome.type) {
     case 'success':
-      return { type: 'succeeded' as const, message };
+      return { type: 'succeeded', message };
     case 'aborted':
-      return { type: 'aborted' as const, message, reason: outcome.error.data ?? outcome.error.reason };
+      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason };
     default:
-      return { type: 'failed' as const, message, error: outcome.error };
+      return { type: 'failed', message, error: outcome.error };
   }
 }
 
@@ -124,6 +123,16 @@ function asyncOutcomeOf(slot: LiveTool): AsyncToolOutcome {
     return { type: 'aborted', reason: outcome.error.data ?? outcome.error.reason };
   }
   return { type: 'failed', error: outcome.error.data ?? outcome.error.reason };
+}
+
+function promptIdOfMessage(message: Message | undefined): string | undefined {
+  if (message?.role !== 'user') return undefined;
+  const promptId = message.attributes?.promptId;
+  return typeof promptId === 'string' ? promptId : undefined;
+}
+
+function promptIdOfItem(item: TurnMessage): string | undefined {
+  return item.kind === 'remind' ? undefined : promptIdOfMessage(item.message);
 }
 
 interface MailboxTurn {
@@ -245,10 +254,6 @@ class LoopMailbox {
     return entries;
   }
 
-  dropPendingNotify(): void {
-    this.notifyEntries = [];
-  }
-
   cancel(promptId: string, startingTurnId?: number): LoopAck<'prompt.canceled'> {
     const normal = this.normal.filter((message) => message.attributes?.promptId !== promptId);
     const notify = this.notifyEntries.filter((message) => message.attributes?.promptId !== promptId);
@@ -336,58 +341,47 @@ class LoopMailbox {
   }
 }
 
-type ActorMessage =
-  | { readonly type: 'turn.start'; readonly turn: LiveTurn }
-  | { readonly type: 'turn.started'; readonly turn: LiveTurn; readonly run: TurnStartingRun }
-  | { readonly type: 'turn.append'; readonly turn: LiveTurn }
-  | { readonly type: 'input.advance'; readonly turn: LiveTurn; readonly step?: StepState }
-  | { readonly type: 'input.appended'; readonly turn: LiveTurn; readonly step?: StepState; readonly item: TurnPendingItem; readonly run: MessageAppendingRun }
-  | { readonly type: 'input.failed'; readonly turn: LiveTurn; readonly step?: StepState; readonly item: TurnPendingItem; readonly error: unknown }
-  | { readonly type: 'step.inputs_done'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'turn.finish'; readonly turn: LiveTurn }
-  | { readonly type: 'turn.failed'; readonly turn: LiveTurn; readonly error: unknown }
-  | { readonly type: 'step.start'; readonly turn: LiveTurn }
-  | { readonly type: 'step.hooks'; readonly turn: LiveTurn; readonly step: StepState }
+type PendingTurnItem = TurnMessage & { readonly injected?: true };
+
+type LoopActorState =
+  | { readonly status: 'idle'; readonly pendingContinue?: { readonly force: boolean } }
   | {
-      readonly type: 'step.started';
-      readonly turn: LiveTurn;
-      readonly step: StepState;
-      readonly run: StepStartingRun;
-      readonly messages: readonly Message[];
-      readonly revision: number;
+      readonly status: 'running';
+      readonly machine: Turn;
+      pending: PendingTurnItem[];
+      announced: boolean;
+      starting: boolean;
+      startBlocked: boolean;
+      cancelledBeforeStart: boolean;
+      origin?: PromptOrigin;
+      promptId?: string;
+      promptIds: readonly string[];
+      readonly completion?: Deferred<TurnOutcome>;
+      abortListener?: Disposable;
+      continueAfterAbort?: boolean;
+      bypassMaxSteps: boolean;
+      bypassStep?: number;
+      requestId?: string;
     }
-  | { readonly type: 'step.after_starting'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'step.ending'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'step.ended'; readonly turn: LiveTurn; readonly step: StepState; readonly run: StepEndingRun }
-  | { readonly type: 'step.finish'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'step.finished'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'request.start'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'llm.progress'; readonly turn: LiveTurn; readonly step: StepState; readonly event: LoopRequestProgress }
-  | { readonly type: 'llm.completed'; readonly turn: LiveTurn; readonly step: StepState; readonly outcome: LlmOutcome }
-  | { readonly type: 'batch.start'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'batch.started'; readonly turn: LiveTurn; readonly step: StepState; readonly run: ToolBatchStartingRun }
-  | { readonly type: 'tools.start'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'tools.execute'; readonly turn: LiveTurn; readonly step: StepState; readonly slots: LiveTool[] }
-  | { readonly type: 'tool.prepared'; readonly slot: LiveTool }
-  | { readonly type: 'tool.responded'; readonly slot: LiveTool; readonly response: ToolExecutionResponse }
-  | { readonly type: 'tool.failed'; readonly slot: LiveTool; readonly error: unknown }
-  | { readonly type: 'tool.completed'; readonly slot: LiveTool; readonly result: ToolResult }
-  | { readonly type: 'tool.detached_completed'; readonly slot: LiveTool; readonly outcome: AsyncToolOutcome; readonly completion: UserMessage }
-  | { readonly type: 'tool.detached_rejected'; readonly slot: LiveTool; readonly outcome: AsyncToolOutcome; readonly completion: UserMessage }
-  | { readonly type: 'tool.abort'; readonly toolCallId: string; readonly reason?: unknown }
-  | { readonly type: 'acting.complete'; readonly turn: LiveTurn; readonly step: StepState }
-  | { readonly type: 'abort.requested'; readonly turn?: LiveTurn; readonly reason?: unknown; readonly continueAfterAbort: boolean }
-  | { readonly type: 'abort.expired'; readonly turn: LiveTurn }
-  | { readonly type: 'continue'; readonly force: boolean }
-  | { readonly type: 'close' }
-  | { readonly type: 'close.expired'; readonly turn: LiveTurn }
-  | {
-    readonly type: 'close.detached';
-    readonly completions: readonly { readonly slot: LiveTool; readonly outcome: AsyncToolOutcome; readonly message: UserMessage }[];
-  }
-  | { readonly type: 'close.failed'; readonly error: unknown };
+  | { readonly status: 'resetting' };
+
+type RunningTurn = Extract<LoopActorState, { status: 'running' }>;
+type LoopControl = ActorControl<LoopActorState, LoopEmitted>;
+
+interface ActiveToolBatch extends TurnToolBatch {
+  readonly outcomes: (ToolCallOutcome | null | undefined)[];
+  nextCallIndex: number;
+  stopTurn: boolean;
+  skipBatch: boolean;
+  failure?: unknown;
+  resolve(result: TurnToolBatchResult): void;
+}
 
 const DEFAULT_QUIESCE_CLOSE_TIMEOUT_MS = 3_000;
+
+function turnOf(state: LoopActorState): RunningTurn | undefined {
+  return state.status === 'running' ? state : undefined;
+}
 
 class LoopActor implements Loop {
   readonly executor: LoopToolExecutor;
@@ -396,42 +390,30 @@ class LoopActor implements Loop {
   readonly requester: FullLoopLlmRequester;
 
   private readonly hook: Partial<LoopHooks>;
-  private readonly root: AbortScope = createAbortScope();
+  private readonly turnHooks = createTurnHookRegistry();
+  private readonly turnRuntime: TurnRuntime;
   private readonly projection = loopProjection();
-  private requestId: string | undefined;
+  private readonly actor: Actor<LoopActorState, LoopEmitted>;
   private mailbox: LoopMailbox;
-  private readonly listeners = new Set<(event: LoopEmitted) => void>();
-  private readonly idleWaiters = new Set<() => void>();
-  private readonly messages: ActorMessage[] = [];
-  private readonly events: LoopEmitted[] = [];
-  private readonly completedTurns: LiveTurn[] = [];
   private readonly toolContext?: CreateLoopOptions['toolContext'];
   private readonly decorateTurnRequester?: CreateLoopOptions['decorateTurnRequester'];
+  private readonly llmObserver?: LoopLlmRunObserver;
   private readonly completionFactory?: CreateLoopOptions['completionMessage'];
   private readonly shouldQueueTaskNotification?: CreateLoopOptions['shouldQueueTaskNotification'];
   private readonly hasRunningBackgroundTasks?: CreateLoopOptions['hasRunningBackgroundTasks'];
-  private readonly llmObserver?: CreateLoopOptions['llmObserver'];
   private readonly abortGraceMs: number;
   private readonly onListenerError?: CreateLoopOptions['onListenerError'];
-  private phase: 'idle' | 'running' | 'closed' = 'idle';
   private held = true;
   private durable: LoopRecordState;
-  private turn: LiveTurn | undefined;
-  private step: StepState | undefined;
   private readonly tools = new Map<string, LiveTool>();
+  private toolBatch: ActiveToolBatch | undefined;
+  private completedToolBatch: { readonly turnId: number; readonly step: number; readonly result: TurnToolBatchResult } | undefined;
   private requesterTemplate: LoopRequester | undefined;
-  private turnRequester: LoopRequester | undefined;
-  private profile: LoopProfile | undefined;
-  private requesterError: unknown;
-  private toolsSettled = false;
   private revision = 0;
   private seq = 0;
-  private kicking = false;
-  private dispatching = false;
-  private resetting = false;
-  private closePending = false;
-  private closeCompletion?: Deferred<void>;
-  private completionContinuation?: () => void;
+  private readonly completionWaiters = new Set<() => void>();
+  private readonly detachedCloseWaiters = new Set<() => void>();
+  private closeFailure: { readonly error: unknown } | undefined;
   private completionHandoff = false;
   private activeHold: LoopHold | undefined;
   private readonly gates = new Set<LoopGate>();
@@ -454,19 +436,20 @@ class LoopActor implements Loop {
       nextTurnId: Math.max(input.nextTurnId ?? 0, unfinished === undefined ? 0 : unfinished.turnId + 1),
       ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
     };
-    this.mailbox = new LoopMailbox(input.inbox, (event) => {
-      this.record(event);
-    }, () => this.notifyQueueChanged());
+    this.mailbox = new LoopMailbox(
+      input.inbox,
+      (event) => this.record(event),
+      () => this.notifyQueueChanged(),
+    );
     this.restoreUnconsumedTrigger();
     this.requesterTemplate = options.requester;
     this.executor = options.executor;
     this.toolContext = options.toolContext;
     this.decorateTurnRequester = options.decorateTurnRequester;
+    this.llmObserver = options.llmObserver;
     this.completionFactory = options.completionMessage;
     this.shouldQueueTaskNotification = options.shouldQueueTaskNotification;
     this.hasRunningBackgroundTasks = options.hasRunningBackgroundTasks;
-    this.llmObserver = options.llmObserver;
-    // Wait past the 5s shell stop grace so cancelled Bash calls can deliver partial output.
     this.abortGraceMs = options.abortGraceMs ?? 6_000;
     this.onListenerError = options.onListenerError;
     this.hook = options.hook ?? {};
@@ -484,16 +467,160 @@ class LoopActor implements Loop {
     this.waitForTasks = createWaitForTasks(() =>
       Array.from(this.tools.values()).filter((slot) => slot.detached && !slot.done),
     );
+    this.actor = createActor<LoopActorState, LoopEmitted>({
+      initial: { status: 'idle' },
+      onListenerError: (error, event) => this.reportError(error, event),
+      onEmit: (event) => {
+        this.durable = this.projection.reduce(this.durable, {
+          seq: this.seq,
+          time: 0,
+          event: event as LoopRecord,
+        });
+        this.seq += 1;
+        if (event.type === 'context.settled' && event.reason !== 'append') this.revision += 1;
+      },
+      onSchedule: (ctrl) => {
+        if (ctrl.state.status !== 'idle' || this.hasPendingCompletions || !this.schedulingAllowed()) return;
+        if (ctrl.state.pendingContinue !== undefined) {
+          const { force } = ctrl.state.pendingContinue;
+          ctrl.setState({ status: 'idle' });
+          this.continueTurn(ctrl, force);
+          return;
+        }
+        this.schedule(ctrl);
+      },
+      onClose: (ctrl) => this.closeRuntime(ctrl),
+      isIdle: (state) => state.status === 'idle' && !this.hasPendingCompletions && !this.canSchedule(state),
+    });
+    this.turnHooks.registerTurnHooks({
+      starting: (event, ctx) => this.actor.act(() => this.ownerStarting(event, ctx)),
+      requesting: (event, ctx) => this.actor.act(() => this.ownerRequesting(event, ctx)),
+      continuing: (event) => this.actor.act(() => this.ownerContinuing(event)),
+      ending: (event, ctx) => this.actor.act(() => this.ownerEnding(event, ctx)),
+    });
+    const rootSignal = this.actor.act((ctrl) => ctrl.rootSignal);
+    this.turnRuntime = {
+      requester: () => {
+        const template = this.requesterTemplate;
+        const requester = (template as LoopLlmRequester | undefined)?.snapshot?.() ?? template;
+        return isFullLoopRequester(requester)
+          ? (this.decorateTurnRequester?.(requester) ?? requester)
+          : requester;
+      },
+      llmObserver: this.llmObserver,
+      policy: this.policy,
+      executeBatch: (batch) => this.actor.act(() => this.executeToolBatch(batch)),
+      abortBatch: (batch, reason, options) => this.actor.act(() => this.abortToolBatch(batch, reason, options)),
+      hooks: this.turnHooks.hook,
+      extensions: this.hook,
+      read: () => ({ messages: this.durable.messages, profile: this.durable.profile }),
+      requestMessages: () => pairedRequestMessages(this.durable.messages),
+      readRevision: () => this.revision,
+      onStepRewritten: (messages, reason, rewrittenFrom, snapshotMessages, snapshotRevision) => {
+        const isFresh =
+          rewrittenFrom !== undefined
+            ? this.durable.messages === rewrittenFrom
+            : this.revision === snapshotRevision && this.durable.messages === snapshotMessages;
+        if (isFresh) {
+          this.record({ type: 'context.settled', messages: [...messages], reason });
+        }
+      },
+      shouldContinueSteer: (turnId) => this.turn?.machine.id === turnId,
+      resolveStepEnding: (turn, step, draft) => this.resolveStepEnding(turn, step, draft),
+      retractIfUnannounced: (turnId, outcome) => this.retractTurn(turnId, outcome),
+      emit: (event) => {
+        const live = this.turn;
+        if (live !== undefined && 'turnId' in event && live.machine.id === event.turnId) {
+          if (event.type === 'llm.delta.request_id') {
+            live.requestId = event.requestId;
+          } else if (event.type === 'llm.ended' && typeof event.outcome.requestId === 'string') {
+            live.requestId = event.outcome.requestId;
+          } else if (event.type === 'turn.ended') {
+            const stateOutcome = live.machine.state.outcome;
+            const outcome: TurnOutcome = event.outcome.type !== 'aborted' && stateOutcome?.type === 'aborted'
+              ? stateOutcome
+              : event.outcome;
+            if (!live.announced && live.machine.state.kind !== 'resume') {
+              this.announceTurn(live, false);
+            }
+            const held = outcome.type === 'aborted' && live.continueAfterAbort === true ? false : this.held;
+            const continuation = this.resolveContinuation(held);
+            const stopReason = live.machine.state.promptOnly ? 'prompt_only' : event.stopReason;
+            const durationMs = live.machine.state.promptOnly ? 0 : event.durationMs;
+            this.finishTurn(live, outcome, {
+              ...event,
+              outcome,
+              ...(live.promptId === undefined ? {} : { promptId: live.promptId }),
+              promptIds: live.promptIds,
+              ...(live.origin === undefined ? {} : { origin: live.origin }),
+              ...(durationMs === undefined ? {} : { durationMs }),
+              ...(stopReason === undefined ? {} : { stopReason }),
+              requestId: live.requestId ?? event.requestId,
+              ...(continuation === undefined ? {} : { continuation }),
+            });
+            return;
+          }
+        }
+        this.record(event);
+      },
+      transition: (run) => this.transition(run),
+      report: (point, event, reports, notify) => {
+        if (this.turn?.machine.id === event.turnId) {
+          this.report(point, this.turn, event.step, reports, notify);
+        }
+      },
+      peekInput: (turnId) => {
+        const turn = this.turn;
+        if (turn?.machine.id !== turnId) return undefined;
+        return turn.pending[0];
+      },
+      queueInput: (turnId, items, at) => {
+        const turn = this.turn;
+        if (turn?.machine.id !== turnId || items.length === 0) return;
+        turn.pending = at === 'head' ? [...items, ...turn.pending] : [...turn.pending, ...items];
+      },
+      committed: (turnId, item) => {
+        const turn = this.turn;
+        if (turn?.machine.id !== turnId) return;
+        turn.pending = turn.pending.filter((pending) => pending !== item);
+      },
+      signal: rootSignal,
+      abortGraceMs: this.abortGraceMs,
+    };
+  }
+
+  private get turn(): RunningTurn | undefined {
+    return turnOf(this.actor.state);
+  }
+
+  private get phase(): 'idle' | 'running' | 'closed' {
+    if (this.actor.closing || this.actor.closed) return 'closed';
+    return this.actor.state.status === 'running' ? 'running' : 'idle';
+  }
+
+  private get resetting(): boolean {
+    return this.actor.state.status === 'resetting';
   }
 
   get state(): LoopState {
     const { profile, messages, nextTurnId, unfinished, danglingToolCallIds } = this.durable;
-    const current = this.turn ?? (unfinished === undefined ? undefined : {
-      id: unfinished.turnId,
-      trigger: unfinished.trigger,
-      step: unfinished.step,
-      bypassMaxSteps: false,
-    });
+    const live = this.turn;
+    const current: LoopTurn | undefined = live !== undefined
+      ? {
+          id: live.machine.state.id,
+          trigger: live.machine.state.trigger,
+          step: live.machine.state.step,
+          bypassMaxSteps: live.bypassMaxSteps,
+          ...(live.bypassStep === undefined ? {} : { bypassStep: live.bypassStep }),
+        }
+      : unfinished === undefined
+        ? undefined
+        : {
+            id: unfinished.turnId,
+            trigger: unfinished.trigger,
+            step: unfinished.step,
+            bypassMaxSteps: false,
+          };
     return {
       status: this.phase === 'running' ? 'running' : unfinished !== undefined ? 'interrupted' : 'idle',
       held: this.held,
@@ -501,14 +628,14 @@ class LoopActor implements Loop {
       hold: this.activeHold?.kind,
       gated: this.gates.size > 0,
       quiescing: this.quiescingForClose,
-      hasPendingWork: this.hasPendingWork(),
+      hasPendingWork: this.hasPendingWork(this.actor.state),
       inbox: this.mailbox.snapshot,
       profile,
       messages,
       nextTurnId,
       danglingToolCallIds,
       completionPending: this.hasPendingCompletions,
-      ...(current === undefined ? {} : { turn: { id: current.id, trigger: current.trigger, step: current.step, bypassMaxSteps: current.bypassMaxSteps, ...('bypassStep' in current && current.bypassStep !== undefined ? { bypassStep: current.bypassStep } : {}) } }),
+      ...(current === undefined ? {} : { turn: current }),
       calls: Array.from(this.tools.values(), (slot) => ({
         toolCall: slot.toolCall,
         turnId: slot.turnId,
@@ -541,37 +668,12 @@ class LoopActor implements Loop {
   }
 
   private record<E extends LoopEmitted>(event: E): E {
-    this.durable = this.projection.reduce(this.durable, {
-      seq: this.seq,
-      time: 0,
-      event: event as LoopRecord,
-    });
-    this.seq += 1;
-    if (event.type === 'context.settled' && event.reason !== 'append') this.revision += 1;
-    this.events.push(event);
-    return event;
+    if (this.actor.closed) return event;
+    return this.actor.act((ctrl) => ctrl.emit(event));
   }
 
-  private post(message: ActorMessage): void {
-    this.messages.push(message);
-  }
-
-  private complete<T>(
-    turn: LiveTurn,
-    promise: Promise<T>,
-    done: (value: T) => ActorMessage,
-    failed: (error: unknown) => ActorMessage = (error) => ({ type: 'turn.failed', turn, error }),
-  ): void {
-    void promise.then(
-      (value) => {
-        this.post(done(value));
-        this.kickGuarded();
-      },
-      (error: unknown) => {
-        this.post(failed(error));
-        this.kickGuarded();
-      },
-    );
+  private transition<T>(run: () => T): T {
+    return this.actor.act(() => run());
   }
 
   private reportError(error: unknown, event: LoopEmitted | undefined): void {
@@ -587,87 +689,14 @@ class LoopActor implements Loop {
     log.warn({ err: error, eventType: event?.type }, 'loop listener failed');
   }
 
-  private kickGuarded(): void {
-    try {
-      this.kick();
-    } catch (error) {
-      this.reportError(error, undefined);
-    }
-  }
-
-  private kick(): void {
-    if (this.kicking || this.dispatching) return;
-    this.kicking = true;
-    try {
-      while (true) {
-        if (!this.resetting && !this.hasPendingCompletions && this.completionContinuation !== undefined) {
-          const continuation = this.completionContinuation;
-          this.completionContinuation = undefined;
-          continuation();
-          continue;
-        }
-        this.drainEvents();
-        this.settleTurnCompletions();
-        const message = this.messages.shift();
-        if (message !== undefined) this.handle(message);
-        else if (!this.schedule()) {
-          this.drainEvents();
-          this.settleTurnCompletions();
-          break;
-        }
+  private notifyQueueChanged(): void {
+    for (const listener of Array.from(this.queueListeners)) {
+      try {
+        listener();
+      } catch (error) {
+        this.reportError(error, undefined);
       }
-    } finally {
-      this.kicking = false;
-      this.settleIdle();
-      this.settleClose();
     }
-  }
-
-  private drainEvents(): void {
-    if (this.dispatching) return;
-    this.dispatching = true;
-    try {
-      for (let event = this.events.shift(); event !== undefined; event = this.events.shift()) {
-        for (const listener of Array.from(this.listeners)) {
-          try {
-            listener(event);
-          } catch (error) {
-            this.reportError(error, event);
-          }
-        }
-      }
-    } finally {
-      this.dispatching = false;
-    }
-  }
-
-  private settleTurnCompletions(): void {
-    if (this.completedTurns.length === 0) return;
-    const turns = this.completedTurns.splice(0);
-    for (const turn of turns) {
-      if (turn.completion === undefined) continue;
-      turn.abortListener?.[Symbol.dispose]();
-      turn.abortListener = undefined;
-      turn.completion.resolve(turn.outcome ?? { type: 'aborted' });
-    }
-  }
-
-  private settleIdle(): void {
-    if (this.resetting || this.phase === 'running' || this.messages.length > 0 || this.events.length > 0 || this.hasPendingCompletions || this.canSchedule()) return;
-    const waiters = Array.from(this.idleWaiters);
-    this.idleWaiters.clear();
-    for (const resolve of waiters) resolve();
-  }
-
-  private settleClose(): void {
-    if (
-      this.phase !== 'closed' ||
-      this.turn !== undefined ||
-      this.closePending ||
-      this.messages.length > 0 ||
-      this.events.length > 0
-    ) return;
-    this.closeCompletion?.resolve();
   }
 
   private get hasPendingCompletions(): boolean {
@@ -685,19 +714,21 @@ class LoopActor implements Loop {
     return false;
   }
 
+  private get hasDetachedTools(): boolean {
+    for (const slot of this.tools.values()) {
+      if (slot.detached) return true;
+    }
+    return false;
+  }
+
   private schedulingAllowed(): boolean {
     return this.activeHold?.kind !== 'quiescence' && this.gates.size === 0 && !this.quiescingForClose;
   }
 
-  private hasPendingWork(): boolean {
+  private hasPendingWork(state: LoopActorState): boolean {
     if (!this.open()) return false;
-    if (this.phase === 'running' || this.resetting) return true;
-    if (
-      this.durable.unfinished !== undefined ||
-      this.hasPendingCompletions ||
-      this.completionHandoff ||
-      this.completionContinuation !== undefined
-    ) {
+    if (state.status !== 'idle' || state.pendingContinue !== undefined) return true;
+    if (this.durable.unfinished !== undefined || this.hasPendingCompletions || this.completionHandoff) {
       return true;
     }
     if (this.mailbox.hasTrigger) return true;
@@ -723,10 +754,11 @@ class LoopActor implements Loop {
     return false;
   }
 
-  private canSchedule(): boolean {
+  private canSchedule(state: LoopActorState): boolean {
     return (
-      !this.resetting &&
-      this.phase === 'idle' &&
+      this.open() &&
+      state.status === 'idle' &&
+      state.pendingContinue === undefined &&
       this.schedulingAllowed() &&
       !this.held &&
       !this.hasPendingCompletions &&
@@ -734,8 +766,8 @@ class LoopActor implements Loop {
     );
   }
 
-  private schedule(): boolean {
-    if (!this.canSchedule()) return false;
+  private schedule(ctrl: LoopControl): boolean {
+    if (!this.canSchedule(ctrl.state)) return false;
     const isolateNormal = this.parkedNormal && this.mailbox.hasNormal;
     this.parkedNormal = false;
     const next = this.mailbox.hasTrigger ? this.mailbox.take(isolateNormal) : undefined;
@@ -745,215 +777,99 @@ class LoopActor implements Loop {
       return true;
     }
     const bypass = next.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.bypassMaxSteps === true);
-    const turn = createTurn(this.root, {
+    this.activate(ctrl, {
       id: this.durable.nextTurnId,
+      kind: 'prompt',
       trigger: next.kind,
-      step: 0,
-      pending: next.pending,
+      initialPending: next.pending,
+      promptOnly: next.promptOnly,
       bypassMaxSteps: bypass,
-      promptOnly: next.promptOnly ? true : undefined,
+      ...(bypass ? { bypassStep: 2 } : {}),
+      step: 0,
     });
-    if (bypass) turn.bypassStep = turn.step + 2;
-    this.activate(turn);
     return true;
   }
 
-  private activate(turn: LiveTurn): void {
-    this.requestId = undefined;
-    this.phase = 'running';
-    this.held = false;
-    this.turn = turn;
-    this.step = undefined;
-    const profile = this.durable.profile;
-    this.profile = {
-      ...profile,
-      tools: profile.tools === undefined ? undefined : [...profile.tools],
+  private activate(
+    ctrl: LoopControl,
+    input: TurnInput,
+    completion?: Deferred<TurnOutcome>,
+  ): RunningTurn | undefined {
+    if (ctrl.state.status !== 'idle' || this.turn !== undefined) return undefined;
+    const isResume = input.kind === 'resume';
+    const machine = createTurn(input, this.turnRuntime);
+    const turn: RunningTurn = {
+      status: 'running',
+      machine,
+      pending: [...input.initialPending],
+      announced: false,
+      starting: !isResume,
+      startBlocked: false,
+      cancelledBeforeStart: false,
+      promptIds: [],
+      completion,
+      bypassMaxSteps: input.bypassMaxSteps,
+      ...(input.bypassStep === undefined ? {} : { bypassStep: input.bypassStep }),
     };
-    this.toolsSettled = false;
-    try {
-      const template = this.requesterTemplate;
-      const requester = (template as LoopLlmRequester | undefined)?.snapshot?.() ?? template;
-      this.turnRequester = isFullLoopRequester(requester)
-        ? (this.decorateTurnRequester?.(requester) ?? requester)
-        : requester;
-      this.requesterError = undefined;
-    } catch (error) {
-      this.turnRequester = undefined;
-      this.requesterError = error;
+    this.held = false;
+    ctrl.setState(turn);
+    if (isResume) {
+      this.announceTurn(turn, false);
     }
-    this.post({ type: 'turn.start', turn });
+    ctrl.defer(() => {
+      if (this.isCurrent(turn)) turn.machine.start();
+    });
+    return turn;
   }
 
   private releaseIntake(): void {
     if (!this.resetting) this.held = false;
-    if (!this.kicking && !this.dispatching) this.schedule();
   }
 
   private abortRequest(): void {
-    const turn = this.turn;
-    const step = this.step;
-    if (turn === undefined || step === undefined || turn.outcome?.type === 'aborted') return;
-    if ((turn.phase !== 'stepStarting' && turn.phase !== 'requesting') || step.toolCallStreaming) return;
-    step.steerRequested = true;
-    step.scope.abort(STEERED);
-    if (turn.phase === 'stepStarting') this.finishSteeredStep(turn, step);
-  }
-
-  private handle(message: ActorMessage): void {
-    switch (message.type) {
-      case 'turn.start':
-        this.startTurn(message.turn);
-        return;
-      case 'turn.started':
-        this.completeTurnStarting(message.turn, message.run);
-        return;
-      case 'turn.append':
-        this.appendPending(message.turn);
-        return;
-      case 'input.advance':
-        this.advanceInputs(message.turn, message.step);
-        return;
-      case 'input.appended':
-        this.completeInput(message.turn, message.step, message.item, message.run);
-        return;
-      case 'input.failed':
-        this.failInput(message.turn, message.step, message.item, message.error);
-        return;
-      case 'step.inputs_done':
-        this.completeStepInputs(message.turn, message.step);
-        return;
-      case 'turn.finish':
-        this.finishTurn(message.turn);
-        return;
-      case 'turn.failed':
-        this.fail(message.turn, message.error);
-        return;
-      case 'step.start':
-        this.startStep(message.turn);
-        return;
-      case 'step.hooks':
-        this.startStepStarting(message.turn, message.step);
-        return;
-      case 'step.started':
-        this.completeStepStarting(message.turn, message.step, message.run, message.messages, message.revision);
-        return;
-      case 'step.after_starting':
-        this.afterStepStarting(message.turn, message.step);
-        return;
-      case 'step.ending':
-        this.startStepEnding(message.turn, message.step);
-        return;
-      case 'step.ended':
-        this.completeStepEnding(message.turn, message.step, message.run);
-        return;
-      case 'step.finish':
-        this.finishStep(message.turn, message.step);
-        return;
-      case 'step.finished':
-        this.afterStepFinished(message.turn, message.step);
-        return;
-      case 'request.start':
-        this.startRequest(message.turn, message.step);
-        return;
-      case 'llm.progress':
-        this.requestProgress(message.turn, message.step, message.event);
-        return;
-      case 'llm.completed':
-        this.completeRequest(message.turn, message.step, message.outcome);
-        return;
-      case 'batch.start':
-        this.startBatch(message.turn, message.step);
-        return;
-      case 'batch.started':
-        this.completeBatchStarting(message.turn, message.step, message.run);
-        return;
-      case 'tools.start':
-        this.startActing(message.turn, message.step);
-        return;
-      case 'tools.execute':
-        this.executeTools(message.turn, message.step, message.slots);
-        return;
-      case 'tool.prepared':
-        this.announceTool(message.slot);
-        return;
-      case 'tool.responded':
-        this.respondToTool(message.slot, message.response);
-        return;
-      case 'tool.failed':
-        this.failTool(message.slot, message.error);
-        return;
-      case 'tool.completed':
-        this.completeTool(message.slot, message.result);
-        return;
-      case 'tool.detached_completed':
-        this.completeDetached(message.slot, message.outcome, message.completion);
-        return;
-      case 'tool.detached_rejected':
-        if (this.phase !== 'closed') this.completeDetached(message.slot, message.outcome, message.completion);
-        return;
-      case 'tool.abort':
-        this.abortToolCall(message.toolCallId, message.reason);
-        return;
-      case 'acting.complete':
-        this.completeActing(message.turn, message.step);
-        return;
-      case 'abort.requested':
-        this.requestAbort(message.turn ?? this.turn, message.reason, message.continueAfterAbort);
-        return;
-      case 'abort.expired':
-        this.expireAbort(message.turn);
-        return;
-      case 'continue':
-        this.continueTurn(message.force);
-        return;
-      case 'close':
-        this.closeRuntime();
-        return;
-      case 'close.expired':
-        this.expireClose(message.turn);
-        return;
-      case 'close.detached':
-        this.completeDetachedClose(message.completions);
-        return;
-      case 'close.failed':
-        this.failClose(message.error);
-    }
+    this.turn?.machine.interrupt(STEERED);
   }
 
   submit(message: UserMessage): LoopAck<'prompt.submitted'> | undefined {
     const normalized = normalizeUserMessage(message);
     this.check({ type: 'input.submit', message: normalized });
     if (!this.open()) return undefined;
-    const ack = this.mailbox.submit(normalized);
-    if (!this.schedulingAllowed()) this.parkedNormal = true;
-    this.releaseIntake();
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const ack = this.mailbox.submit(normalized);
+      if (!this.schedulingAllowed()) this.parkedNormal = true;
+      this.releaseIntake();
+      return ack;
+    });
   }
 
   notify(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
     const normalized = normalizeUserMessage(message);
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
-    const ack = this.mailbox.notify(normalized);
-    this.releaseIntake();
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const ack = this.mailbox.notify(normalized);
+      this.releaseIntake();
+      return ack;
+    });
   }
 
   notifyScoped(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
     const normalized = normalizeUserMessage(message);
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
-    const ack = this.mailbox.notify(normalized);
-    const turn = this.turn;
-    if (turn !== undefined && turn.outcome === undefined && turn.phase === 'ending') {
-      this.adoptNotify();
-    } else {
-      this.releaseIntake();
-    }
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const ack = this.mailbox.notify(normalized);
+      const turn = this.turn;
+      if (turn !== undefined && turn.machine.state.outcome === undefined && turn.machine.state.phase === 'ending') {
+        this.adoptNotify(turn);
+      } else {
+        this.releaseIntake();
+      }
+      return ack;
+    });
   }
 
   recordNotification(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
@@ -963,33 +879,38 @@ class LoopActor implements Loop {
     });
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
-    const ack = this.mailbox.notify(normalized);
-    this.held = true;
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const ack = this.mailbox.notify(normalized);
+      this.held = true;
+      return ack;
+    });
   }
 
   remind(...messages: readonly RemindMessage[]): LoopAck<'prompt.reminded'> | undefined {
     for (const message of messages) this.check({ type: 'input.remind', message });
     if (!this.open() || messages.length === 0) return undefined;
-    const ack = this.mailbox.remind(messages);
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      return this.mailbox.remind(messages);
+    });
   }
 
   steer(promptIds: readonly string[], merged?: UserMessage): LoopAck<'prompt.steered'> | undefined {
     this.check({ type: 'input.steer', promptIds });
     if (!this.open()) return undefined;
-    const ack = this.mailbox.steer(promptIds, merged);
-    if ((ack.messages?.length ?? 0) > 0) {
-      const steerable = this.canSteerInTurn();
-      if (steerable) this.adoptSteered();
-      else this.mailbox.queue(this.mailbox.takeSteered());
-      this.releaseIntake();
-      if (steerable) this.abortRequest();
-    }
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const ack = this.mailbox.steer(promptIds, merged);
+      if ((ack.messages?.length ?? 0) > 0) {
+        const steerable = this.canSteerInTurn();
+        if (steerable) this.adoptSteered();
+        else this.mailbox.queue(this.mailbox.takeSteered());
+        this.releaseIntake();
+        if (steerable) this.abortRequest();
+      }
+      return ack;
+    });
   }
 
   sendNow(message: UserMessage): LoopAck<'prompt.notified'> | undefined;
@@ -1000,13 +921,16 @@ class LoopActor implements Loop {
       const normalized = normalizeUserMessage(message);
       this.check({ type: 'input.notify', message: normalized });
       if (!this.open()) return undefined;
-      const ack = this.mailbox.notify(normalized);
-      const steerable = this.canSteerInTurn();
-      if (steerable) this.adoptNotify();
-      this.releaseIntake();
-      if (steerable) this.abortRequest();
-      this.kick();
-      return ack;
+      return this.actor.act(() => {
+        if (!this.open()) return undefined;
+        const ack = this.mailbox.notify(normalized);
+        const turn = this.turn;
+        const steerable = this.canSteerInTurn();
+        if (steerable && turn !== undefined) this.adoptNotify(turn);
+        this.releaseIntake();
+        if (steerable) this.abortRequest();
+        return ack;
+      });
     }
     this.sendNowQueued(input as readonly string[]);
   }
@@ -1014,48 +938,53 @@ class LoopActor implements Loop {
   sendNowQueued(promptIds: readonly string[]): void {
     this.check({ type: 'input.steer', promptIds });
     if (!this.open()) return;
-    const ids = new Set(promptIds);
-    if (ids.size !== promptIds.length) return;
-    const inbox = this.mailbox.snapshot;
-    const normal = new Set(inbox.normal.map((item) => item.attributes?.promptId));
-    const notify = new Set(inbox.notify.map((item) => item.attributes?.promptId));
-    if (![...ids].every((id) => normal.has(id) || notify.has(id))) return;
-    const pending = promptIds.filter((id) => normal.has(id));
-    if (pending.length > 0) this.mailbox.steer(pending);
-    const steerable = this.canSteerInTurn();
-    if (steerable) this.adoptSteered();
-    else this.mailbox.queue(this.mailbox.takeSteered());
-    this.releaseIntake();
-    if (steerable) this.abortRequest();
-    this.kick();
+    this.actor.act(() => {
+      if (!this.open()) return;
+      const ids = new Set(promptIds);
+      if (ids.size !== promptIds.length) return;
+      const inbox = this.mailbox.snapshot;
+      const normal = new Set(inbox.normal.map((item) => item.attributes?.promptId));
+      const notify = new Set(inbox.notify.map((item) => item.attributes?.promptId));
+      if (![...ids].every((id) => normal.has(id) || notify.has(id))) return;
+      const pending = promptIds.filter((id) => normal.has(id));
+      if (pending.length > 0) this.mailbox.steer(pending);
+      const steerable = this.canSteerInTurn();
+      if (steerable) this.adoptSteered();
+      else this.mailbox.queue(this.mailbox.takeSteered());
+      this.releaseIntake();
+      if (steerable) this.abortRequest();
+    });
   }
 
   private canSteerInTurn(): boolean {
     const turn = this.turn;
-    return turn !== undefined && turn.outcome === undefined;
+    return turn !== undefined && turn.machine.state.outcome === undefined;
   }
 
   private adoptSteered(): void {
     const steered = this.mailbox.takeSteered();
     if (steered.length === 0) return;
-    if (this.turn === undefined) {
+    const turn = this.turn;
+    if (turn === undefined) {
       this.mailbox.queue(steered);
       return;
     }
-    this.turn.pending.push(...steered.map((message) => ({ kind: 'notify' as const, message, injected: true as const })));
+    turn.pending.push(...steered.map((message) => ({ kind: 'notify' as const, message, injected: true as const })));
   }
 
-  private adoptNotify(): void {
-    if (this.turn === undefined) return;
+  private adoptNotify(turn: RunningTurn): void {
     const pending = this.mailbox.takeNotify();
     if (pending.length === 0) return;
-    this.turn.pending.push(...pending.map((message) => ({ kind: 'notify' as const, message, injected: true as const })));
+    turn.pending.push(...pending.map((message) => ({ kind: 'notify' as const, message, injected: true as const })));
   }
 
   moveQueued(promptId: string, beforePromptId?: string): boolean {
     this.check({ type: 'input.move_queued', promptId, beforePromptId });
     if (!this.open()) return false;
-    return this.mailbox.move(promptId, beforePromptId);
+    return this.actor.act(() => {
+      if (!this.open()) return false;
+      return this.mailbox.move(promptId, beforePromptId);
+    });
   }
 
   onDidChangeQueue(listener: () => void): () => void {
@@ -1065,44 +994,34 @@ class LoopActor implements Loop {
     };
   }
 
-  private notifyQueueChanged(): void {
-    for (const listener of Array.from(this.queueListeners)) {
-      try {
-        listener();
-      } catch (error) {
-        this.reportError(error, undefined);
-      }
-    }
-  }
-
   cancel(
     promptId: string,
     options?: Parameters<Loop['cancel']>[1],
   ): LoopAck<'prompt.canceled'> | undefined {
     this.check({ type: 'input.cancel', promptId });
     if (!this.open()) return undefined;
-    const turn = options?.includeStarting === true ? this.turn : undefined;
-    const matched = turn?.pending.filter(
-      (item) => item.kind !== 'remind' && promptIdOf(item.message) === promptId,
-    );
-    if (turn !== undefined && matched !== undefined && matched.length > 0) {
-      const ack = this.cancelTurnInput(turn, promptId);
-      if (!turn.announced || matched.some((item) => item.injected !== true)) {
-        this.requestAbort(turn, undefined, !this.held);
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const turn = options?.includeStarting === true ? this.turn : undefined;
+      const matched = turn?.pending.filter(
+        (item) => item.kind !== 'remind' && promptIdOfMessage(item.message) === promptId,
+      );
+      if (turn !== undefined && matched !== undefined && matched.length > 0) {
+        const ack = this.cancelTurnInput(turn, promptId);
+        if (!turn.announced || matched.some((item) => item.injected !== true)) {
+          this.requestAbort(turn, undefined, !this.held);
+        }
+        return ack;
       }
-      this.kick();
-      return ack;
-    }
-    const ack = this.mailbox.cancel(promptId);
-    this.kick();
-    return ack;
+      return this.mailbox.cancel(promptId);
+    });
   }
 
-  private cancelTurnInput(turn: LiveTurn, promptId: string): LoopAck<'prompt.canceled'> {
-    const startingTurnId = turn.announced ? undefined : turn.id;
+  private cancelTurnInput(turn: RunningTurn, promptId: string): LoopAck<'prompt.canceled'> {
+    const startingTurnId = turn.announced ? undefined : turn.machine.id;
     if (startingTurnId !== undefined) turn.cancelledBeforeStart = true;
     turn.pending = turn.pending.filter(
-      (item) => item.kind === 'remind' || promptIdOf(item.message) !== promptId,
+      (item) => item.kind === 'remind' || promptIdOfMessage(item.message) !== promptId,
     );
     const ack: LoopAck<'prompt.canceled'> = {
       type: 'prompt.canceled',
@@ -1116,9 +1035,10 @@ class LoopActor implements Loop {
 
   start(): void {
     if (!this.open()) return;
-    this.held = false;
-    this.schedule();
-    this.kick();
+    this.actor.act(() => {
+      if (!this.open()) return;
+      this.releaseIntake();
+    });
   }
 
   resume(): void {
@@ -1128,107 +1048,133 @@ class LoopActor implements Loop {
 
   continue(options?: { readonly force?: boolean }): void {
     if (!this.open()) return;
-    this.post({ type: 'continue', force: options?.force === true });
-    this.kick();
+    const force = options?.force === true;
+    this.actor.act((ctrl) => {
+      ctrl.defer((nextCtrl) => {
+        if (!this.open() || nextCtrl.state.status !== 'idle' || !this.schedulingAllowed()) return;
+        this.drainDetachedCompletions();
+        if (this.hasPendingCompletions) {
+          nextCtrl.setState({ status: 'idle', pendingContinue: { force } });
+          return;
+        }
+        this.continueTurn(nextCtrl, force);
+      });
+    });
   }
 
   abort(reason?: unknown, options?: { readonly continue?: boolean }): void {
     if (!this.open()) return;
-    this.post({ type: 'abort.requested', reason, continueAfterAbort: options?.continue === true });
-    this.kick();
+    const continueAfterAbort = options?.continue === true;
+    this.actor.act((ctrl) => {
+      ctrl.defer(() => {
+        if (!this.open()) return;
+        this.requestAbort(this.turn, reason, continueAfterAbort);
+      });
+    });
   }
 
   abortTool(toolCallId: string, reason?: unknown): void {
     this.check({ type: 'input.abort_tool', toolCallId });
     if (!this.open()) return;
-    this.post({ type: 'tool.abort', toolCallId, reason });
-    this.kick();
+    this.actor.act((ctrl) => {
+      ctrl.defer(() => this.abortToolCall(toolCallId, reason));
+    });
   }
 
   detachTool(toolCallId: string, text?: string, completion?: ToolCompletionFactory): void {
     this.check({ type: 'input.detach_tool', toolCallId });
     if (!this.open()) return;
-    for (const slot of Array.from(this.tools.values())) {
-      if (slot.toolCall.id === toolCallId && !slot.detached) {
-        slot.completion = completion;
-        const acknowledgement = text ?? `moved to background by the user: ${slot.toolCall.name} (tool_call_id=${toolCallId})`;
-        const response = slot.handler.detach(acknowledgement, {
-          content: [{ type: 'text', text: acknowledgement }],
-        });
-        if (response !== undefined) this.post({ type: 'tool.responded', slot, response });
+    this.actor.act((ctrl) => {
+      if (!this.open()) return;
+      for (const slot of Array.from(this.tools.values())) {
+        if (slot.toolCall.id === toolCallId && !slot.detached) {
+          slot.completion = completion;
+          const acknowledgement = text ?? `moved to background by the user: ${slot.toolCall.name} (tool_call_id=${toolCallId})`;
+          const response = slot.handler.detach(acknowledgement, {
+            content: [{ type: 'text', text: acknowledgement }],
+          });
+          if (response !== undefined) ctrl.defer(() => this.respondToTool(slot, response));
+        }
       }
-    }
-    this.kick();
+    });
   }
 
   async reset(prepare: () => Promise<LoopInput>): Promise<void> {
-    if (!this.open() || this.resetting || this.phase !== 'idle') {
+    if (!this.open() || this.actor.state.status !== 'idle') {
       throw new Error('Loop reset requires an idle open loop');
     }
-    const held = this.held;
+    const previousHeld = this.held;
     const liveToolCallIds = new Set(
       Array.from(this.tools.values()).filter((slot) => slot.detached).map((slot) => slot.toolCall.id),
     );
-    this.resetting = true;
-    this.held = true;
+    this.actor.act((ctrl) => {
+      this.held = true;
+      ctrl.setState({ status: 'resetting' });
+    });
+    if (!this.open()) return;
     try {
-      this.kick();
-      if (!this.open()) return;
       const input = await prepare();
       if (!this.open()) return;
-      const invalid = inputError(input);
-      if (invalid !== undefined) throw new TypeError(invalid);
-      const live = this.mailbox.snapshot;
-      const restored = input.inbox ?? {};
-      const normal = mergeResetEntries(live.normal, restored.normal ?? [], liveToolCallIds);
-      const notify = mergeResetEntries(live.notify, restored.notify ?? [], liveToolCallIds);
-      const remind = mergeResetEntries(live.remind, restored.remind ?? [], liveToolCallIds);
-      const unfinished = input.unfinished;
-      const profile = input.profile ?? this.durable.profile;
-      const nextTurnId = Math.max(
-        this.durable.nextTurnId,
-        input.nextTurnId ?? 0,
-        unfinished === undefined ? 0 : unfinished.turnId + 1,
-      );
-      const revision = Math.max(this.revision, input.historyRevision ?? 0);
-      this.durable = {
-        ...this.projection.initial(),
-        profile: cloneProfile(profile),
-        messages: [...(input.messages ?? [])],
-        nextTurnId,
-        ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
-      };
-      this.revision = revision;
-      const previousNormal = this.mailbox.snapshot.normal;
-      this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => {
-        this.record(event);
-      }, () => this.notifyQueueChanged());
-      this.restoreUnconsumedTrigger();
-      this.turn = undefined;
-      this.step = undefined;
-      this.turnRequester = undefined;
-      this.profile = undefined;
-      this.requesterError = undefined;
-      this.toolsSettled = false;
-      this.completionHandoff = false;
-      this.completionContinuation = undefined;
-      this.held = true;
-      const normalChanged =
-        previousNormal.length !== normal.length ||
-        previousNormal.some((item, index) => item !== normal[index]);
-      if (normalChanged) this.notifyQueueChanged();
+      this.actor.act((ctrl) => {
+        if (!this.open() || ctrl.state.status !== 'resetting') return;
+        const invalid = inputError(input);
+        if (invalid !== undefined) throw new TypeError(invalid);
+        const live = this.mailbox.snapshot;
+        const restored = input.inbox ?? {};
+        const normal = mergeResetEntries(live.normal, restored.normal ?? [], liveToolCallIds);
+        const notify = mergeResetEntries(live.notify, restored.notify ?? [], liveToolCallIds);
+        const remind = mergeResetEntries(live.remind, restored.remind ?? [], liveToolCallIds);
+        const unfinished = input.unfinished;
+        const profile = input.profile ?? this.durable.profile;
+        const nextTurnId = Math.max(
+          this.durable.nextTurnId,
+          input.nextTurnId ?? 0,
+          unfinished === undefined ? 0 : unfinished.turnId + 1,
+        );
+        const revision = Math.max(this.revision, input.historyRevision ?? 0);
+        this.durable = {
+          ...this.projection.initial(),
+          profile: cloneProfile(profile),
+          messages: [...(input.messages ?? [])],
+          nextTurnId,
+          ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
+        };
+        this.revision = revision;
+        const previousNormal = this.mailbox.snapshot.normal;
+        this.mailbox = new LoopMailbox(
+          { normal, notify, remind },
+          (event) => this.record(event),
+          () => this.notifyQueueChanged(),
+        );
+        this.restoreUnconsumedTrigger();
+        this.toolBatch = undefined;
+        this.completedToolBatch = undefined;
+        this.completionHandoff = false;
+        this.held = true;
+        ctrl.setState({ status: 'idle' });
+        const normalChanged =
+          previousNormal.length !== normal.length ||
+          previousNormal.some((item, index) => item !== normal[index]);
+        if (normalChanged) this.notifyQueueChanged();
+      });
     } catch (error) {
-      this.held = held;
+      if (this.open()) {
+        this.actor.act((ctrl) => {
+          if (!this.open() || ctrl.state.status !== 'resetting') return;
+          this.held = previousHeld;
+          ctrl.setState({ status: 'idle' });
+        });
+      }
       throw error;
-    } finally {
-      this.resetting = false;
-      this.kick();
     }
   }
 
   setRequester(requester: LoopRequester | undefined): void {
     if (!this.open()) return;
-    this.requesterTemplate = requester;
+    this.actor.act(() => {
+      if (!this.open()) return;
+      this.requesterTemplate = requester;
+    });
   }
 
   setContext(
@@ -1238,64 +1184,61 @@ class LoopActor implements Loop {
   ): LoopAck<'context.settled' | 'context.rejected'> | undefined {
     this.check({ type: 'input.set_context', messages, checkpoint });
     if (!this.open()) return undefined;
-    const fields = {
-      messages,
-      reason,
-      ...(checkpoint?.keepFrom === undefined ? {} : { keepFrom: checkpoint.keepFrom }),
-      ...(checkpoint?.fields === undefined ? {} : { fields: checkpoint.fields }),
-    };
-    if (!this.editable() && reason !== 'compaction' && reason !== 'clear' && reason !== 'context.clear') {
-      const ack = this.record({ type: 'context.rejected', ...fields });
-      this.kick();
-      return ack;
-    }
-    if (reason === 'compaction') this.mailbox.clearReminders();
-    const ack = this.record({ type: 'context.settled', ...fields });
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const fields = {
+        messages,
+        reason,
+        ...(checkpoint?.keepFrom === undefined ? {} : { keepFrom: checkpoint.keepFrom }),
+        ...(checkpoint?.fields === undefined ? {} : { fields: checkpoint.fields }),
+      };
+      if (!this.editable() && reason !== 'compaction' && reason !== 'clear' && reason !== 'context.clear') {
+        return this.record({ type: 'context.rejected', ...fields });
+      }
+      if (reason === 'compaction') this.mailbox.clearReminders();
+      return this.record({ type: 'context.settled', ...fields });
+    });
   }
 
   private editable(): boolean {
-    if (this.phase === 'running') return this.turn?.phase === 'ending' || this.turn?.phase === 'stepStarting';
+    if (this.phase === 'running') {
+      const phase = this.turn?.machine.state.phase;
+      return phase === 'ending' || phase === 'stepStarting';
+    }
     return this.phase === 'idle' && this.durable.unfinished === undefined;
   }
 
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined {
     this.check({ type: 'input.set_system_prompt', systemPrompt });
     if (!this.open()) return undefined;
-    const ack = this.record({ type: 'system_prompt.settled', systemPrompt });
-    this.kick();
-    return ack;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      return this.record({ type: 'system_prompt.settled', systemPrompt });
+    });
   }
 
   seedProfile(profile: LoopProfile): void {
     const invalid = inputError({ profile });
     if (invalid !== undefined) throw new TypeError(invalid);
     if (!this.open()) return;
-    if (this.resetting || this.phase !== 'idle') {
-      throw new Error('Loop seedProfile requires an idle open loop');
-    }
-    this.durable = {
-      ...this.durable,
-      profile: cloneProfile(profile),
-    };
+    this.actor.act((ctrl) => {
+      if (!this.open()) return;
+      if (ctrl.state.status !== 'idle') {
+        throw new Error('Loop seedProfile requires an idle open loop');
+      }
+      this.durable = {
+        ...this.durable,
+        profile: cloneProfile(profile),
+      };
+    });
   }
 
   subscribe(listener: (event: LoopEmitted) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.actor.subscribe(listener);
   }
 
   wait<T extends LoopEmitted['type']>(type: T, opts?: WaitOpts<LoopAck<T>>): Promise<LoopAck<T>> {
-    return waitEvent<LoopAck<T>>(
-      (handler) =>
-        this.subscribe((event) => {
-          if (event.type === type) handler(event as LoopAck<T>);
-        }),
-      opts,
-    );
+    return this.actor.wait(type, opts);
   }
 
   runTurn(message: UserMessage, opts?: { readonly signal?: AbortSignal }): Promise<TurnOutcome> {
@@ -1303,120 +1246,107 @@ class LoopActor implements Loop {
     if (signal?.aborted) return Promise.resolve({ type: 'aborted', reason: signal.reason });
     try {
       this.check({ type: 'input.run_turn', message });
-      if (!this.open() || this.phase !== 'idle' || !this.schedulingAllowed()) {
+      if (!this.open() || this.actor.state.status !== 'idle' || !this.schedulingAllowed()) {
         return Promise.reject(new Error('runTurn is only accepted while idle'));
       }
-      const completion = turnCompletion();
-      this.closeUnfinished(true);
-      const turn = createTurn(this.root, {
-        id: this.durable.nextTurnId,
-        trigger: 'normal',
-        step: 0,
-        pending: [
-          { kind: 'normal', message },
-          ...this.mailbox.drainReminders().map((reminder) => ({ kind: 'remind' as const, message: reminder })),
-        ],
-        bypassMaxSteps: message.attributes?.bypassMaxSteps === true,
-        completion,
-        ...(signal === undefined ? {} : { signal }),
+      return this.actor.act((ctrl) => {
+        if (!this.open() || ctrl.state.status !== 'idle' || !this.schedulingAllowed()) {
+          throw new Error('runTurn is only accepted while idle');
+        }
+        const completion = deferred<TurnOutcome>();
+        this.closeUnfinished(true);
+        this.record({ type: 'prompt.submitted', message });
+        const bypass = message.attributes?.bypassMaxSteps === true;
+        const turn = this.activate(
+          ctrl,
+          {
+            id: this.durable.nextTurnId,
+            kind: 'prompt',
+            trigger: 'normal',
+            initialPending: [
+              { kind: 'normal', message },
+              ...this.mailbox.drainReminders().map((reminder) => ({ kind: 'remind' as const, message: reminder })),
+            ],
+            promptOnly: false,
+            bypassMaxSteps: bypass,
+            ...(bypass ? { bypassStep: 2 } : {}),
+            step: 0,
+          },
+          completion,
+        )!;
+        if (signal !== undefined) {
+          turn.abortListener = onAbort(signal, this.actor.bind(() => {
+            if (this.turn !== turn || !this.open()) return;
+            this.requestAbort(turn, signal.reason, false);
+          }));
+        }
+        return completion.promise;
       });
-      this.record({ type: 'prompt.submitted', message });
-      this.activate(turn);
-      if (signal !== undefined) {
-        turn.abortListener = onAbort(signal, () => {
-          if (this.turn !== turn || !this.open()) return;
-          this.post({ type: 'abort.requested', turn, reason: signal.reason, continueAfterAbort: false });
-          this.kickGuarded();
-        });
-      }
-      this.kick();
-      return completion.promise;
     } catch (error) {
       return Promise.reject(error);
     }
   }
 
   waitForIdle(): Promise<void> {
-    if (
-      !this.resetting &&
-      this.phase !== 'running' &&
-      !this.kicking &&
-      !this.dispatching &&
-      this.messages.length === 0 &&
-      this.events.length === 0 &&
-      !this.hasPendingCompletions &&
-      !this.canSchedule()
-    ) return Promise.resolve();
-    return new Promise((resolve) => {
-      this.idleWaiters.add(resolve);
-    });
+    return this.actor.waitForIdle();
   }
 
   close(): Promise<void> {
-    if (this.closeCompletion !== undefined) return this.closeCompletion.promise;
-    const completion = deferred<void>();
-    this.closeCompletion = completion;
-    try {
-      this.post({ type: 'close' });
-      this.kick();
-    } catch (error) {
-      completion.reject(error);
-    }
-    return completion.promise;
+    return this.actor.close();
   }
 
   tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined {
     if (!this.open() || this.quiescingForClose) return undefined;
-    if (this.activeHold !== undefined) return undefined;
-    if (kind === 'quiescence' && !this.quiescent()) return undefined;
-    const hold: LoopHold = {
-      kind,
-      dispose: () => {
-        this.releaseHold(hold);
-      },
-    };
-    this.activeHold = hold;
-    this.notifyQueueChanged();
-    this.kick();
-    return hold;
+    return this.actor.act(() => {
+      if (!this.open() || this.quiescingForClose || this.activeHold !== undefined) return undefined;
+      if (kind === 'quiescence' && !this.quiescent()) return undefined;
+      const hold: LoopHold = {
+        kind,
+        dispose: () => this.releaseHold(hold),
+      };
+      this.activeHold = hold;
+      this.notifyQueueChanged();
+      return hold;
+    });
   }
 
   private quiescent(): boolean {
-    if (this.phase !== 'idle' || this.resetting || this.turn !== undefined || this.step !== undefined) return false;
-    if (
-      this.durable.unfinished !== undefined ||
-      this.hasPendingCompletions ||
-      this.completionHandoff ||
-      this.completionContinuation !== undefined
-    ) {
+    const state = this.actor.state;
+    if (state.status !== 'idle' || state.pendingContinue !== undefined) return false;
+    if (this.durable.unfinished !== undefined || this.hasPendingCompletions || this.completionHandoff) {
       return false;
     }
     if (this.mailbox.hasNormal || (!this.held && this.mailbox.hasNotify)) return false;
     if (!this.held && this.mailbox.hasReminders) this.drainRemindersToHistory();
-    return !this.canSchedule();
+    return !this.canSchedule(state);
   }
 
   private releaseHold(hold: LoopHold): void {
     if (this.activeHold !== hold) return;
-    if (!this.open()) {
+    if (this.actor.closed) {
       this.activeHold = undefined;
       return;
     }
-    this.activeHold = undefined;
-    this.notifyQueueChanged();
-    this.kick();
+    this.actor.act(() => {
+      if (this.activeHold !== hold) return;
+      this.activeHold = undefined;
+      this.notifyQueueChanged();
+    });
   }
 
   acquireGate(): LoopGate | undefined {
     if (!this.open()) return undefined;
-    const gate: LoopGate = {
-      dispose: () => {
-        if (!this.gates.delete(gate) || !this.open()) return;
-        this.kick();
-      },
-    };
-    this.gates.add(gate);
-    return gate;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      const gate: LoopGate = {
+        dispose: () => {
+          if (!this.gates.delete(gate) || this.actor.closed) return;
+          this.actor.act(() => undefined);
+        },
+      };
+      this.gates.add(gate);
+      return gate;
+    });
   }
 
   quiesceAndClose(options: QuiesceAndCloseOptions = {}): Promise<void> {
@@ -1430,26 +1360,27 @@ class LoopActor implements Loop {
       return;
     }
     const reason = options.reason ?? CLOSED;
-    this.quiescingForClose = true;
-    const turn = this.turn;
-    if (turn !== undefined) {
-      if (!turn.announced) {
-        const startingPromptIds = turn.pending.flatMap((item) => {
-          if (item.kind === 'remind') return [];
-          const promptId = promptIdOf(item.message);
-          return promptId === undefined ? [] : [promptId];
-        });
-        for (const promptId of startingPromptIds) this.cancelTurnInput(turn, promptId);
+    this.actor.act(() => {
+      if (!this.open()) return;
+      this.quiescingForClose = true;
+      const turn = this.turn;
+      if (turn !== undefined) {
+        if (!turn.announced) {
+          const startingPromptIds = turn.pending.flatMap((item) => {
+            const id = promptIdOfItem(item);
+            return id === undefined ? [] : [id];
+          });
+          for (const promptId of startingPromptIds) this.cancelTurnInput(turn, promptId);
+        }
+        this.requestAbort(turn, reason, false);
       }
-      this.requestAbort(turn, reason, false);
-    }
-    this.mailbox.cancelAll();
-    this.kick();
+      this.mailbox.cancelAll();
+    });
     const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_QUIESCE_CLOSE_TIMEOUT_MS);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        this.waitForIdle(),
+        this.actor.waitForIdle(),
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, timeoutMs);
         }),
@@ -1458,37 +1389,35 @@ class LoopActor implements Loop {
       if (timer !== undefined) clearTimeout(timer);
     }
     if (this.open()) {
-      this.mailbox.cancelAll();
-      this.kick();
+      this.actor.act(() => {
+        if (this.open()) this.mailbox.cancelAll();
+      });
     }
     this.flushReminders();
     await this.close();
   }
 
-  private isCurrent(turn: LiveTurn): boolean {
+  private isCurrent(turn: RunningTurn): boolean {
     return this.turn === turn && this.phase === 'running';
   }
 
-  private isCurrentStep(turn: LiveTurn, step: StepState, phase?: LiveTurn['phase']): boolean {
-    return this.isCurrent(turn) && this.step === step && (phase === undefined || turn.phase === phase);
-  }
-
-  private announceTurn(turn: LiveTurn, blocked = false): void {
-    if (turn.announced || turn.cancelledBeforeStart === true) return;
+  private announceTurn(turn: RunningTurn, blocked: boolean): void {
+    if (turn.announced || turn.cancelledBeforeStart) return;
     turn.announced = true;
-    if (turn.resumed === true) {
+    const state = turn.machine.state;
+    if (state.kind === 'resume') {
       const message = this.fallbackUserMessage();
       const origin = message?.attributes?.origin;
-      const promptId = promptIdOf(message);
+      const promptId = promptIdOfMessage(message);
       const promptIds = promptId === undefined ? [] : [promptId];
       turn.origin = origin;
       turn.promptId = promptId;
       turn.promptIds = promptIds;
       this.record({
         type: 'turn.resumed',
-        turnId: turn.id,
-        step: turn.step,
-        trigger: turn.trigger,
+        turnId: state.id,
+        step: state.step,
+        trigger: state.trigger,
         ...(message === undefined ? {} : { message }),
         ...(origin === undefined ? {} : { origin }),
         ...(promptId === undefined ? {} : { promptId }),
@@ -1497,15 +1426,15 @@ class LoopActor implements Loop {
       return;
     }
     const nonRemind = turn.pending.filter(
-      (item): item is Extract<TurnPendingItem, { kind: 'normal' | 'notify' }> => item.kind !== 'remind',
+      (item): item is Extract<PendingTurnItem, { kind: 'normal' | 'notify' }> => item.kind !== 'remind',
     );
     const itemMessage = nonRemind[0]?.message;
-    const fallback = turn.trigger === 'continue' ? this.fallbackUserMessage() : undefined;
+    const fallback = state.trigger === 'continue' ? this.fallbackUserMessage() : undefined;
     const message = itemMessage ?? fallback;
     const origin = message?.attributes?.origin;
-    const promptId = promptIdOf(message);
+    const promptId = promptIdOfMessage(message);
     const itemPromptIds = nonRemind.flatMap((item) => {
-      const id = promptIdOf(item.message);
+      const id = promptIdOfMessage(item.message);
       return id === undefined ? [] : [id];
     });
     const promptIds = itemMessage !== undefined
@@ -1516,9 +1445,9 @@ class LoopActor implements Loop {
     turn.promptIds = promptIds;
     this.record({
       type: 'turn.started',
-      turnId: turn.id,
-      trigger: turn.trigger,
-      ...(turn.promptOnly === true ? { promptOnly: true as const } : {}),
+      turnId: state.id,
+      trigger: state.trigger,
+      ...(state.promptOnly ? { promptOnly: true as const } : {}),
       ...(message === undefined || blocked ? {} : { message }),
       ...(origin === undefined ? {} : { origin }),
       ...(promptId === undefined ? {} : { promptId }),
@@ -1539,13 +1468,14 @@ class LoopActor implements Loop {
 
   private report(
     point: HookPoint,
-    turn: LiveTurn,
+    turn: RunningTurn,
+    step: number,
     reports: readonly HookFailureReport[],
     notify: boolean,
   ): void {
     const messages: UserMessage[] = [];
     for (const { failure, message } of reports) {
-      this.record(hookFailedEvent(point, turn.id, turn.step, failure));
+      this.record(hookFailedEvent(point, turn.machine.id, step, failure));
       this.record({ type: 'prompt.notified', message });
       messages.push(message);
       failure.suspend?.();
@@ -1553,1110 +1483,109 @@ class LoopActor implements Loop {
     if (notify) {
       this.mailbox.queue(messages);
       this.held = false;
-      this.schedule();
     }
   }
 
-  private releaseTurn(turn: LiveTurn, outcome: TurnOutcome): void {
-    const pending = turn.pending;
-    turn.pending = [];
-    turn.outcome = outcome;
-    this.mailbox.restore(pending);
-    this.held = true;
-  }
-
-  private settleBlockedTurn(
-    turn: LiveTurn,
-    outcome: Extract<TurnOutcome, { type: 'blocked' }>,
-  ): void {
+  private settleBlockedTurn(turn: RunningTurn): void {
     this.announceTurn(turn, true);
     const pending = turn.pending;
-    turn.pending = [];
-    turn.outcome = outcome;
+    turn.pending = pending.filter((item) => item.kind === 'normal');
     this.mailbox.restore(pending.filter((item) => item.kind !== 'normal'));
     this.held = !pending.some((item) => item.kind === 'normal');
-    for (const item of pending) {
-      if (item.kind !== 'normal') continue;
-      const promptId = promptIdOf(item.message);
-      this.record({
-        type: 'message.appended',
-        turnId: turn.id,
-        source: item.kind,
-        ...(promptId === undefined ? {} : { promptId }),
-        blocked: outcome.cause,
-      });
-    }
   }
 
-  private requestAbort(turn: LiveTurn | undefined, reason: unknown, continueAfterAbort: boolean): void {
+  private retractTurn(turnId: number, outcome: TurnOutcome): boolean {
+    const turn = this.turn;
+    if (turn?.machine.id !== turnId) return false;
+    const retract = !turn.announced
+      && (outcome.type === 'aborted' || turn.cancelledBeforeStart)
+      && turn.machine.state.kind !== 'resume';
+    if (!retract) return false;
+    this.finishTurn(turn, outcome);
+    return true;
+  }
+
+  private requestAbort(turn: RunningTurn | undefined, reason: unknown, continueAfterAbort: boolean): void {
     if (turn === undefined) {
-      if (this.phase === 'idle') this.closeUnfinished(this.hasFollowUpTurn(this.held));
+      if (this.phase === 'idle') {
+        this.closeUnfinished(this.hasFollowUpTurn(this.held));
+      }
       return;
     }
     if (!this.isCurrent(turn)) return;
-    if (turn.outcome?.type === 'aborted') {
-      if (turn.forceClosing === true) return;
-      this.forceFinishAborted(turn);
+    if (turn.machine.state.outcome?.type === 'aborted') {
+      turn.machine.abort(reason, { force: true });
       return;
     }
     turn.continueAfterAbort = continueAfterAbort || turn.continueAfterAbort === true;
     this.held = true;
-    turn.outcome = { type: 'aborted', reason };
-    if (this.step !== undefined) this.step.outcome = { type: 'aborted', reason };
-    turn.scope.abort(reason);
-    for (const slot of this.tools.values()) {
-      if (slot.turnId === turn.id && slot.step === turn.step && !slot.detached && !slot.done) {
-        void slot.handler.stop(reason);
-      }
-    }
-    if (turn.phase === 'requesting') {
-      this.armAbortGrace(turn);
-      return;
-    }
-    if (turn.phase === 'acting') {
-      this.armAbortGrace(turn);
-      if (this.step !== undefined) {
-        this.settleUnstartedTools(turn, this.step, reason);
-        if (allSettled(this.step)) this.post({ type: 'acting.complete', turn, step: this.step });
-      }
-      return;
-    }
-    if (turn.phase === 'batching') {
-      this.armAbortGrace(turn);
-      return;
-    }
-    if (turn.phase === 'ending') {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    this.post({ type: 'turn.finish', turn });
+    turn.machine.abort(reason);
   }
 
-  private forceFinishAborted(turn: LiveTurn): void {
-    if (!this.isCurrent(turn)) return;
-    turn.forceClosing = true;
-    if (turn.abortGrace !== undefined) {
-      clearTimeout(turn.abortGrace);
-      turn.abortGrace = undefined;
-    }
-    if (turn.phase === 'acting' || turn.phase === 'batching') {
-      this.settleToolsAndFinish(turn, true);
-      return;
-    }
-    const step = this.step;
-    if (step !== undefined && this.step === step) {
-      if (turn.phase === 'requesting' && step.llm === undefined) {
-        const outcome: LlmOutcome = {
-          type: 'aborted',
-          message: null,
-          usage: undefined,
-          reason: turn.outcome?.type === 'aborted' ? turn.outcome.reason : undefined,
-        };
-        step.llm = outcome;
-        this.record({ type: 'llm.ended', turnId: turn.id, step: turn.step, outcome });
-      }
-      if (step.outcome?.type !== 'aborted') {
-        step.outcome = {
-          type: 'aborted',
-          reason: turn.outcome?.type === 'aborted' ? turn.outcome.reason : undefined,
-        };
-      }
-      this.finalizeStep(turn, step);
-    }
-    this.post({ type: 'turn.finish', turn });
-  }
-
-  private armAbortGrace(turn: LiveTurn): void {
-    if (turn.abortGrace !== undefined) return;
-    turn.abortGrace = setTimeout(() => {
-      this.post({ type: 'abort.expired', turn });
-      this.kickGuarded();
-    }, this.abortGraceMs);
-  }
-
-  private expireAbort(turn: LiveTurn): void {
-    if (!this.isCurrent(turn) || turn.outcome?.type !== 'aborted') return;
-    if (turn.forceClosing === true) return;
-    const step = this.step;
-    if (turn.phase === 'requesting' && step !== undefined) {
-      this.completeRequest(turn, step, { type: 'aborted', message: null, usage: undefined, reason: undefined });
-      return;
-    }
-    if (turn.phase === 'acting' || turn.phase === 'batching') {
-      this.settleToolsAndFinish(turn, true);
-      return;
-    }
-    this.post({ type: 'turn.finish', turn });
-  }
-
-  private fail(turn: LiveTurn, error: unknown): void {
-    if (this.turn !== turn) return;
-    turn.outcome = { type: 'failed', error };
-    if (this.step !== undefined) this.step.outcome = { type: 'failed', error };
-    this.finishTurn(turn);
-  }
-
-  private startTurn(turn: LiveTurn): void {
-    if (!this.isCurrent(turn)) return;
-    if (turn.outcome?.type === 'aborted') {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    if (turn.resumed === true) {
-      this.announceTurn(turn);
-      if (this.mailbox.hasNotify) turn.outcome = { type: 'done', cause: { by: 'loop', reason: 'notify' } };
-      this.post({ type: turn.outcome?.type === 'done' ? 'turn.finish' : 'step.start', turn });
-      return;
-    }
-    this.complete(turn, this.turnStarting(turn), (run) => ({ type: 'turn.started', turn, run }));
-  }
-
-  private async turnStarting(turn: LiveTurn): Promise<TurnStartingRun> {
-    try {
-      return await runTurnStarting(
-        this.hook,
-        { turnId: turn.id, trigger: turn.trigger, pending: turn.pending },
-        turn.scope.signal,
-      );
-    } catch (error) {
-      return { failures: [runtimeFailure(error)] };
-    }
-  }
-
-  private completeTurnStarting(turn: LiveTurn, run: TurnStartingRun): void {
-    if (!this.isCurrent(turn)) return;
-    const blocked = run.blocked;
-    const reports = hookFailureReports('turn.starting', run.failures);
-    turn.pending.push(...reports.map(({ message }) => ({ kind: 'notify' as const, message })));
-    this.report('turn.starting', turn, reports, false);
-    if (blocked !== undefined) {
-      this.settleBlockedTurn(turn, { type: 'blocked', at: 'turn.starting', cause: blocked });
-      this.post({ type: 'turn.finish', turn });
-    } else {
-      this.announceTurn(turn);
-      this.post({ type: 'turn.append', turn });
-    }
-  }
-
-  private appendPending(turn: LiveTurn): void {
-    if (!this.isCurrent(turn)) return;
-    turn.phase = 'appending';
-    this.advanceInputs(turn);
-  }
-
-  private advanceInputs(turn: LiveTurn, step?: StepState): void {
-    if (!this.isCurrent(turn) || turn.phase !== 'appending') return;
-    if (step !== undefined && !this.isCurrentStep(turn, step)) return;
-    if (turn.outcome?.type === 'aborted') {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    while (true) {
-      const item = turn.pending[0];
-      if (item === undefined) {
-        if (step !== undefined) {
-          this.post({ type: 'step.inputs_done', turn, step });
-          return;
-        }
-        if (turn.promptOnly === true) {
-          turn.outcome = { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } };
-          this.post({ type: 'turn.finish', turn });
-          return;
-        }
-        this.post({ type: 'step.start', turn });
-        return;
-      }
-      if (item.failure !== undefined || item.blocked !== undefined) {
-        turn.pending.shift();
-        this.commitInput(turn, step, item, item.message, item.blocked, item.failure);
-        continue;
-      }
-      const signal = step?.scope.signal ?? turn.scope.signal;
-      const run = runMessageAppending(
-        this.hook,
-        {
-          turnId: turn.id,
-          ...(step === undefined ? {} : { step: turn.step }),
-          item: toQueuedItem(item),
-        },
-        signal,
-      );
-      this.complete(
-        turn,
-        Promise.resolve(run),
-        (result) => ({ type: 'input.appended', turn, step, item, run: result }),
-        (error) => ({ type: 'input.failed', turn, step, item, error }),
-      );
-      return;
-    }
-  }
-
-  private completeInput(
-    turn: LiveTurn,
-    step: StepState | undefined,
-    item: TurnPendingItem,
-    run: MessageAppendingRun,
-  ): void {
-    if (!this.isCurrent(turn) || turn.phase !== 'appending') return;
-    if (step !== undefined && !this.isCurrentStep(turn, step)) return;
-    if (turn.pending[0] !== item) {
-      this.advanceInputs(turn, step);
-      return;
-    }
-    turn.pending.shift();
-    const failures = run.failures;
-    this.commitInput(turn, step, item, run.message, run.blocked);
-    if (failures.length > 0) {
-      turn.pending.unshift(...failures.map((failure) => ({
-        kind: 'notify' as const,
-        message: hookFailureMessage('message.appending', failure.error),
-        failure,
-      })));
-    }
-    this.advanceInputs(turn, step);
-  }
-
-  private failInput(
-    turn: LiveTurn,
-    step: StepState | undefined,
-    item: TurnPendingItem,
-    error: unknown,
-  ): void {
-    if (!this.isCurrent(turn) || turn.phase !== 'appending') return;
-    if (step !== undefined && !this.isCurrentStep(turn, step)) return;
-    if (turn.pending[0] !== item) {
-      this.advanceInputs(turn, step);
-      return;
-    }
-    turn.pending.shift();
-    this.commitInput(turn, step, item, item.message, item.blocked);
-    turn.pending.unshift({
-      kind: 'notify',
-      message: hookFailureMessage('message.appending', error),
-      failure: runtimeFailure(error),
-    });
-    this.advanceInputs(turn, step);
-  }
-
-  private commitInput(
-    turn: LiveTurn,
-    step: StepState | undefined,
-    item: TurnPendingItem,
-    message: Message,
-    blocked: Cause | undefined,
-    failure?: HookFailure,
-  ): void {
-    if (failure !== undefined) {
-      this.report('message.appending', turn, [{ failure, message: item.message as UserMessage }], false);
-    }
-    const promptId = promptIdOf(message);
-    const base = {
-      type: 'message.appended' as const,
-      turnId: turn.id,
-      ...(step === undefined ? {} : { step: turn.step }),
-      source: item.kind,
-      ...(promptId === undefined ? {} : { promptId }),
-    };
-    if (blocked !== undefined) {
-      this.record({ ...base, blocked });
-    } else {
-      this.record({ ...base, message });
-    }
-  }
-
-  private startStep(turn: LiveTurn): void {
-    if (!this.isCurrent(turn)) return;
-    if (turn.outcome?.type === 'aborted') {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    const step: StepState = {
-      id: randomUUID(),
-      scope: withAbort(turn.scope.signal),
-      steerRequested: false,
-      toolCallStreaming: false,
-      calls: [],
-      settled: {},
-    };
-    turn.step += 1;
-    turn.phase = 'stepStarting';
-    this.step = step;
-    if (turn.promptOnly === true) {
-      step.outcome = { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } };
-      turn.outcome = step.outcome;
-      this.post({ type: 'step.finish', turn, step });
-      return;
-    }
-    this.record({ type: 'step.started', turnId: turn.id, step: turn.step, stepId: step.id });
-    this.post({ type: 'step.hooks', turn, step });
-  }
-
-  private startStepStarting(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step, 'stepStarting')) return;
-    if (this.finishSteeredStep(turn, step)) return;
-    const messages = this.durable.messages;
-    const revision = this.revision;
-    this.complete(turn, this.stepStarting(turn, step, messages), (run) => ({
-      type: 'step.started',
-      turn,
-      step,
-      run,
-      messages,
-      revision,
-    }));
-  }
-
-  private async stepStarting(
-    turn: LiveTurn,
-    step: StepState,
-    messages: readonly Message[],
-  ): Promise<StepStartingRun> {
-    try {
-      return await runStepStarting(
-        this.hook,
-        {
-          turnId: turn.id,
-          step: turn.step,
-          messages,
-          profile: this.durable.profile,
-        },
-        step.scope.signal,
-      );
-    } catch (error) {
-      return { messages, failures: [runtimeFailure(error)] };
-    }
-  }
-
-  private finishSteeredStep(turn: LiveTurn, step: StepState): boolean {
-    if (!step.steerRequested || turn.outcome?.type === 'aborted') return false;
-    step.outcome = { type: 'continue', cause: STEERED };
-    turn.phase = 'ending';
-    this.post({ type: 'step.finish', turn, step });
-    return true;
-  }
-
-  private completeStepStarting(
-    turn: LiveTurn,
-    step: StepState,
-    run: StepStartingRun,
-    messages: readonly Message[],
-    revision: number,
-  ): void {
-    if (!this.isCurrentStep(turn, step, 'stepStarting')) return;
-    if (this.finishSteeredStep(turn, step)) return;
-    const reports = hookFailureReports('step.starting', run.failures);
-    const isFresh =
-      run.rewrittenFrom !== undefined
-        ? this.durable.messages === run.rewrittenFrom
-        : this.revision === revision && this.durable.messages === messages;
-    if (run.rewrittenBy !== undefined && isFresh) {
-      this.record({ type: 'context.settled', messages: [...run.messages], reason: run.rewrittenBy });
-    }
-    this.report('step.starting', turn, reports, true);
-    if (run.blocked !== undefined) {
-      step.outcome = { type: 'blocked', at: 'step.starting', cause: run.blocked };
-      if (run.turnOutcome !== undefined) turn.terminalOutcome = run.turnOutcome;
-      turn.outcome = step.outcome;
-    } else if (turn.promptOnly === true) {
-      step.outcome = { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } };
-      turn.outcome = step.outcome;
-    } else {
-      turn.phase = 'requesting';
-    }
-    this.post({ type: 'step.after_starting', turn, step });
-  }
-
-  private afterStepStarting(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step)) return;
-    if (step.outcome?.type === 'blocked' || turn.promptOnly === true) {
-      this.post({ type: 'step.finish', turn, step });
-      return;
-    }
-    if (this.finishSteeredStep(turn, step)) return;
-    const reminders = this.mailbox.drainReminders();
-    for (const message of reminders) turn.pending.push({ kind: 'remind', message });
-    turn.phase = 'appending';
-    this.advanceInputs(turn, step);
-  }
-
-  private completeStepInputs(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step) || turn.phase !== 'appending') return;
-    if (turn.outcome?.type === 'aborted') {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    if (this.finishSteeredStep(turn, step)) return;
-    if (this.deferForRequest(turn, step, () => { this.startStepRequest(turn, step); })) return;
-    this.startStepRequest(turn, step);
-  }
-
-  private startStepRequest(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step)) return;
-    if (turn.outcome?.type === 'aborted') {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    turn.phase = 'requesting';
-    if (this.finishSteeredStep(turn, step)) return;
-    if (this.turnRequester === undefined || this.profile === undefined) {
-      this.fail(turn, this.requesterError ?? new Error('loop has no requester'));
-      return;
-    }
-    if (!this.toolsSettled) {
-      this.toolsSettled = true;
-      if (this.profile.tools !== undefined) {
-        this.record({ type: 'tools.settled', tools: [...this.profile.tools] });
-      }
-    }
-    this.post({ type: 'request.start', turn, step });
-  }
-
-  flushReminders(): void {
-    if (!this.open()) return;
-    this.drainRemindersToHistory();
-    this.kick();
-  }
-
-  private drainRemindersToHistory(): void {
-    const messages = this.mailbox.drainReminders();
-    for (const message of messages) {
-      const promptId = promptIdOf(message);
-      this.record({
-        type: 'message.appended',
-        turnId: this.durable.nextTurnId,
-        source: 'remind',
-        ...(promptId === undefined ? {} : { promptId }),
-        message,
-      });
-    }
-  }
-
-  private appendReminders(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step, 'requesting')) return;
-    const messages = this.mailbox.drainReminders();
-    for (const message of messages) {
-      const promptId = promptIdOf(message);
-      this.record({
-        type: 'message.appended',
-        turnId: turn.id,
-        step: turn.step,
-        source: 'remind',
-        ...(promptId === undefined ? {} : { promptId }),
-        message,
-      });
-    }
-  }
-
-  private startRequest(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step, 'requesting')) return;
-    if (this.finishSteeredStep(turn, step)) return;
-    if (this.deferForRequest(turn, step, () =>{  this.startRequest(turn, step); })) return;
-    const requester = this.turnRequester;
-    const profile = this.profile;
-    if (requester === undefined || profile === undefined) {
-      this.fail(turn, this.requesterError ?? new Error('loop has no requester'));
-      return;
-    }
-    const outcome = runLoopRequest(
-      requester,
-      {
-        turnId: turn.id,
-        step: turn.step,
-        messages: this.durable.messages,
-        profile,
-        policy: this.policy.asPolicy(),
-        signal: step.scope.signal,
-        ...(this.llmObserver === undefined ? {} : { observer: this.llmObserver }),
-      },
-      (event) => {
-        this.post({ type: 'llm.progress', turn, step, event });
-        this.kickGuarded();
-      },
-    );
-    this.complete(turn, outcome, (result) => ({ type: 'llm.completed', turn, step, outcome: result }));
-  }
-
-  private requestProgress(turn: LiveTurn, step: StepState, event: LoopRequestProgress): void {
-    if (!this.isCurrentStep(turn, step, 'requesting')) return;
-    if (event.type === 'llm.delta.request_id') this.requestId = event.requestId;
-    if (event.type === 'llm.delta.part') {
-      if (event.part.type === 'function' || event.part.type === 'tool_call_part') {
-        step.toolCallStreaming = true;
-      } else {
-        const part = event.part;
-        if (step.partialMessage === undefined || step.partialMessage === null) {
-          const content = [structuredClone(part)];
-          step.partialContent = content;
-          step.partialMessage = { role: 'assistant', content, toolCalls: [], attributes: { partial: true } };
-        } else if (step.partialContent !== undefined) {
-          appendPartialPart(step.partialContent, part);
-        } else {
-          const content = appendPartialPart([...step.partialMessage.content], part);
-          step.partialContent = content;
-          step.partialMessage = { ...step.partialMessage, content };
-        }
-      }
-    }
-    if (turn.outcome?.type === 'aborted') {
-      if (event.type === 'llm.delta.part') this.record({ ...event, turnId: turn.id, step: turn.step });
-      return;
-    }
-    if (event.type === 'llm.retry') {
-      step.toolCallStreaming = false;
-      const message = event.message;
-      if (message !== undefined && message !== null) {
-        this.record({ type: 'message.appended', turnId: turn.id, step: turn.step, source: 'partial', message });
-        step.partialMessage = message;
-        step.partialContent = undefined;
-      }
-    }
-    this.record({ ...event, turnId: turn.id, step: turn.step });
-  }
-
-  private completeRequest(turn: LiveTurn, step: StepState, outcome: LlmOutcome): void {
-    if (!this.isCurrentStep(turn, step, 'requesting')) return;
-    if (turn.abortGrace !== undefined) {
-      clearTimeout(turn.abortGrace);
-      turn.abortGrace = undefined;
-    }
-    step.llm = outcome;
-    if (typeof outcome.requestId === 'string') this.requestId = outcome.requestId;
-    if (outcome.type === 'done' && outcome.message.toolCalls.length === 0) {
-      turn.stopReason = outcome.finish?.finishReason ?? 'completed';
-    }
-    const toolCalls = outcome.type === 'done' ? outcome.message.toolCalls : [];
-    step.calls.push(
-      ...toolCalls.map((toolCall, index) => ({ key: `${turn.id}:${turn.step}:${index}`, toolCall })),
-    );
-    this.record({ type: 'llm.ended', turnId: turn.id, step: turn.step, outcome });
-    const message = outcome.message;
-    if (outcome.type === 'aborted') {
-      const preserved = step.partialMessage ?? message;
-      if (preserved !== undefined && preserved !== null) {
-        const content = preserved.content.filter(meaningfulPart);
-        if (content.length > 0) {
-          this.record({
-            type: 'message.appended',
-            turnId: turn.id,
-            step: turn.step,
-            source: 'partial',
-            message: { ...preserved, content },
-          });
-        }
-      }
-    } else if (message !== undefined && message !== null && step.partialMessage !== message) {
-      this.record({
-        type: 'message.appended',
-        turnId: turn.id,
-        step: turn.step,
-        source: outcome.type === 'failed' ? 'partial' : 'llm',
-        message,
-      });
-    }
-    step.partialMessage = undefined;
-    step.partialContent = undefined;
-    if (outcome.type !== 'done' && this.finishSteeredStep(turn, step)) return;
-    if (toolCalls.length > 0) {
-      turn.phase = 'batching';
-      this.post({ type: 'batch.start', turn, step });
-    } else {
-      turn.phase = 'ending';
-      this.post({ type: 'step.ending', turn, step });
-    }
-  }
-
-  private startBatch(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step, 'batching')) return;
-    if (turn.outcome?.type === 'aborted') {
-      this.post({ type: 'tools.start', turn, step });
-      return;
-    }
-    this.complete(turn, this.batchStarting(turn, step), (run) => ({ type: 'batch.started', turn, step, run }));
-  }
-
-  private async batchStarting(turn: LiveTurn, step: StepState): Promise<ToolBatchStartingRun> {
-    try {
-      return await runToolBatchStarting(
-        this.hook,
-        {
-          turnId: turn.id,
-          step: turn.step,
-          toolCalls: step.calls.map((call) => call.toolCall),
-        },
-        turn.scope.signal,
-      );
-    } catch (error) {
-      return { failures: [runtimeFailure(error)] };
-    }
-  }
-
-  private completeBatchStarting(turn: LiveTurn, step: StepState, run: ToolBatchStartingRun): void {
-    if (!this.isCurrentStep(turn, step, 'batching')) return;
-    const reports = hookFailureReports('tool.batch-starting', run.failures);
-    if (run.blocked !== undefined) {
-      const blocked = run.blocked;
-      for (const { key, toolCall } of step.calls) {
-        const outcome = blockedToolOutcome(toolCall, blocked.cause, blocked.result);
-        this.record({ type: 'tool.started', turnId: turn.id, step: turn.step, toolCall });
-        this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: toolCall.id, outcome, detached: false });
-        step.settled[key] = outcome.message;
-      }
-    }
-    this.report('tool.batch-starting', turn, reports, true);
-    turn.phase = 'acting';
-    this.post({ type: 'tools.start', turn, step });
-  }
-
-  private startActing(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step, 'acting')) return;
-    const slots: LiveTool[] = [];
-    step.nextCallIndex = 0;
-    step.stopTurn = false;
-    if (turn.outcome?.type === 'aborted') {
-      this.settleUnstartedTools(turn, step, turn.outcome.reason);
-    } else {
-      const first = this.nextToolCall(step);
-      if (first !== undefined) slots.push(this.startToolCall(turn, step, first));
-    }
-    this.post({ type: 'tools.execute', turn, step, slots });
-  }
-
-  private nextToolCall(step: StepState): StepState['calls'][number] | undefined {
-    let index = step.nextCallIndex ?? 0;
-    while (index < step.calls.length) {
-      const call = step.calls[index++]!;
-      step.nextCallIndex = index;
-      if (step.settled[call.key] === undefined) return call;
-    }
-    step.nextCallIndex = index;
-    return undefined;
-  }
-
-  private startToolCall(turn: LiveTurn, step: StepState, call: StepState['calls'][number]): LiveTool {
-    const context: LoopToolContext = {
-      origin: 'loop',
-      turnId: turn.id,
-      step: turn.step,
-      ...this.toolContext?.(turn.id),
-    };
-    const handler = this.executor.execute(call.toolCall, context);
-    const slot: LiveTool = {
-      key: call.key,
-      toolCall: call.toolCall,
-      turnId: turn.id,
-      step: turn.step,
-      handler,
-      detached: false,
-      announced: false,
-      responded: false,
-      done: false,
-      waiters: new Set(),
-    };
-    this.tools.set(call.key, slot);
-    return slot;
-  }
-
-  private executeTools(turn: LiveTurn, step: StepState, slots: LiveTool[]): void {
-    if (!this.isCurrentStep(turn, step, 'acting')) return;
-    for (const slot of slots) this.executeTool(slot);
-    if (slots.length === 0) this.advanceTools(turn, step);
-  }
-
-  private advanceTools(turn: LiveTurn, step: StepState): void {
-    if (this.turn !== turn || this.step !== step || turn.phase !== 'acting') return;
-    if (step.stopTurn === true || step.skipBatch === true) {
-      this.skipPendingTools(turn, step);
-    } else {
-      const next = this.nextToolCall(step);
-      if (next !== undefined) {
-        this.executeTool(this.startToolCall(turn, step, next));
-        return;
-      }
-    }
-    if (allSettled(step)) this.post({ type: 'acting.complete', turn, step });
-  }
-
-  private skipPendingTools(turn: LiveTurn, step: StepState): void {
-    let call = this.nextToolCall(step);
-    while (call !== undefined) {
-      this.record({ type: 'tool.started', turnId: turn.id, step: turn.step, toolCall: call.toolCall });
-      const error = {
-        outcome: 'failed' as const,
-        type: 'rejected' as const,
-        phase: 'starting' as const,
-        reason: 'Skipped after a tool result asked to stop the turn.',
-      };
-      const result: ToolResult = {
-        toolCallId: call.toolCall.id,
-        content: [{ type: 'text', text: 'Tool skipped because a previous tool call stopped the turn.' }],
-        outcome: { type: 'failed', error },
-      };
-      const outcome = { type: 'failed' as const, message: toolOutcomeMessage(call.toolCall, result), error };
-      this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: call.toolCall.id, outcome, detached: false });
-      settle(step, call.key, outcome);
-      call = this.nextToolCall(step);
-    }
-  }
-
-  private executeTool(slot: LiveTool): void {
-    const prepared = (): void => {
-      this.post({ type: 'tool.prepared', slot });
-      this.kickGuarded();
-    };
-    const unsubscribe = slot.handler.observe((event) => {
-      if (event.type !== 'change') return;
-      const snapshot = event.snapshot;
-      if (
-        snapshot.phase === 'execute' ||
-        snapshot.status === 'success' ||
-        snapshot.status === 'failed' ||
-        snapshot.status === 'aborted'
-      ) prepared();
-    });
-    void Promise.resolve(slot.handler).then((response) => {
-      this.post({ type: 'tool.responded', slot, response });
-      this.kickGuarded();
-    }, (error: unknown) => {
-      unsubscribe();
-      this.post({ type: 'tool.failed', slot, error });
-      this.kickGuarded();
-    });
-    void slot.handler.wait().then((result) => {
-      unsubscribe();
-      this.post({ type: 'tool.completed', slot, result });
-      this.kickGuarded();
-    }, (error: unknown) => {
-      unsubscribe();
-      this.post({ type: 'tool.failed', slot, error });
-      this.kickGuarded();
-    });
-  }
-
-  private announceTool(slot: LiveTool): void {
-    if (slot.announced || slot.done) return;
-    slot.announced = true;
-    const prepared = slot.handler.snapshot().prepared as { display?: { kind: string } } | undefined;
-    this.record({
-      type: 'tool.started',
-      taskId: slot.handler.taskId,
-      turnId: slot.turnId,
-      step: slot.step,
-      toolCall: slot.toolCall,
-      args: slot.handler.snapshot().args,
-      display: prepared?.display,
-    });
-  }
-
-  private failTool(slot: LiveTool, error: unknown): void {
-    if (slot.done) return;
-    slot.responded = true;
-    slot.done = true;
-    this.tools.delete(slot.key);
-    this.notifyTool(slot);
+  private async ownerStarting(
+    state: TurnState,
+    ctx: TurnHookContext,
+  ): Promise<Extract<TurnOutcome, { type: 'done' | 'blocked' }> | void> {
     const turn = this.turn;
-    const step = this.step;
-    if (turn?.id !== slot.turnId || turn.step !== slot.step || step === undefined) return;
-    step.outcome = { type: 'failed', error };
-    step.settled[slot.key] = null;
-    this.advanceTools(turn, step);
+    if (turn === undefined || turn.machine.id !== state.id) throw new Error('turn is no longer active');
+    if (state.kind === 'resume') {
+      if (this.mailbox.hasNotify) return { type: 'done', cause: { by: 'loop', reason: 'notify' } };
+      return;
+    }
+    const run = await (async (): Promise<TurnStartingRun> => {
+      try {
+        return await runTurnStarting(
+          this.hook,
+          { turnId: state.id, trigger: state.trigger, pending: turn.pending },
+          ctx.signal,
+        );
+      } catch (error) {
+        return { failures: [runtimeFailure(error)] };
+      }
+    })();
+    if (this.turn !== turn || ctx.signal.aborted) return;
+    this.transition(() => {
+      turn.starting = false;
+      turn.startBlocked = run.blocked !== undefined;
+      const reports = hookFailureReports('turn.starting', run.failures);
+      turn.pending.push(...reports.map(({ message }) => ({ kind: 'notify' as const, message })));
+      this.report('turn.starting', turn, state.step, reports, false);
+      if (run.blocked !== undefined) this.settleBlockedTurn(turn);
+      else this.announceTurn(turn, false);
+    });
+    if (run.blocked !== undefined) return { type: 'blocked', at: 'turn.starting', cause: run.blocked };
   }
 
-  private respondToTool(slot: LiveTool, response: ToolExecutionResponse): void {
-    if (slot.responded) return;
-    slot.responded = true;
-    if (isToolDetachAck(response)) {
-      slot.detached = true;
-      const outcome = {
-        type: 'succeeded' as const,
-        message: toolOutcomeMessage(slot.toolCall, response, true),
-      };
-      this.record({
-        type: 'tool.ended',
-        taskId: slot.handler.taskId,
-        turnId: slot.turnId,
-        step: slot.step,
-        toolCallId: slot.toolCall.id,
-        outcome,
-        detached: true,
-      });
-    } else {
-      slot.result = response;
-      const outcome = toolOutcomeOf(slot);
-      this.record({
-        type: 'tool.ended',
-        taskId: slot.handler.taskId,
-        turnId: slot.turnId,
-        step: slot.step,
-        toolCallId: slot.toolCall.id,
-        outcome,
-        detached: false,
-        result: {
-          output: response.content.every((part) => part.type === 'text')
-            ? response.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
-            : response.content,
-          isError: response.outcome.type === 'success' ? undefined : true,
-          durationMs: response.durationMs,
-          stopTurn: response.stopTurn === true ? true : undefined,
-          stopTurnReason: response.stopTurnReason,
-        },
-      });
-    }
+  private async ownerRequesting(
+    state: TurnState,
+    ctx: TurnHookContext,
+  ): Promise<Extract<TurnOutcome, { type: 'done' }> | void> {
     const turn = this.turn;
-    const step = this.step;
-    if (turn?.id !== slot.turnId || turn.step !== slot.step || step === undefined) return;
-    if (!isToolDetachAck(response) && response.stopTurn === true) step.stopTurn = true;
-    const outcome = isToolDetachAck(response)
-      ? { type: 'succeeded' as const, message: toolOutcomeMessage(slot.toolCall, response, true) }
-      : toolOutcomeOf(slot);
-    settle(step, slot.key, outcome);
-    this.advanceTools(turn, step);
-  }
-
-  private completeTool(slot: LiveTool, result: ToolResult): void {
-    if (slot.done) return;
-    slot.result = result;
-    slot.done = true;
-    if (slot.detached) {
-      slot.completionPending = true;
-      const outcome = asyncOutcomeOf(slot);
-      const completion = slot.completion ?? this.completionFactory;
-      if (completion === undefined) {
-        const message = completionMessage(slot.toolCall, outcome, result);
-        slot.completionMessage = Promise.resolve(message);
-        this.post({ type: 'tool.detached_completed', slot, outcome, completion: message });
-      } else {
-        slot.completionMessage = resolveCompletionMessage({
-          toolCall: slot.toolCall,
-          outcome,
-          result,
-        }, completion);
-        void slot.completionMessage.then((message) => {
-          this.post({ type: 'tool.detached_completed', slot, outcome, completion: message });
-          this.kickGuarded();
-        }, (error: unknown) => {
-          if (this.phase === 'closed') {
-            this.closeDetached();
-            this.kickGuarded();
-            return;
-          }
-          const failed: AsyncToolOutcome = { type: 'failed', error };
-          const input = { toolCall: slot.toolCall, outcome: failed, result };
-          const fallback = async (): Promise<UserMessage> => {
-            try {
-              if (completion.onRejected !== undefined) {
-                return await completion.onRejected(error, input);
-              }
-            } catch {
-            }
-            return completionMessage(slot.toolCall, failed, result);
-          };
-          void fallback().then((message) => {
-            if (this.phase === 'closed') return;
-            this.post({ type: 'tool.detached_rejected', slot, outcome: failed, completion: message });
-            this.kickGuarded();
-          });
-        });
-      }
-      this.kick();
-      return;
+    if (turn === undefined || turn.machine.id !== state.id) return;
+    await this.settleCompletions();
+    if (this.turn !== turn || ctx.signal.aborted) return;
+    if (this.completionHandoff) {
+      this.completionHandoff = false;
+      return { type: 'done', cause: { by: 'loop', reason: 'notify' } };
     }
-    this.tools.delete(slot.key);
-    this.notifyTool(slot);
+    const reminders = this.mailbox.drainReminders().map((message) => ({ kind: 'remind' as const, message }));
+    if (reminders.length === 0) return;
+    ctx.append(...reminders);
   }
 
-  private completeDetached(slot: LiveTool, outcome: AsyncToolOutcome, message: UserMessage): void {
-    if (this.tools.get(slot.key) !== slot) return;
-    if (this.phase === 'closed') {
-      this.completeDetachedClose([{ slot, outcome, message }]);
-      return;
-    }
-    slot.completionOutcome = outcome;
-    slot.completionMessageValue = message;
-    this.drainDetachedCompletions();
+  private async ownerContinuing(
+    state: TurnState,
+  ): Promise<Extract<TurnOutcome, { type: 'done' }> | void> {
+    if (this.turn?.machine.id !== state.id) return;
+    await this.settleCompletions();
   }
 
-  private drainDetachedCompletions(): void {
-    let drained = false;
-    for (const slot of Array.from(this.tools.values())) {
-      const message = slot.completionMessageValue;
-      const outcome = slot.completionOutcome;
-      if (message === undefined || outcome === undefined) continue;
-      this.tools.delete(slot.key);
-      slot.completionPending = false;
-      this.notifyTool(slot);
-      const shouldQueue = this.shouldQueueTaskNotification?.(slot.handler.taskId) ?? true;
-      this.record({ type: 'tool.async_ended', taskId: slot.handler.taskId, turnId: slot.turnId, step: slot.step, toolCallId: slot.toolCall.id, outcome, message });
-      if (shouldQueue) {
-        this.record({ type: 'prompt.notified', message });
-        if (this.turn !== undefined) this.completionHandoff = true;
-        this.mailbox.queue([message]);
-      }
-      drained = true;
-    }
-    if (!drained) return;
-    if (!this.resetting && !this.quiescingForClose) this.held = false;
-    this.schedule();
-  }
-
-  private deferForCompletion(continuation: () => void): boolean {
-    this.drainDetachedCompletions();
-    if (!this.hasPendingCompletions) return false;
-    this.completionContinuation = continuation;
-    return true;
-  }
-
-  private deferForRequest(turn: LiveTurn, step: StepState, continuation: () => void): boolean {
-    if (this.deferForCompletion(continuation)) return true;
-    if (!this.completionHandoff) return false;
-    this.completionHandoff = false;
-    step.outcome = { type: 'done', cause: { by: 'loop', reason: 'notify' } };
-    this.finalizeStep(turn, step);
-    this.post({ type: 'turn.finish', turn });
-    return true;
-  }
-
-  private notifyTool(slot: LiveTool): void {
-    for (const notify of Array.from(slot.waiters)) notify();
-  }
-
-  private abortToolCall(toolCallId: string, reason: unknown): void {
-    for (const slot of this.tools.values()) {
-      if (slot.toolCall.id === toolCallId && !slot.detached && !slot.done) {
-        void slot.handler.stop(reason);
-      }
-    }
-  }
-
-  private settleUnstartedTools(turn: LiveTurn, step: StepState, reason: unknown): void {
-    for (const call of step.calls) {
-      if (step.settled[call.key] !== undefined || this.tools.has(call.key)) continue;
-      this.record({ type: 'tool.started', turnId: turn.id, step: turn.step, toolCall: call.toolCall });
-      const outcome = abortedToolOutcome(call.toolCall, reason);
-      this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: call.toolCall.id, outcome, detached: false });
-      settle(step, call.key, outcome);
-    }
-  }
-
-  private appendToolEntries(turn: LiveTurn, step: StepState): void {
-    const messages = step.calls.flatMap((call) => step.settled[call.key] ?? []);
-    for (const message of messages) {
-      this.record({ type: 'message.appended', turnId: turn.id, step: turn.step, source: 'tool', message });
-    }
-  }
-
-  private forceSettleTools(turn: LiveTurn, step: StepState, reason: unknown): void {
-    for (const call of step.calls) {
-      if (step.settled[call.key] !== undefined) continue;
-      const slot = this.tools.get(call.key);
-      if (slot !== undefined) {
-        slot.done = true;
-        this.tools.delete(call.key);
-        this.notifyTool(slot);
-      }
-      const outcome = abortedToolOutcome(call.toolCall, reason);
-      this.record({ type: 'tool.ended', turnId: turn.id, step: turn.step, toolCallId: call.toolCall.id, outcome, detached: false });
-      settle(step, call.key, outcome);
-    }
-  }
-
-  private settleToolsAndFinish(turn: LiveTurn, force = false): void {
-    if (this.turn !== turn) return;
-    const step = this.step;
-    if (step === undefined) {
-      this.post({ type: 'turn.finish', turn });
-      return;
-    }
-    const reason = turn.outcome?.type === 'aborted' ? turn.outcome.reason : undefined;
-    this.settleUnstartedTools(turn, step, reason);
-    if (!allSettled(step)) {
-      if (!force) return;
-      this.forceSettleTools(turn, step, reason);
-    }
-    this.appendToolEntries(turn, step);
-    this.finalizeStep(turn, step);
-    this.post({ type: 'turn.finish', turn });
-  }
-
-  private completeActing(turn: LiveTurn, step: StepState): void {
-    if (this.turn !== turn || this.step !== step || turn.phase !== 'acting' || !allSettled(step)) return;
-    this.appendToolEntries(turn, step);
-    turn.phase = 'ending';
-    this.post({ type: 'step.ending', turn, step });
-  }
-
-  private startStepEnding(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step, 'ending')) return;
-    this.complete(turn, Promise.resolve(this.stepEnding(turn, step)), (run) => ({ type: 'step.ended', turn, step, run }));
-  }
-
-  private stepEnding(turn: LiveTurn, step: StepState): StepEndingRun | Promise<StepEndingRun> {
-    const draft = draftOutcome(step);
-    try {
-      const input: StepEndingInput = {
-        turnId: turn.id,
-        step: turn.step,
-        draft,
-        messages: this.durable.messages,
-      };
-      const ending = runStepEndingHooks(this.hook, input, turn.scope.signal);
-      const settle = (run: StepEndingRun): StepEndingRun => {
-        if (!run.stoppingDecided && isFilteredDraft(step, draft)) turn.filtered = true;
-        return run;
-      };
-      return isPromiseLike(ending) ? Promise.resolve(ending).then(settle) : settle(ending);
-    } catch (error) {
-      return {
-        outcome: draft,
-        stoppingDecided: true,
-        failures: [{ point: draft.type === 'continue' ? 'step.continuing' : 'step.stopping', failure: runtimeFailure(error) }],
-      };
-    }
-  }
-
-  private completeStepEnding(turn: LiveTurn, step: StepState, run: StepEndingRun): void {
-    if (!this.isCurrentStep(turn, step, 'ending')) return;
-    step.outcome = run.outcome;
-    if (run.turnOutcome !== undefined) turn.terminalOutcome = run.turnOutcome;
-    if (run.outcome.type !== 'continue' && turn.outcome?.type !== 'aborted') turn.outcome = run.outcome;
-    for (const { point, failure } of run.failures) {
-      this.report(point, turn, hookFailureReports(point, [failure]), true);
-    }
-    this.post({ type: 'step.finish', turn, step });
-  }
-
-  private finishStep(turn: LiveTurn, step: StepState): void {
-    if (!this.isCurrentStep(turn, step)) return;
-    if (step.outcome?.type === 'continue' && this.deferForCompletion(() =>{  this.finishStep(turn, step); })) return;
-    this.finalizeStep(turn, step);
-    this.post({ type: 'step.finished', turn, step });
-  }
-
-  private afterStepFinished(turn: LiveTurn, _step: StepState): void {
-    if (this.turn !== turn || this.step !== undefined) return;
-    if (turn.outcome?.type === 'aborted' || turn.phase === 'finished') this.post({ type: 'turn.finish', turn });
-    else if (turn.pending.length > 0) this.post({ type: 'turn.append', turn });
-    else this.post({ type: 'step.start', turn });
-  }
-
-  private endedStep(turnId: number, step: number, outcome: StepOutcome, llm?: LlmOutcome) {
-    return {
-      type: 'step.ended' as const,
-      turnId,
-      step,
-      outcome,
-      timing: llm?.timing,
-      llmTiming: llmMessageTiming(llm?.timing),
-    };
-  }
-
-  private finalizeStep(turn: LiveTurn, step: StepState): void {
-    const draft = step.outcome ?? { type: 'aborted' as const };
+  private resolveStepEnding(turnState: TurnState, step: TurnStep, draft: StepOutcome): TurnStepResolution {
+    const turn = this.turn;
+    if (turn?.machine.id !== turnState.id) return { outcome: draft };
     const stopsTurn = draft.type === 'done' && draft.cause?.reason === 'stop_turn';
-    if (stopsTurn) {
-      turn.stopReason = draft.cause?.message ?? 'stop_turn';
-    }
     let outcome: StepOutcome = draft.type === 'continue' && this.mailbox.hasNotify && turn.pending.length === 0
-      ? { type: 'done' as const, cause: { by: 'loop', reason: 'notify' } }
+      ? { type: 'done', cause: { by: 'loop', reason: 'notify' } }
       : draft;
     if (stopsTurn) {
       for (const message of this.mailbox.takeNotify()) {
@@ -2676,97 +1605,58 @@ class LoopActor implements Loop {
         turn.pending.some(
           (item) => item.kind === 'notify' && item.message.content.length === 0,
         ));
+    let bypassMaxSteps: boolean | undefined;
+    let bypassStep: number | undefined;
     if (continuation) {
       turn.bypassMaxSteps = true;
-      turn.bypassStep = turn.step + 1;
+      turn.bypassStep = step.number + 1;
+      bypassMaxSteps = true;
+      bypassStep = turn.bypassStep;
     }
     if (outcome.type === 'done' && continuation) {
-      turn.outcome = undefined;
       outcome = { type: 'continue', cause: { by: 'loop', reason: 'handoff' } };
     }
-    step.outcome = outcome;
-    if (turn.promptOnly !== true) this.record(this.endedStep(turn.id, turn.step, outcome, step.llm));
-    this.step = undefined;
-    if (outcome.type === 'continue') return;
-    turn.outcome = outcome;
-    turn.phase = 'finished';
+    return {
+      outcome,
+      ...(bypassMaxSteps === undefined ? {} : { bypassMaxSteps }),
+      ...(bypassStep === undefined ? {} : { bypassStep }),
+    };
   }
 
-  private finishTurn(turn: LiveTurn): void {
-    if (this.turn !== turn) return;
-    if (turn.abortGrace !== undefined) {
-      clearTimeout(turn.abortGrace);
-      turn.abortGrace = undefined;
-    }
-    const retract = !turn.announced
-      && (turn.outcome?.type === 'aborted' || turn.cancelledBeforeStart === true)
-      && !turn.resumed;
-    if (!retract) this.announceTurn(turn);
-    if (this.step !== undefined) this.finalizeStep(turn, this.step);
-    for (const [key, slot] of this.tools) {
-      if (slot.turnId !== turn.id || slot.detached) continue;
-      slot.done = true;
-      this.tools.delete(key);
-      this.notifyTool(slot);
-    }
-    const outcome = convergeTurnOutcome(turn.outcome ?? { type: 'aborted' as const }, {
-      filtered: turn.filtered === true,
-      ...(turn.terminalOutcome === undefined ? {} : { terminal: turn.terminalOutcome }),
-    });
-    turn.outcome = outcome;
-    turn.phase = 'finished';
-    if (!retract) {
-      if (outcome.type === 'aborted') this.appendPendingReminders(turn);
-      const held = outcome.type === 'aborted' && turn.continueAfterAbort === true ? false : this.held;
-      const continuation = this.resolveContinuation(held);
-      const stopReason = turn.promptOnly === true ? 'prompt_only' : turn.stopReason;
-      const durationMs = turn.promptOnly === true ? 0 : Date.now() - turn.startedAt;
-      this.record({
-        type: 'turn.ended',
-        turnId: turn.id,
-        outcome,
-        ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
-        promptIds: turn.promptIds,
-        ...(turn.origin === undefined ? {} : { origin: turn.origin }),
-        durationMs,
-        ...(stopReason === undefined ? {} : { stopReason }),
-        requestId: this.requestId,
-        ...(continuation === undefined ? {} : { continuation }),
+  private async settleCompletions(): Promise<void> {
+    while (true) {
+      this.drainDetachedCompletions();
+      if (!this.hasPendingCompletions) return;
+      await new Promise<void>((resolve) => {
+        this.completionWaiters.add(resolve);
       });
     }
-    if (turn.pending.length > 0) {
-      const pending = turn.pending;
-      turn.pending = [];
-      this.mailbox.restore(pending);
-      this.held = true;
-    }
-    this.completionHandoff = false;
-    this.completionContinuation = undefined;
-    this.turn = undefined;
-    this.phase = this.phase === 'closed' ? 'closed' : 'idle';
-    this.turnRequester = undefined;
-    this.profile = undefined;
-    this.requesterError = undefined;
-    this.toolsSettled = false;
-    this.completedTurns.push(turn);
-    if (
-      outcome.type === 'aborted' &&
-      turn.continueAfterAbort === true &&
-      this.closeCompletion === undefined &&
-      !this.quiescingForClose
-    ) {
-      this.held = false;
-    }
-    this.drainEvents();
-    this.schedule();
   }
 
-  private appendPendingReminders(turn: LiveTurn): void {
-    for (const message of this.mailbox.drainReminders()) {
-      const promptId = promptIdOf(message);
+  private async ownerEnding(event: TurnEnding, ctx: Pick<TurnHookContext, 'append'>): Promise<void> {
+    const turn = this.turn;
+    if (turn === undefined || turn.machine.id !== event.turn.id) return;
+    if (!turn.announced && event.turn.outcome.type === 'aborted') return;
+    if (event.turn.outcome.type !== 'aborted') return;
+    for (const message of this.mailbox.drainReminders()) ctx.append({ kind: 'remind', message });
+  }
+
+  flushReminders(): void {
+    if (!this.open()) return;
+    this.actor.act(() => {
+      if (!this.open()) return;
+      this.drainRemindersToHistory();
+    });
+  }
+
+  private drainRemindersToHistory(): void {
+    if (this.turn !== undefined) return;
+    const messages = this.mailbox.drainReminders();
+    for (const message of messages) {
+      const promptId = promptIdOfMessage(message);
       this.record({
         type: 'message.appended',
-        turnId: turn.id,
+        turnId: this.durable.nextTurnId,
         source: 'remind',
         ...(promptId === undefined ? {} : { promptId }),
         message,
@@ -2794,14 +1684,18 @@ class LoopActor implements Loop {
       ? { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } }
       : { type: 'aborted', reason: CRASHED };
     const message = unfinished.message ?? this.fallbackUserMessage();
-    this.settleUnfinished(outcome.type === 'done' ? { type: 'done', cause: outcome.cause } : { type: 'aborted', reason: CRASHED });
+    this.settleUnfinished(
+      outcome.type === 'done'
+        ? { type: 'done', cause: outcome.cause }
+        : { type: 'aborted', reason: CRASHED },
+    );
     const continuation: TurnContinuation = followedByWork || this.hasFollowUpTurn(this.held)
       ? 'turn'
       : this.hasActiveBackgroundTasks
         ? 'background'
         : 'none';
     const origin = message?.attributes?.origin;
-    const promptId = promptIdOf(message);
+    const promptId = promptIdOfMessage(message);
     this.record({
       type: 'turn.ended',
       turnId: unfinished.turnId,
@@ -2814,106 +1708,581 @@ class LoopActor implements Loop {
     });
   }
 
-  private continueTurn(force: boolean): void {
-    if (this.resetting || this.phase !== 'idle') return;
-    if (!this.schedulingAllowed()) return;
-    if (this.deferForCompletion(() =>{  this.continueTurn(force); })) return;
+  private continueTurn(ctrl: LoopControl, force: boolean): void {
+    if (ctrl.state.status !== 'idle') return;
     const unfinished = this.durable.unfinished;
     if (unfinished !== undefined && isResumable(this.durable)) {
       this.settleUnfinished({ type: 'continue', cause: CRASHED });
-      this.activate(createTurn(this.root, {
+      this.activate(ctrl, {
         id: unfinished.turnId,
+        kind: 'resume',
         trigger: unfinished.trigger,
+        initialPending: [],
+        promptOnly: false,
+        bypassMaxSteps: false,
         step: unfinished.step,
-        pending: [],
-        resumed: true,
-      }));
+      });
       return;
     }
     const continues = force || canContinue(this.durable.messages);
     this.closeUnfinished(this.mailbox.hasTrigger || continues);
     if (!this.mailbox.hasTrigger && continues) {
-      this.activate(createTurn(this.root, {
+      this.activate(ctrl, {
         id: this.durable.nextTurnId,
+        kind: 'continue',
         trigger: 'continue',
+        initialPending: [],
+        promptOnly: false,
+        bypassMaxSteps: false,
         step: 0,
-        pending: [],
-      }));
+      });
       return;
     }
     this.held = false;
-    this.schedule();
   }
 
-  private closeRuntime(): void {
-    if (this.phase !== 'closed') {
-      this.mailbox.clearTriggers();
-      this.closeDetached();
-      this.phase = 'closed';
-      const turn = this.turn;
-      if (turn !== undefined) this.closeTurn(turn);
-      this.root.abort();
+  private finishTurn(
+    turn: RunningTurn,
+    outcome: TurnOutcome,
+    endedEvent?: Extract<LoopEmitted, { type: 'turn.ended' }>,
+  ): void {
+    if (this.turn !== turn) return;
+    this.actor.act((ctrl) => {
+      if (this.turn !== turn) return;
+      if (turn.pending.length > 0) {
+        const pending = turn.pending;
+        turn.pending = [];
+        if (this.open()) {
+          this.held = true;
+          this.mailbox.restore(pending);
+        }
+      }
+      turn.abortListener?.[Symbol.dispose]();
+      turn.abortListener = undefined;
+      for (const [key, slot] of this.tools) {
+        if (slot.turnId !== turn.machine.id || slot.detached) continue;
+        slot.done = true;
+        this.tools.delete(key);
+        this.notifyTool(slot);
+      }
+      const batch = this.toolBatch;
+      if (batch?.turnId === turn.machine.id) {
+        this.toolBatch = undefined;
+        batch.resolve({
+          outcomes: batch.calls.map((call, index) => {
+            void call;
+            return batch.outcomes[index] ?? null;
+          }),
+          failure: batch.failure,
+        });
+      }
+      if (this.completedToolBatch?.turnId === turn.machine.id) this.completedToolBatch = undefined;
+      this.completionHandoff = false;
+      if (
+        outcome.type === 'aborted' &&
+        turn.continueAfterAbort === true &&
+        !this.actor.closing &&
+        !this.quiescingForClose
+      ) {
+        this.held = false;
+      }
+      ctrl.setState({ status: 'idle' });
+      if (endedEvent !== undefined) ctrl.emit(endedEvent);
+      ctrl.afterDeliver(() => {
+        if (turn.completion === undefined) return;
+        turn.completion.resolve(turn.machine.state.outcome ?? outcome);
+      });
+    });
+  }
+
+  private closeRuntime(ctrl: LoopControl): Promise<void> | void {
+    this.mailbox.clearTriggers();
+    this.closeDetached();
+    const turn = turnOf(ctrl.state);
+    if (turn !== undefined) this.closeTurn(turn);
+    if (turn === undefined && !this.hasDetachedTools) return;
+    return (async () => {
+      await Promise.all([
+        turn?.machine.done ?? Promise.resolve({ type: 'aborted' as const }),
+        new Promise<void>((resolve) => {
+          if (!this.hasDetachedTools) {
+            resolve();
+            return;
+          }
+          this.detachedCloseWaiters.add(resolve);
+        }),
+      ]);
+      if (this.closeFailure !== undefined) throw this.closeFailure.error;
+    })();
+  }
+
+  private closeTurn(turn: RunningTurn): void {
+    const outcome = turn.machine.state.outcome;
+    const reason = outcome?.type === 'aborted' ? outcome.reason : CLOSED;
+    turn.machine.abort(reason, { force: true });
+  }
+
+  private executeToolBatch(batch: TurnToolBatch): TurnToolBatchResult | Promise<TurnToolBatchResult> {
+    if (batch.blocked !== undefined) {
+      const blocked = batch.blocked;
+      return this.recordUnstartedToolBatch(batch, (toolCall) => blockedToolOutcome(toolCall, blocked.cause, blocked.result));
+    }
+    if (batch.aborted !== undefined) return this.abortedBatchResult(batch, batch.aborted.reason);
+    const completion = deferred<TurnToolBatchResult>();
+    const active: ActiveToolBatch = {
+      ...batch,
+      outcomes: Array.from({ length: batch.calls.length }),
+      nextCallIndex: 0,
+      stopTurn: false,
+      skipBatch: false,
+      resolve: (result) => {
+        completion.resolve(result);
+      },
+    };
+    this.toolBatch = active;
+    this.advanceToolBatch(active);
+    return completion.promise;
+  }
+
+  private advanceToolBatch(batch: ActiveToolBatch): void {
+    if (this.toolBatch !== batch) return;
+    if (batch.stopTurn || batch.skipBatch) {
+      this.skipPendingBatchCalls(batch);
+      this.checkToolBatch(batch);
+      return;
+    }
+    while (batch.nextCallIndex < batch.calls.length) {
+      const index = batch.nextCallIndex;
+      batch.nextCallIndex += 1;
+      if (batch.outcomes[index] !== undefined) continue;
+      const call = batch.calls[index]!;
+      const slot = this.startToolCall(batch, call);
+      this.executeTool(slot);
+      return;
+    }
+    this.checkToolBatch(batch);
+  }
+
+  private startToolCall(batch: ActiveToolBatch, call: TurnToolBatch['calls'][number]): LiveTool {
+    const context: LoopToolContext = {
+      origin: 'loop',
+      turnId: batch.turnId,
+      step: batch.step,
+      ...this.toolContext?.(batch.turnId),
+    };
+    const handler = this.executor.execute(call.toolCall, context);
+    const slot: LiveTool = {
+      key: call.key,
+      toolCall: call.toolCall,
+      turnId: batch.turnId,
+      step: batch.step,
+      handler,
+      detached: false,
+      announced: false,
+      responded: false,
+      done: false,
+      waiters: new Set(),
+    };
+    this.tools.set(call.key, slot);
+    return slot;
+  }
+
+  private skipPendingBatchCalls(batch: ActiveToolBatch): void {
+    while (batch.nextCallIndex < batch.calls.length) {
+      const index = batch.nextCallIndex;
+      batch.nextCallIndex += 1;
+      if (batch.outcomes[index] !== undefined) continue;
+      const call = batch.calls[index]!;
+      this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall: call.toolCall });
+      const error = {
+        outcome: 'failed' as const,
+        type: 'rejected' as const,
+        phase: 'starting' as const,
+        reason: 'Skipped after a tool result asked to stop the turn.',
+      };
+      const result: ToolResult = {
+        toolCallId: call.toolCall.id,
+        content: [{ type: 'text', text: 'Tool skipped because a previous tool call stopped the turn.' }],
+        outcome: { type: 'failed', error },
+      };
+      const outcome: ToolCallOutcome = {
+        type: 'failed',
+        message: toolOutcomeMessage(call.toolCall, result),
+        error,
+      };
+      this.record({
+        type: 'tool.ended',
+        turnId: batch.turnId,
+        step: batch.step,
+        toolCallId: call.toolCall.id,
+        outcome,
+        detached: false,
+      });
+      batch.outcomes[index] = outcome;
     }
   }
 
-  private closeTurn(turn: LiveTurn): void {
-    const reason = turn.outcome?.type === 'aborted' ? turn.outcome.reason : CLOSED;
-    if (turn.outcome?.type !== 'aborted') this.releaseTurn(turn, { type: 'aborted', reason: CLOSED });
-    const step = this.step;
-    if (step !== undefined && step.outcome?.type !== 'aborted') step.outcome = { type: 'aborted', reason };
-    turn.scope.abort(reason);
+  private abortToolBatch(
+    batch: TurnToolBatch,
+    reason: unknown,
+    options?: { readonly force?: boolean },
+  ): TurnToolBatchResult | undefined {
+    const active = this.toolBatch;
+    if (active === undefined || active.turnId !== batch.turnId || active.step !== batch.step) {
+      const completed = this.completedToolBatch;
+      if (completed?.turnId === batch.turnId && completed.step === batch.step) return completed.result;
+      return this.abortedBatchResult(batch, reason);
+    }
+    this.transition(() => {
+      this.settleUnstartedBatchCalls(active, reason);
+      for (const slot of this.tools.values()) {
+        if (slot.turnId === batch.turnId && slot.step === batch.step && !slot.detached && !slot.done) {
+          void slot.handler.stop(reason);
+        }
+      }
+      if (options?.force === true) {
+        for (const [index, call] of active.calls.entries()) {
+          if (active.outcomes[index] !== undefined) continue;
+          const slot = this.tools.get(call.key);
+          if (slot === undefined || slot.done) continue;
+          slot.responded = true;
+          slot.done = true;
+          const outcome = abortedToolOutcome(call.toolCall, reason);
+          this.record({
+            type: 'tool.ended',
+            taskId: slot.handler.taskId,
+            turnId: slot.turnId,
+            step: slot.step,
+            toolCallId: call.toolCall.id,
+            outcome,
+            detached: false,
+          });
+          this.tools.delete(slot.key);
+          this.notifyTool(slot);
+          active.outcomes[index] = outcome;
+        }
+      }
+      this.checkToolBatch(active);
+    });
+    if (options?.force !== true) return undefined;
+    const completed = this.completedToolBatch;
+    if (completed?.turnId === batch.turnId && completed.step === batch.step) return completed.result;
+    return undefined;
+  }
+
+  private abortedBatchResult(batch: TurnToolBatch, reason: unknown): TurnToolBatchResult {
+    return this.recordUnstartedToolBatch(batch, (toolCall) => abortedToolOutcome(toolCall, reason));
+  }
+
+  private recordUnstartedToolBatch(
+    batch: TurnToolBatch,
+    makeOutcome: (toolCall: ToolCall) => ToolCallOutcome,
+  ): TurnToolBatchResult {
+    return this.transition(() => {
+      const outcomes = batch.calls.map(({ toolCall }) => {
+        const outcome = makeOutcome(toolCall);
+        this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall });
+        this.record({
+          type: 'tool.ended',
+          turnId: batch.turnId,
+          step: batch.step,
+          toolCallId: toolCall.id,
+          outcome,
+          detached: false,
+        });
+        return outcome;
+      });
+      const result: TurnToolBatchResult = { outcomes };
+      this.completedToolBatch = { turnId: batch.turnId, step: batch.step, result };
+      return result;
+    });
+  }
+
+  private settleUnstartedBatchCalls(batch: ActiveToolBatch, reason: unknown): void {
+    for (const [index, call] of batch.calls.entries()) {
+      if (batch.outcomes[index] !== undefined || this.tools.has(call.key)) continue;
+      this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall: call.toolCall });
+      const outcome = abortedToolOutcome(call.toolCall, reason);
+      this.record({
+        type: 'tool.ended',
+        turnId: batch.turnId,
+        step: batch.step,
+        toolCallId: call.toolCall.id,
+        outcome,
+        detached: false,
+      });
+      batch.outcomes[index] = outcome;
+    }
+  }
+
+  private settleToolBatch(slot: LiveTool, outcome: ToolCallOutcome | null, failure?: unknown): void {
+    const batch = this.toolBatch;
+    if (batch === undefined || batch.turnId !== slot.turnId || batch.step !== slot.step) return;
+    const index = batch.calls.findIndex((call) => call.key === slot.key);
+    if (index < 0 || batch.outcomes[index] !== undefined) return;
+    batch.outcomes[index] = outcome;
+    if (failure !== undefined) batch.failure = failure;
+    this.advanceToolBatch(batch);
+  }
+
+  private checkToolBatch(batch: ActiveToolBatch): void {
+    if (batch.outcomes.some((entry) => entry === undefined)) return;
+    if (this.toolBatch === batch) this.toolBatch = undefined;
+    const result: TurnToolBatchResult = {
+      outcomes: [...batch.outcomes] as (ToolCallOutcome | null)[],
+      failure: batch.failure,
+    };
+    this.completedToolBatch = { turnId: batch.turnId, step: batch.step, result };
+    batch.resolve(result);
+  }
+
+  private executeTool(slot: LiveTool): void {
+    const responded = this.actor.bind((ctrl, response: ToolExecutionResponse) => {
+      void ctrl;
+      this.respondToTool(slot, response);
+    });
+    const failed = this.actor.bind((ctrl, error: unknown) => {
+      void ctrl;
+      this.failTool(slot, error);
+    });
+    const completed = this.actor.bind((ctrl, result: ToolResult) => {
+      void ctrl;
+      this.completeTool(slot, result);
+    });
+    const prepared = this.actor.bind(() => this.announceTool(slot));
+    const unsubscribe = slot.handler.observe((event) => {
+      if (event.type !== 'change') return;
+      const snapshot = event.snapshot;
+      if (
+        snapshot.phase === 'execute' ||
+        snapshot.status === 'success' ||
+        snapshot.status === 'failed' ||
+        snapshot.status === 'aborted'
+      ) {
+        prepared();
+      }
+    });
+    void Promise.resolve(slot.handler).then((response) => {
+      responded(response);
+    }, (error: unknown) => {
+      unsubscribe();
+      failed(error);
+    });
+    void slot.handler.wait().then((result) => {
+      unsubscribe();
+      completed(result);
+    }, (error: unknown) => {
+      unsubscribe();
+      failed(error);
+    });
+  }
+
+  private announceTool(slot: LiveTool): void {
+    if (slot.announced || slot.done) return;
+    slot.announced = true;
+    const prepared = slot.handler.snapshot().prepared as { display?: { kind: string } } | undefined;
+    this.record({
+      type: 'tool.started',
+      taskId: slot.handler.taskId,
+      turnId: slot.turnId,
+      step: slot.step,
+      toolCall: slot.toolCall,
+      args: slot.handler.snapshot().args,
+      display: prepared?.display,
+    });
+  }
+
+  private failTool(slot: LiveTool, error: unknown): void {
+    if (slot.done) return;
+    slot.responded = true;
+    slot.done = true;
+    this.tools.delete(slot.key);
+    this.notifyTool(slot);
+    this.settleToolBatch(slot, null, error);
+  }
+
+  private respondToTool(slot: LiveTool, response: ToolExecutionResponse): void {
+    if (slot.responded) return;
+    slot.responded = true;
+    let outcome: ToolCallOutcome;
+    if (isToolDetachAck(response)) {
+      slot.detached = true;
+      outcome = {
+        type: 'succeeded',
+        message: toolOutcomeMessage(slot.toolCall, response, true),
+      };
+      this.record({
+        type: 'tool.ended',
+        taskId: slot.handler.taskId,
+        turnId: slot.turnId,
+        step: slot.step,
+        toolCallId: slot.toolCall.id,
+        outcome,
+        detached: true,
+      });
+    } else {
+      slot.result = response;
+      outcome = toolOutcomeOf(slot);
+      this.record({
+        type: 'tool.ended',
+        taskId: slot.handler.taskId,
+        turnId: slot.turnId,
+        step: slot.step,
+        toolCallId: slot.toolCall.id,
+        outcome,
+        detached: false,
+        result: {
+          output: response.content.every((part) => part.type === 'text')
+            ? response.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+            : response.content,
+          isError: response.outcome.type === 'success' ? undefined : true,
+          durationMs: response.durationMs,
+          stopTurn: response.stopTurn === true ? true : undefined,
+          stopTurnReason: response.stopTurnReason,
+        },
+      });
+      if (
+        response.stopTurn === true &&
+        this.toolBatch?.turnId === slot.turnId &&
+        this.toolBatch.step === slot.step
+      ) {
+        this.toolBatch.stopTurn = true;
+      }
+      this.tools.delete(slot.key);
+      this.notifyTool(slot);
+    }
+    this.settleToolBatch(
+      slot,
+      !isToolDetachAck(response) && response.stopTurn === true
+        ? ({ ...outcome, stopTurn: true, stopTurnReason: response.stopTurnReason } as ToolCallOutcome)
+        : outcome,
+    );
+  }
+
+  private completeTool(slot: LiveTool, result: ToolResult): void {
+    if (slot.done) return;
+    slot.result = result;
+    slot.done = true;
+    if (slot.detached) {
+      slot.completionPending = true;
+      const outcome = asyncOutcomeOf(slot);
+      const completion = slot.completion ?? this.completionFactory;
+      const settled = this.actor.bind((ctrl, settledOutcome: AsyncToolOutcome, message: UserMessage) => {
+        void ctrl;
+        this.completeDetached(slot, settledOutcome, message);
+      });
+      if (completion === undefined) {
+        const message = completionMessage(slot.toolCall, outcome, result);
+        slot.completionMessage = Promise.resolve(message);
+        settled(outcome, message);
+      } else {
+        slot.completionMessage = resolveCompletionMessage({
+          toolCall: slot.toolCall,
+          outcome,
+          result,
+        }, completion);
+        void slot.completionMessage.then((message) => {
+          settled(outcome, message);
+        }, (error: unknown) => {
+          if (this.phase === 'closed') {
+            this.closeDetached();
+            return;
+          }
+          const failed: AsyncToolOutcome = { type: 'failed', error };
+          const input = { toolCall: slot.toolCall, outcome: failed, result };
+          const fallback = async (): Promise<UserMessage> => {
+            try {
+              if (completion.onRejected !== undefined) {
+                return await completion.onRejected(error, input);
+              }
+            } catch (rejectedError) {
+              void rejectedError;
+            }
+            return completionMessage(slot.toolCall, failed, result);
+          };
+          void fallback().then((message) => {
+            if (this.phase === 'closed') return;
+            settled(failed, message);
+          });
+        });
+      }
+      return;
+    }
+    this.tools.delete(slot.key);
+    this.notifyTool(slot);
+  }
+
+  private completeDetached(slot: LiveTool, outcome: AsyncToolOutcome, message: UserMessage): void {
+    if (this.tools.get(slot.key) !== slot) return;
+    if (this.phase === 'closed') {
+      this.completeDetachedClose([{ slot, outcome, message }]);
+      return;
+    }
+    slot.completionOutcome = outcome;
+    slot.completionMessageValue = message;
+    this.drainDetachedCompletions();
+  }
+
+  private drainDetachedCompletions(): void {
+    let drained = false;
+    for (const slot of Array.from(this.tools.values())) {
+      const message = slot.completionMessageValue;
+      const outcome = slot.completionOutcome;
+      if (message === undefined || outcome === undefined) continue;
+      this.tools.delete(slot.key);
+      slot.completionPending = false;
+      this.notifyTool(slot);
+      const shouldQueue = this.shouldQueueTaskNotification?.(slot.handler.taskId) ?? true;
+      this.record({
+        type: 'tool.async_ended',
+        taskId: slot.handler.taskId,
+        turnId: slot.turnId,
+        step: slot.step,
+        toolCallId: slot.toolCall.id,
+        outcome,
+        message,
+      });
+      if (shouldQueue) {
+        this.record({ type: 'prompt.notified', message });
+        if (this.turn !== undefined) this.completionHandoff = true;
+        this.mailbox.queue([message]);
+      }
+      drained = true;
+    }
+    if (drained && !this.resetting && !this.quiescingForClose) this.held = false;
+    this.notifyCompletionWaiters();
+  }
+
+  private notifyCompletionWaiters(): void {
+    if (this.hasPendingCompletions || this.completionWaiters.size === 0) return;
+    const waiters = Array.from(this.completionWaiters);
+    this.completionWaiters.clear();
+    for (const resolve of waiters) resolve();
+  }
+
+  private notifyDetachedCloseWaiters(): void {
+    if ((this.hasDetachedTools && this.closeFailure === undefined) || this.detachedCloseWaiters.size === 0) return;
+    const waiters = Array.from(this.detachedCloseWaiters);
+    this.detachedCloseWaiters.clear();
+    for (const resolve of waiters) resolve();
+  }
+
+  private notifyTool(slot: LiveTool): void {
+    for (const notify of Array.from(slot.waiters)) notify();
+  }
+
+  private abortToolCall(toolCallId: string, reason: unknown): void {
     for (const slot of this.tools.values()) {
-      if (slot.turnId === turn.id && slot.step === turn.step && !slot.detached && !slot.done) {
+      if (slot.toolCall.id === toolCallId && !slot.detached && !slot.done) {
         void slot.handler.stop(reason);
       }
     }
-    if (turn.phase === 'requesting' && step !== undefined) {
-      const outcome: LlmOutcome = { type: 'aborted', message: null, usage: undefined, reason: undefined };
-      step.llm = outcome;
-      this.record({ type: 'llm.ended', turnId: turn.id, step: turn.step, outcome });
-      const message = outcome.message;
-      if (message !== undefined && message !== null) {
-        this.record({ type: 'message.appended', turnId: turn.id, step: turn.step, source: 'llm', message });
-      }
-      this.finalizeStep(turn, step);
-      this.finishTurn(turn);
-      return;
-    }
-    if ((turn.phase === 'batching' || turn.phase === 'acting') && step !== undefined) {
-      this.settleUnstartedTools(turn, step, reason);
-      if (!allSettled(step)) {
-        turn.phase = 'acting';
-        this.armCloseGrace(turn);
-        return;
-      }
-      this.appendToolEntries(turn, step);
-      this.finalizeStep(turn, step);
-      this.finishTurn(turn);
-      return;
-    }
-    if (step !== undefined) this.finalizeStep(turn, step);
-    this.finishTurn(turn);
-  }
-
-  private armCloseGrace(turn: LiveTurn): void {
-    if (turn.abortGrace !== undefined) return;
-    turn.abortGrace = setTimeout(() => {
-      this.post({ type: 'close.expired', turn });
-      this.kickGuarded();
-    }, this.abortGraceMs);
-  }
-
-  private expireClose(turn: LiveTurn): void {
-    if (this.turn !== turn) return;
-    this.settleToolsAndFinish(turn, true);
   }
 
   private closeDetached(): void {
     const closing: { slot: LiveTool; outcome: AsyncToolOutcome; message: Promise<UserMessage> }[] = [];
-    let pending = false;
     for (const slot of this.tools.values()) {
       if (!slot.detached) continue;
-      pending = true;
       void slot.handler.stop(CLOSED);
       if (!slot.done) continue;
       const outcome = asyncOutcomeOf(slot);
@@ -2924,37 +2293,44 @@ class LoopActor implements Loop {
       }, slot.completion ?? this.completionFactory);
       closing.push({ slot, outcome, message: slot.completionMessage });
     }
-    this.closePending = pending;
     if (closing.length === 0) return;
+    const completed = this.actor.bind((
+      ctrl,
+      completions: readonly {
+        readonly slot: LiveTool;
+        readonly outcome: AsyncToolOutcome;
+        readonly message: UserMessage;
+        readonly failure?: { readonly error: unknown };
+      }[],
+    ) => {
+      void ctrl;
+      this.completeDetachedClose(completions);
+      const failure = completions.find((item) => item.failure !== undefined)?.failure;
+      if (failure !== undefined) this.failClose(failure.error);
+    });
+    const failed = this.actor.bind((ctrl, error: unknown) => {
+      void ctrl;
+      this.failClose(error);
+    });
     void Promise.all(closing.map(async ({ slot, outcome, message }) => {
       try {
         return { slot, outcome, message: await message, failure: undefined };
       } catch (error) {
-        const failed: AsyncToolOutcome = { type: 'failed', error };
-        const input = { toolCall: slot.toolCall, outcome: failed, result: slot.result };
+        const failedOutcome: AsyncToolOutcome = { type: 'failed', error };
+        const input = { toolCall: slot.toolCall, outcome: failedOutcome, result: slot.result };
         let terminalMessage: UserMessage;
         const completion = slot.completion ?? this.completionFactory;
         try {
           terminalMessage = completion?.onRejected === undefined
-            ? completionMessage(slot.toolCall, failed, slot.result)
+            ? completionMessage(slot.toolCall, failedOutcome, slot.result)
             : await completion.onRejected(error, input);
-        } catch {
-          terminalMessage = completionMessage(slot.toolCall, failed, slot.result);
+        } catch (rejectedError) {
+          void rejectedError;
+          terminalMessage = completionMessage(slot.toolCall, failedOutcome, slot.result);
         }
-        return { slot, outcome: failed, message: terminalMessage, failure: { error } };
+        return { slot, outcome: failedOutcome, message: terminalMessage, failure: { error } };
       }
-    })).then(
-      (completions) => {
-        this.post({ type: 'close.detached', completions });
-        const failure = completions.find((item) => item.failure !== undefined)?.failure;
-        if (failure !== undefined) this.post({ type: 'close.failed', error: failure.error });
-        this.kickGuarded();
-      },
-      (error: unknown) => {
-        this.post({ type: 'close.failed', error });
-        this.kickGuarded();
-      },
-    );
+    })).then(completed, failed);
   }
 
   private completeDetachedClose(
@@ -2964,38 +2340,29 @@ class LoopActor implements Loop {
       if (this.tools.get(slot.key) !== slot) continue;
       this.tools.delete(slot.key);
       slot.completionPending = false;
-      this.record({ type: 'tool.async_ended', taskId: slot.handler.taskId, turnId: slot.turnId, step: slot.step, toolCallId: slot.toolCall.id, outcome, message });
+      this.record({
+        type: 'tool.async_ended',
+        taskId: slot.handler.taskId,
+        turnId: slot.turnId,
+        step: slot.step,
+        toolCallId: slot.toolCall.id,
+        outcome,
+        message,
+      });
       this.notifyTool(slot);
     }
-    this.closePending = Array.from(this.tools.values()).some((slot) => slot.detached);
+    this.notifyCompletionWaiters();
+    this.notifyDetachedCloseWaiters();
   }
 
   private failClose(error: unknown): void {
-    this.closePending = false;
-    this.closeCompletion?.reject(error);
+    if (this.closeFailure === undefined) this.closeFailure = { error };
+    this.notifyDetachedCloseWaiters();
   }
 }
 
 export function createActorLoop(options: CreateLoopOptions): Loop {
   return new LoopActor(options);
-}
-
-function promptIdOf(message: Message | undefined): string | undefined {
-  if (message?.role !== 'user') return undefined;
-  const promptId = message.attributes?.promptId;
-  return typeof promptId === 'string' ? promptId : undefined;
-}
-
-function toQueuedItem(item: TurnPendingItem): QueuedItem {
-  if (item.kind === 'remind') return { kind: 'remind', message: item.message };
-  return { kind: item.kind, message: item.message };
-}
-
-function isFilteredDraft(step: StepState, draft: StepOutcome): boolean {
-  if (draft.type !== 'done' && draft.type !== 'continue') return false;
-  const llm = step.llm;
-  if (llm?.type !== 'done') return false;
-  return (llm.finish?.finishReason ?? llm.message.attributes?.finish?.finishReason) === 'filtered';
 }
 
 function anonymousMessageKey(message: Message): string {
@@ -3142,17 +2509,4 @@ function commandError(command: LoopCommand): string | undefined {
     default:
       return undefined;
   }
-}
-
-function appendPartialPart(content: ContentPart[], part: ContentPart): ContentPart[] {
-  const last = content.at(-1);
-  if (last !== undefined && mergeInPlace(last, part)) return content;
-  content.push(structuredClone(part));
-  return content;
-}
-
-function meaningfulPart(part: ContentPart): boolean {
-  if (part.type === 'text') return part.text.trim() !== '';
-  if (part.type === 'think') return part.encrypted !== undefined && part.encrypted !== '';
-  return true;
 }
