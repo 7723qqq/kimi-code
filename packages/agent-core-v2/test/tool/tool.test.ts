@@ -5187,7 +5187,7 @@ describe('Agent tools', () => {
         [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-1>", "turnId": "0", "step": 1 }, "time": "<time>" }
         [wire] llm.tools_snapshot          { "agentId": "main", "hash": "<tools-hash>", "tools": [ "Agent", "AgentSwarm", "AskUserQuestion", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "EnterSpecMode", "ExitPlanMode", "ExitSpecMode", "FetchURL", "GetGoal", "Glob", "Grep", "Knowledge", "Lookup", "Memory", "Read", "run_code", "session_query", "SetGoalBudget", "Skill", "SnapshotList", "SpecRequestInstall", "SpecSubmitForReview", "TaskList", "TaskOutput", "TaskStop", "TodoList", "UpdateGoal", "WebSearch", "Workflow", "Write" ], "time": "<time>" }
         [wire] llm.request                 { "agentId": "main", "kind": "loop", "provider": "openai", "model": "mock-model", "modelAlias": "mock-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 2, "turnStep": "0.1", "time": "<time>" }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 2, "kind": "loop", "modelAlias": "mock-model", "turnStep": "0.1", "attempt": "1", "turnId": 0, "step": 1 } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 2, "attempt": 1, "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-1", "turnId": 0, "step": 1 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "I will look it up." }, "block": 0, "turnId": 0, "step": 1 } }
@@ -5198,7 +5198,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 0, "step": 1 } }
         [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
         [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
-        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "responseModel": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1", "timing": {} } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 2, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 118, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 16 } }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 0, "step": 1, "outcome": { "type": "done", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "timing": {}, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 2, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 118, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 16 } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" } ], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "responseModel": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "tool_calls", "rawFinishReason": "tool_calls" }, "messageId": "mock-1" } } } }
         [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "I will look it up." } ], "toolCalls": [ { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" } ], "providerMessageId": "mock-1", "responseModel": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
         [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-2>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "block": 0, "part": { "type": "text", "text": "I will look it up." }, "startedAt": "<time>" }, "time": "<time>" }
@@ -5206,6 +5206,7 @@ describe('Agent tools', () => {
         [emit] tool.updated                { "time": "<time>", "agentId": "main", "origin": "loop", "turnId": 0, "toolCallId": "call_lookup", "taskId": "<task-1>", "status": "running", "detached": false, "fields": {} }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tool.started", "taskId": "<taskId>", "turnId": 0, "step": 1, "toolCall": { "type": "function", "id": "call_lookup", "name": "Lookup", "arguments": "{\\"query\\":\\"moon\\"}" }, "args": { "query": "moon" } } }
         [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "tool.call", "uuid": "<uuid-3>", "turnId": "0", "step": 1, "stepUuid": "<uuid-1>", "toolCallId": "call_lookup", "callIndex": 0, "name": "Lookup", "args": { "query": "moon" }, "argsRaw": "{\\"query\\":\\"moon\\"}" }, "time": "<time>" }
+        [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "tool.delta", "taskId": "<taskId>", "turnId": 0, "step": 1, "toolCallId": "call_lookup", "status": "running", "detached": false, "fields": {} } }
         [wire] interaction.request         { "agentId": "main", "id": "<user_tool-1>", "kind": "user_tool", "toolCallId": "call_lookup", "request": { "turnId": 0, "toolCallId": "call_lookup", "name": "Lookup", "args": { "query": "moon" } }, "time": "<time>" }
         [emit] toolCall                    { "turnId": 0, "toolCallId": "call_lookup", "args": { "query": "moon" } }"
       `);
@@ -5253,6 +5254,26 @@ describe('Agent tools', () => {
           {
             "args": {
               "agentId": "main",
+              "event": {
+                "detached": false,
+                "fields": {},
+                "output": undefined,
+                "status": "running",
+                "step": 1,
+                "taskId": "<taskId>",
+                "toolCallId": "call_lookup",
+                "turnId": 0,
+                "type": "tool.delta",
+              },
+              "time": "<time>",
+            },
+            "event": "core.loop.event",
+            "response": undefined,
+            "type": "[rpc]",
+          },
+          {
+            "args": {
+              "agentId": "main",
               "detached": false,
               "fields": {},
               "origin": "loop",
@@ -5287,32 +5308,34 @@ describe('Agent tools', () => {
               "agentId": "main",
               "event": {
                 "detached": false,
+                "fields": {},
+                "output": undefined,
+                "status": "success",
+                "step": 1,
+                "taskId": "<taskId>",
+                "toolCallId": "call_lookup",
+                "turnId": 0,
+                "type": "tool.delta",
+              },
+              "time": "<time>",
+            },
+            "event": "core.loop.event",
+            "response": undefined,
+            "type": "[rpc]",
+          },
+          {
+            "args": {
+              "agentId": "main",
+              "event": {
+                "detached": false,
                 "outcome": {
-                  "message": {
-                    "attributes": {
-                      "detached": undefined,
-                      "isError": undefined,
-                      "note": undefined,
-                      "source": "tool",
-                      "stopTurn": undefined,
-                    },
-                    "content": [
-                      {
-                        "text": "moon-result",
-                        "type": "text",
-                      },
-                    ],
-                    "role": "tool",
-                    "toolCallId": "call_lookup",
-                  },
-                  "type": "succeeded",
-                },
-                "result": {
                   "isError": undefined,
                   "note": undefined,
                   "output": "moon-result",
                   "stopTurn": undefined,
                   "stopTurnReason": undefined,
+                  "synthetic": false,
+                  "type": "succeeded",
                 },
                 "step": 1,
                 "taskId": "<taskId>",
@@ -5401,12 +5424,10 @@ describe('Agent tools', () => {
             "args": {
               "agentId": "main",
               "event": {
-                "llmTiming": {},
                 "outcome": {
                   "type": "continue",
                 },
                 "step": 1,
-                "timing": {},
                 "turnId": 0,
                 "type": "step.ended",
               },
@@ -5519,12 +5540,10 @@ describe('Agent tools', () => {
             "args": {
               "agentId": "main",
               "event": {
-                "attempt": "1",
-                "kind": "loop",
-                "maxTokens": undefined,
+                "attempt": 1,
+                "maxOutputTokens": undefined,
                 "messageCount": 4,
                 "model": "mock-model",
-                "modelAlias": "mock-model",
                 "provider": "openai",
                 "step": 2,
                 "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575",
@@ -5534,7 +5553,6 @@ describe('Agent tools', () => {
                 "toolsHash": "<tools-hash>",
                 "topP": undefined,
                 "turnId": 0,
-                "turnStep": "0.2",
                 "type": "llm.requested",
               },
               "time": "<time>",
@@ -5726,41 +5744,6 @@ describe('Agent tools', () => {
                     "finishReason": "completed",
                     "rawFinishReason": "stop",
                   },
-                  "headers": {
-                    "content-type": "text/event-stream",
-                  },
-                  "message": {
-                    "attributes": {
-                      "finish": {
-                        "finishReason": "completed",
-                        "rawFinishReason": "stop",
-                      },
-                      "headers": {
-                        "content-type": "text/event-stream",
-                      },
-                      "messageId": "mock-2",
-                      "model": {
-                        "model": "mock-model",
-                        "provider": "openai",
-                      },
-                      "responseModel": "mock-model",
-                      "source": "llm",
-                      "usage": {
-                        "inputCacheCreation": 0,
-                        "inputCacheRead": 0,
-                        "inputOther": 138,
-                        "output": 12,
-                      },
-                    },
-                    "content": [
-                      {
-                        "text": "The lookup result is moon-result.",
-                        "type": "text",
-                      },
-                    ],
-                    "role": "assistant",
-                    "toolCalls": [],
-                  },
                   "messageId": "mock-2",
                   "requestId": undefined,
                   "timing": {},
@@ -5885,12 +5868,10 @@ describe('Agent tools', () => {
             "args": {
               "agentId": "main",
               "event": {
-                "llmTiming": {},
                 "outcome": {
                   "type": "done",
                 },
                 "step": 2,
-                "timing": {},
                 "turnId": 0,
                 "type": "step.ended",
               },
@@ -6055,7 +6036,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 8, "turnId": 1, "step": 1 } }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-6>", "turnId": "1", "step": 1 }, "time": "<time>" }
         [wire] llm.request                  { "agentId": "main", "kind": "loop", "provider": "openai", "model": "mock-model", "modelAlias": "mock-model", "thinkingEffort": "off", "toolSelect": false, "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "turnStep": "1.1", "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "kind": "loop", "modelAlias": "mock-model", "turnStep": "1.1", "attempt": "1", "turnId": 1, "step": 1 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.requested", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 7, "attempt": 1, "turnId": 1, "step": 1 } }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.response_header", "headers": { "content-type": "text/event-stream" }, "turnId": 1, "step": 1 } }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.message_id", "messageId": "mock-3", "turnId": 1, "step": 1 } }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.part", "part": { "type": "text", "text": "No lookup tool is available." }, "block": 0, "turnId": 1, "step": 1 } }
@@ -6064,11 +6045,11 @@ describe('Agent tools', () => {
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.delta.timing", "turnId": 1, "step": 1 } }
         [wire] usage.record                 { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
         [emit] agent.status.updated         { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "message": { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "responseModel": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } }, "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3", "timing": {} } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 7, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 242, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 10 } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "llm.ended", "turnId": 1, "step": 1, "outcome": { "type": "done", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "timing": {}, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } }, "cache": { "modelAlias": "mock-model", "protocol": "openai", "providerType": "kimi", "messageCount": 7, "historyHash": "<fingerprint>", "thinkingEffort": "off", "inputTokens": 242, "cacheRead": 0, "cacheCreation": 0, "outputTokens": 10 } }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 1, "step": 1, "source": "llm", "message": { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "attributes": { "source": "llm", "model": { "provider": "openai", "model": "mock-model" }, "responseModel": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "headers": { "content-type": "text/event-stream" }, "finish": { "finishReason": "completed", "rawFinishReason": "stop" }, "messageId": "mock-3" } } } }
         [emit] context.spliced              { "time": "<time>", "agentId": "main", "start": 8, "deleteCount": 0, "messages": [ { "role": "assistant", "content": [ { "type": "text", "text": "No lookup tool is available." } ], "toolCalls": [], "providerMessageId": "mock-3", "responseModel": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } ] }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "content.part", "uuid": "<uuid-7>", "turnId": "1", "step": 1, "stepUuid": "<uuid-6>", "block": 0, "part": { "type": "text", "text": "No lookup tool is available." }, "startedAt": "<time>" }, "time": "<time>" }
-        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
+        [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" } } }
         [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "mock-3", "responseModel": "mock-model", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
         [wire] turn.ended                   { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptIds": [ "<msg-2>" ], "promptId": "<msg-2>", "origin": { "kind": "user" }, "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }"

@@ -1,8 +1,9 @@
-import type { ContentPart, Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LlmRunEvent, LlmTiming } from '@moonshot-ai/core/llm/response';
+import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
+import type { LlmRunEvent } from '#/llm/response';
+import type { ToolExecutionStatus } from '#/tool/types';
 import type { HookPoint, ToolHookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
-import type { AsyncToolOutcome, Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from './outcome';
+import type { AsyncToolOutcome, Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome } from './outcome';
 
 export interface ToolStartDisplay {
   readonly kind: string;
@@ -10,35 +11,9 @@ export interface ToolStartDisplay {
 
 export interface ToolStartPrepared {
   readonly display?: ToolStartDisplay;
+  readonly description?: string;
 }
 
-export type ToolEventResult = {
-  output: string | readonly ContentPart[];
-  isError?: boolean;
-  note?: string;
-  durationMs?: number;
-  stopTurn?: boolean;
-  stopTurnReason?: string;
-};
-
-export interface ToolUpdate {
-  key: string;
-  text: string;
-  percent?: number;
-}
-
-export interface LlmMessageTiming {
-  readonly llmFirstTokenLatencyMs?: number;
-  readonly llmStreamDurationMs?: number;
-}
-
-export function llmMessageTiming(timing: LlmTiming | undefined): LlmMessageTiming | undefined {
-  if (timing === undefined) return undefined;
-  return {
-    llmFirstTokenLatencyMs: timing.firstTokenLatencyMs,
-    llmStreamDurationMs: timing.streamDurationMs,
-  };
-}
 export type TurnContinuation = 'turn' | 'background' | 'none';
 
 export interface ContextCheckpoint {
@@ -46,20 +21,29 @@ export interface ContextCheckpoint {
   readonly fields?: Readonly<Record<string, unknown>>;
 }
 
-export type ScopedLlmRunEvent = LlmRunEvent & { readonly turnId: number; readonly step: number };
+export type ScopedLlmRunEvent = Exclude<LlmRunEvent, { type: 'llm.ended' }> & { readonly turnId: number; readonly step: number };
 
 export type ToolEvent =
-  | { type: 'tool.started'; taskId?: string; turnId: number; step: number; toolCall: ToolCall; args?: unknown; display?: ToolStartDisplay }
-  | { type: 'tool.delta'; turnId: number; step: number; toolCallId: string; update: ToolUpdate }
+  | { type: 'tool.started'; taskId?: string; turnId: number; step: number; toolCall: ToolCall; args?: unknown; display?: ToolStartDisplay; description?: string }
+  | {
+      type: 'tool.delta';
+      taskId?: string;
+      turnId: number;
+      step: number;
+      toolCallId: string;
+      status: ToolExecutionStatus;
+      detached: boolean;
+      fields: Readonly<Record<string, unknown>>;
+      output?: { offset: number; text: string };
+    }
   | {
       type: 'tool.ended';
       taskId?: string;
       turnId: number;
       step: number;
       toolCallId: string;
-      outcome: ToolCallOutcome;
+      outcome: RawToolOutcome;
       detached: boolean;
-      result?: ToolEventResult;
     }
   | { type: 'tool.async_ended'; taskId?: string; turnId: number; step: number; toolCallId: string; outcome: AsyncToolOutcome; message: UserMessage };
 
@@ -100,6 +84,7 @@ export type LoopEmitted =
       blocked: Cause;
     }
   | { type: 'step.started'; turnId: number; step: number; stepId: string }
+  | { type: 'llm.ended'; turnId: number; step: number; outcome: LoopLlmSettlement }
   | ScopedLlmRunEvent
   | ToolEvent
   | HookFailedEvent
@@ -108,8 +93,6 @@ export type LoopEmitted =
       turnId: number;
       step: number;
       outcome: StepOutcome;
-      timing?: LlmTiming;
-      llmTiming?: LlmMessageTiming;
     }
   | { type: 'turn.ended'; turnId: number; outcome: TurnOutcome; promptId?: string; promptIds: readonly string[]; origin?: PromptOrigin; durationMs?: number; stopReason?: string; requestId?: string; continuation?: TurnContinuation }
   | ({ type: 'context.settled'; messages: Message[]; reason?: string } & ContextCheckpoint)

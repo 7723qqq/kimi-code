@@ -38,6 +38,7 @@ import {
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
 import { toPublicUsage } from '@moonshot-ai/core/llm/usage';
+import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 
 import { CoreLoopEvent, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
@@ -86,6 +87,7 @@ interface StepJournal {
   readonly writtenBlocks: Map<number, string>;
   started: boolean;
   assistant?: AssistantMessage;
+  timing?: LlmTiming;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -473,6 +475,11 @@ export class LoopJournal implements IDisposable {
         if (step !== undefined) this.ensureStepStarted(requesting.turnId, requesting.step, step);
         return;
       }
+      case 'llm.ended': {
+        const step = this.steps.get(stepKey(event.turnId, event.step));
+        if (step !== undefined) step.timing = event.outcome.timing;
+        return;
+      }
       case 'llm.retry': {
         const requesting = this.requestingStep;
         if (requesting === undefined) return;
@@ -521,16 +528,18 @@ export class LoopJournal implements IDisposable {
       }
       case 'tool.ended': {
         if (!this.toolCallUuids.has(event.toolCallId)) return;
-        const entry = event.outcome.message;
+        const { output, isError, note, durationMs, stopTurn, stopTurnReason } = event.outcome;
         this.writeLoopEvent({
           type: 'tool.result',
           parentUuid: this.toolCallUuids.get(event.toolCallId) ?? randomUUID(),
           toolCallId: event.toolCallId,
-          result: normalizeRecordedToolResult(event.result ?? {
-            output: entry.content,
-            isError: entry.attributes?.isError,
-            note: entry.attributes?.note,
-            durationMs: entry.attributes?.durationMs,
+          result: normalizeRecordedToolResult({
+            output,
+            isError,
+            note,
+            durationMs,
+            stopTurn,
+            stopTurnReason,
           }) as Extract<LoopRecordedEvent, { type: 'tool.result' }>['result'],
         });
         return;
@@ -542,6 +551,7 @@ export class LoopJournal implements IDisposable {
         this.requestingStep = undefined;
         if (step === undefined) return;
         const assistant = step.assistant;
+        const timing = step.timing;
         const modelStep = this.commit?.attribution.modelStep(this.agentId, event.turnId, event.step);
         this.ensureStepStarted(event.turnId, event.step, step);
         this.steps.delete(key);
@@ -552,13 +562,13 @@ export class LoopJournal implements IDisposable {
           step: event.step,
           finishReason: stepFinishReason(event.outcome, assistant),
           usage: assistant?.attributes?.usage === undefined ? undefined : toPublicUsage(assistant.attributes.usage),
-          llmFirstTokenLatencyMs: event.timing?.firstTokenLatencyMs ?? event.llmTiming?.llmFirstTokenLatencyMs,
-          llmStreamDurationMs: event.timing?.streamDurationMs ?? event.llmTiming?.llmStreamDurationMs,
-          llmRequestBuildMs: event.timing?.requestBuildMs,
-          llmServerFirstTokenMs: event.timing?.serverFirstTokenMs,
-          llmServerDecodeMs: event.timing?.serverDecodeMs,
-          llmClientConsumeMs: event.timing?.clientConsumeMs,
-          llmClientBlockedMs: event.timing?.clientBlockedMs,
+          llmFirstTokenLatencyMs: timing?.firstTokenLatencyMs,
+          llmStreamDurationMs: timing?.streamDurationMs,
+          llmRequestBuildMs: timing?.requestBuildMs,
+          llmServerFirstTokenMs: timing?.serverFirstTokenMs,
+          llmServerDecodeMs: timing?.serverDecodeMs,
+          llmClientConsumeMs: timing?.clientConsumeMs,
+          llmClientBlockedMs: timing?.clientBlockedMs,
           messageId: assistant?.attributes?.messageId,
           responseModel: assistant?.attributes?.responseModel,
           providerFinishReason: assistant?.attributes?.finish?.finishReason ?? undefined,

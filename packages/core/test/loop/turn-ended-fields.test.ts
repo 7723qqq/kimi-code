@@ -18,6 +18,7 @@ const requestedEvent = (): LlmRunEvent => ({
   systemPromptHash: 'sys',
   toolsHash: 'tools',
   messageCount: 1,
+  attempt: 1,
 });
 
 function recordEvents(loop: ReturnType<typeof createLoop>): LoopEmitted[] {

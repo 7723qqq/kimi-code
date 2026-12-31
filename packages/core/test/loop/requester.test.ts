@@ -837,7 +837,7 @@ describe('loop request history pairing', () => {
     expect(nextMessages[1]).toMatchObject({
       role: 'assistant',
       content: [{ type: 'text', text: 'partial stream' }],
-      attributes: { source: 'salvaged', partial: true },
+      attributes: { source: 'llm' },
       toolCalls: [],
     });
     expect(loop.state.messages[1]).toBe(durablePartial);
@@ -847,7 +847,7 @@ describe('loop request history pairing', () => {
     });
     const appended = emitted.filter((event) => event.type === 'message.appended');
     expect(appended[1]).toMatchObject({
-      source: 'partial',
+      source: 'llm',
       message: { toolCalls: [workCall('call_failed_stream_dangling')] },
     });
     await loop.close();
@@ -1200,7 +1200,7 @@ describe('loop starting-window retraction', () => {
       expect(await entered.promise).toBe(0);
 
       loop.remind(createUserMessage('late reminder'));
-      expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+      expect(loop.cancelStarting('p_first')).toEqual({
         type: 'prompt.canceled',
         promptId: 'p_first',
         canceled: true,
@@ -1301,7 +1301,7 @@ describe('loop starting-window retraction', () => {
       bgDone.resolve();
       await asyncEnded.promise;
 
-      expect(loop.cancel('p_retract', { includeStarting: true })).toMatchObject({
+      expect(loop.cancelStarting('p_retract')).toMatchObject({
         canceled: true,
         startingTurnId: 1,
       });
@@ -1354,11 +1354,12 @@ describe('loop starting-window retraction', () => {
       await announced.promise;
       await appendEntered.promise;
 
-      expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
+      expect(loop.cancelStarting('p_active')).toEqual({
         type: 'prompt.canceled',
         promptId: 'p_active',
-        canceled: true,
+        canceled: false,
       });
+      loop.abort();
       appendGate.resolve();
       await loop.waitForIdle();
 

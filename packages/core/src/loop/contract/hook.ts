@@ -1,6 +1,6 @@
 import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { QueuedItem, TurnTrigger } from './inbox';
-import type { Cause, StepOutcome, TerminalTurnOutcome } from './outcome';
+import type { Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TerminalTurnOutcome } from './outcome';
 import type { LoopProfile } from './profile';
 
 export interface HookToolResult {
@@ -43,18 +43,20 @@ export interface ToolBatchStartingEvent {
   readonly toolCalls: readonly ToolCall[];
 }
 
-export interface StepStoppingEvent {
+export interface StepFactFields {
   readonly turnId: number;
   readonly step: number;
-  readonly draft: Extract<StepOutcome, { type: 'continue' | 'done' | 'failed' | 'aborted' }>;
   readonly messages: readonly Message[];
+  readonly llm?: LoopLlmSettlement;
+  readonly tools: readonly { readonly toolCall: ToolCall; readonly outcome: RawToolOutcome }[];
 }
 
-export interface StepContinuingEvent {
-  readonly turnId: number;
-  readonly step: number;
+export interface StepStoppingEvent extends StepFactFields {
+  readonly draft: Extract<StepOutcome, { type: 'continue' | 'done' | 'failed' | 'aborted' }>;
+}
+
+export interface StepContinuingEvent extends StepFactFields {
   readonly cause?: Cause;
-  readonly messages: readonly Message[];
 }
 
 export type TurnStartingVerdict = { readonly type: 'blocked'; readonly cause: Cause };

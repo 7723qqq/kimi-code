@@ -189,7 +189,7 @@ describe('loop journal restore', () => {
       systemPromptHash: 'h',
       toolsHash: 't',
       messageCount: 1,
-      attempt: '1',
+      attempt: 1,
     });
     journal.append({
       type: 'llm.retry',
@@ -219,7 +219,7 @@ describe('loop journal restore', () => {
       systemPromptHash: 'h',
       toolsHash: 't',
       messageCount: 1,
-      attempt: '2',
+      attempt: 2,
     });
     journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('recovered') });
     journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
@@ -409,19 +409,28 @@ describe('loop journal restore', () => {
         toolCall: answer.toolCalls[0]!,
       });
       journal.append({
+        type: 'llm.ended',
+        turnId: 0,
+        step: 1,
+        outcome: {
+          type: 'done',
+          usage: { inputOther: 0, output: 0, inputCacheRead: 0, inputCacheCreation: 0 },
+          timing: {
+            firstTokenLatencyMs: 100,
+            streamDurationMs: 200,
+            requestBuildMs: 30,
+            serverFirstTokenMs: 70,
+            serverDecodeMs: 150,
+            clientConsumeMs: 50,
+            clientBlockedMs: 20,
+          },
+        },
+      });
+      journal.append({
         type: 'step.ended',
         turnId: 0,
         step: 1,
         outcome: { type: 'done' },
-        timing: {
-          firstTokenLatencyMs: 100,
-          streamDurationMs: 200,
-          requestBuildMs: 30,
-          serverFirstTokenMs: 70,
-          serverDecodeMs: 150,
-          clientConsumeMs: 50,
-          clientBlockedMs: 20,
-        },
       });
       await journal.settled();
 

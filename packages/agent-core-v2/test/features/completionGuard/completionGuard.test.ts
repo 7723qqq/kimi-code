@@ -708,7 +708,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
                                                   
       const v1 = await service.onStepStopping(
-        { turnId: 7, step: 1, draft: { type: 'done' }, messages },
+        { turnId: 7, step: 1, draft: { type: 'done' }, messages, tools: [] },
         ctrl.signal,
       );
       expect(v1?.type).toBe('continue');
@@ -733,6 +733,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
           turnId: 7,
           step: 2,
           draft: { type: 'failed', error: new Error('400 invalid signature on thinking block') },
+          tools: [],
           messages: rewritten,
         },
         ctrl.signal,
@@ -740,7 +741,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
                                                                                     
       const v2 = await service.onStepStopping(
-        { turnId: 7, step: 3, draft: { type: 'done' }, messages },
+        { turnId: 7, step: 3, draft: { type: 'done' }, messages, tools: [] },
         ctrl.signal,
       );
       expect(v2?.type).toBe('continue');
@@ -755,7 +756,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
                                                                                                            
       const v3 = await service.onStepStopping(
-        { turnId: 7, step: 5, draft: { type: 'done' }, messages },
+        { turnId: 7, step: 5, draft: { type: 'done' }, messages, tools: [] },
         ctrl.signal,
       );
       expect(v3).toBeUndefined();
@@ -813,7 +814,7 @@ describe('breaker, checks, and CompletionGuardService integration', () => {
 
     const endRun = await runStepEnding(
       registry.hook,
-      { turnId: 42, step: 1, draft: { type: 'done' }, messages },
+      { turnId: 42, step: 1, draft: { type: 'done' }, messages, tools: [] },
       ctrl.signal,
     );
     expect(endRun.outcome.type).toBe('continue');
@@ -1172,7 +1173,7 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
 
     const msgs = makePrematureStopHistory();
     const ctrl = new AbortController();
-    const v1 = await service.onStepStopping({ turnId: 11, step: 1, draft: { type: 'done' }, messages: msgs }, ctrl.signal);
+    const v1 = await service.onStepStopping({ turnId: 11, step: 1, draft: { type: 'done' }, messages: msgs, tools: [] }, ctrl.signal);
     expect(v1?.type).toBe('continue');
 
     const s1 = service.onStepStarting({ turnId: 11, step: 2, messages: msgs, profile: {} as never });
@@ -1190,14 +1191,14 @@ describe('breakthrough capabilities: invariants, ledger, prefill, compaction, da
 
                                                                                                 
     await service.onStepStopping(
-      { turnId: 11, step: 2, draft: { type: 'failed', error: new Error('HTTP 400 invalid_request_error: assistant message cannot be last') }, messages: s1!.messages! },
+      { turnId: 11, step: 2, draft: { type: 'failed', error: new Error('HTTP 400 invalid_request_error: assistant message cannot be last') }, messages: s1!.messages!, tools: [] },
       ctrl.signal,
     );
     expect(service.getDiagnostics().prefillDisabled).toBe(true);
     expect(service.getDiagnostics().downgradedToMsgOnly).toBe(false);
     expect(service.getDiagnostics().mode).toBe('thinking_and_msg');
 
-    const v2 = await service.onStepStopping({ turnId: 11, step: 3, draft: { type: 'done' }, messages: msgs }, ctrl.signal);
+    const v2 = await service.onStepStopping({ turnId: 11, step: 3, draft: { type: 'done' }, messages: msgs, tools: [] }, ctrl.signal);
     expect(v2?.type).toBe('continue');
     const s2 = service.onStepStarting({ turnId: 11, step: 4, messages: msgs, profile: {} as never });
     expect(s2!.messages!.at(-1)?.role).toBe('user');
@@ -1610,7 +1611,7 @@ describe('refiner LLM wiring', () => {
     const offCalls = { count: 0 };
     const offSvc = makeRefinerService(false, offCalls);
     const offVerdict = await offSvc.onStepStopping(
-      { turnId: 1, step: 1, draft: { type: 'done' }, messages },
+      { turnId: 1, step: 1, draft: { type: 'done' }, messages, tools: [] },
       new AbortController().signal,
     );
     expect(offVerdict?.type).toBe('continue');
@@ -1626,7 +1627,7 @@ describe('refiner LLM wiring', () => {
     const onCalls = { count: 0 };
     const onSvc = makeRefinerService(true, onCalls);
     const onVerdict = await onSvc.onStepStopping(
-      { turnId: 1, step: 1, draft: { type: 'done' }, messages },
+      { turnId: 1, step: 1, draft: { type: 'done' }, messages, tools: [] },
       new AbortController().signal,
     );
     expect(onVerdict?.type).toBe('continue');
@@ -1822,7 +1823,7 @@ describe('authoritative green goal check fast path', () => {
         createAssistantMessage([{ type: 'text', text: '已全部修复，全部通过。' }], []),
       ];
       const verdict = await service.onStepStopping(
-        { turnId: 1, step: 1, draft: { type: 'done' }, messages },
+        { turnId: 1, step: 1, draft: { type: 'done' }, messages, tools: [] },
         new AbortController().signal,
       );
       expect(verdict).toBeUndefined();
@@ -1871,7 +1872,7 @@ describe('implicit verification inference without goal_check_cmd', () => {
           createAssistantMessage([{ type: 'text', text: 'All tests passed.' }], []),
         ];
         await service.onStepStopping(
-          { turnId: i + 1, step: 1, draft: { type: 'done' }, messages },
+          { turnId: i + 1, step: 1, draft: { type: 'done' }, messages, tools: [] },
           new AbortController().signal,
         );
       }
@@ -1914,7 +1915,7 @@ describe('implicit verification inference without goal_check_cmd', () => {
         createAssistantMessage([{ type: 'text', text: '测试全部通过，任务完成。' }], []),
       ];
       const v1 = await service.onStepStopping(
-        { turnId: 7, step: 1, draft: { type: 'done' }, messages: failing },
+        { turnId: 7, step: 1, draft: { type: 'done' }, messages: failing, tools: [] },
         ac.signal,
       );
       expect(v1?.type).toBe('continue');
@@ -1934,7 +1935,7 @@ describe('implicit verification inference without goal_check_cmd', () => {
         createAssistantMessage([{ type: 'text', text: '已修复并通过全部测试。' }], []),
       ];
       const v2 = await service.onStepStopping(
-        { turnId: 7, step: 2, draft: { type: 'done' }, messages: fixed },
+        { turnId: 7, step: 2, draft: { type: 'done' }, messages: fixed, tools: [] },
         ac.signal,
       );
       expect(v2).toBeUndefined();
@@ -2486,7 +2487,7 @@ describe('thinking-chain rewrite hardening', () => {
     const ac = new AbortController();
     const history = makePrematureStopHistory();
     const v1 = await service.onStepStopping(
-      { turnId: 41, step: 1, draft: { type: 'done' }, messages: history },
+      { turnId: 41, step: 1, draft: { type: 'done' }, messages: history, tools: [] },
       ac.signal,
     );
     expect(v1?.type).toBe('continue');
@@ -2585,7 +2586,7 @@ describe('thinking-chain rewrite hardening', () => {
     const ac = new AbortController();
     const history = makePrematureStopHistory();
     const v1 = await service.onStepStopping(
-      { turnId: 51, step: 1, draft: { type: 'done' }, messages: history },
+      { turnId: 51, step: 1, draft: { type: 'done' }, messages: history, tools: [] },
       ac.signal,
     );
     expect(v1?.type).toBe('continue');
@@ -2599,7 +2600,7 @@ describe('thinking-chain rewrite hardening', () => {
 
     strongShouldFail = true;
     const v2 = await service.onStepStopping(
-      { turnId: 52, step: 10, draft: { type: 'done' }, messages: history },
+      { turnId: 52, step: 10, draft: { type: 'done' }, messages: history, tools: [] },
       ac.signal,
     );
     expect(v2?.type).toBe('continue');

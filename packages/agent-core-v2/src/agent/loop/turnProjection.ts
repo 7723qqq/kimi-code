@@ -30,7 +30,7 @@ import {
   type TurnTrigger,
 } from '@moonshot-ai/core/loop/index';
 import { apiRequestId, type LLMRequestTrace } from '#/agent/loop/requestObservation';
-import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
+import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import {
   emptyUsage,
@@ -55,7 +55,6 @@ import type {
   LoopErrorHandler,
   LoopRunResult,
   LoopSnapshot,
-  LoopStepTool,
   Turn,
   TurnResult,
 } from './loop';
@@ -71,8 +70,8 @@ interface CoreStepState {
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
+  llmOutcomeType?: LlmOutcome['type'];
   pendingToolIds: Set<string>;
-  tools: AfterStepTool[];
 }
 
 interface ActiveTurn {
@@ -156,10 +155,6 @@ export class AgentTurnProjection {
 
   get hasActiveTurn(): boolean {
     return this.active !== undefined;
-  }
-
-  stepTools(): readonly LoopStepTool[] {
-    return this.active?.current?.tools ?? [];
   }
 
   abort(turnId: number, reason: unknown): void {
@@ -277,17 +272,18 @@ export class AgentTurnProjection {
     if (step === undefined) return undefined;
     if (event.draft.type === 'aborted') return undefined;
     if (event.draft.type !== 'failed') {
-      const finishReason = step.providerFinishReason ?? 'completed';
+      const finishReason = event.llm?.finish?.finishReason ?? step.providerFinishReason ?? 'completed';
+      const tools: readonly AfterStepTool[] = event.tools;
       const context: AfterStepContext = {
         turnId: turn.id,
         step: step.number,
         firstStepOfTurn: step.number === 1,
         signal: step.signal,
-        usage: step.usage ?? emptyUsage(),
+        usage: event.llm?.usage ?? step.usage ?? emptyUsage(),
         finishReason,
-        tools: step.tools,
-        stopTurn: step.tools.some((tool) => tool.result?.stopTurn === true),
-        stopReason: step.tools.find((tool) => tool.result?.stopTurnReason !== undefined)?.result?.stopTurnReason,
+        tools,
+        stopTurn: tools.some((tool) => tool.outcome.stopTurn === true),
+        stopReason: tools.find((tool) => tool.outcome.stopTurnReason !== undefined)?.outcome.stopTurnReason,
       };
       let turnOutcome: TerminalTurnOutcome | undefined;
       try {
@@ -455,6 +451,7 @@ export class AgentTurnProjection {
             ? outcome.rawError
             : undefined;
         const step = this.active?.current;
+        if (step !== undefined) step.llmOutcomeType = outcome.type;
         if (step !== undefined && outcome.type === 'done') {
           step.timing = outcome.timing;
           step.usage = toPublicUsage(outcome.usage);
@@ -513,6 +510,7 @@ export class AgentTurnProjection {
         const turn = this.active;
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
+        if (step.llmOutcomeType === 'failed') return;
         step.entry = message as AssistantMessage;
         const attributes = step.entry.attributes;
         step.usage = attributes?.usage ?? step.usage;
@@ -538,8 +536,6 @@ export class AgentTurnProjection {
         const step = turn?.current;
         if (turn === undefined || step === undefined) return;
         step.pendingToolIds.delete(event.toolCallId);
-        const toolCall = step.entry?.toolCalls.find((call) => call.id === event.toolCallId);
-        if (toolCall !== undefined) step.tools.push({ toolCall, outcome: event.outcome, result: event.result });
         if (step.pendingToolIds.size > 0) return;
         if (turn.controller.signal.aborted) {
           turn.current = undefined;
@@ -820,7 +816,7 @@ export class AgentTurnProjection {
 }
 
 function createStepState(number: number, signal: AbortSignal, uuid: string = randomUUID()): CoreStepState {
-  return { number, uuid, signal, pendingToolIds: new Set(), tools: [] };
+  return { number, uuid, signal, pendingToolIds: new Set() };
 }
 
 

@@ -93,6 +93,7 @@ export class AgentPromptProjection {
   >();
   private readonly terminalStates = new Map<string, PromptTerminal>();
   private readonly pendingTurns = new Map<number, PendingTurn>();
+  private readonly announcedTurns = new Set<number>();
   private readonly entriesByTurn = new Map<number, UserMessage>();
   private readonly materializedTurnIds = new Map<string, number>();
   private active: ActiveTurnPrompts | undefined;
@@ -224,6 +225,10 @@ export class AgentPromptProjection {
 
   pending(turnId: number): PendingTurn | undefined {
     return this.pendingTurns.get(turnId);
+  }
+
+  isAnnounced(turnId: number): boolean {
+    return this.announcedTurns.has(turnId);
   }
 
   prepareTurn(event: TurnStartingEvent): PendingTurn | undefined {
@@ -452,6 +457,7 @@ export class AgentPromptProjection {
 
   releaseTurn(turnId: number): void {
     this.entriesByTurn.delete(turnId);
+    this.announcedTurns.delete(turnId);
   }
 
   gateRejected(turnId: number, state: 'blocked' | 'failed', promptIds?: readonly string[]): void {
@@ -476,6 +482,14 @@ export class AgentPromptProjection {
   }
 
   project(event: LoopEmitted): void {
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      this.announcedTurns.add(event.turnId);
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      this.announcedTurns.delete(event.turnId);
+      return;
+    }
     if (event.type !== 'prompt.canceled' || !event.canceled) return;
     this.cancel(event.promptId);
   }
@@ -516,6 +530,7 @@ export class AgentPromptProjection {
       this.publishCompleted(waiter.id, 'failed');
     }
     this.pendingTurns.clear();
+    this.announcedTurns.clear();
     this.entriesByTurn.clear();
   }
 
@@ -528,6 +543,7 @@ export class AgentPromptProjection {
       waiter.completion.resolve({ promptId: waiter.id, result: undefined, state: 'cancelled' });
     }
     this.pendingTurns.clear();
+    this.announcedTurns.clear();
     this.entriesByTurn.clear();
     this.materializedTurnIds.clear();
     this.steered.clear();

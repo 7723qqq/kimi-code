@@ -442,7 +442,7 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
     await entered.promise;
     loop.remind(createUserMessage('late reminder'));
 
-    expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+    expect(loop.cancelStarting('p_first')).toEqual({
       type: 'prompt.canceled',
       promptId: 'p_first',
       canceled: true,
@@ -525,11 +525,12 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
 
     loop.submit(createUserMessage('cancel active', { promptId: 'p_active' }));
     await appendEntered.promise;
-    expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
+    expect(loop.cancelStarting('p_active')).toEqual({
       type: 'prompt.canceled',
       promptId: 'p_active',
-      canceled: true,
+      canceled: false,
     });
+    loop.abort();
     appendRelease.resolve();
     await loop.waitForIdle();
 

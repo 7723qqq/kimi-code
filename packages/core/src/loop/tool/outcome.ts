@@ -9,8 +9,7 @@ import {
 import { abortedToolOutput } from '../../utils/abort';
 import { errorText } from '@moonshot-ai/core/llm/protocol/errors';
 import type { ToolDetachAck, ToolExecutionSnapshot, ToolResult } from '@moonshot-ai/core/tool/types';
-import type { ToolEventResult } from '../contract/emitted';
-import type { AsyncToolOutcome, Cause, ToolCallOutcome } from '../contract/outcome';
+import type { AsyncToolOutcome, Cause, RawToolOutcome, ToolCallOutcome } from '../contract/outcome';
 
 export type ToolOutputContent = string | ContentPart[];
 
@@ -48,39 +47,49 @@ export function toolOutputContent(parts: readonly ContentPart[]): ToolOutputCont
     : [...parts];
 }
 
-export function toolEventResult(
+export function rawToolOutcome(
   outcome: ToolCallOutcome,
   snapshot?: ToolExecutionSnapshot<ToolResultFields>,
-): ToolEventResult {
+  options: { readonly detachAck?: boolean } = {},
+): RawToolOutcome {
   const settled = snapshot?.result;
   const toolMessage = outcome.message;
-  return {
-    output: settled === undefined ? toolMessage.content : toolOutputContent(settled.content),
+  const synthetic = options.detachAck !== true &&
+    settled !== undefined &&
+    snapshot?.timing.execute === null &&
+    hasSettledToolResult(settled);
+  const fields = {
+    output: toolOutputContent(settled === undefined ? toolMessage.content : settled.content),
     isError: outcome.type !== 'succeeded'
       ? true
       : settled === undefined ? undefined : settledToolIsError(snapshot),
     note: settled?.note ?? toolMessage.attributes?.note,
     durationMs: toolMessage.attributes?.durationMs,
-    stopTurn: settled?.stopTurn ?? outcome.stopTurn,
+    stopTurn: settled?.stopTurn === true ? true : outcome.stopTurn,
     stopTurnReason: settled?.stopTurnReason ?? outcome.stopTurnReason,
+    synthetic,
   };
+  switch (outcome.type) {
+    case 'succeeded': return { type: 'succeeded', ...fields };
+    case 'failed': return { type: 'failed', error: outcome.error, ...fields };
+    case 'aborted': return { type: 'aborted', reason: outcome.reason, ...fields };
+    case 'blocked': return { type: 'blocked', cause: outcome.cause, ...fields };
+  }
 }
 
 export function toolOutcomeMessage(
   toolCall: ToolCall,
   result: ToolResult | ToolDetachAck,
-  detached?: true,
+  options: { readonly detached?: true; readonly isError?: boolean } = {},
 ): ToolMessage {
   const failed = 'outcome' in result && result.outcome.type !== 'success';
   const note = 'note' in result ? result.note : undefined;
-  const content = typeof note === 'string'
-    ? [...result.content, { type: 'text' as const, text: note }]
-    : result.content;
-  return createToolMessage(toolCall.id, content, {
+  const stopTurn = 'stopTurn' in result && result.stopTurn === true ? true : undefined;
+  return createToolMessage(toolCall.id, [...result.content], {
     source: 'tool',
-    isError: failed ? true : undefined,
-    stopTurn: 'stopTurn' in result && result.stopTurn === true ? true : undefined,
-    detached,
+    isError: failed || options.isError === true ? true : undefined,
+    stopTurn,
+    detached: options.detached,
     durationMs: 'durationMs' in result ? result.durationMs : undefined,
     note,
   });

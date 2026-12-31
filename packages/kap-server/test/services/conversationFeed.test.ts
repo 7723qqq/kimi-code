@@ -466,7 +466,7 @@ describe('recorded conversation feed', () => {
         systemPromptHash: 'system',
         toolsHash: 'tools',
         messageCount: 1,
-        attempt: '2',
+        attempt: 2,
       });
     };
     try {
@@ -594,7 +594,7 @@ describe('recorded conversation feed', () => {
         systemPromptHash: 'system',
         toolsHash: 'tools',
         messageCount: 1,
-        attempt: '2',
+        attempt: 2,
       });
       t.core({ type: 'llm.delta.part', turnId: 1, step: 1, block: 0, part: { type: 'text', text: 'recovered' } });
       await flushed();

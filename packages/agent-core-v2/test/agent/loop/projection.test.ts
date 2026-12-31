@@ -39,7 +39,7 @@ function sentLive(name: string, result: ExecutableToolResult, durationMs?: numbe
     ...(typeof result.note === 'string' ? { note: result.note } : {}),
     ...(durationMs === undefined ? {} : { durationMs }),
   };
-  const message = contextFromHistoryEntry(toolOutcomeMessage(toolCall(name), settled));
+  const message = toolOutcomeMessage(toolCall(name), settled);
   return projectMessages([calling(name), message] as never, { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 
@@ -47,34 +47,63 @@ function sentAfterResume(name: string, result: ExecutableToolResult, durationMs?
   const output = result.output;
   const message = {
     ...createToolMessage(CALL_ID, typeof output === 'string' ? output : [...output]),
+    toolCalls: [],
     isError: result.isError,
     note: result.note,
     durationMs,
   } as ContextMessage;
-  return projectMessages([calling(name), message] as never, { renderWallTime: shouldRenderWallTime }).at(-1);
+  const [restored] = historyFromContextPreservingToolNotes([message]);
+  return projectMessages([calling(name), restored!] as never, { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 
 describe('a tool result with a note', () => {
-  it.each([
-    ['a Write that succeeded', 'Write', { output: 'Wrote 8 bytes to out.txt', note: NOTE }, undefined],
-    ['an Edit that succeeded', 'Edit', { output: 'Replaced 1 occurrence in notes.txt', note: NOTE }, undefined],
-    ['a failed tool', 'Write', { output: 'Permission denied: out.txt', isError: true, note: NOTE }, undefined],
+  it.each<[string, string, ExecutableToolResult, number | undefined, unknown]>([
+    [
+      'a Write that succeeded',
+      'Write',
+      { output: 'Wrote 8 bytes to out.txt', note: NOTE },
+      undefined,
+      [{ type: 'text', text: 'Wrote 8 bytes to out.txt' }, { type: 'text', text: NOTE }],
+    ],
+    [
+      'an Edit that succeeded',
+      'Edit',
+      { output: 'Replaced 1 occurrence in notes.txt', note: NOTE },
+      undefined,
+      [{ type: 'text', text: 'Replaced 1 occurrence in notes.txt' }, { type: 'text', text: NOTE }],
+    ],
+    [
+      'a failed tool',
+      'Write',
+      { output: 'Permission denied: out.txt', isError: true, note: NOTE },
+      undefined,
+      [
+        { type: 'text', text: '<system>ERROR: Tool execution failed.</system>' },
+        { type: 'text', text: 'Permission denied: out.txt' },
+        { type: 'text', text: NOTE },
+      ],
+    ],
     [
       'a tool that shows its wall time',
       'Bash',
       { output: 'done', note: '<system>Output truncated.</system>' },
       1500,
+      [{ type: 'text', text: 'Wall time: 1.500 seconds\ndone' }, { type: 'text', text: '<system>Output truncated.</system>' }],
     ],
     [
       'a tool whose output the executor reported as empty',
       'Write',
       { output: 'Tool output is empty.', note: NOTE },
       undefined,
+      [{ type: 'text', text: 'Tool output is empty.' }, { type: 'text', text: NOTE }],
     ],
-  ] as [string, string, ExecutableToolResult, number | undefined][])(
+  ])(
     'is sent the same after the session is restored as it was live: %s',
-    (_label, name, result, durationMs) => {
-      expect(sentAfterResume(name, result, durationMs)).toEqual(sentLive(name, result, durationMs));
+    (_label, name, result, durationMs, expectedContent) => {
+      const live = sentLive(name, result, durationMs);
+      const resumed = sentAfterResume(name, result, durationMs);
+      expect(resumed).toMatchObject({ role: 'tool', toolCallId: CALL_ID, content: expectedContent });
+      expect(live).toMatchObject({ role: 'tool', toolCallId: CALL_ID, content: expectedContent });
     },
   );
 });

@@ -68,10 +68,8 @@ export interface Loop {
   sendNowQueued(promptIds: readonly string[]): void;
   moveQueued(promptId: string, beforePromptId?: string): boolean;
   onDidChangeQueue(listener: () => void): () => void;
-  cancel(
-    promptId: string,
-    options?: { readonly includeStarting?: boolean },
-  ): LoopAck<'prompt.canceled'> | undefined;
+  cancel(promptId: string): LoopAck<'prompt.canceled'> | undefined;
+  cancelStarting(promptId: string, reason?: unknown): LoopAck<'prompt.canceled'> | undefined;
   start(): void;
   resume(): void;
   continue(options?: { readonly force?: boolean }): void;

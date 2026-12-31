@@ -156,7 +156,6 @@ import {
   type LoopNotifyHandle,
   type LoopRequestContent,
   type LoopSnapshot,
-  type LoopStepTool,
   type LoopSubmitOptions,
   type LoopSubmitResult,
   type LoopSuspensionBarrier,
@@ -432,17 +431,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         })).catch(onUnexpectedError);
       }
       if (event.type === 'tool.ended' && event.taskId === undefined) {
-        const content = event.outcome.message.content;
-        const output = content.every((part) => part.type === 'text')
-          ? content.map((part) => (part.type === 'text' ? part.text : '')).join('')
-          : content;
         void this.dispatcher.dispatch(new ToolResultEvent({
           agentId: this.scopeContext.agentId,
           origin: 'loop',
           turnId: this.loop?.state.turn?.id ?? 0,
           toolCallId: event.toolCallId,
-          output,
-          isError: event.outcome.type === 'succeeded' ? undefined : true,
+          output: typeof event.outcome.output === 'string'
+            ? event.outcome.output
+            : [...event.outcome.output],
+          isError: event.outcome.isError ?? (event.outcome.type === 'succeeded' ? undefined : true),
         })).catch(onUnexpectedError);
       }
       const projected: LoopEmitted = event.type === 'prompt.notified' &&
@@ -1640,7 +1637,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }
-    const ack = this.loop.cancel(promptId, { includeStarting: true });
+    if (this.loop.cancelStarting(promptId, cancellation)?.canceled === true) return true;
+    const ack = this.loop.cancel(promptId);
     if (ack?.canceled === true) return true;
     const activeTurnId = this.loop.state.turn?.id;
     if (
@@ -1693,10 +1691,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return toDisposable(() => {
       this.loopHooks.remove(id);
     });
-  }
-
-  stepTools(): readonly LoopStepTool[] {
-    return this.turns.stepTools();
   }
 
   registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable {
@@ -1754,8 +1748,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private promptAwaitingItsTurn(): string | undefined {
     const state = this.loop.state;
-    const turnId = state.turn?.id;
-    if (turnId !== undefined) return this.prompts.pending(turnId)?.entry.attributes?.promptId;
+    if (state.turn !== undefined) return undefined;
     for (const barrier of this.suspensionBarriers) {
       if (barrier.hasPendingWork()) return undefined;
     }
@@ -1770,8 +1763,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const loop = this.loop;
     const activeTurnId = loop.state.turn?.id;
     if (activeTurnId === undefined || (turnId !== undefined && activeTurnId !== turnId)) return false;
+    const announced = this.prompts.isAnnounced(activeTurnId);
     const ending = this.snapshot().turn?.ending === true;
-    if (!ending) {
+    if (announced && !ending) {
       void this.dispatcher.dispatch(new TurnCancel({
         agentId: this.scopeContext.agentId,
         turnId: activeTurnId,
@@ -1793,7 +1787,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }
     loop.abort(cancellation, {
-      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+      continue: options?.continue ?? (announced && (!isUserCancellation(cancellation) || hasUserContinuation)),
     });
     return true;
   }

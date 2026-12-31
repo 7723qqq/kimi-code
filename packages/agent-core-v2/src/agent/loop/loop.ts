@@ -21,7 +21,7 @@ import type {
 } from '#/agent/profile/profile';
 import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
-import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
+import type { RawToolOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
@@ -101,19 +101,9 @@ export interface BeforeStepContext {
   readonly signal: AbortSignal;
 }
 
-export type LoopStepTool = AfterStepTool;
-
 export interface AfterStepTool {
   readonly toolCall: ToolCall;
-  readonly outcome: ToolCallOutcome;
-  readonly result?: {
-    readonly output: string | readonly ContentPart[];
-    readonly isError?: boolean;
-    readonly note?: string;
-    readonly durationMs?: number;
-    readonly stopTurn?: boolean;
-    readonly stopTurnReason?: string;
-  };
+  readonly outcome: RawToolOutcome;
 }
 
 export interface AfterStepContext extends BeforeStepContext {
@@ -373,8 +363,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable;
 
   addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable;
-
-  stepTools(): readonly LoopStepTool[];
 
   registerToolBatchStarting(hook: LoopHooks['tool.batch-starting']): IDisposable;
 

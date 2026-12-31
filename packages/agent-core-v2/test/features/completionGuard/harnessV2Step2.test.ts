@@ -227,7 +227,7 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
 
       const ctrl = new AbortController();
       const verdict = await service.onStepStopping(
-        { turnId: 1, step: 3, draft: { type: 'done' }, messages },
+        { turnId: 1, step: 3, draft: { type: 'done' }, messages, tools: [] },
         ctrl.signal,
       );
       expect(verdict?.type).toBe('continue');
@@ -297,7 +297,7 @@ describe('Step 2: CompletionGuardService oracle gate, anti-cheat, pseudo-blocker
 
       const ctrl = new AbortController();
       const verdict = await service.onStepStopping(
-        { turnId: 2, step: 2, draft: { type: 'done' }, messages },
+        { turnId: 2, step: 2, draft: { type: 'done' }, messages, tools: [] },
         ctrl.signal,
       );
       expect(verdict?.type).toBe('continue');

@@ -246,7 +246,7 @@ describe('progressive guidance', () => {
     expect(inline).toContain('E2E');
     expect(inline).not.toContain('bun test');
     const draft = [...messages, answer('All tests passed.')];
-    const stop = await service.onStepStopping({ turnId, step: 3, draft: { type: 'done' }, messages: draft }, signal);
+    const stop = await service.onStepStopping({ turnId, step: 3, draft: { type: 'done' }, messages: draft, tools: [] }, signal);
     expect(stop?.type).toBe('continue');
     const followUp = service.onStepStarting({ turnId, step: 4, messages: draft, profile: {} as never });
     const nudge = followUp!.messages!.at(-1)!;
@@ -259,7 +259,7 @@ describe('progressive guidance', () => {
       ...verify('bun run e2e:headless lifecycle-onboarding.spec.ts', '1 passed', 'actual'),
       answer('All tests passed.'),
     ];
-    expect(await service.onStepStopping({ turnId, step: 5, draft: { type: 'done' }, messages: checked }, signal)).toBeUndefined();
+    expect(await service.onStepStopping({ turnId, step: 5, draft: { type: 'done' }, messages: checked, tools: [] }, signal)).toBeUndefined();
     service.dispose();
   });
 
@@ -287,7 +287,7 @@ describe('progressive guidance', () => {
       answer('All tests passed.'),
     ];
     const result = await guard.onStepStopping(
-      { turnId: 1, step: 2, draft: { type: 'done' }, messages }, new AbortController().signal,
+      { turnId: 1, step: 2, draft: { type: 'done' }, messages, tools: [] }, new AbortController().signal,
     );
     expect(result?.type).toBe('continue');
     const nudge = guard.onStepStarting({ turnId: 1, step: 3, messages, profile: {} as never });
@@ -317,7 +317,7 @@ describe('progressive guidance', () => {
     ];
     service.onStepStarting({ turnId: 5, step: 1, messages, profile: {} as never });
     const stop = await service.onStepStopping({
-      turnId: 5, step: 1, draft: { type: 'done' },
+      turnId: 5, step: 1, draft: { type: 'done' }, tools: [],
       messages: [...messages, answer('Current answer.')],
     }, new AbortController().signal);
     expect(stop).toBeUndefined();
@@ -466,6 +466,7 @@ describe('progressive guidance', () => {
         turnId: 7,
         step: 2,
         draft: { type: 'done' },
+        tools: [],
         messages: [...messages, createAssistantMessage([{ type: 'text', text: 'Done.' }], [])],
       },
       new AbortController().signal,
@@ -492,7 +493,7 @@ describe('progressive guidance', () => {
       createAssistantMessage([{ type: 'text', text: 'Done.' }], []),
     ];
     const verdict = await service.onStepStopping(
-      { turnId: 3, step: 2, draft: { type: 'done' }, messages },
+      { turnId: 3, step: 2, draft: { type: 'done' }, messages, tools: [] },
       new AbortController().signal,
     );
     expect(verdict).toBeUndefined();
@@ -517,7 +518,7 @@ describe('progressive guidance', () => {
     ];
     service.onStepStarting({ turnId: 2, step: 1, messages: nextTurn, profile: {} as never });
     const verdict = await service.onStepStopping(
-      { turnId: 2, step: 1, draft: { type: 'done' }, messages: nextTurn },
+      { turnId: 2, step: 1, draft: { type: 'done' }, messages: nextTurn, tools: [] },
       new AbortController().signal,
     );
     expect(verdict).toBeUndefined();
