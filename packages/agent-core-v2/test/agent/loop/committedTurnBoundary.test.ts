@@ -223,7 +223,7 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
       type: 'turn.ended',
       reason: 'blocked',
       promptIds: ['blocked-goal-turn'],
-      durationMs: 0,
+      durationMs: expect.any(Number),
     });
     expect(indexOfRecord(persistence.records, 'token_counting.turn_recorded')).toBe(-1);
   });

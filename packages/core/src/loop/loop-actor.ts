@@ -18,6 +18,7 @@ import type {
   ContextCheckpoint,
   LoopAck,
   LoopEmitted,
+  ToolStartPrepared,
   TurnContinuation,
 } from './contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
@@ -66,6 +67,7 @@ import {
   blockedToolOutcome,
   completionMessage,
   resolveCompletionMessage,
+  toolEventResult,
   toolOutcomeMessage,
   type ToolCompletionFactory,
 } from './tool/outcome';
@@ -361,7 +363,6 @@ type LoopActorState =
       continueAfterAbort?: boolean;
       bypassMaxSteps: boolean;
       bypassStep?: number;
-      requestId?: string;
     }
   | { readonly status: 'resetting' };
 
@@ -531,11 +532,7 @@ class LoopActor implements Loop {
       emit: (event) => {
         const live = this.turn;
         if (live !== undefined && 'turnId' in event && live.machine.id === event.turnId) {
-          if (event.type === 'llm.delta.request_id') {
-            live.requestId = event.requestId;
-          } else if (event.type === 'llm.ended' && typeof event.outcome.requestId === 'string') {
-            live.requestId = event.outcome.requestId;
-          } else if (event.type === 'turn.ended') {
+          if (event.type === 'turn.ended') {
             const stateOutcome = live.machine.state.outcome;
             const outcome: TurnOutcome = event.outcome.type !== 'aborted' && stateOutcome?.type === 'aborted'
               ? stateOutcome
@@ -547,6 +544,7 @@ class LoopActor implements Loop {
             const continuation = this.resolveContinuation(held);
             const stopReason = live.machine.state.promptOnly ? 'prompt_only' : event.stopReason;
             const durationMs = live.machine.state.promptOnly ? 0 : event.durationMs;
+            const requestId = live.machine.state.promptOnly || outcome.type === 'aborted' ? undefined : event.requestId;
             this.finishTurn(live, outcome, {
               ...event,
               outcome,
@@ -555,7 +553,7 @@ class LoopActor implements Loop {
               ...(live.origin === undefined ? {} : { origin: live.origin }),
               ...(durationMs === undefined ? {} : { durationMs }),
               ...(stopReason === undefined ? {} : { stopReason }),
-              requestId: live.requestId ?? event.requestId,
+              requestId,
               ...(continuation === undefined ? {} : { continuation }),
             });
             return;
@@ -1670,7 +1668,7 @@ class LoopActor implements Loop {
     const { turnId, step } = unfinished;
     for (const toolCall of trailingCalls(this.durable.messages).unresolved) {
       const result = abortedToolOutcome(toolCall, CRASHED);
-      this.record({ type: 'tool.ended', turnId, step, toolCallId: toolCall.id, outcome: result, detached: false });
+      this.record({ type: 'tool.ended', turnId, step, toolCallId: toolCall.id, outcome: result, detached: false, result: toolEventResult(result) });
       this.record({ type: 'message.appended', turnId, step, source: 'tool', message: result.message });
     }
     if (unfinished.stepUnfinished) this.record({ type: 'step.ended', turnId, step, outcome });
@@ -1917,6 +1915,7 @@ class LoopActor implements Loop {
         toolCallId: call.toolCall.id,
         outcome,
         detached: false,
+        result: toolEventResult(outcome),
       });
       batch.outcomes[index] = outcome;
     }
@@ -1956,6 +1955,7 @@ class LoopActor implements Loop {
             toolCallId: call.toolCall.id,
             outcome,
             detached: false,
+            result: toolEventResult(outcome, slot.handler.snapshot()),
           });
           this.tools.delete(slot.key);
           this.notifyTool(slot);
@@ -1989,6 +1989,7 @@ class LoopActor implements Loop {
           toolCallId: toolCall.id,
           outcome,
           detached: false,
+          result: toolEventResult(outcome),
         });
         return outcome;
       });
@@ -2010,6 +2011,7 @@ class LoopActor implements Loop {
         toolCallId: call.toolCall.id,
         outcome,
         detached: false,
+        result: toolEventResult(outcome),
       });
       batch.outcomes[index] = outcome;
     }
@@ -2080,7 +2082,7 @@ class LoopActor implements Loop {
   private announceTool(slot: LiveTool): void {
     if (slot.announced || slot.done) return;
     slot.announced = true;
-    const prepared = slot.handler.snapshot().prepared as { display?: { kind: string } } | undefined;
+    const prepared = slot.handler.snapshot().prepared as ToolStartPrepared | undefined;
     this.record({
       type: 'tool.started',
       taskId: slot.handler.taskId,
@@ -2119,6 +2121,7 @@ class LoopActor implements Loop {
         toolCallId: slot.toolCall.id,
         outcome,
         detached: true,
+        result: toolEventResult(outcome, slot.handler.snapshot()),
       });
     } else {
       slot.result = response;
@@ -2131,15 +2134,7 @@ class LoopActor implements Loop {
         toolCallId: slot.toolCall.id,
         outcome,
         detached: false,
-        result: {
-          output: response.content.every((part) => part.type === 'text')
-            ? response.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
-            : response.content,
-          isError: response.outcome.type === 'success' ? undefined : true,
-          durationMs: response.durationMs,
-          stopTurn: response.stopTurn === true ? true : undefined,
-          stopTurnReason: response.stopTurnReason,
-        },
+        result: toolEventResult(outcome, slot.handler.snapshot()),
       });
       if (
         response.stopTurn === true &&

@@ -31,7 +31,6 @@ import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import {
   isSyntheticToolResult,
   progressToolFields,
-  settledToolNote,
   telemetryToolDurationMs,
   toolExecutionMetadata,
   type AgentToolPreparation,
@@ -56,7 +55,7 @@ import {
   type UnavailableToolDescriber,
 } from './toolExecutor';
 import { ToolCallStarted, ToolProgress, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
-import { splitSettledToolContent, type ToolOutputContent } from './toolResult';
+import { toolOutputContent, type ToolOutputContent } from './toolResult';
 import { createControlledPromise, ToolScheduler, type ControlledPromise } from './toolScheduler';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 
@@ -400,11 +399,11 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   ): Promise<ReturnType<typeof handler.snapshot>['prepared']> {
     await new Promise<void>((resolve) => {
       let done = false;
-      let dispose: () => void = () => {};
+      let dispose: (() => void) | undefined;
       const finish = (): void => {
         if (done) return;
         done = true;
-        dispose();
+        dispose?.();
         resolve();
       };
       const check = (): void => {
@@ -440,9 +439,8 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const snapshot = entry.handler.snapshot();
     const metadata = toolExecutionMetadata(snapshot.prepared, entry.call.name);
     const fields = snapshot.fields;
-    const note = typeof fields['note'] === 'string' ? fields['note'] : undefined;
-    const split = splitSettledToolContent(response, note);
-    let output: ToolOutputContent = split.output;
+    const note = response.note ?? (typeof fields['note'] === 'string' ? fields['note'] : undefined);
+    let output: ToolOutputContent = toolOutputContent(response.content);
     if (Array.isArray(output)) {
       const hasText = output.some((part) => part.type === 'text' && part.text.length > 0);
       if (!hasText) output = [{ type: 'text', text: 'Tool returned non-text content.' }, ...output];
@@ -700,7 +698,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const output: ToolOutputContent =
       settled === undefined
         ? snapshot.error?.reason ?? ''
-        : splitSettledToolContent(settled, settledToolNote(snapshot)).output;
+        : toolOutputContent(settled.content);
     const outcome = snapshot.error?.outcome ?? 'success';
     void this.dispatcher.dispatch(new ToolResultEvent({
       agentId: this.scopeContext.agentId,

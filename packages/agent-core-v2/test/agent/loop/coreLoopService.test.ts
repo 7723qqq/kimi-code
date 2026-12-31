@@ -1874,7 +1874,7 @@ describe('loop settled baseline tools', () => {
         durationMs: expect.any(Number),
       });
       expect(Object.hasOwn(ended[0]!, 'requestId')).toBe(true);
-      expect(Object.hasOwn(ended[0]!, 'stopReason')).toBe(true);
+      expect(ended[0]!.stopReason).toBeUndefined();
     } finally {
       journalSpy.mockRestore();
       wireAppendSpy.mockRestore();

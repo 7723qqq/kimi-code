@@ -10,7 +10,7 @@ import {
   telemetryToolDurationMs,
   toolExecutionMetadata,
 } from '#/agent/toolExecutor/toolPrepared';
-import { splitSettledToolContent, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
+import { toolOutputContent, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export interface ExecutedAgentToolResult {
@@ -57,7 +57,8 @@ export async function executeAgentTool(
       const snapshot = handler.snapshot();
       const prepared = snapshot.prepared;
       const hasResult = hasSettledToolResult(final);
-      const { output, note } = splitSettledToolContent(final, hasResult ? settledToolNote(snapshot) : undefined);
+      const output = toolOutputContent(final.content);
+      const note = hasResult ? (final.note ?? settledToolNote(snapshot)) : undefined;
       const { note: _openNote, brief: _openBrief, isError: _openIsError, ...openFields } = settledToolOpenFields(snapshot, final);
       const execution = prepared === undefined ? undefined : toolExecutionMetadata(prepared, call.name);
       const content = (value: typeof final.content) => value.every((part) => part.type === 'text')

@@ -72,7 +72,6 @@
 //     llmRequester.lastMeasuredRequest                src/agent/loop/requestObservation.ts
 //     loop.disposing                                  src/agent/loop/loopService.ts
 //     loop.hiddenReadMediaCallIds                     src/agent/loop/mediaPolicy.ts
-//     loop.lastRequestId                              src/agent/loop/turnProjection.ts
 //     mcp.discovery                                   src/features/mcp/agent/mcpDiscoveryOps.ts
 //     mcp.discoveryWritesReady                        src/features/mcp/agent/mcpService.ts
 //     mcp.failures                                    src/features/mcp/agent/mcpFailureOps.ts
@@ -1543,8 +1542,6 @@ export interface AgentStateSnapshot {
       readonly endedAt?: number;
     };
   };
-  // src/agent/loop/turnProjection.ts
-  'loop.lastRequestId': string | undefined;
   // src/agent/media/mediaResolverService.ts
   // replayable · durable — folds: MediaBudgetDroppedRecorded, ContextClear
   'media.budgetDropped': readonly string[];

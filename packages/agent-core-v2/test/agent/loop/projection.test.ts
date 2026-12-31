@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
-import { createToolMessage } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { toolOutcomeMessage } from '@moonshot-ai/core/loop/tool/outcome';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
   contextFromHistoryEntry,
@@ -16,21 +18,28 @@ const toLegacyToolReturn = (result: any, name: string) => toolResultDataToReturn
 
 const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
 const CALL_ID = 'call_1';
+const toolCall = (name: string): ToolCall => ({ type: 'function', id: CALL_ID, name, arguments: '{}' });
 
 function calling(name: string): ContextMessage {
   return {
     role: 'assistant',
     content: [],
-    toolCalls: [{ type: 'function', id: CALL_ID, name, arguments: '{}' }],
+    toolCalls: [toolCall(name)],
   };
 }
 
 function sentLive(name: string, result: ExecutableToolResult, durationMs?: number): unknown {
   const returned = toLegacyToolReturn(result, name);
-  const message = createToolMessage(CALL_ID, returned.content, {
-    isError: returned.outcome === 'failed' ? true : undefined,
-    durationMs,
-  }) as ContextMessage;
+  const settled: ToolResult = {
+    toolCallId: CALL_ID,
+    content: returned.content,
+    outcome: returned.outcome === 'failed'
+      ? { type: 'failed', error: { outcome: 'failed', type: 'error', phase: 'execute', reason: returned.reason } }
+      : { type: 'success' },
+    ...(typeof result.note === 'string' ? { note: result.note } : {}),
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
+  const message = contextFromHistoryEntry(toolOutcomeMessage(toolCall(name), settled));
   return projectMessages([calling(name), message] as never, { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 

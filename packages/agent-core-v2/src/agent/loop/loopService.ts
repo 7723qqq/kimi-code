@@ -184,7 +184,7 @@ import { RequestMetadataTracker, createRequestMetadataResolver } from './request
 import { AgentLoopRequestObserver } from './requestObservation';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { TurnCancel, turnKey } from './turnOps';
-import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
+import { AgentTurnProjection } from './turnProjection';
 
 export type LoopInterruptReason = 'aborted' | 'max_steps' | 'error' | 'steered';
 
@@ -195,7 +195,6 @@ const REQUEST_CONFIG_SECTIONS: ReadonlySet<string> = new Set([
   'modelOverrides',
 ]);
 
-export { loopLastRequestIdKey } from './turnProjection';
 export const loopDisposingKey = defineState<boolean>('loop.disposing', () => false);
 
 export class AgentLoopService extends Disposable implements IAgentLoopService {
@@ -316,7 +315,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       scopeContext,
       telemetry,
       plugins,
-      states,
       logger,
       prompts: this.prompts,
       hooks: this.hooks,
@@ -447,18 +445,23 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
           isError: event.outcome.type === 'succeeded' ? undefined : true,
         })).catch(onUnexpectedError);
       }
-      const enriched = this.turns.enrich(event, this.toolExecutor);
-      if (enriched.type !== 'turn.ended' || !this.turns.commitsTurnEnded(enriched)) {
-        this.publishCoreEvent(enriched);
+      const projected: LoopEmitted = event.type === 'prompt.notified' &&
+        this.turns.hasActiveTurn &&
+        event.message.attributes?.promptId !== undefined &&
+        (event.message.attributes as { origin?: { kind?: string } } | undefined)?.origin?.kind !== 'task'
+        ? { type: 'prompt.steered', promptIds: [event.message.attributes.promptId], messages: [event.message] }
+        : event;
+      if (projected.type !== 'turn.ended' || !this.turns.commitsTurnEnded(projected)) {
+        this.publishCoreEvent(projected);
       }
       this.notifications.project(event);
-      this.turns.project(enriched, loop);
-      this.projectTaskEvent(enriched);
-      this.journal.append(enriched);
-      this.prompts.project(enriched);
-      if (enriched.type === 'turn.ended') {
-        this.completionGuard?.current?.clearTurn(enriched.turnId);
-        if (enriched.outcome.type === 'blocked') this.adoptExternalContext();
+      this.turns.project(projected, loop);
+      this.projectTaskEvent(projected);
+      this.journal.append(projected);
+      this.prompts.project(projected);
+      if (projected.type === 'turn.ended') {
+        this.completionGuard?.current?.clearTurn(projected.turnId);
+        if (projected.outcome.type === 'blocked') this.adoptExternalContext();
       }
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
@@ -502,7 +505,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }),
     );
     this.states.contributeState(turnKey);
-    this.states.contributeState(loopLastRequestIdKey);
     this.states.contributeState(loopDisposingKey);
     this.states.contributeState(loopHiddenReadMediaCallIdsKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
@@ -515,10 +517,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }));
     this._register(this.catalog.onDidChange(() => {
-      void this.profileAdapter.refreshBoundSubagentAllowlist().catch(() => {});
+      void this.profileAdapter.refreshBoundSubagentAllowlist().catch((error: unknown) => {
+        void error;
+      });
     }));
     this._register(this.discovery.onDidRetireModel(({ from, to }) => {
-      if (this.profileAdapter.snapshot().modelAlias === from) void this.profileAdapter.setModel(to).catch(() => {});
+      if (this.profileAdapter.snapshot().modelAlias === from) {
+        void this.profileAdapter.setModel(to).catch((error: unknown) => {
+          void error;
+        });
+      }
     }));
     this._register(toDisposable(() =>{  this.turns.close(abortError('Agent loop disposed')); }));
   }
@@ -1925,7 +1933,8 @@ function messageSignature(message: {
 }
 
 function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) => {
+  return JSON.stringify(value, (key, item: unknown) => {
+    void key;
     if (item === null || typeof item !== 'object' || Array.isArray(item)) return item;
     return Object.fromEntries(
       Object.entries(item)

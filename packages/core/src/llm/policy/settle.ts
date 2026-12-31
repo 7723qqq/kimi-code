@@ -14,6 +14,7 @@ import { createToolCallIdNormalizer } from '@moonshot-ai/core/llm/protocol/rules
 import type { LlmModelSpec, LlmRequest } from '@moonshot-ai/core/llm/request';
 import { normalizeCompletedToolCall } from '@moonshot-ai/core/llm/tool-arguments';
 import {
+  llmOutcomeRequestId,
   llmStatusErrorMessage,
   NO_FINISH,
   type FinishInfo,
@@ -271,7 +272,7 @@ export async function settleLlmRequest(
     message: AssistantMessage,
   ): LlmOutcome => {
     const usable = usableOutputOf(message);
-    return {
+    const outcome: Extract<LlmOutcome, { type: 'failed' }> = {
       type: 'failed',
       ...failure,
       message: usable === null ? undefined : assistantMessage(usable, 'salvaged'),
@@ -282,6 +283,7 @@ export async function settleLlmRequest(
         headers,
       }),
     };
+    return { ...outcome, requestId: llmOutcomeRequestId(outcome) };
   };
 
   const aborted = (): LlmOutcome => {

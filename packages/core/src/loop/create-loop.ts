@@ -13,7 +13,7 @@ import type { LoopProfile } from './contract/profile';
 import type { FullLoopLlmRequester, LoopLlmRunObserver, LoopRequester, LoopRequestRuntime } from './request';
 import type { LoopState } from './state';
 import type { WaitForTasks } from './tool/tasks';
-import type { ToolCompletionFactory } from './tool/outcome';
+import type { ToolCompletionFactory, ToolResultFields } from './tool/outcome';
 
 export interface LoopToolContext {
   readonly origin: 'loop';
@@ -27,7 +27,10 @@ export interface LoopToolContext {
 }
 
 export interface LoopToolExecutor {
-  execute(call: ToolCall, context: LoopToolContext): ToolExecutionHandler;
+  execute(
+    call: ToolCall,
+    context: LoopToolContext,
+  ): ToolExecutionHandler<ToolResultFields>;
 }
 
 export interface CreateLoopOptions {
