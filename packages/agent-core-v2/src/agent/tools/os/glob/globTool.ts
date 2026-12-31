@@ -29,6 +29,7 @@ import {
 import {
   isWithinDirectory,
   isSensitiveFile,
+  type PathClass,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -49,6 +50,7 @@ import {
   relativizeIfUnder,
   rgFileFilterArgs,
   type RgFileFilter,
+  rgOperand,
   rgSearchCwd,
   runRgWithoutDenied,
   type SearchOutputFilter,
@@ -247,7 +249,7 @@ export class GlobTool implements IGlobTool {
         (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, env.pathClass, signal)),
     };
     const listFiles = async (singleThreaded: boolean) => {
-      const rgArgs = buildRgArgs(rgPath, filter, singleThreaded, outputFilter !== undefined);
+      const rgArgs = buildRgArgs(rgPath, filter, singleThreaded, outputFilter !== undefined, env.pathClass);
       const listing = await runRgWithoutDenied(processService, rgArgs, signal, searchCwd, outputFilter);
       return listing.kind === 'aborted' ? listing : { ...listing, stdoutText: listing.stdoutText.replaceAll('\0', '\n') };
     };
@@ -289,7 +291,7 @@ export class GlobTool implements IGlobTool {
 
     const truncatedOutput = bufferTruncated || timedOut;
     const listed = splitCompletePaths(stdoutText, truncatedOutput);
-    const ignored = await findIgnoredPaths(processService, rgPath, filter, listed, signal);
+    const ignored = await findIgnoredPaths(processService, rgPath, filter, listed, env.pathClass, signal);
     if (signal.aborted) {
       return { isError: true, output: 'Glob aborted' };
     }
@@ -454,13 +456,14 @@ function buildRgArgs(
   filter: RgFileFilter,
   singleThreaded: boolean,
   nullSeparated: boolean,
+  pathClass: PathClass,
 ): string[] {
   const cmd: string[] = [rgPath];
   if (nullSeparated) cmd.push('--null');
   if (singleThreaded) cmd.push('-j', '1');
   else cmd.push('-j', String(RG_MAX_THREADS));
   cmd.push('--files', '--sortr=modified', ...rgFileFilterArgs(filter));
-  cmd.push(filter.cwd === filter.searchRoot ? '.' : filter.searchRoot);
+  cmd.push(rgOperand(filter.searchRoot, filter.cwd, pathClass));
   return cmd;
 }
 
