@@ -150,6 +150,7 @@ describe('SessionActivityView and SessionOutcomeMirror (engine)', () => {
     } finally {
       gate.dispose();
     }
+    await agent.untilTurnEnd();
     expect(activity.state()).toMatchObject({
       busy: false,
       mainTurnActive: false,

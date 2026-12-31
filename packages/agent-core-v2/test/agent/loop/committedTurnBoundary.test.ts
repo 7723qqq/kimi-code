@@ -191,7 +191,7 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
     testkitAgentFixtures(wireRecordPersistenceServices(persistence), swarmServices(async () => [])),
   );
 
-  test('leaves the goal active and writes no turn.ended when a prompt is gate-blocked', async ({ agent }) => {
+  test('leaves the goal active and writes only a blocked turn.ended when a prompt is gate-blocked', async ({ agent }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     const goals = agent.get(IAgentGoalService);
@@ -217,7 +217,14 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
     await agent.wire.flush();
 
     expect(goals.getGoal().goal?.status).toBe('active');
-    expect(indexOfRecord(persistence.records, 'turn.ended')).toBe(-1);
+    const turnEndedIndex = indexOfRecord(persistence.records, 'turn.ended');
+    expect(turnEndedIndex).toBeGreaterThanOrEqual(0);
+    expect(persistence.records[turnEndedIndex]).toMatchObject({
+      type: 'turn.ended',
+      reason: 'blocked',
+      promptIds: ['blocked-goal-turn'],
+      durationMs: 0,
+    });
     expect(indexOfRecord(persistence.records, 'token_counting.turn_recorded')).toBe(-1);
   });
 });
