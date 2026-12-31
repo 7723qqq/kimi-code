@@ -128,9 +128,11 @@ import type {
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import {
   ContextRing,
+  ensurePointerTracking,
   Icon,
   IconButton,
   Input,
+  isPointerAtRest,
   Kbd,
   Menu,
   MenuItem,
@@ -3039,6 +3041,7 @@ const permDropdownOpen = ref(false);
 const addMenuOpen = ref(false);
 const ctxCardOpen = ref(false);
 const ctxCardPinned = ref(false);
+ensurePointerTracking();
 let ctxHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 type MenuHandle = InstanceType<typeof Menu>;
 const toolbarRef = ref<HTMLElement | null>(null);
@@ -3317,7 +3320,7 @@ function onCtxTriggerPointerEnter(event: PointerEvent): void {
   if (event.pointerType !== 'mouse') return;
   clearCtxHoverCloseTimer();
   if (dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value) return;
-  if (!ctxCardOpen.value) openCtxCard(false);
+  if (!ctxCardOpen.value && !isPointerAtRest(event)) openCtxCard(false);
 }
 
 function onCtxCardPointerEnter(event: PointerEvent): void {
